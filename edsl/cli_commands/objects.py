@@ -681,6 +681,8 @@ objects that have no package format, such as prompts. Other regular files
     # ---------------------------------------------------------------------------
 
     def _search_objects(query, obj_type, visibility, community, page, page_size):
+        from requests.exceptions import ConnectionError, Timeout
+
         try:
             from edsl.coop import Coop
             coop_client = Coop()
@@ -735,6 +737,10 @@ objects that have no package format, such as prompts. Other regular files
 
         except SystemExit:
             raise
+        except (ConnectionError, Timeout) as e:
+            error("SEARCH_ERROR", str(e),
+                  suggestion="Check network access to the Expected Parrot API, then retry the search.",
+                  exit_code=EXIT_REMOTE)
         except Exception as e:
             error("SEARCH_ERROR", str(e),
                    suggestion="Check your API key with 'ep auth status'.",

@@ -2371,6 +2371,22 @@ class TestSearch:
             }
         ]
 
+    @pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
+    def test_search_network_failure(self, monkeypatch, exc_name):
+        import edsl.coop
+        import requests
+
+        class OfflineCoop:
+            def list(self, **kwargs):
+                raise getattr(requests.exceptions, exc_name)("unreachable")
+
+        monkeypatch.setattr(edsl.coop, "Coop", OfflineCoop)
+        result = CliRunner().invoke(cli_module.app, ["search", "survey", "--community"])
+        assert result.exit_code == 6
+        payload = json.loads(result.output)
+        assert payload["error"]["code"] == "SEARCH_ERROR"
+        assert "network access" in payload["error"]["suggestion"]
+
     def test_rejects_duplicate_query(self):
         result = CliRunner().invoke(cli_module.app, ["search", "a", "-q", "b"])
         assert result.exit_code == 2
