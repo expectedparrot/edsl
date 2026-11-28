@@ -98,7 +98,14 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--port", default=8008, show_default=True, type=int, help="Port for the local review server.")
     @click.option("--browser/--no-browser", default=True, help="Open the review UI in a browser.")
     def review_survey(survey_path: str, host: str, port: int, browser: bool):
-        """Launch a local web UI for reviewing and commenting on a Survey package."""
+        """Serve a local UI for reading and commenting until interrupted.
+
+        --no-browser suppresses the browser launch and still runs the server.
+        To save the instrument for offline review and exit, use:
+
+        \b
+        ep open survey.ep --no-browser --output survey.html
+        """
         try:
             import uvicorn
 
@@ -122,7 +129,7 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_REVIEW_ERROR",
                 str(e),
-                suggestion="Install services extras with `pip install 'edsl[services]'` and check the survey path.",
+                suggestion="For offline HTML use ep open SURVEY --no-browser --output survey.html. For the interactive review server, install the services extra and check the survey path.",
                 exit_code=EXIT_ERROR,
             )
 

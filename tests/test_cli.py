@@ -1511,7 +1511,11 @@ class TestOpen:
 
         package_path = tmp_path / "survey.ep"
         html_path = tmp_path / "survey-package.html"
-        Survey.example().git.save(package_path)
+        survey = Survey.example()
+        names = survey.question_names
+        survey.add_question_group(names[0], names[0], "intro")
+        survey.add_question_group(names[1], names[-1], "details")
+        survey.git.save(package_path)
 
         opened_urls = []
         monkeypatch.setattr(
@@ -1534,6 +1538,8 @@ class TestOpen:
         assert "<title>EDSL Survey</title>" in html
         assert "Expected Parrot" in html
         assert "survey-question-table" in html
+        assert "Invalid bounds for question group" not in html
+        assert "references missing questions" not in html
 
     def test_open_survey_package_ref_generates_historical_html(
         self, tmp_path, monkeypatch

@@ -294,7 +294,7 @@ def register(group):
         "--groups",
         required=True,
         help=(
-            "JSON object or file keyed by group identifiers distinct from question names. "
+            "JSON object or file keyed by Python identifiers distinct from question names (e.g. first_page). "
             "Use one question name or the endpoints of an inclusive range, "
             'e.g. {"intro":["q1"],"detail":["q2","q5"]}. Use {} to clear.'
         ),
@@ -308,7 +308,10 @@ def register(group):
     def groups_cmd(survey_path, groups, output):
         """Replace all question group boundaries in one local edit.
 
-        Verify the configured screens with ep humanize schema validate --expect-page.
+        To check the screens in a grouped browser survey, run:
+
+        \b
+        ep humanize schema validate --survey survey.ep --schema web.json --expect-page q1 --expect-page q2,q3
         """
         edit(survey_path, output, lambda s: set_groups(s, load_json_object(groups)))
 

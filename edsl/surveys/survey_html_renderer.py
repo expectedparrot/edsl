@@ -797,16 +797,33 @@ def _diagnostics(
             }
         )
 
-    for group_name, group_questions in question_groups.items():
-        missing = sorted(set(group_questions or []) - question_names)
-        if missing:
-            diagnostics.append(
-                {
-                    "level": "warning",
-                    "title": f"Question group '{group_name}' references missing questions",
-                    "detail": ", ".join(missing),
-                }
-            )
+    question_count = sum(row.get("name") is not None for row in rows)
+    for group_name, bounds in question_groups.items():
+        if (
+            isinstance(bounds, (list, tuple))
+            and all(isinstance(q, str) for q in bounds)
+            and bounds
+        ):
+            missing = sorted(set(bounds) - question_names)
+            if not missing:
+                continue
+            detail = "Missing question names: " + ", ".join(missing)
+        else:
+            if (
+                isinstance(bounds, (list, tuple))
+                and len(bounds) == 2
+                and all(type(q) is int for q in bounds)
+                and 0 <= bounds[0] <= bounds[1] < question_count
+            ):
+                continue
+            detail = f"Expected inclusive question indices within {question_count} questions, found {bounds!r}."
+        diagnostics.append(
+            {
+                "level": "warning",
+                "title": f"Invalid bounds for question group '{group_name}'",
+                "detail": detail,
+            }
+        )
 
     memory_names = set((memory_plan.get("data") or {}).keys())
     missing_memory = sorted(memory_names - question_names)
