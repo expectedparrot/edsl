@@ -625,7 +625,7 @@ def register(surveys_group: click.Group) -> None:
                 return
             from .routing_labels import review_routing_labels
 
-            scope, findings = review_routing_labels(survey)
+            scope, findings = review_routing_labels(survey, source=survey_path)
             output({"routing_label_check": scope, **_survey_summary(survey)}, warnings=findings)
         except SystemExit:
             raise

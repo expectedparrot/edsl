@@ -137,7 +137,7 @@ def register(app: click.Group) -> None:
                 from .routing_labels import review_routing_labels
 
                 job = Jobs.from_dict(raw)
-                scope, findings = review_routing_labels(job.survey)
+                scope, findings = review_routing_labels(job.survey, source=file_path)
                 warnings_list.extend(findings)
                 report({"valid": True, "object_type": "job", "routing_label_check": scope, "normalized": raw})
             elif obj_type == "job_lightweight":
@@ -148,7 +148,7 @@ def register(app: click.Group) -> None:
                 from .routing_labels import review_routing_labels
 
                 survey = Survey.from_dict(raw)
-                scope, findings = review_routing_labels(survey)
+                scope, findings = review_routing_labels(survey, source=file_path)
                 warnings_list.extend(findings)
                 report({"valid": True, "object_type": "survey", "routing_label_check": scope, "normalized": raw})
             elif obj_type == "agent_list":

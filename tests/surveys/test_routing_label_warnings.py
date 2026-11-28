@@ -189,3 +189,25 @@ def test_scope_limits_free_text_preview_and_counts_all_literals():
     assert check["rules_without_a_fixed_choice_check"] == 1
     assert check["free_text_comparison_count"] == 12
     assert [row["literal"] for row in check["free_text_comparisons"]] == partners[:10]
+
+
+def test_show_links_to_a_working_report_for_a_clean_survey(tmp_path, monkeypatch):
+    import shlex
+
+    monkeypatch.chdir(tmp_path)
+    source = "reviewer's form.ep"
+    survey = Survey([
+        QuestionFreeText(question_name="source", question_text="Who referred you?"),
+        QuestionFreeText(question_name="detail", question_text="Tell us more."),
+    ])
+    survey.add_skip_rule("detail", "source != 'Program'")
+    survey.git.save(source, sync_coop=False)
+    runner = CliRunner()
+    show = runner.invoke(app, ["surveys", "show", source])
+    assert show.exit_code == 0, show.output
+    example = json.loads(show.output)["data"]["routing_label_check"]["export_example"]
+    binary, *args = shlex.split(example)
+    assert binary == "ep"
+    export = runner.invoke(app, args)
+    assert export.exit_code == 0, export.output
+    assert (tmp_path / "review.csv").read_text().splitlines() == ["rule_question,label"]

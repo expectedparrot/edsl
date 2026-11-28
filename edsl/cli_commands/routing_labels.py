@@ -1,6 +1,7 @@
 """Find literal labels in authored survey rules that no longer match a choice."""
 
 import ast
+import shlex
 
 
 def _answer_name(node):
@@ -52,7 +53,7 @@ def _static_text(value):
     return isinstance(value, str) and not any(tag in value for tag in ("{{", "{%", "{#"))
 
 
-def review_routing_labels(survey):
+def review_routing_labels(survey, *, source=None):
     """Return the scope of the static choice check and any missing labels."""
     fixed = {}
     free_text = {q.question_name for q in survey.questions if q.question_type == "free_text"}
@@ -120,4 +121,9 @@ def review_routing_labels(survey):
     }
     if open_count:
         summary["free_text_note"] = "Respondents can type these values. A comparison against a free-text answer does not require a matching choice label."
+    if source and rules:
+        summary["export_example"] = shlex.join([
+            "ep", "validate", "--file", str(source), "--warnings-csv", "review.csv",
+            "--warning-column", "rule_question", "--warning-column", "label",
+        ])
     return summary, warnings
