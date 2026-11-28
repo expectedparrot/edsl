@@ -117,3 +117,19 @@ def test_invalid_inputs_and_collisions_preserve_existing_files(tmp_path):
     source.write_text(original)
     assert CliRunner().invoke(app, args + [str(source)]).exit_code == 2
     assert source.read_text() == original
+
+
+@pytest.mark.parametrize("kind,spec,fragment", [
+    ("question", {"type": "free_text", "question_text": "Explain."}, "question_name was omitted"),
+    ("prompt", {"text": "{{ missing"}, "not a valid Jinja template"),
+])
+def test_csv_preserves_preexisting_validation_warnings(tmp_path, kind, spec, fragment):
+    import csv
+
+    report = tmp_path / "warnings.csv"
+    result = CliRunner().invoke(app, ["validate", "--type", kind, "--json", json.dumps(spec), "--warnings-csv", str(report)])
+    assert result.exit_code == 0, result.output
+    with report.open(newline="", encoding="utf-8") as stream:
+        row, = csv.DictReader(stream)
+    assert fragment in row["message"]
+    assert json.loads(result.output)["data"]["warnings_report"]["count"] == 1
