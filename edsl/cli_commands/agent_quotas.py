@@ -263,6 +263,7 @@ def sample_quotas(panel_path, quotas, by, count_column, seed, destination):
                 "traits": dict(zip(by, cell)),
                 "target": target,
                 "available": len(pools[cell]),
+                "shortfall": target - len(pools[cell]),
             }
             for cell, target in targets.items()
             if len(pools[cell]) < target

@@ -426,7 +426,7 @@ To draw a pilot from an existing roster, use the same recruitment sheet with a s
 ep agents sample-quotas roster.ep --quotas recruitment.csv --seed november-pilot -o pilot.ep
 ```
 
-The draw samples roster entries without replacement within each joint cell and saves the selected personas in roster order, with their original traits and interview instructions. Reuse the same ordered roster, targets and seed to repeat it. A zero or unlisted cell contributes no members. If a cell has too few members, the command returns `INSUFFICIENT_ROSTER` with every affected combination, its target and the number available. An earlier pilot at the output path is preserved on a shortage.
+The draw samples roster entries without replacement within each joint cell and saves the selected personas in roster order, with their original traits and interview instructions. Reuse the same ordered roster, targets and seed to repeat it. A zero or unlisted cell contributes no members. If a cell has too few members, the command returns `INSUFFICIENT_ROSTER` with every affected combination, its target, the number available and the number still needed. An earlier pilot at the output path is preserved on a shortage.
 
 ## Inspect and export saved responses
 

@@ -186,8 +186,8 @@ def test_draw_reports_every_shortage_and_preserves_output(tmp_path):
     failure = draw(panel, plan, out, code=5)["error"]
     assert failure["code"] == "INSUFFICIENT_ROSTER"
     assert failure["details"] == [
-        {"traits": {"depot": "1"}, "target": 2, "available": 1},
-        {"traits": {"depot": "01"}, "target": 3, "available": 0},
+        {"traits": {"depot": "1"}, "target": 2, "available": 1, "shortfall": 1},
+        {"traits": {"depot": "01"}, "target": 3, "available": 0, "shortfall": 3},
     ]
     assert out.read_bytes() == before
     assert draw(panel, plan, panel, code=2)["error"]["code"] == "USAGE_ERROR"

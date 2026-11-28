@@ -1,6 +1,6 @@
 ---
 name: edsl-agent-lists
-description: Build and import EDSL AgentLists, check recruitment quotas across traits, and save reusable panels.
+description: Build and import AgentLists, draw random samples without replacement from a roster, and check recruitment quotas across traits.
 tags: [edsl, reference]
 ---
 
