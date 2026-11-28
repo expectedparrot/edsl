@@ -59,7 +59,7 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect an EDSL object or check the records in a local CSV.
 
         \b
         Examples:
@@ -69,9 +69,18 @@ def register(app: click.Group) -> None:
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
+          ep inspect roster.csv --sample 3
           ep inspect prompt.json
         """
         try:
+            path = Path(target)
+            if path.suffix.lower() == ".csv" and path.is_file():
+                if markdown or page is not None or page_size is not None or save_path or object_type:
+                    error("USAGE_ERROR", "Use --sample N to preview a CSV file.", exit_code=EXIT_USAGE)
+                from .csv_inspection import inspect_csv
+
+                output(inspect_csv(path, 3 if sample is None else max(0, sample)))
+                return
             if markdown:
                 if sample is not None or save_path == "-":
                     error(

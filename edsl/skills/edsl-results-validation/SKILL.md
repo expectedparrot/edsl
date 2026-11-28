@@ -12,6 +12,8 @@ human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
 
+Before handing off a CSV, reopen the delivered file with `ep inspect report.csv`. Check its headers, row count and sample. A label containing a comma must round-trip as one cell. The inspection checks record layout. Verify report values separately.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:

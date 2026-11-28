@@ -9,10 +9,12 @@ import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, save_edsl_object
 
+from .csv_inspection import CSVRecordError, report_csv_error
+
 
 def register(agents_group: click.Group) -> None:
     @agents_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records. Use ep inspect FILE.csv to check the layout.")
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
@@ -66,7 +68,7 @@ def register(agents_group: click.Group) -> None:
                 kwargs["codebook"] = codebook
 
             if csv_path:
-                agents = AgentList.from_source("csv", csv_path, **kwargs)
+                agents = AgentList.from_source("csv", csv_path, validate_rows=True, **kwargs)
                 source = csv_path
             else:
                 if sheet:
@@ -86,6 +88,8 @@ def register(agents_group: click.Group) -> None:
                     "saved": saved,
                 }
             )
+        except CSVRecordError as exc:
+            report_csv_error(exc)
         except SystemExit:
             raise
         except Exception as e:

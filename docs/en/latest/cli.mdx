@@ -154,6 +154,25 @@ If stdout cannot be parsed as JSON, treat it as a command failure and inspect st
 
 ## Create and validate study objects
 
+### Check a CSV before importing or sharing it
+
+```sh
+ep inspect roster.csv --sample 3
+ep agents create --from-csv roster.csv --name-field worker_id --output roster.ep
+```
+
+Inspection checks every data record and returns the original headers, row count,
+column count, and a sample of cells as text. Use `--sample 0` for counts only.
+Quoted commas, quotes and line breaks belong to the same field. An empty cell
+still counts as a field, and completely blank physical lines between records
+are ignored. A width mismatch or a CSV parsing error returns `INVALID_CSV`
+with exit code 5. Its details locate the first bad record by one-based data
+record number and physical start and end lines (record 0 means the header).
+Both `ep agents create --from-csv` and `ep scenarios create --from-csv` check
+the input before saving, preserving any previous output if a record fails.
+Inspection checks structure. Values and calculations need their own checks.
+
+
 Prefer `.ep` packages for objects you want to save, inspect, reuse, or share. The CLI also accepts serialized JSON for many commands. A `Jobs` object combines the survey with its agents, scenarios, and models.
 
 Inspect schemas before constructing serialized objects by hand:
