@@ -21,8 +21,12 @@ def package(tmp_path):
     ]
     rows = [
         Result(
-            agent=Agent(), model=Model("test"), scenario=Scenario({"visit": f"{index:03d}"}),
-            iteration=0, answer={"q": answer}, validated_dict={"q_validated": valid},
+            agent=Agent(),
+            model=Model("test"),
+            scenario=Scenario({"visit": f"{index:03d}"}),
+            iteration=0,
+            answer={"q": answer},
+            validated_dict={"q_validated": valid},
             raw_model_response={"q_response_metadata": metadata} if metadata else {},
         )
         for index, (answer, valid, metadata) in enumerate(cases)
@@ -34,23 +38,46 @@ def package(tmp_path):
 
 def test_classify_saved_evidence_and_keep_lexical_ids(package):
     original = package.read_bytes()
-    run = CliRunner().invoke(app, ["results", "outcomes", str(package), "--column", "scenario.visit"])
+    run = CliRunner().invoke(
+        app, ["results", "outcomes", str(package), "--column", "scenario.visit"]
+    )
     assert run.exit_code == 0, run.output
     data = json.loads(run.output)["data"]
     rows = data["rows"]
-    assert [r["status"] for r in rows] == ["answered", "skipped", "blocked", "failed", "unvalidated", "unknown"]
+    assert [r["status"] for r in rows] == [
+        "answered",
+        "skipped",
+        "blocked",
+        "failed",
+        "unvalidated",
+        "unknown",
+    ]
     assert rows[0]["answer"] is False
     assert rows[0]["columns"]["scenario.visit"] == "000"
     assert rows[1]["provider_calls_attempted"] == 0
     assert rows[3]["failure_code"] == "VALIDATION_ERROR"
     assert rows[-1]["provider_calls_attempted"] is None
-    assert json.loads(run.output)["warnings"][0]["code"] == "UNKNOWN_PROVIDER_CALL_COUNT"
+    assert (
+        json.loads(run.output)["warnings"][0]["code"] == "UNKNOWN_PROVIDER_CALL_COUNT"
+    )
     assert original == package.read_bytes()
 
 
 def test_counts_cover_all_pages(package):
-    run = CliRunner().invoke(app, ["results", "outcomes", str(package), "--question", "q",
-                                   "--offset", "3", "--limit", "1"])
+    run = CliRunner().invoke(
+        app,
+        [
+            "results",
+            "outcomes",
+            str(package),
+            "--question",
+            "q",
+            "--offset",
+            "3",
+            "--limit",
+            "1",
+        ],
+    )
     data = json.loads(run.output)["data"]
     assert data["total"] == sum(data["outcome_counts"].values()) == 6
     assert data["returned"] == 1
@@ -63,19 +90,33 @@ def test_reject_missing_field(package, flag):
     assert run.exit_code == 2
     assert json.loads(run.output)["error"]["code"] == "USAGE_ERROR"
 
+
 def test_blocked_question_keeps_same_interview_failure_context(tmp_path):
-    questions = [QuestionFreeText(question_name=name, question_text=name) for name in ("gate", "follow")]
+    questions = [
+        QuestionFreeText(question_name=name, question_text=name)
+        for name in ("gate", "follow")
+    ]
     row = Result(
-        agent=Agent(), model=Model("test"), scenario=Scenario(), iteration=0,
+        agent=Agent(),
+        model=Model("test"),
+        scenario=Scenario(),
+        iteration=0,
         answer={"gate": None, "follow": None},
         raw_model_response={
-            "gate_response_metadata": {"failure": {"stage": "validation", "code": "INVALID"}},
-            "follow_response_metadata": {"task_status": "blocked", "provider_calls_attempted": 0},
+            "gate_response_metadata": {
+                "failure": {"stage": "validation", "code": "INVALID"}
+            },
+            "follow_response_metadata": {
+                "task_status": "blocked",
+                "provider_calls_attempted": 0,
+            },
         },
     )
     path = tmp_path / "r.ep"
     Results(survey=Survey(questions), data=[row]).git.save(path, sync_coop=False)
-    run = CliRunner().invoke(app, ["results", "outcomes", str(path), "--question", "follow"])
+    run = CliRunner().invoke(
+        app, ["results", "outcomes", str(path), "--question", "follow"]
+    )
     assert run.exit_code == 0, run.output
     envelope = json.loads(run.output)
     assert envelope["warnings"] == []
@@ -87,8 +128,11 @@ def test_blocked_question_keeps_same_interview_failure_context(tmp_path):
 def test_historical_skip_marker_needs_no_response_or_call_evidence():
     from edsl.cli_commands.results_outcomes import _outcome
 
-    row = {"answer": {"q": None}, "validated_dict": {"q_validated": False},
-           "comments_dict": {"q_comment": "Question skipped."}}
+    row = {
+        "answer": {"q": None},
+        "validated_dict": {"q_validated": False},
+        "comments_dict": {"q_comment": "Question skipped."},
+    }
     assert _outcome(row, "q")["status"] == "skipped"
     row["raw_model_response"] = {"q_response_metadata": {"provider_calls_attempted": 1}}
     assert _outcome(row, "q")["status"] == "unvalidated"
