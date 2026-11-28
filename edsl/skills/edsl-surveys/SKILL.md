@@ -12,6 +12,11 @@ To choose a question type, use `ep schema list` for the installed catalog or
 `ep schema list --search prices` to match a word in its descriptions. Use
 `ep schema show --question-type demand` for a real serialized example.
 
+To test an instrument's saved answer constraints without running a job, use
+`ep surveys check-answers survey.ep --cases checks.json`. Supply a JSON array
+of cases such as `{"case_id":"zero","question":"quantity","answer":0,"expected":"accept"}`.
+Rejected values, normalized answers and expectation mismatches appear in the JSON receipt.
+
 EDSL questions are stateless by default. When a later question depends on an earlier choice, pipe each relevant answer into its question text with `{{ question_name.answer }}` or use an appropriate memory mode. Do not add unrelated prior answers.
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.
