@@ -78,3 +78,21 @@ def test_join_keeps_repeats_and_reports_incomplete_coverage(tmp_path):
         if expected == "same join key":
             assert failure["details"][0]["lookup_rows"] == [1, 3]
         assert dest.read_bytes() == before
+
+    save_list(right, [rates[0], dict(rates[0], rate=99)])
+    audit = cmd[:-2] + ["--check-only"]
+    invalid = runner.invoke(app, audit)
+    assert invalid.exit_code == 5, invalid.output
+    details = json.loads(invalid.stdout)["error"]["details"][0]
+    assert details["sample_value_differences"] == {"rate": [0, 99]}
+    assert details["affected_input_rows"] == 2
+    assert details["affected_examples"] == [{"input_row": 1, "id": 1}]
+    assert details["examples_truncated"]
+    save_list(right, rates)
+    result = runner.invoke(app, audit)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["unmatched_rows"] == 2
+    assert "saved" not in json.loads(result.stdout)["data"]
+    assert runner.invoke(app, cmd + ["--check-only"]).exit_code == 2
+    assert runner.invoke(app, cmd[:-2]).exit_code == 2
+    assert dest.read_bytes() == before

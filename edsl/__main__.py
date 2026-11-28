@@ -272,7 +272,8 @@ def scenarios(ctx):
       ep scenarios create --from-csv topics.csv --output scenarios.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
-      ep scenarios join visits.ep rates.ep --on site --id-field visit_id --output priced.ep
+      ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
+      ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep
       ep run --survey survey.ep --scenario_list scenarios.ep --model gpt-4o
     """

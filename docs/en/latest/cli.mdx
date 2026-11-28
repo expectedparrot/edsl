@@ -189,7 +189,7 @@ ep scenarios join visits.ep rates.ep --on site --on period \
   --id-field visit_id --output priced-visits.ep
 ```
 
-The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must have a rate. Duplicate lookup keys fail with both lookup row positions. Non-key fields must have distinct names across inputs.
+The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must have a rate. Use `--check-only` in place of `--output` for a local audit. The first duplicate lookup key fails with both lookup row positions, a sample of differing scalar values, and a count and sample of the affected input rows. Non-key fields must have distinct names across inputs.
 
 
 To read a survey in the terminal, print its Markdown questionnaire or save it for review:
