@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, save_edsl_object
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, read_text_or_value, save_edsl_object
 
 
 def register(agents_group: click.Group) -> None:
@@ -61,7 +60,7 @@ def register(agents_group: click.Group) -> None:
             if name_field:
                 kwargs["name_field"] = name_field
             if instructions:
-                kwargs["instructions"] = _read_text_or_value(instructions)
+                kwargs["instructions"] = read_text_or_value(instructions)
             if codebook:
                 kwargs["codebook"] = codebook
 
@@ -173,13 +172,6 @@ def register(agents_group: click.Group) -> None:
                 suggestion="Check the AgentList path, trait names, filter expression, and output path.",
                 exit_code=EXIT_ERROR,
             )
-
-
-def _read_text_or_value(value: str) -> str:
-    path = Path(value)
-    if path.exists() and path.is_file():
-        return path.read_text(encoding="utf-8")
-    return value
 
 
 def _trait_keys(agents) -> set[str]:

@@ -16,6 +16,7 @@ from edsl.cli_shared import (
     markdown_page,
     output,
     raw_output_written,
+    read_text_or_value,
     save_edsl_object,
 )
 
@@ -296,7 +297,7 @@ def register(surveys_group: click.Group) -> None:
             from edsl.instructions import Instruction
 
             survey = _load_survey(survey_path)
-            survey = survey.add_instruction(Instruction(name=name, text=_read_text_or_value(text), preamble=preamble))
+            survey = survey.add_instruction(Instruction(name=name, text=read_text_or_value(text), preamble=preamble))
             saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
             if raw_output_written(saved):
                 return
@@ -1059,9 +1060,9 @@ def _apply_direct_question_flags(
         if value is not None:
             spec[key] = value
     if answering_instructions:
-        spec["answering_instructions"] = _read_text_or_value(answering_instructions)
+        spec["answering_instructions"] = read_text_or_value(answering_instructions)
     if question_presentation:
-        spec["question_presentation"] = _read_text_or_value(question_presentation)
+        spec["question_presentation"] = read_text_or_value(question_presentation)
 
 
 def _parse_option_labels(items: tuple[str, ...], question_options: list | None = None) -> dict:
@@ -1135,15 +1136,6 @@ def _instruction_summary(survey) -> list[dict]:
         {"name": name, "text": getattr(instruction, "text", str(instruction))}
         for name, instruction in instructions.items()
     ]
-
-
-def _read_text_or_value(value: str) -> str:
-    from pathlib import Path
-
-    path = Path(value)
-    if path.exists() and path.is_file():
-        return path.read_text(encoding="utf-8")
-    return value
 
 
 def _build_question(spec: dict):

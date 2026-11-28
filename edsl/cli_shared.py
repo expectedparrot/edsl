@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import json
 import os
@@ -20,6 +21,18 @@ EXIT_NOT_FOUND = 3
 EXIT_AUTH = 4
 EXIT_VALIDATION = 5
 EXIT_REMOTE = 6
+
+
+def read_text_or_value(value: str) -> str:
+    """Read an existing regular file, or keep an inline CLI argument verbatim."""
+    path = Path(value)
+    try:
+        is_file = path.is_file()
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return value
+        raise
+    return path.read_text(encoding="utf-8") if is_file else value
 
 
 def output(data: dict, warnings: Optional[list] = None) -> None:
