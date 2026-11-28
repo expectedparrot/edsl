@@ -253,6 +253,8 @@ Create `ScenarioList` objects from CSV, Excel, or image inputs.
 ep scenarios create --from-csv topics.csv --output scenarios.ep
 ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
 ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+ep scenarios create --from-file blue.pdf --from-file amber.pdf --file-key artwork --output proofs.ep
+ep scenarios create --from-csv handoff/placements.csv --file-column artwork --output placements.ep
 ```
 
 Transform existing scenario lists:
