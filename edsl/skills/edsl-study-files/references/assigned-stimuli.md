@@ -22,3 +22,17 @@ ep jobs preview-prompt lessons.ep clarity --interview-index 3 --expect-text "adv
 ```
 
 The JSON includes the system and user prompts, and the indices of the selected agent, scenario and model. A text mismatch exits with code 5 and includes the missing or unexpected text. Use distinctive phrases from the study materials for those checks.
+
+If scenarios carry an owner ID, match on that field directly. The source rows
+can be in different orders and one person can receive several scenarios.
+Supply the agent trait first (or `agent.name`), then the scenario field.
+
+```bash
+ep jobs build --survey survey.ep --agents reviewers.ep --scenarios cases.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
+```
+
+Each scenario must have exactly one matching agent. A successful build keeps
+the full source lists, including unused agents. It schedules every selected
+model for each matched scenario. A failed match reports the affected scenario
+indices and available ID fields, with roster indices and names for competing
+matches. Check the returned details before changing the inputs.

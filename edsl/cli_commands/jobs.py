@@ -88,12 +88,16 @@ def register(jobs_group: click.Group) -> None:
         help="Pair agent and scenario rows by position. Supply equal lengths in matching order. Each pair uses every selected model.",
     )
     @click.option(
+        "--match-agents-scenarios", nargs=2, metavar="AGENT_FIELD SCENARIO_FIELD",
+        help="Assign each scenario to the agent with the matching trait or agent.name. Multiple scenarios can match one agent. Each match uses every model.",
+    )
+    @click.option(
         "--expect-interviews", type=click.IntRange(min=0),
         help="Require this many planned interviews per iteration before saving.",
     )
     def jobs_build(
         survey_path, agents_path, scenarios_path, models_path, output_path,
-        pair_agents_scenarios, expect_interviews,
+        pair_agents_scenarios, match_agents_scenarios, expect_interviews,
     ):
         """Build a Jobs object from saved EDSL object packages/files.
 
@@ -103,6 +107,7 @@ def register(jobs_group: click.Group) -> None:
           ep jobs build --survey survey.ep --agents agents.ep --output jobs.ep
           ep jobs build --survey survey.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
           ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
+          ep jobs build --survey survey.ep --agents reviewers.ep --scenarios claims.ep --match-agents-scenarios desk_code assigned_desk --output jobs.ep
           ep jobs build --survey survey.json --agents agents.json --models models.json --output jobs.json
 
         \b
@@ -112,6 +117,8 @@ def register(jobs_group: click.Group) -> None:
           ep jobs preview-prompt jobs.ep QUESTION_NAME
           ep jobs cost jobs.ep
         """
+        if pair_agents_scenarios and match_agents_scenarios:
+            error("USAGE_ERROR", "Choose one assignment method: --pair-agents-scenarios or --match-agents-scenarios.", exit_code=EXIT_USAGE)
         try:
             from edsl.agents import AgentList
             from edsl.jobs import Jobs
@@ -147,6 +154,11 @@ def register(jobs_group: click.Group) -> None:
                         exit_code=EXIT_VALIDATION,
                     )
                 job.zip_assign()
+            match_summary = {}
+            if match_agents_scenarios:
+                from .job_matching import match_scenario_owners
+
+                match_summary["matching"] = match_scenario_owners(job, *match_agents_scenarios)
             plan = job.assignment_summary()
             if expect_interviews is not None and expect_interviews != plan["interviews_per_iteration"]:
                 error(
@@ -162,6 +174,7 @@ def register(jobs_group: click.Group) -> None:
                 {
                     "object_type": "Jobs",
                     **plan,
+                    **match_summary,
                     "question_count": len(survey.questions),
                     "question_names": list(survey.question_names),
                     "agent_count": len(agents) if agents is not None else 0,

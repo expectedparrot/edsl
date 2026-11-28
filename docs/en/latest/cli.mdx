@@ -359,6 +359,22 @@ ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
+### Assign scenarios to their designated agents
+
+When each scenario has an owner, match its field to an agent trait. For example,
+a set of claims can have several rows assigned to one reviewer and none to another.
+
+```bash
+ep jobs build --survey intake.ep --agents reviewers.ep --scenarios claims.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
+```
+
+The agent field comes first. Use `agent.name` to match by the saved agent name.
+Each scenario must match exactly one agent. Text codes such as `07` and `007`
+are distinct. The job retains the original component lists and schedules the
+matches in scenario order, once per model. The JSON receipt reports the number
+of used and unused agents. On a missing or ambiguous match the error details
+identify the scenario rows, available ID fields and competing agent names.
+
 ### Assign treatment conditions
 
 
