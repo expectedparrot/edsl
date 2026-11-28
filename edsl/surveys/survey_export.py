@@ -120,6 +120,23 @@ class UnrecognizedSurveyDocx(ValueError):
         }
 
 
+class InvalidDocxResponseCode(ValueError):
+    """A programmed navigation rule uses a code absent from its question."""
+
+    def __init__(self, question_id, token, codes, condition):
+        expected = f"1 through {len(codes)}" if codes else "no fixed response codes"
+        super().__init__(f"Invalid response code {token} for {question_id}. Expected {expected}.")
+        self.details = {
+            "question_id": question_id,
+            "invalid_code": token,
+            "condition": condition,
+            "response_codes": [
+                {"code": code, "label": label} for code, label in list(codes.items())[:20]
+            ],
+            "response_code_count": len(codes),
+        }
+
+
 def _is_empty_docx_template(paragraphs):
     """Recognize the empty questionnaire body in existing EDSL exports."""
     headings = [(p.style.name, p.text) for p in paragraphs]
@@ -150,7 +167,9 @@ def survey_from_docx(source):
     reading_respondent_text = False
     for paragraph in paragraphs:
         text = paragraph.text.strip()
-        if paragraph.style.name == "Heading 2" and text.startswith("Q_") and " (" in text:
+        if paragraph.style.name == "Heading 2" and text.startswith("Q_"):
+            if " (" not in text or not text.endswith(")"):
+                raise ValueError(f"Malformed DOCX question heading {text!r}. Use Q_name (name).")
             if current is not None:
                 current["rules"] = current_rule_lines
                 records.append(current)
@@ -190,6 +209,8 @@ def survey_from_docx(source):
                 if match:
                     records[-1]["keep"] = json.loads(match.group(1))
                     records[-1]["drop"] = json.loads(match.group(2))
+            elif text == "[RESPONDENT TEXT]":
+                raise ValueError("Respondent text has no corresponding Heading 2 question ID. Restore its Q_name (name) heading.")
             continue
         if text == "[RESPONDENT TEXT]":
             reading_respondent_text = True
@@ -335,7 +356,7 @@ def _docx_logic_to_expression(condition, by_id):
     if condition.strip() in {"True", "False"}:
         return condition.strip()
     pattern = re.compile(
-        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)'
+        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)(?=\s|\)|$)'
     )
     def replace(match):
         qid, operator, token = match.groups()
@@ -352,9 +373,7 @@ def _docx_logic_to_expression(condition, by_id):
             number = Decimal(token)
             code = int(number)
             if number != code or code not in record["option_codes"]:
-                codes = record["option_codes"]
-                expected = f"1 through {len(codes)}" if codes else "no fixed response codes"
-                raise ValueError(f"Invalid response code {token} for {qid}. Expected {expected}.")
+                raise InvalidDocxResponseCode(qid, token, record["option_codes"], condition)
             option_value = record["option_codes"][code]
             if operator in ("==", "!="):
                 answer = repr(option_value)

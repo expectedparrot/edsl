@@ -152,12 +152,16 @@ def read_package_manifest(path: Path) -> dict:
 def load_survey_docx(path):
     """Read the visible Word questionnaire fields for import and validation."""
     from edsl.surveys import Survey
-    from edsl.surveys.survey_export import UnrecognizedSurveyDocx
+    from edsl.surveys.survey_export import InvalidDocxResponseCode, UnrecognizedSurveyDocx
 
     if not Path(path).is_file():
         error("FILE_NOT_FOUND", f"Word document not found: {path}", exit_code=EXIT_NOT_FOUND)
     try:
         return Survey.from_docx(path)
+    except InvalidDocxResponseCode as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Match the intended answer to its coding in the proof and correct the visible routing instruction.",
+              exit_code=EXIT_VALIDATION, details=[exc.details])
     except UnrecognizedSurveyDocx as exc:
         error("VALIDATION_ERROR", str(exc),
               "Read the questionnaire wording and field notes, then use 'ep surveys create' and "

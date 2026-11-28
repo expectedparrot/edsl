@@ -183,15 +183,36 @@ def test_word_routing_codes_are_exact_and_numerical_thresholds_still_work(tmp_pa
         with pytest.raises(ValueError, match="Q_mode") as exc:
             Survey.from_docx(path)
         assert token in str(exc.value) and "1 through 3" in str(exc.value)
+        result = CliRunner().invoke(app, ["validate", "--file", str(path)])
+        assert result.exit_code == 5
+        details, = json.loads(result.output)["error"]["details"]
+        assert details["question_id"] == "Q_mode" and details["invalid_code"] == token
+        assert details["response_codes"] == [{"code": i, "label": v} for i, v in enumerate(mode.question_options, 1)]
         rule.text = original
 
 
-def test_missing_word_question_heading_does_not_merge_records(tmp_path):
+@pytest.mark.parametrize("name", ["one", "two"])
+def test_missing_word_question_heading_does_not_merge_records(tmp_path, name):
     survey = Survey([QuestionFreeText(question_name=name, question_text="Explain.") for name in ("one", "two")])
     _, path = _roundtrip(survey, tmp_path)
     doc = Document(path)
-    heading = next(p for p in doc.paragraphs if p.text == "Q_two (two)")
+    heading = next(p for p in doc.paragraphs if p.text == f"Q_{name} ({name})")
     heading.style = "Normal"
     doc.save(path)
     with pytest.raises(ValueError, match="corresponding Heading 2"):
+        Survey.from_docx(path)
+
+
+def test_malformed_question_heading_and_partial_code_fail_instead_of_dropping_content(tmp_path):
+    from edsl.surveys.survey_export import _docx_logic_to_expression
+
+    q = QuestionMultipleChoice(question_name="channel", question_text="Channel?", question_options=["Mail", "Phone"])
+    by_id = {"Q_channel": ({"option_codes": {1: "Mail", 2: "Phone"}}, q)}
+    assert _docx_logic_to_expression("Q_channel == 1,5", by_id) is None
+    _, path = _roundtrip(Survey([q]), tmp_path)
+    doc = Document(path)
+    heading = next(p for p in doc.paragraphs if p.text.startswith("Q_channel"))
+    heading.text = "Q_channel (channel"
+    doc.save(path)
+    with pytest.raises(ValueError, match="Malformed DOCX question heading"):
         Survey.from_docx(path)
