@@ -448,7 +448,18 @@ The JSON preview shows up to 20 rows by default. A CSV includes every row the
 query returns. Use `--column` repeatedly to load just the inputs to a large
 analysis. Text identifiers retain leading zeros, numeric ratings remain
 numeric, and missing answers are SQL NULL. List and dictionary answers are
-JSON text. Use `ORDER BY` when the report requires a particular order.
+JSON text. For ranked or checkbox answers, `json_each` produces one row per
+selection with its original position. For example, this counts first preferences:
+
+```sql
+SELECT choice.value AS option, COUNT(*) AS ballots
+FROM self JOIN json_each([answer.preference]) AS choice
+WHERE choice.key = 0
+GROUP BY choice.value
+ORDER BY ballots DESC
+```
+
+Use `ORDER BY` when the report requires a particular order.
 
 ## Automation conventions
 

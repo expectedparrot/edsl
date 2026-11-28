@@ -60,7 +60,9 @@ def results_sql(file_path, query, query_file, column, output_path, limit):
 
     Use brackets around qualified input columns such as [answer.rating].
     To see available fields, use ep results columns --file RESULTS.ep.
-    Use AS to name calculated columns in the exported report.
+    Use AS to name calculated columns in the exported report. List answers are
+    JSON arrays. For individual choices join json_each([answer.choices]); its
+    key is the zero-based position and its value is the choice.
     """
     if (query is None) == (query_file is None):
         error(
