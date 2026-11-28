@@ -451,15 +451,37 @@ def search_skills(query: str, limit: int, human: bool, snippets: bool):
         output({"query": query, "results": results, "packages": packages})
 
 
+def _catalog_package(name: str) -> dict | None:
+    return next((p for p in _package_catalog() if p["name"].casefold() == name.casefold()), None)
+
+
+def _bundled_skill(name: str) -> dict | None:
+    canonical = name.removeprefix("edsl:")
+    return next((s for s in _skills() if s["name"] == canonical), None)
+
+
 @skills.command("guide")
 @click.argument("name")
 @click.option("--human", is_flag=True, help="Print the workflow guide as Markdown.")
 def package_guide(name: str, human: bool):
-    """Read a public research package's workflow guide before installing it."""
-    package = next((p for p in _package_catalog() if p["name"].casefold() == name.casefold()), None)
-    if package is None:
-        error("PACKAGE_NOT_FOUND", f"No public research package named '{name}'.",
+    """Read a bundled skill overview or a public package's workflow guide."""
+    package = _catalog_package(name)
+    if package is not None:
+        _show_package_guide(package, human)
+        return
+    skill = _bundled_skill(name)
+    if skill is None:
+        error("PACKAGE_NOT_FOUND", f"No public package or bundled skill named '{name}'.",
               "Use 'ep skills search <method>' to find its catalog name.", EXIT_NOT_FOUND)
+    content = (skill["path"] / "SKILL.md").read_text(encoding="utf-8")
+    if human:
+        click.echo(content, nl=not content.endswith("\n"))
+    else:
+        output({"name": skill["name"], "content": content,
+                "show_command": f"ep skills show {skill['name']}"})
+
+
+def _show_package_guide(package: dict, human: bool):
     url = package["guide_url"]
     try:
         response = requests.get(url, timeout=20)
@@ -488,10 +510,19 @@ def package_guide(name: str, human: bool):
 @click.option("--human", is_flag=True, help="Print fetched content as readable text instead of JSON.")
 @click.option("--html", "html_output", is_flag=True, help="Render linked skill Markdown to a temporary HTML file and open it.")
 def show_skill(name: str, reference_path: str | None, script_path: str | None, example_path: str | None, human: bool, html_output: bool):
-    """Show a skill, linked reference, bundled script, or version-matched example."""
-    skill = next((s for s in _skills() if s["name"] == name), None)
+    """Read a bundled skill or resource, or a public package’s workflow guide."""
+    skill = _bundled_skill(name)
     if skill is None:
-        error("SKILL_NOT_FOUND", f"No bundled skill named '{name}'.", "Run 'ep skills list' or 'ep skills search <query>'.", EXIT_NOT_FOUND)
+        package = _catalog_package(name)
+        if package is None:
+            error("SKILL_NOT_FOUND", f"No bundled skill or public package named '{name}'.",
+                  "Run 'ep skills list' or 'ep skills search <query>'.", EXIT_NOT_FOUND)
+        if any(value is not None for value in (reference_path, script_path, example_path)) or html_output:
+            error("USAGE_ERROR", "Resource selectors and --html require a bundled skill.",
+                  f"Use 'ep skills guide {package['name']}' for its workflow.", EXIT_USAGE)
+        _show_package_guide(package, human)
+        return
+    name = skill["name"]
     if human and html_output:
         error("USAGE_ERROR", "--human and --html cannot be used together.", "Choose one output format.", EXIT_USAGE)
     selected_options = [reference_path, script_path, example_path]

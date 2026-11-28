@@ -226,3 +226,41 @@ def test_stateless_package_uses_readme_and_omits_project_command(monkeypatch):
     assert data["guide_url"].endswith("/README.md")
     assert data["installed_guide_command"] == "conversation guide"
     assert "installed_next_command" not in data
+
+
+@pytest.mark.parametrize("name", ["edsl-surveys", "edsl:edsl-surveys"])
+def test_guide_returns_just_the_local_overview(name, monkeypatch):
+    fetch = Mock()
+    monkeypatch.setattr(requests, "get", fetch)
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["guide", name])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["name"] == "edsl-surveys"
+    assert data["show_command"] == "ep skills show edsl-surveys"
+    assert "references/qualtrics-migration.md" in data["content"]
+    assert runner.invoke(skills_command, ["guide", name, "--human"]).output == data["content"]
+    fetch.assert_not_called()
+
+
+def test_show_package_uses_existing_guide_and_checks_selectors(monkeypatch):
+    fetch = Mock(return_value=Mock(content=b"# Package guide"))
+    monkeypatch.setattr(requests, "get", fetch)
+    runner = CliRunner()
+    for extra in (["--html"], ["--reference", "SKILL.md"], ["--script", "foo"], ["--example", "bar"]):
+        result = runner.invoke(skills_command, ["show", "Zugunruhe", *extra])
+        assert result.exit_code == 2
+        assert "ep skills guide Zugunruhe" in json.loads(result.output)["error"]["suggestion"]
+    fetch.assert_not_called()
+    assert runner.invoke(skills_command, ["show", "zugunruhe", "--human"]).output == "# Package guide\n"
+    assert fetch.call_count == 1
+
+
+def test_qualtrics_import_search_surfaces_both_source_workflows():
+    runner = CliRunner()
+    data = json.loads(runner.invoke(skills_command, ["search", "Qualtrics import", "--snippets"]).output)["data"]
+    assert "Zugunruhe" in [row["name"] for row in data["packages"]]
+    assert "edsl-surveys" in [row["name"] for row in data["results"]]
+    ref = runner.invoke(skills_command, ["show", "edsl:edsl-surveys", "--reference", "references/qualtrics-migration.md"])
+    assert ref.exit_code == 0, ref.output
+    assert "ChoiceOrder" in json.loads(ref.output)["data"]["files"][0]["content"]

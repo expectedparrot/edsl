@@ -14,6 +14,8 @@ When a respondent must **explain a rating or decision**, give the follow-up targ
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.
 
+For a Qualtrics import, choose the [workflow for a survey URL or an offline QSF export](references/qualtrics-migration.md).
+
 For detailed API behavior, use [survey reference](references/survey-reference.md), [full reference](references/full-reference.md), [composition contracts](references/composition-contracts.md), and [probabilistic responses](references/probabilistic-responses.md).
 
 Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.

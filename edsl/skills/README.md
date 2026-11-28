@@ -16,7 +16,9 @@ optional workflow or research links managed by EP Agent use
 `ep skills install --target <directory>` installs each complete bundle as a
 child of the target directory, including its scripts. Repeat `--skill <name>`
 to install only selected bundles; without it, all bundled skills are installed.
-`ep skills show <name>`
+Use `ep skills guide <name>` for the bundled overview alone. Both the bare skill
+name and its `edsl:` spelling work. For a public package name, both `guide`
+and `show` fetch its published workflow. For a bundled skill, `ep skills show <name>`
 returns the main file and every transitively linked local Markdown reference.
 Fetch one reference with `ep skills show <name> --reference
 references/<file>.md`; fetch a script's source with
