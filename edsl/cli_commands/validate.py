@@ -16,6 +16,7 @@ from edsl.cli_shared import (
     is_serialized_prompt,
     load_any_object,
     output,
+    package_content_warning,
     read_serialized_object,
 )
 
@@ -26,7 +27,7 @@ def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
 
     @app.command()
-    @click.option("--file", "file_path", default=None, help="Path to JSON file to validate.")
+    @click.option("--file", "file_path", default=None, help="Local .ep package or JSON file to validate. Checks tracked archive contents against the saved revision.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON string.")
     @click.option("--type", "force_type", default=None, help="Force validation as type.")
     @click.option("--allow-scenario-field", multiple=True,
@@ -44,6 +45,11 @@ def register(app: click.Group) -> None:
                     error("FILE_NOT_FOUND", f"Package does not exist: {path}", exit_code=EXIT_NOT_FOUND)
                 try:
                     loaded = load_any_object(file_path, preview=True)
+                    mismatch = package_content_warning(loaded, path)
+                    if mismatch:
+                        error(mismatch["code"], mismatch["message"], suggestion=mismatch["suggestion"],
+                              details=[{"commit": mismatch["commit"], "changed_files": mismatch["changed_files"]}],
+                              exit_code=EXIT_VALIDATION)
                     loaded_type = loaded.__class__.__name__
                     raw = loaded.to_dict()
                 except Exception as exc:

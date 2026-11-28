@@ -13,6 +13,7 @@ from edsl.cli_shared import (
     jsonable,
     load_any_object,
     markdown_page,
+    package_content_warning,
     output,
     raw_output_written,
     save_edsl_object,
@@ -124,18 +125,18 @@ def register(app: click.Group) -> None:
                 )
             from edsl.language_models.output_token_policy import token_limit_warnings
 
-            model_warnings = token_limit_warnings(getattr(obj, "models", []))
+            warnings = [
+                {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
+                for message in token_limit_warnings(getattr(obj, "models", []))
+            ]
+            mismatch = package_content_warning(obj, target, ref=ref)
+            if mismatch:
+                warnings.append(mismatch)
             if save_path:
                 data["saved"] = save_edsl_object(obj, save_path, sync_coop=ref is None)
                 if raw_output_written(data["saved"]):
                     return
-            output(
-                data,
-                warnings=[
-                    {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
-                    for message in model_warnings
-                ],
-            )
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:

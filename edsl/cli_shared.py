@@ -219,6 +219,38 @@ def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     )
 
 
+def package_content_warning(obj, source, *, ref=None):
+    """Compare an archive's tracked working files with its committed content."""
+    path = Path(source)
+    if ref not in (None, "HEAD") or path.suffix != ".ep" or not path.is_file():
+        return None
+
+    from edsl.base.git_package import git
+
+    # ZIP extraction doesn't preserve executable bits. Only compare content.
+    changes = git(
+        obj.git.worktree_path, "-c", "core.filemode=false", "diff",
+        "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+        "HEAD", "--", capture=True,
+    )
+    if not changes:
+        return None
+    if type(obj).__name__ == "Survey":
+        suggestion = ("Use ep surveys questions to read the committed questions. Reapply the intended "
+                      "edits with ep surveys (see ep surveys --help), save a separate revision, "
+                      "then run ep validate --file on it.")
+    else:
+        suggestion = ("Reapply the intended edits with the object's ep commands, save a separate "
+                      "revision, then run ep validate --file on it.")
+    return {
+        "code": "PACKAGE_CONTENT_MISMATCH",
+        "message": "Tracked files in the archive differ from its saved revision. EDSL reopens the committed object.",
+        "commit": obj.git.commit,
+        "changed_files": changes.rstrip("\0").split("\0"),
+        "suggestion": suggestion,
+    }
+
+
 def load_any_object(
     target: str, expected_object_type: str | None = None, *,
     preview: bool = False, ref: str | None = None,

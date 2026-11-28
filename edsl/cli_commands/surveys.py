@@ -16,6 +16,7 @@ from edsl.cli_shared import (
     load_any_object,
     load_json_object,
     markdown_page,
+    package_content_warning,
     output,
     raw_output_written,
     save_edsl_object,
@@ -826,6 +827,7 @@ def register(surveys_group: click.Group) -> None:
             survey = source.survey if isinstance(source, (Jobs, Results)) else source
             if not isinstance(survey, Survey):
                 error("UNSUPPORTED_OBJECT", f"No saved survey found in {type(source).__name__}.", exit_code=EXIT_USAGE)
+            mismatch = package_content_warning(source, survey_path, ref=ref)
             output(
                 {
                     "object_type": "Survey",
@@ -833,7 +835,8 @@ def register(surveys_group: click.Group) -> None:
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(survey.questions),
                     "questions": [_question_summary(q) for q in survey.questions],
-                }
+                },
+                warnings=[mismatch] if mismatch else None,
             )
         except SystemExit:
             raise

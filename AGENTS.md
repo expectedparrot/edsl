@@ -152,6 +152,8 @@ ep validate --json '{"type":"free_text","question_text":"Say hi"}'
 
 For a saved judgment Evaluation, `ep validate --file review.ep --type evaluation` compiles the workload locally and reports the number of result rows, provider requests, and judgments. Restrict the compiled scenario field names with repeated `--allow-scenario-field` options when testing a blinded evaluation.
 
+For a saved `.ep`, `ep validate --file` checks tracked archive files against the committed version that EDSL reopens. A `PACKAGE_CONTENT_MISMATCH` includes the changed paths and commit. Use a native edit command to save the intended revision and validate that copy. Local JSON inspection with `ep inspect` and `ep surveys questions` also reports this discrepancy in `warnings`.
+
 If validation fails, use the JSON error envelope. Do not continue by trying to run the same invalid input.
 
 ## Object Formats
