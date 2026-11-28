@@ -32,15 +32,107 @@ class EditSurvey:
                 "Identifier must be either a string (question name) or an integer (question index)."
             )
 
-        moving_question = self.survey._questions[index]
-        scale_policy = self.survey.scale_direction_randomization
+        survey = self.survey
+        size = len(survey.questions)
+        if not isinstance(new_index, int) or not 0 <= new_index < size:
+            raise SurveyCreationError(
+                f"Destination index must be between 0 and {size - 1}."
+            )
+        if index == new_index:
+            return survey
 
-        new_survey = self.survey.delete_question(index)
-        new_survey.add_question(moving_question, new_index)
-        if scale_policy is not None:
-            new_survey._validate_scale_direction_randomization(scale_policy)
-            new_survey._scale_direction_randomization = scale_policy
-        return new_survey
+        # Stage the new order. Constructing it also checks forward piping references.
+        from .survey import Survey
+
+        questions = list(survey.questions)
+        questions.insert(new_index, questions.pop(index))
+        proposed = Survey(questions)
+        positions = proposed.question_name_to_index
+        for name, (start, end) in survey.question_groups.items():
+            indices = [positions[q] for q in survey.question_names[start : end + 1]]
+            if max(indices) - min(indices) + 1 != len(indices):
+                raise SurveyError(
+                    f"Move would split question group {name!r}. Keep its members together."
+                )
+            proposed.question_groups[name] = (min(indices), max(indices))
+
+        for focal, memories in survey.memory_plan.items():
+            for prior in memories:
+                if positions[prior] >= positions[focal]:
+                    raise SurveyError(
+                        f"Question {focal!r} remembers {prior!r}. Place {prior!r} first."
+                    )
+        proposed.memory_plan.data = survey.memory_plan.data.copy()
+        self._restore_moved_rules(proposed)
+
+        # Instructions stay at their boundaries between numbered questions.
+        proposed._pseudo_indices.update(
+            {
+                name: survey._pseudo_indices[name]
+                for name in survey._instruction_names_to_instructions
+            }
+        )
+        proposed._instruction_names_to_instructions = (
+            survey._instruction_names_to_instructions
+        )
+        sampling = survey.question_sampling
+        if sampling:
+            sampling["eligible_questions"].sort(key=positions.__getitem__)
+            proposed._validate_question_sampling(sampling)
+        order = survey.question_order
+        if order["blocks"]:
+            for block in order["blocks"]:
+                block["questions"].sort(key=positions.__getitem__)
+            proposed._validate_question_order(order)
+
+        # Only commit after all validation. Retain question objects, git metadata,
+        # and other survey state that has no positional representation.
+        survey._questions = questions
+        survey._pseudo_indices = proposed._pseudo_indices
+        survey._cached_question_names = proposed.question_names
+        survey._cached_qname_to_index = positions
+        survey._cached_qname_to_q = proposed.question_names_to_questions()
+        survey._cached_instruction_collection = None
+        survey.rule_collection = proposed.rule_collection
+        survey.question_groups = proposed.question_groups
+        survey.memory_plan.survey_question_names = proposed.question_names.copy()
+        survey.memory_plan.question_texts = proposed.memory_plan.question_texts
+        survey._question_sampling = sampling
+        survey._question_order = order
+        return survey
+
+    def _restore_moved_rules(self, proposed: "Survey") -> None:
+        old_names = self.survey.question_names
+        positions = proposed.question_name_to_index
+        for rule in self.survey.rule_collection.non_default_rules:
+            source = old_names[rule.current_q]
+            current = positions[source]
+            target = rule.next_q
+            # add_skip_rule encodes "skip this question" as its immediate successor.
+            if rule.before_rule and target == rule.current_q + 1:
+                target = current + 1
+            elif isinstance(target, int) and target < len(old_names):
+                target_name = old_names[target]
+                target = positions[target_name]
+                if target <= current:
+                    raise SurveyError(
+                        f"Rule at {source!r} jumps to {target_name!r}. Place {target_name!r} after {source!r}."
+                    )
+            for name in rule._extracted_question_names:
+                if name in positions and positions[name] > current:
+                    raise SurveyError(
+                        f"Rule at {source!r} reads {name!r}. Place {name!r} first."
+                    )
+            proposed.rule_collection.add_rule(
+                Rule(
+                    current_q=current,
+                    expression=rule.expression,
+                    next_q=target,
+                    question_name_to_index=positions,
+                    priority=rule.priority,
+                    before_rule=rule.before_rule,
+                )
+            )
 
     def add_question(
         self, question: "QuestionBase", index: Optional[int] = None
