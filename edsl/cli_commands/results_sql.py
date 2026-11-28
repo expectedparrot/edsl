@@ -28,15 +28,18 @@ def _read_only(action, arg1, arg2, database, source):
     return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
 
-def _add_input_table(database, name, path):
+def _add_results_table(database, name, path, selected=()):
+    from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
+
+    dataset = load_results_object(str(path)).select(*selected)
+    columns, rows = dataset.make_tabular(remove_prefix=False)
+    _add_sqlite_table(database, name, columns, rows)
+
+
+def _add_csv_table(database, name, path):
     from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
 
     try:
-        if path.suffix.lower() != ".csv":
-            dataset = load_results_object(str(path)).select()
-            columns, rows = dataset.make_tabular(remove_prefix=False)
-            _add_sqlite_table(database, name, columns, rows)
-            return
         with path.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.reader(stream, strict=True)
             headers = next(reader, [])
@@ -67,6 +70,13 @@ def _add_input_table(database, name, path):
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
 @click.option(
+    "--as",
+    "primary_name",
+    default="self",
+    show_default=True,
+    help="Use this SQL table name for the primary Results file.",
+)
+@click.option(
     "--table",
     "tables",
     type=(str, click.Path(exists=True, path_type=Path)),
@@ -74,7 +84,7 @@ def _add_input_table(database, name, path):
     metavar="NAME FILE",
     help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
 )
-@click.option("--query", help="A SQLite SELECT or WITH query on the table self.")
+@click.option("--query", help="A SQLite SELECT or WITH query on the loaded tables.")
 @click.option(
     "--query-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -83,7 +93,7 @@ def _add_input_table(database, name, path):
 @click.option(
     "--column",
     multiple=True,
-    help="Load only these columns from the primary Results table self. Repeat for additional columns.",
+    help="Load only these columns from the primary Results table. Repeat for additional columns.",
 )
 @click.option(
     "--output",
@@ -97,10 +107,13 @@ def _add_input_table(database, name, path):
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
-def results_sql(file_path, tables, query, query_file, column, output_path, limit):
+def results_sql(
+    file_path, primary_name, tables, query, query_file, column, output_path, limit
+):
     """Query one row per Results record using SQLite, without running inference.
 
-    The primary Results table is self. For a second wave or recruitment roster,
+    The primary Results table is self by default. Use --as spring to run an
+    existing query that calls it spring. For another wave or recruitment roster,
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
@@ -123,8 +136,8 @@ def results_sql(file_path, tables, query, query_file, column, output_path, limit
             "Use LIMIT inside the SQL to restrict a CSV export.",
             exit_code=EXIT_USAGE,
         )
-    names = {"self"}
-    for name, _ in tables:
+    names = set()
+    for name in [primary_name, *(alias for alias, _ in tables)]:
         if (
             not name.isidentifier()
             or name.casefold() in names
@@ -133,7 +146,7 @@ def results_sql(file_path, tables, query, query_file, column, output_path, limit
             error(
                 "USAGE_ERROR",
                 f"Invalid or duplicate table name {name!r}.",
-                suggestion="Choose distinct identifier names other than self or sqlite_*.",
+                suggestion="Use distinct table names, starting with a letter or underscore. The sqlite_ prefix is reserved.",
                 exit_code=EXIT_USAGE,
             )
         names.add(name.casefold())
@@ -152,11 +165,13 @@ def results_sql(file_path, tables, query, query_file, column, output_path, limit
             )
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
-        results = load_results_object(str(file_path))
-        dataset = results.select(*column)
-        with closing(dataset._db(remove_prefix=False)) as database:
+        with closing(sqlite3.connect(":memory:")) as database:
+            _add_results_table(database, primary_name, file_path, column)
             for name, path in tables:
-                _add_input_table(database, name, path)
+                if path.suffix.lower() == ".csv":
+                    _add_csv_table(database, name, path)
+                else:
+                    _add_results_table(database, name, path)
             database.set_authorizer(_read_only)
             cursor = database.execute(statement)
             if cursor.description is None:
@@ -185,7 +200,7 @@ def results_sql(file_path, tables, query, query_file, column, output_path, limit
                 }
         output(data)
     except sqlite3.Error as exc:
-        suggestion = "Use one read-only query on self and any named --table inputs. Check the available fields with ep results columns --file."
+        suggestion = "Use one read-only query on the primary Results table and any named --table inputs. Check the available fields with ep results columns --file."
         if "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "
@@ -204,6 +219,6 @@ def results_sql(file_path, tables, query, query_file, column, output_path, limit
         error(
             "VALIDATION_ERROR",
             str(exc),
-            suggestion="Use one read-only query on self and any named --table inputs. Check qualified Results column names with ep results columns --file.",
+            suggestion="Use one read-only query on the primary Results table and any named --table inputs. Check qualified Results column names with ep results columns --file.",
             exit_code=EXIT_VALIDATION,
         )

@@ -139,3 +139,18 @@ def test_join_multiple_inputs_preserves_types_and_input_files(tmp_path):
             and "roster" in json.loads(error.output)["error"]["message"]
         )
         assert target.read_text() == "previous report\n"
+
+
+def test_primary_name_matches_an_existing_query_without_reloading(tmp_path):
+    src = tmp_path / "spring.ep"
+    Results.example().git.save(src, sync_coop=False)
+    runner = CliRunner()
+    args = ["results", "sql", str(src), "--as", "spring"]
+    query = "SELECT COUNT(*) AS n FROM spring WHERE [answer.how_feeling] IS NOT NULL"
+    result = runner.invoke(
+        app, [*args, "--query", query, "--column", "answer.how_feeling"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["rows"] == [{"n": 4}]
+    clash = runner.invoke(app, [*args, "--table", "Spring", str(src), "--query", query])
+    assert clash.exit_code == 2

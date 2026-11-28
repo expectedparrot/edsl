@@ -207,7 +207,7 @@ def results(ctx):
       ep results select --file results.ep --filter "agent.age > 30" --csv
       ep results export results.ep --column answer.q0 --format csv --output answers.csv
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
-      ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
+      ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
     """
     if ctx.invoked_subcommand is None:
