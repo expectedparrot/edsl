@@ -46,7 +46,14 @@ class EditSurvey:
 
         questions = list(survey.questions)
         questions.insert(new_index, questions.pop(index))
-        proposed = Survey(questions)
+        sequence = []
+        for q in questions:
+            name = q.question_name
+            sequence.extend(survey._state_before_writes.get(name, ()))
+            sequence.extend(survey._state_reads.get(name, ()))
+            sequence.append(q)
+            sequence.extend(survey._state_writes.get(name, ()))
+        proposed = Survey(sequence)
         positions = proposed.question_name_to_index
         for name, (start, end) in survey.question_groups.items():
             indices = [positions[q] for q in survey.question_names[start : end + 1]]

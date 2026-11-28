@@ -125,3 +125,18 @@ def test_cli_relative_moves_and_conflicts(tmp_path):
         assert result.exit_code != 0
         assert json.loads(result.output)["status"] == "error"
         assert source.read_bytes() == original and output.read_bytes() == last
+
+
+def test_sample_pool_and_skip_to_named_destination_survive_move():
+    survey = Survey(questions("a", "b", "c", "d"))
+    survey.sample_questions(["b", "c"], sample_size=1)
+    survey.move_question("c", 1)
+    assert Survey.from_dict(survey.to_dict()).question_sampling[
+        "eligible_questions"
+    ] == ["c", "b"]
+
+    survey = Survey(questions("a", "b", "c", "d"))
+    survey.add_rule("a", "True", "d", before_rule=True)
+    survey.move_question("d", 2)
+    (jump,) = survey.rule_collection.non_default_rules
+    assert jump.before_rule and survey.questions[jump.next_q].name == "d"
