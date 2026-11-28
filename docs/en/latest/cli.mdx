@@ -415,6 +415,20 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+For a compact summary of answer frequencies and numerical means by district, run:
+
+```bash
+ep results review results.ep --column answer.remedy --column answer.rating --group-by agent.district
+```
+
+`answer_distributions` counts distinct full answer values. `--text-chars` controls
+how much of each label is displayed. Long labels retain their beginning and end
+and carry `value_truncated: true`. `value_type` distinguishes text codes from
+numbers with the same printed label. Within each segment, `count` gives the total
+number of result rows. `numeric_counts` gives the number of numeric replies to
+each summarized question, including zero ratings. A question with no numeric
+replies in that group has no entry in `means`.
+
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
 For randomized surveys, inspect assignment and exposure provenance as structured columns:

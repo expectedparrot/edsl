@@ -30,6 +30,12 @@ there are multiple human judgments per record, preserve them for an inter-rater
 analysis or document how adjudicated labels were made; do not silently select
 the first response or treat an unresolved majority as ground truth.
 
+For a quick count of distinct responses and group-level numeric means, use
+`ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district`.
+Each segment's `count` includes every result row. Use `numeric_counts` for
+the denominator of each mean. When preparing a complete frequency table, check
+`values_truncated` and `groups_truncated` before reporting the displayed rows.
+
 ## Inspect inputs and check comparability
 
 Read the project files and inspect both `Results` objects before choosing

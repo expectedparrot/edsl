@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, error, load_results_object, output
+from edsl.cli_shared import EXIT_ERROR, error, jsonable, load_results_object, output
 
 
 def _bounded(value, text_chars: int):
     """Return a compact JSON-safe scalar suitable for agent context."""
-    from edsl.cli_shared import jsonable
-
     value = jsonable(value)
     if isinstance(value, str) and len(value) > text_chars:
         return value[: text_chars - 1] + "…"
@@ -21,6 +20,30 @@ def _bounded(value, text_chars: int):
         rendered = str(value)
         return rendered[: text_chars - 1] + "…" if len(rendered) > text_chars else value
     return value
+
+
+_JSON_TYPES = {
+    str: "string", int: "number", float: "number", bool: "boolean",
+    dict: "object", list: "array", type(None): "null",
+}
+
+
+def _category_key(value):
+    """Keep full JSON values distinct, independent of display limits and object key order."""
+    return json.dumps(jsonable(value), sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _category_preview(key, text_chars):
+    value = json.loads(key)
+    label = str(value)
+    preview = {"value_type": _JSON_TYPES[type(value)]}
+    if len(label) > text_chars:
+        # Labels such as policy options often share a long preamble.
+        left = text_chars // 2
+        right = text_chars - left - 1
+        label = label[:left] + "…" + label[-right:]
+        preview["value_truncated"] = True
+    return {**preview, "value": label}
 
 
 def _review(
@@ -55,7 +78,7 @@ def _review(
                 numeric.append(float(value))
             elif isinstance(value, str):
                 text_values.append(_bounded(value, text_chars))
-            key = str(_bounded(value, text_chars))
+            key = _category_key(value)
             counts[key] = counts.get(key, 0) + 1
         ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         distributions.append(
@@ -63,7 +86,8 @@ def _review(
                 "column": column,
                 "unique": len(counts),
                 "top_values": [
-                    {"value": value, "count": count} for value, count in ranked[:max_values]
+                    {**_category_preview(key, text_chars), "count": count}
+                    for key, count in ranked[:max_values]
                 ],
                 "values_truncated": max(0, len(ranked) - max_values),
             }
@@ -89,25 +113,32 @@ def _review(
         if group_column not in columns:
             continue
         groups = {}
-        for row in results_obj.select(group_column, *numeric_columns).to_dicts(remove_prefix=False):
-            group = str(_bounded(row.get(group_column), text_chars))
-            bucket = groups.setdefault(group, {column: [] for column in numeric_columns})
+        fields = list(dict.fromkeys([group_column, *numeric_columns]))
+        for row in results_obj.select(*fields).to_dicts(remove_prefix=False):
+            key = _category_key(row.get(group_column))
+            if key not in groups:
+                groups[key] = {"count": 0, "values": {column: [] for column in numeric_columns}}
+            bucket = groups[key]
+            bucket["count"] += 1
             for column in numeric_columns:
                 value = row.get(column)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    bucket[column].append(float(value))
+                    bucket["values"][column].append(float(value))
         segment_summaries.append({
             "group_by": group_column,
             "groups": [
                 {
-                    "value": group,
-                    "count": max((len(values) for values in bucket.values()), default=0),
+                    **_category_preview(key, text_chars),
+                    "count": bucket["count"],
+                    "numeric_counts": {
+                        column: len(values) for column, values in bucket["values"].items()
+                    },
                     "means": {
                         column: round(sum(values) / len(values), 4)
-                        for column, values in bucket.items() if values
+                        for column, values in bucket["values"].items() if values
                     },
                 }
-                for group, bucket in sorted(groups.items())[:max_values]
+                for key, bucket in sorted(groups.items())[:max_values]
             ],
             "groups_truncated": max(0, len(groups) - max_values),
         })
@@ -310,7 +341,7 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Summary failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("review")
+    @results_group.command("review", short_help="Count distinct answers and compare numeric means by group.")
     @click.argument("file_path", type=click.Path(exists=True))
     @click.option(
         "--column", "requested_columns", multiple=True,
@@ -335,7 +366,9 @@ def register(results_group: click.Group) -> None:
 
         \b
         Includes compact schema, missingness, answer distributions, representative
-        rows, and actual cost. Output limits are enforced to protect agent context.
+        rows, and actual cost. Counts use full values before display limits apply.
+        A segment's count includes every row. numeric_counts gives the number
+        of numeric replies included in each mean.
 
         \b
         Examples:

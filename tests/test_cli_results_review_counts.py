@@ -1,0 +1,125 @@
+import json
+
+from click.testing import CliRunner
+
+from edsl import Results
+from edsl.__main__ import app
+
+
+def saved(tmp_path, records):
+    data = Results.example().to_dict()
+    base, *_ = data["data"]
+    data["data"] = [
+        {**base, "answer": answers, "scenario": {"district": district}}
+        for district, answers in records
+    ]
+    path = tmp_path / "ballot.ep"
+    Results.from_dict(data).git.save(path, sync_coop=False)
+    return path
+
+
+def review_file(path, *options):
+    response = CliRunner().invoke(app, ["results", "review", str(path), *options])
+    assert response.exit_code == 0, response.output
+    return json.loads(response.output)["data"]
+
+
+def test_display_width_never_changes_frequencies_or_group_sizes(tmp_path):
+    prefix = "Terms of the original agreement. " * 10
+    a, b = prefix + "Refund", prefix + "Credit"
+    rows = [
+        (a, {"vote": b, "score": None}),
+        (a, {"vote": b, "score": 0}),
+        (b, {"vote": a, "score": None}),
+    ]
+    opts = [
+        "--column",
+        "answer.vote",
+        "--column",
+        "answer.score",
+        "--group-by",
+        "scenario.district",
+    ]
+    path = saved(tmp_path, rows)
+    compact = review_file(path, *opts, "--text-chars", "40")
+    full = review_file(path, *opts, "--text-chars", "500")
+    for review in (compact, full):
+        votes = review["answer_distributions"][0]
+        assert votes["unique"] == 2
+        assert [(v["value"][-6:], v["count"]) for v in votes["top_values"]] == [
+            ("Credit", 2),
+            ("Refund", 1),
+        ]
+        groups = review["segment_summaries"][0]["groups"]
+        assert [
+            (g["count"], g["numeric_counts"]["answer.score"], g["means"])
+            for g in groups
+        ] == [
+            (1, 0, {}),
+            (2, 1, {"answer.score": 0}),
+        ]
+    assert all(
+        len(v["value"]) == 40 and v["value_truncated"]
+        for v in compact["answer_distributions"][0]["top_values"]
+    )
+    assert all(
+        "value_truncated" not in v
+        for v in full["answer_distributions"][0]["top_values"]
+    )
+
+
+def test_nested_answers_and_typed_group_labels(tmp_path):
+    answers = [{"a": 1, "b": "x"}, {"b": "x", "a": 1}, ["1"], "['1']", "1", 1]
+    rows = [
+        (group, {"choice": value})
+        for group, value in zip([None, "None", 1, "1", False, "False"], answers)
+    ]
+    review = review_file(
+        saved(tmp_path, rows),
+        "--column",
+        "answer.choice",
+        "--group-by",
+        "scenario.district",
+    )
+    dist = review["answer_distributions"][0]
+    assert dist["unique"] == 5
+    assert dist["top_values"][0]["value_type"] == "object"
+    assert dist["top_values"][0]["count"] == 2
+    assert {v["value_type"] for v in dist["top_values"]} == {
+        "object",
+        "array",
+        "string",
+        "number",
+    }
+    groups = review["segment_summaries"][0]["groups"]
+    assert len(groups) == 6 and all(g["count"] == 1 for g in groups)
+    assert {(g["value"], g["value_type"]) for g in groups} == {
+        ("None", "null"),
+        ("None", "string"),
+        ("1", "number"),
+        ("1", "string"),
+        ("False", "boolean"),
+        ("False", "string"),
+    }
+
+
+def test_count_includes_rows_when_no_numeric_columns_are_reviewed(tmp_path):
+    rows = [
+        ("North", {"vote": "Yes"}),
+        ("North", {"vote": None}),
+        ("South", {"vote": "No"}),
+    ]
+    review = review_file(
+        saved(tmp_path, rows),
+        "--group-by",
+        "scenario.district",
+        "--column",
+        "answer.vote",
+        "--values",
+        "1",
+    )
+    segment = review["segment_summaries"][0]
+    assert segment["groups_truncated"] == 1
+    assert segment["groups"][0]["count"] == 2
+    assert segment["groups"][0]["numeric_counts"] == segment["groups"][0]["means"] == {}
+    assert review["answer_distributions"][0]["values_truncated"] == 1
