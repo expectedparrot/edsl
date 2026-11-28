@@ -102,7 +102,7 @@ def register(surveys_group: click.Group) -> None:
             )
 
     @surveys_group.command("create")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
@@ -189,7 +189,7 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("add-question")
     @click.argument("survey_path")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
@@ -1173,7 +1173,7 @@ def _build_question(spec: dict):
         error(
             "UNKNOWN_QUESTION_TYPE",
             f"Unknown question type: {question_type}",
-            suggestion=f"Known types include: {', '.join(sorted(type_map)[:20])}",
+            suggestion="Run ep schema list for every registered type and its purpose. Use ep schema list --search WORD to filter the catalog.",
             exit_code=EXIT_USAGE,
         )
 

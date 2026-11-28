@@ -30,3 +30,17 @@ def test_search_and_show_share_the_class_summary():
     assert match["description"] == show["description"] and show["example"]["prices"]
     assert schema("show", "--question_type", "demand")["type"] == "demand"
     assert schema("list", "--search", "no-such-kind") == {"question_types": [], "object_types": []}
+
+
+def test_builder_points_to_the_complete_catalog_before_and_after_a_bad_guess(tmp_path):
+    runner = CliRunner()
+    for command in ("create", "add-question"):
+        help_text = runner.invoke(app, ["surveys", command, "--help"]).output
+        assert "ep schema list" in " ".join(help_text.split())
+    result = runner.invoke(app, [
+        "surveys", "create", "--question-type", "no_such_type", "--question-name", "q",
+        "--question-text", "Question?", "--output", str(tmp_path / "survey.ep"),
+    ])
+    diagnostic = json.loads(result.output)["error"]
+    assert diagnostic["code"] == "UNKNOWN_QUESTION_TYPE" and "ep schema list" in diagnostic["suggestion"]
+    assert not (tmp_path / "survey.ep").exists()
