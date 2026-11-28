@@ -74,6 +74,8 @@ print(info["admin_url"])
 
 The groups live on the survey; the schema selects how to present them. Adding groups alone does not enable grouped presentation. Omit `presentation`, or set it to `"question"`, for the default question-by-question mode.
 
+Run `ep humanize schema validate --survey survey.ep --schema humanize.json` to inspect the local design. A successful receipt includes `data.layout.presentation`, `page_count`, and ordered `pages` with the group, question names, and instruction names. The page list describes one pass before skip rules or scenario repetition and omits server-answered background questions. `data.layout.assistant` reports whether chat is enabled, its mode and fill permission when configured, and any question-level permission overrides. A chat or context restriction applies to its whole page in grouped presentation.
+
 ## Set group boundaries
 
 `survey.add_question_group(start_question, end_question, group_name)` accepts question names or question objects and returns the survey for chaining.

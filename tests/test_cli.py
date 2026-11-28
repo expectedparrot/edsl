@@ -3642,6 +3642,51 @@ class TestHumanizeCli:
         assert "--replace" in rejected["error"]["suggestion"]
         assert "--question-type interview" in rejected["error"]["suggestion"]
 
+    @pytest.mark.parametrize("presentation", ["group", "question"])
+    def test_humanize_validate_describes_visible_pages_and_permissions(self, tmp_path, presentation):
+        from edsl import Survey, QuestionFreeText
+        from edsl.instructions import Instruction
+        from edsl.questions import QuestionCompute
+
+        survey = Survey([
+            QuestionFreeText(question_name="frequency", question_text="How often?"),
+            QuestionCompute(question_name="internal", question_text="{{ 1 + 1 }}"),
+            Instruction(name="fare_intro", text="Think about your last trip."),
+            QuestionFreeText(question_name="fare", question_text="How much?"),
+            QuestionFreeText(question_name="payment", question_text="How did you pay?"),
+        ])
+        survey.add_question_group("fare", "payment", "trip")
+        survey.add_question_group("internal", "internal", "automatic")
+        survey.add_question_group("frequency", "frequency", "first")
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(survey.to_dict()))
+        schema_path = tmp_path / "schema.json"
+        schema_path.write_text(json.dumps({"survey": {
+            "presentation": presentation,
+            "assistant": {
+                "enabled": True, "presentation": {"type": "sidebar"},
+                "can_fill_answers": False,
+                "question_overrides": {"payment": {"chat": False}},
+            },
+        }}))
+        result = CliRunner().invoke(cli_module.app, [
+            "humanize", "schema", "validate", "--survey", str(survey_path), "--schema", str(schema_path),
+        ])
+        assert result.exit_code == 0, result.output
+        layout = json.loads(result.output)["data"]["layout"]
+        assert layout["presentation"] == presentation
+        if presentation == "group":
+            expected = [("first", ["frequency"], []), ("trip", ["fare", "payment"], ["fare_intro"])]
+        else:
+            expected = [(None, ["frequency"], []), (None, [], ["fare_intro"]),
+                        (None, ["fare"], []), (None, ["payment"], [])]
+        assert layout["page_count"] == len(expected)
+        assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
+        assert layout["assistant"] == {
+            "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
+            "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
+        }
+
     def test_humanize_schema_create_from_direct_controls(self, tmp_path):
         from edsl.questions import (
             QuestionFreeText,

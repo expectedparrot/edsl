@@ -678,8 +678,9 @@ def register(humanize: click.Group) -> None:
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--answers", help="Sample answers as JSON or a file. Render local question wording and interview guides for all branches. Use surveys check-paths for routing.")
     def humanize_schema_validate(survey_path, schema_path, answers):
-        """Validate the saved schema and report interview languages and prior question references."""
+        """Validate the schema and report its layout, assistant, and interview context."""
         try:
+            from edsl.coop.coop_humanize_schema import describe_humanize_layout
             from .humanize_interviews import describe_survey_context
 
             survey = _load_survey_object(survey_path, local=True)
@@ -687,7 +688,8 @@ def register(humanize: click.Group) -> None:
             _validate_humanize_schema(survey, humanize_schema_data, survey_path)
             samples = load_json_object(answers) if answers is not None else None
             context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
-            output({"valid": True, **context}, warnings=warnings)
+            layout = describe_humanize_layout(survey, humanize_schema_data)
+            output({"valid": True, **context, "layout": layout}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:

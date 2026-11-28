@@ -1641,6 +1641,53 @@ def _validate_group_presentation(survey: Survey) -> None:
                 )
 
 
+def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
+    """Describe one pass through a validated survey before respondent-specific routing."""
+    from bisect import bisect_left
+    from ..instructions import ChangeInstruction, Instruction
+
+    settings = SurveyHumanizeSchema.model_validate(schema.get("survey") or {})
+    grouped = settings.presentation == "group"
+    groups = survey._navigator._ordered_question_groups() if grouped else []
+    ends = [end for _, _, end in groups]
+    pages = []
+    for item in survey.recombined_questions_and_instructions():
+        if isinstance(item, ChangeInstruction) or _is_background_question(item):
+            continue
+        # Group bounds index questions. An instruction between two groups
+        # belongs to the following group, as in the survey navigator.
+        group = None
+        if grouped:
+            group = groups[bisect_left(ends, survey._pseudo_indices[item.name])][0]
+        if not grouped or not pages or pages[-1]["group"] != group:
+            pages.append({"group": group, "question_names": [], "instruction_names": []})
+        if isinstance(item, Instruction):
+            pages[-1]["instruction_names"].append(item.name)
+        else:
+            pages[-1]["question_names"].append(item.question_name)
+
+    assistant = settings.assistant
+    permissions = {"enabled": False, "can_fill_answers": False}
+    if assistant is not None:
+        permissions.update(
+            enabled=assistant.enabled,
+            role=assistant.role,
+            presentation=assistant.presentation.type,
+            can_fill_answers=assistant.enabled and assistant.can_fill_answers,
+            question_overrides={
+                name: override.model_dump(include={"chat", "context", "fillable"})
+                for name, override in assistant.question_overrides.items()
+            },
+        )
+    return {
+        "scope": "One pass before skip rules and scenario repetition.",
+        "presentation": settings.presentation,
+        "page_count": len(pages),
+        "pages": pages,
+        "assistant": permissions,
+    }
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
