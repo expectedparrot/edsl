@@ -657,6 +657,25 @@ class TestObjectTransformCli:
             assert err["code"] == "INVALID_JSONL" and "line 4" in err["message"]
             assert target.read_bytes() == before
 
+    def test_scenario_filter_during_import(self, tmp_path):
+        from edsl import ScenarioList
+
+        path = tmp_path / "records.jsonl"
+        target = tmp_path / "real.ep"
+        path.write_text('{"n":0,"preview":false}\n{"n":1,"preview":true}\n')
+        args = ["scenarios", "create", "--from-jsonl", str(path), "-o", str(target), "--filter"]
+        runner = CliRunner()
+        for expr, count in [("not preview", 1), ("n < 0", 0)]:
+            result = runner.invoke(cli_module.app, args + [expr])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["input_count"] == 2 and data["filtered_out"] == 2 - count
+            assert data["scenario_count"] == count
+            assert [row["n"] for row in ScenarioList.git.load(target)] == [0][:count]
+        original = target.read_bytes()
+        assert runner.invoke(cli_module.app, args + ["unknown"]).exit_code != 0
+        assert target.read_bytes() == original
+
     def test_scenario_jsonl_headers_and_empty_sources(self, tmp_path):
         from edsl import Scenario, ScenarioList
         from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
@@ -666,6 +685,15 @@ class TestObjectTransformCli:
         assert restored.codebook == saved.codebook and restored[0] == saved[0]
         assert list(ScenarioListSerializer.iter_scenarios_from_jsonl(saved.to_jsonl())) == list(saved)
         assert len(ScenarioList.from_jsonl(iter([" ", "\n"]))) == 0
+        from edsl import FileStore
+        asset = tmp_path / "receipt.txt"
+        asset.write_text("example receipt")
+        bundle = tmp_path / "records.jsonl"
+        ScenarioList([Scenario({"receipt": FileStore(str(asset))})]).to_jsonl(
+            filename=bundle, offload_filestores=True
+        )
+        attached = ScenarioList.from_jsonl(bundle)[0]["receipt"]
+        assert attached.base64_string == FileStore(str(asset)).base64_string
         row = {"comment": "x" * 2048}
         assert dict(ScenarioList.from_jsonl(json.dumps(row))[0]) == row
         with pytest.raises(ValueError, match="Expected a ScenarioList header"):

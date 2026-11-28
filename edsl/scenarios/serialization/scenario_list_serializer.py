@@ -86,6 +86,8 @@ class SidecarBlobStore:
 
     def read_blob(self, hash_hex: str) -> str:
         """Return the content for the given hash."""
+        if not isinstance(hash_hex, str) or len(hash_hex) != 64 or any(c not in "0123456789abcdef" for c in hash_hex):
+            raise ValueError("Expected a SHA-256 digest for a sidecar blob.")
         path = self.directory / hash_hex
         if not path.exists():
             raise FileNotFoundError(f"Blob {hash_hex} not found in {self.directory}")

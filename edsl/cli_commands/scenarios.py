@@ -18,6 +18,7 @@ def register(scenarios_group: click.Group) -> None:
     @click.option("--from-json", "json_source", default=None, help="JSON string or path containing a list of scenario dicts.")
     @click.option("--from-jsonl", "jsonl_path", type=click.Path(exists=True, dir_okay=False), help="Read one JSON object per line, or restore EDSL ScenarioList JSONL.")
     @click.option("--from-list", "list_values", multiple=True, help="Value for one-field scenarios. Repeat for multiple values.")
+    @click.option("--filter", "filter_expression", help="Keep matching rows before saving. Uses the same expressions as scenarios transform.")
     @click.option("--field", "list_field", default="value", show_default=True, help="Field name for --from-list.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--snakify/--no-snakify", default=True, show_default=True, help="Normalize field names when supported.")
@@ -30,6 +31,7 @@ def register(scenarios_group: click.Group) -> None:
         image_paths: tuple[str, ...],
         json_source: str | None,
         jsonl_path: str | None,
+        filter_expression: str | None,
         list_values: tuple[str, ...],
         list_field: str,
         sheet: str | None,
@@ -47,7 +49,7 @@ def register(scenarios_group: click.Group) -> None:
           ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
           ep scenarios create --from-image chart.png --from-image map.png --image-key image --filename-key source_file --output image_scenarios.ep
           ep scenarios create --from-json scenarios.json --output scenarios.ep
-          ep scenarios create --from-jsonl events.jsonl --output events.ep
+          ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
           ep scenarios create --from-list AI --from-list Climate --field topic --output scenarios.ep
           ep scenarios create --from-csv topics.csv --output -
 
@@ -104,6 +106,12 @@ def register(scenarios_group: click.Group) -> None:
                 scenarios = ScenarioList(scenario_items)
                 source = list(image_paths)
 
+            selection = {}
+            if filter_expression is not None:
+                input_count = len(scenarios)
+                scenarios = scenarios.filter(filter_expression)
+                selection = {"input_count": input_count, "filtered_out": input_count - len(scenarios)}
+
             saved = save_edsl_object(scenarios, output_path, object_type="ScenarioList")
             if raw_output_written(saved):
                 return
@@ -111,6 +119,7 @@ def register(scenarios_group: click.Group) -> None:
                 {
                     "object_type": "ScenarioList",
                     "source": source,
+                    **selection,
                     "scenario_count": len(scenarios),
                     "keys": sorted(_scenario_keys(scenarios)),
                     "saved": saved,
