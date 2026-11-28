@@ -85,3 +85,42 @@ def test_batch_renders_each_question_with_earlier_answers_and_reports_all_checks
         assert result.exit_code == 2 and json.loads(result.output)["status"] == "error"
         assert report.read_bytes() == prior_report
     assert path.read_bytes() == original
+
+
+def test_reports_omitted_memory_and_piped_answers_without_failing_intentional_omissions(
+    tmp_path,
+):
+    questions = [
+        QuestionFreeText(question_name=name, question_text=text)
+        for name, text in [
+            ("badge", "Badge?"),
+            ("opening", "First impression?"),
+            ("closing", "In {{ scenario.city }}, you mentioned {{ opening.answer }}."),
+        ]
+    ]
+    survey = Survey(questions)
+    survey.add_targeted_memory("closing", "badge")
+    source = tmp_path / "survey.ep"
+    survey.git.save(source, sync_coop=False)
+    case = {
+        "name": "visitor",
+        "scenario": {"city": "Berlin", "badge": "ALPHA"},
+        "checks": [{"question": "closing", "expect_text": ["Berlin"]}],
+    }
+    cmd = ["surveys", "check-prompts", str(source), "--cases", "-"]
+
+    def invoke():
+        return CliRunner().invoke(app, cmd, input=json.dumps({"cases": [case]}))
+
+    result = invoke()
+    assert result.exit_code == 0
+    check = json.loads(result.output)["data"]["checks"][0]
+    assert check["unprovided_prior_answers"] == ["badge", "opening"]
+    case["checks"][0]["expect_text"] = ["OAK-BENCH"]
+    failure = json.loads(invoke().output)["error"]
+    assert "unprovided_prior_answers" in failure["suggestion"]
+    case["answers"] = {"badge": None, "opening": "OAK-BENCH"}
+    assert (
+        "unprovided_prior_answers"
+        not in json.loads(invoke().output)["data"]["checks"][0]
+    )

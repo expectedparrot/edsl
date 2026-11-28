@@ -91,6 +91,10 @@ def _run_checks(survey, cases, positions):
                         case.scenario,
                     )
                 prompts = rendered[check.question]
+                if prompts["unprovided_prior_answers"]:
+                    record["unprovided_prior_answers"] = prompts[
+                        "unprovided_prior_answers"
+                    ]
                 missing, found = prompt_text_mismatches(
                     prompts, check.expect_text, check.forbid_text, check.scope
                 )
@@ -127,7 +131,8 @@ def check_prompts(survey_path, cases, report):
     """Render selected questions locally and check literal text, without inference.
 
     Each case supplies a name, optional answers, traits and scenario, and one
-    or more checks. A check names a question and lists expect_text and/or
+    or more checks. Put prior responses in answers under saved question names
+    and stimulus variables in scenario. A check names a question and lists expect_text and/or
     forbid_text strings. Scope is either (default), user or system.
     A full answer history is allowed. Only answers preceding each question in
     the saved survey order are supplied. This checks wording independently
@@ -178,10 +183,17 @@ def check_prompts(survey_path, cases, report):
             error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     failed = sum(not row["passed"] for row in records)
     if failed:
+        hint = "Inspect missing or forbidden text and render errors in details. Use ep surveys preview-prompt to read one full prompt."
+        if any(row.get("unprovided_prior_answers") for row in records):
+            hint = (
+                "Some referenced prior questions have no sample answer. Check unprovided_prior_answers in details, "
+                "then supply those values in the case's answers under the survey question names if the respondent answered them. "
+                "Scenario fields describe the stimulus."
+            )
         error(
             "PROMPT_TEXT_MISMATCH",
             f"{failed} of {len(records)} prompt checks failed.",
-            suggestion="Inspect missing or forbidden text and render errors in details. Use ep surveys preview-prompt to read one full prompt.",
+            suggestion=hint,
             details=records,
             exit_code=EXIT_VALIDATION,
         )

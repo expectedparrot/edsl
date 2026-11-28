@@ -276,6 +276,8 @@ answers are visible at each question in the survey's saved order.
 ep surveys check-prompts revised.ep --cases cases.json --output results.csv
 ```
 
+Put earlier answers in `answers`, keyed by the survey question names. For example, a source column called `first_impression` can supply the answer for a question called `opening`. Each check lists `unprovided_prior_answers` when its memory or templates reference an earlier question whose value was omitted. Conditional wording and skipped questions can make omissions intentional.
+
 The command renders locally without inference. A check can specify `scope` as
 `user`, `system`, or `either` (the default). Expectation failures return exit
 code 5, with all verdicts in the JSON details and the requested CSV.

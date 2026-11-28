@@ -66,10 +66,13 @@ def preview(survey, name, answers, traits, scenario):
         current_answers=answers,
     )
     prompts = invigilator.get_prompts()
+    referenced = set(survey.memory_plan.get(name, ())) | question.parameters
+    unprovided = [key for key in prior_names if key in referenced and key not in answers]
     return {
         "question_name": name,
         "question_type": question.question_type,
         "model_override": model_override(question) if wrapped else None,
+        "unprovided_prior_answers": unprovided,
         "user_prompt": prompts["user_prompt"].text,
         "system_prompt": prompts["system_prompt"].text,
     }
