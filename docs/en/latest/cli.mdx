@@ -421,7 +421,9 @@ Use `.xlsx` for a native Excel workbook. Repeat `--column` in the desired order 
 
 ```bash
 ep results export results.ep --filter "scenario.wave == 'spring'" \
-  --column scenario.participant_id --column answer.rating --output spring.xlsx
+  --column scenario.participant_id --column answer.rating \
+  --header scenario.participant_id "Participant ID" --header answer.rating Rating \
+  --sheet-name "Spring survey" --output spring.xlsx
 ```
 
 For randomized surveys, inspect assignment and exposure provenance as structured columns:

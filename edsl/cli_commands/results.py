@@ -7,7 +7,40 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, error, load_results_object, output, private_output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, output, private_output
+
+
+def _excel_labels(columns, headers, sheet_name):
+    """Validate presentation flags before writing a workbook."""
+    if sheet_name is not None and (
+        not sheet_name.strip()
+        or len(sheet_name) > 31
+        or any(c in sheet_name for c in "[]:*?/\\")
+    ):
+        error(
+            "USAGE_ERROR",
+            "Invalid Excel worksheet name.",
+            "Choose a nonblank name of up to 31 characters without brackets, colons, asterisks, question marks or slashes.",
+            exit_code=EXIT_USAGE,
+        )
+    labels = {}
+    for column, label in headers:
+        if column not in columns:
+            error(
+                "USAGE_ERROR",
+                f"Header refers to an unselected column: {column}.",
+                "Use the full column name from ep results columns and include it in the export.",
+                exit_code=EXIT_USAGE,
+            )
+        if not label.strip() or column in labels:
+            error(
+                "USAGE_ERROR",
+                f"Expected one nonblank header for {column}.",
+                "Pass --header COLUMN LABEL once per column you want to relabel.",
+                exit_code=EXIT_USAGE,
+            )
+        labels[column] = label
+    return labels
 
 
 def _bounded(value, text_chars: int):
@@ -244,8 +277,11 @@ def register(results_group: click.Group) -> None:
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "xlsx"]), help="Defaults to the output extension for .csv, .json and .xlsx, or CSV otherwise.")
+    @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
+                  help="Excel display header for a selected, fully qualified column. Repeat per label.")
+    @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON or Excel workbook.")
-    def results_export(file_path, column, filter_expr, export_format, output_path):
+    def results_export(file_path, column, filter_expr, export_format, headers, sheet_name, output_path):
         """Export selected Results rows to CSV, JSON or an Excel workbook.
 
         \b
@@ -253,7 +289,7 @@ def register(results_group: click.Group) -> None:
           ep results export results.ep --output results.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
-          ep results export results.ep --column scenario.topic --column answer.q0 --output responses.xlsx
+          ep results export results.ep --column answer.q0 --header answer.q0 Rating --sheet-name Feedback --output responses.xlsx
         """
         try:
             results_obj = load_results_object(file_path)
@@ -261,6 +297,9 @@ def register(results_group: click.Group) -> None:
             if export_format is None:
                 suffix = path.suffix.lower().lstrip(".")
                 export_format = suffix if suffix in {"csv", "json", "xlsx"} else "csv"
+            if (headers or sheet_name is not None) and export_format != "xlsx":
+                error("USAGE_ERROR", "--header and --sheet-name apply to Excel workbooks.",
+                      "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
             if not filtered and results_obj:
                 dataset = results_obj.select(*column).head(0)
@@ -270,8 +309,9 @@ def register(results_group: click.Group) -> None:
             if export_format == "xlsx":
                 from edsl.dataset.file_exports import ExcelExport
 
+                labels = _excel_labels(dataset.keys(), headers, sheet_name)
                 try:
-                    workbook = ExcelExport(dataset).format_data(literal_strings=True)
+                    workbook = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name).format_data(literal_strings=True)
                 except ModuleNotFoundError as exc:
                     if exc.name != "openpyxl":
                         raise

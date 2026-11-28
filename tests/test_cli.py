@@ -6756,6 +6756,36 @@ class TestResults:
         assert json.loads(result.stdout)["error"]["code"] == "MISSING_DEPENDENCY"
         assert dest.read_bytes() == previous
 
+    def test_excel_handoff_labels_preserve_rows_and_reject_typos(self, tmp_path, results_file):
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        dest = tmp_path / "manager.xlsx"
+        args = ["results", "export", results_file, "--column", "agent.age", "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--header", "answer.q0", "=Quoted heading", "--sheet-name", "Manager copy"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Manager copy"]
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == ["agent.age", "=Quoted heading"]
+            assert header[1].data_type == "s"
+            assert [cell.value for cell in row] == [30, "hello"]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for flags in (
+            ["--header", "answer.typo", "Response"],
+            ["--header", "agent.age", "Age", "--header", "agent.age", "Years"],
+            ["--header", "answer.q0", ""],
+            ["--sheet-name", "Report?"],
+            ["--sheet-name", "x" * 32],
+            ["--format", "csv", "--sheet-name", "Manager copy"],
+        ):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == 2, result.output
+            assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
+            assert dest.read_bytes() == previous
+
     def test_results_sample_is_reproducible(self, results_file):
         first = CliRunner().invoke(
             cli_module.app,
