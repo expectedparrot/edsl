@@ -105,8 +105,22 @@ def response_rates(results, column, group_by, value, filter_expr):
     type=click.Path(path_type=Path),
     help="Save all groups as a CSV instead of printing rows.",
 )
+@click.option(
+    "--report-column",
+    multiple=True,
+    nargs=2,
+    metavar="FIELD HEADING",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, total, answered, matched, and percent.",
+)
 def results_rate(
-    file_path, column, value, value_json, group_by, filter_expr, output_path
+    file_path,
+    column,
+    value,
+    value_json,
+    group_by,
+    filter_expr,
+    output_path,
+    report_column,
 ):
     """Report counts and percent matching an answer among non-null replies.
 
@@ -134,6 +148,26 @@ def results_rate(
             "Choose a separate .csv file for --output.",
             exit_code=EXIT_USAGE,
         )
+    fields = [*group_by, "total", "answered", "matched", "percent"]
+    requested = report_column or [(field, field) for field in fields]
+    if report_column:
+        if not output_path:
+            error(
+                "USAGE_ERROR",
+                "Supply --output FILE.csv to label the report columns.",
+                exit_code=EXIT_USAGE,
+            )
+        headings = [label.strip() for _, label in requested]
+        if (
+            any(key not in fields for key, _ in requested)
+            or not all(headings)
+            or len(set(headings)) != len(headings)
+        ):
+            error(
+                "USAGE_ERROR",
+                f"Choose fields from {fields} and give each output column a distinct nonblank heading.",
+                exit_code=EXIT_USAGE,
+            )
     if value_json is not None:
         try:
             value = json.loads(value_json)
@@ -164,12 +198,9 @@ def results_rate(
             with private_output(output_path) as temporary, temporary.open(
                 "w", newline="", encoding="utf-8"
             ) as stream:
-                writer = csv.DictWriter(
-                    stream,
-                    fieldnames=[*group_by, "total", "answered", "matched", "percent"],
-                )
-                writer.writeheader()
-                writer.writerows(rows)
+                writer = csv.writer(stream)
+                writer.writerow([label for _, label in requested])
+                writer.writerows([row[key] for key, _ in requested] for row in rows)
             receipt["path"] = str(output_path)
         else:
             receipt["rows"] = rows

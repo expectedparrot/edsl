@@ -33,7 +33,7 @@ the first response or treat an unresolved majority as ground truth.
 For unweighted percentages of a categorical answer or checkbox choice, run
 `ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region`.
 Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
-for a handoff. Each result row counts once, including separate iterations.
+for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
 
 ## Inspect inputs and check comparability
 

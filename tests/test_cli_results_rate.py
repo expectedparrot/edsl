@@ -92,3 +92,39 @@ def test_results_discovery_includes_rates():
     assert "rate" in json.loads(inventory.output)["data"]["commands"]
     help_text = runner.invoke(app, ["results", "--help"]).output
     assert "ep results rate results.ep" in help_text
+
+
+def test_select_and_label_report_columns(tmp_path):
+    path = saved(tmp_path, [("01", None), ("02", "Yes")])
+    out = tmp_path / "rates.csv"
+    args = ("--value", "Yes", "--group-by", "scenario.site", "--output", out)
+    run(
+        path,
+        *args,
+        "--report-column",
+        "percent",
+        "Yes (%)",
+        "--report-column",
+        "scenario.site",
+        "Site code"
+    )
+    with out.open(newline="") as f:
+        assert list(csv.reader(f)) == [
+            ["Yes (%)", "Site code"],
+            ["", "01"],
+            ["100.0", "02"],
+        ]
+    before = out.read_bytes()
+    run(path, *args, "--report-column", "oops", "Site", success=False)
+    run(
+        path,
+        *args,
+        "--report-column",
+        "percent",
+        "Same",
+        "--report-column",
+        "answered",
+        "Same",
+        success=False
+    )
+    assert out.read_bytes() == before
