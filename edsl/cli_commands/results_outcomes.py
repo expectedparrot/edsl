@@ -5,10 +5,11 @@ from collections import Counter
 import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, jsonable, load_results_object, output
-from edsl.results.completion_summary import _answer_present
 
 
 def _outcome(row, question):
+    from edsl.results.completion_summary import _answer_present
+
     answer = (row.get("answer") or {}).get(question)
     raw = row.get("raw_model_response") or {}
     metadata = raw.get(f"{question}_response_metadata") or {}
