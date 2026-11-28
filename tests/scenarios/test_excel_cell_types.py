@@ -84,3 +84,18 @@ def test_inspect_source_before_import(workbook):
     error = runner.invoke(app, ["inspect", str(workbook), "--sheet", "other"])
     assert error.exit_code == 2
     assert json.loads(error.output)["error"]["details"][0]["sheet_names"] == data["sheet_names"]
+
+
+def test_preview_lists_every_worksheet_and_can_select_beyond_the_default_page(tmp_path):
+    book = openpyxl.Workbook()
+    for index in range(11):
+        book.create_sheet(f"Stop {index}")
+    book["Stop 10"].append(["late"])
+    path = tmp_path / "many.xlsx"
+    book.save(path)
+    args = ["inspect", str(path)]
+    preview = json.loads(CliRunner().invoke(app, args).output)["data"]
+    assert len(preview["sheet_names"]) == 12
+    assert len(preview["sheets"]) == 10
+    selected = json.loads(CliRunner().invoke(app, args + ["--sheet", "Stop 10"]).output)["data"]
+    assert selected["sheets"] == [{"name": "Stop 10", "headers": ["late"], "sample": []}]
