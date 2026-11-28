@@ -188,9 +188,8 @@ def load_git_object(path: Path, *, sync_coop: bool = True):
 
 def coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
     """Expand an owner/alias for the Coop client. UUIDs and URLs pass through."""
-    parts = identifier.rstrip("/").split("/")
-    if len(parts) == 2 and all(part and part not in {".", ".."} for part in parts):
-        return f"{expected_parrot_url.rstrip('/')}/content/{parts[0]}/{parts[1]}"
+    if "/" in identifier and not identifier.startswith(("http://", "https://")):
+        return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
     return identifier
 
 
@@ -208,7 +207,12 @@ def load_any_object(
     from edsl.config import CONFIG
     from edsl.coop import Coop
 
-    identifier = coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+    # Only the two-part library shorthand is an alias here. Preserve how missing
+    # filesystem paths are passed to Coop by callers of this general loader.
+    parts = target.rstrip("/").split("/")
+    identifier = target
+    if len(parts) == 2 and all(part and part not in {".", ".."} for part in parts):
+        identifier = coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
     if expected_object_type:
         from edsl.coop.utils import ObjectRegistry
 
