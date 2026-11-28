@@ -56,8 +56,11 @@ def register(app: click.Group) -> None:
     @click.option("--type", "force_type", default=None, help="Force validation as type.")
     @click.option("--warnings-csv", type=click.Path(dir_okay=False, path_type=Path), help="Save one CSV row per warning, including a header when there are none.")
     @click.option("--warning-column", multiple=True, help="Write only these warning fields to --warnings-csv. Repeat in desired order.")
-    def validate(file_path, json_data, force_type, warnings_csv, warning_column):
+    @click.option("--warning-code", multiple=True, help="Limit the exported CSV to these structured warning codes. Repeat to include more than one.")
+    def validate(file_path, json_data, force_type, warnings_csv, warning_column, warning_code):
         """Validate a question, survey, or job spec without executing."""
+        if warning_code and not warnings_csv:
+            error("USAGE_ERROR", "--warning-code requires --warnings-csv.", exit_code=EXIT_USAGE)
         if warning_column and not warnings_csv:
             error("USAGE_ERROR", "--warning-column requires --warnings-csv.", exit_code=EXIT_USAGE)
         raw = None
@@ -99,10 +102,11 @@ def register(app: click.Group) -> None:
                                (warnings_csv.exists() and source.samefile(warnings_csv))):
                     error("USAGE_ERROR", "Choose a warnings report separate from the input.", exit_code=EXIT_USAGE)
                 try:
-                    _write_warnings_csv(warnings_csv, warnings_list, warning_column)
+                    rows = [w for w in warnings_list if isinstance(w, dict) and w.get("code") in warning_code] if warning_code else warnings_list
+                    _write_warnings_csv(warnings_csv, rows, warning_column)
                 except OSError as exc:
                     error("WRITE_ERROR", f"Could not save warnings report: {exc}", exit_code=EXIT_ERROR)
-                data["warnings_report"] = {"path": str(warnings_csv), "count": len(warnings_list)}
+                data["warnings_report"] = {"path": str(warnings_csv), "count": len(rows)}
             output(data, warnings=warnings_list)
 
 

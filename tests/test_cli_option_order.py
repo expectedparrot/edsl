@@ -84,3 +84,34 @@ def test_editor_rejects_a_stale_pin_before_saving_and_accepts_dynamic_values(tmp
         "local": ["Seasonal"]
     }
     assert CliRunner().invoke(app, args + ["--clear"]).exit_code == 0
+
+
+def test_csv_can_select_a_warning_family_from_a_mixed_review(tmp_path):
+    import csv
+
+    survey = ballot()
+    survey.add_skip_rule("alert", "fare == 'Retired fare'")
+    source, out = tmp_path / "survey.ep", tmp_path / "routing.csv"
+    survey.git.save(source, sync_coop=False)
+    args = [
+        "validate",
+        "--file",
+        str(source),
+        "--warnings-csv",
+        str(out),
+        "--warning-code",
+        "UNKNOWN_ROUTING_LABEL",
+        "--warning-column",
+        "rule_question",
+        "--warning-column",
+        "label",
+    ]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert body["data"]["warnings_report"]["count"] == 1
+    assert len(body["warnings"]) == 5
+    with out.open(newline="") as stream:
+        assert list(csv.DictReader(stream)) == [
+            {"rule_question": "alert", "label": "Retired fare"}
+        ]

@@ -108,7 +108,7 @@ def review_routing_labels(survey, *, source=None):
                 "label": label,
                 "choices": choices[:20],
                 "choice_count": len(choices),
-                "suggestion": "Check the intended answer label and verify the affected paths. To export the rule locations and old labels, use ep validate --file SURVEY.ep --warnings-csv review.csv --warning-column rule_question --warning-column label.",
+                "suggestion": "Check the intended answer label and verify the affected paths. To export the rule locations and old labels, use ep validate --file SURVEY.ep --warnings-csv review.csv --warning-code UNKNOWN_ROUTING_LABEL --warning-column rule_question --warning-column label.",
             })
         if checked > checked_before:
             checked_rules += 1
@@ -124,6 +124,7 @@ def review_routing_labels(survey, *, source=None):
     if source and rules:
         summary["export_example"] = shlex.join([
             "ep", "validate", "--file", str(source), "--warnings-csv", "review.csv",
+            "--warning-code", "UNKNOWN_ROUTING_LABEL",
             "--warning-column", "rule_question", "--warning-column", "label",
         ])
     return summary, warnings
