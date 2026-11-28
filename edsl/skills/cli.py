@@ -355,10 +355,12 @@ def search_skills(query: str, limit: int, human: bool, snippets: bool):
 @click.option("--human", is_flag=True, help="Print fetched content as readable text instead of JSON.")
 @click.option("--html", "html_output", is_flag=True, help="Render linked skill Markdown to a temporary HTML file and open it.")
 def show_skill(name: str, reference_path: str | None, script_path: str | None, example_path: str | None, human: bool, html_output: bool):
-    """Show a skill, linked reference, bundled script, or version-matched example."""
-    skill = next((s for s in _skills() if s["name"] == name), None)
+    """Show a skill by bare name or edsl:NAME, optionally selecting a resource."""
+    bundle_name = name.removeprefix("edsl:")
+    skill = next((s for s in _skills() if s["name"] == bundle_name), None)
     if skill is None:
         error("SKILL_NOT_FOUND", f"No bundled skill named '{name}'.", "Run 'ep skills list' or 'ep skills search <query>'.", EXIT_NOT_FOUND)
+    name = skill["name"]
     if human and html_output:
         error("USAGE_ERROR", "--human and --html cannot be used together.", "Choose one output format.", EXIT_USAGE)
     selected_options = [reference_path, script_path, example_path]

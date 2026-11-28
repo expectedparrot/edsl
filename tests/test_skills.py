@@ -119,3 +119,16 @@ def test_item_completion_script_uses_the_exposed_interview(tmp_path):
             ["2", "speed", "1", "0", ""],
             ["3", "speed", "0", "0", ""],
         ]
+
+
+def test_show_accepts_qualified_bundle_names_and_returns_canonical_names():
+    runner = CliRunner()
+    for options in ([], ["--reference", "SKILL.md"]):
+        bare = runner.invoke(skills_command, ["show", "edsl-study-files", *options])
+        qualified = runner.invoke(skills_command, ["show", "edsl:edsl-study-files", *options])
+        assert bare.exit_code == qualified.exit_code == 0
+        assert json.loads(qualified.output) == json.loads(bare.output)
+    for name in ("edsl:missing", "ep-agent:edsl-study-files"):
+        missing = runner.invoke(skills_command, ["show", name])
+        assert missing.exit_code == 3
+        assert name in json.loads(missing.output)["error"]["message"]
