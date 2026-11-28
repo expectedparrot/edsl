@@ -93,14 +93,20 @@ def register(app: click.Group) -> None:
                 output({"valid": True, "object_type": "question", "normalized": normalized}, warnings=warnings_list)
             elif obj_type == "job":
                 from edsl.jobs import Jobs
-                Jobs.from_dict(raw)
+                from .routing_labels import routing_label_warnings
+
+                job = Jobs.from_dict(raw)
+                warnings_list.extend(routing_label_warnings(job.survey))
                 output({"valid": True, "object_type": "job", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "job_lightweight":
                 _validate_lightweight_job(raw, warnings_list)
                 output({"valid": True, "object_type": "job_lightweight", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "survey":
                 from edsl.surveys import Survey
-                Survey.from_dict(raw)
+                from .routing_labels import routing_label_warnings
+
+                survey = Survey.from_dict(raw)
+                warnings_list.extend(routing_label_warnings(survey))
                 output({"valid": True, "object_type": "survey", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList

@@ -229,6 +229,20 @@ ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
+### Check routing after an option changes
+
+Run `ep surveys show survey.ep` or `ep validate --file survey.ep` and read the
+JSON `warnings`. For example, if a pickup follow-up still tests whether the
+previous answer equals `Counter service`, but the choice was renamed to
+`Collect at a branch`, the warning identifies the follow-up, the answer
+field, the old label, and the current choices. Validating a saved Jobs object
+checks its embedded survey as well.
+
+This check covers direct equality or membership comparisons with fixed text
+choices on multiple-choice, yes/no, and checkbox questions. A structurally
+valid survey can have a routing warning. Verify the paths you intend to field,
+especially when choices depend on a scenario or a rule computes its value.
+
 ### Assign treatment conditions
 
 

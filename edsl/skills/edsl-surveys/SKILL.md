@@ -17,3 +17,5 @@ For detailed API behavior, use [survey reference](references/survey-reference.md
 Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
 
 Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They describe research workflows or platform processes and are not part of the EDSL API.
+
+After editing response choices, check `warnings` in `ep surveys show SURVEY.ep` or `ep validate --file SURVEY.ep`. A routing label warning identifies a comparison against a choice the respondent can no longer select. Check the affected paths after changing the rule.
