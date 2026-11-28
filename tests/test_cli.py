@@ -654,6 +654,71 @@ class TestObjectTransformCli:
         assert "--from-xlsx people.xlsx --sheet Sheet1" in create_help.output
         assert "ep inspect agents.ep" in create_help.output
 
+    def test_agents_create_selects_only_handoff_fields(self, tmp_path):
+        from edsl import AgentList
+
+        source = tmp_path / "roster.csv"
+        source.write_text("name,badge_id,district,shift,note\nRobin,007,North,Day,private\nEllis,07,South,Night,staff\n")
+        path = tmp_path / "panel.ep"
+        create = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-csv", str(source), "--name-field", "badge_id",
+            "--select", "district", "--select", "shift", "--output", str(path),
+        ])
+        assert create.exit_code == 0, create.output
+        assert json.loads(create.stdout)["data"]["trait_keys"] == ["district", "shift"]
+        agents = AgentList.git.load(path, sync_coop=False)
+        assert [(a.name, a.traits) for a in agents] == [
+            ("007", {"district": "North", "shift": "Day"}),
+            ("07", {"district": "South", "shift": "Night"}),
+        ]
+
+    def test_projected_import_reports_existing_package_history(self, tmp_path):
+        source = tmp_path / "roster.csv"
+        source.write_text("name,shift,note\nRobin,Day,private\n")
+        path = tmp_path / "panel.ep"
+        runner = CliRunner()
+        args = ["agents", "create", "--from-csv", str(source), "--output", str(path)]
+        first = runner.invoke(cli_module.app, args)
+        assert first.exit_code == 0 and json.loads(first.stdout)["warnings"] == []
+        update = runner.invoke(cli_module.app, [*args, "--select", "shift"])
+        assert update.exit_code == 0, update.output
+        assert "existing history" in json.loads(update.stdout)["warnings"][0]
+
+    def test_agents_create_selects_excel_columns_without_automatic_source_name(self, tmp_path):
+        from edsl import AgentList
+
+        workbook = pytest.importorskip("openpyxl").Workbook()
+        sheet = workbook.active
+        sheet.append(["name", "district", "hours"])
+        sheet.append(["Private name", "North", 7.5])
+        source = tmp_path / "roster.xlsx"
+        workbook.save(source)
+        path = tmp_path / "hours.ep"
+        result = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-xlsx", str(source), "--sheet", sheet.title,
+            "--select", "hours", "--output", str(path),
+        ])
+        assert result.exit_code == 0, result.output
+        agent, = AgentList.git.load(path, sync_coop=False)
+        assert agent.name is None
+        assert agent.traits == {"hours": 7.5}
+
+    @pytest.mark.parametrize("flags", [["--name-field", "badg_id"], ["--select", "shfit"]])
+    def test_agents_create_rejects_absent_requested_field(self, tmp_path, flags):
+        source = tmp_path / "roster.csv"
+        source.write_text("name,badge_id,shift\nRobin,007,Day\n")
+        path = tmp_path / "existing.ep"
+        path.write_bytes(b"previous contents")
+        result = CliRunner().invoke(cli_module.app, [
+            "agents", "create", "--from-csv", str(source), *flags, "--output", str(path),
+        ])
+        assert result.exit_code == 5, result.output
+        problem = json.loads(result.stdout)["error"]
+        assert problem["code"] == "VALIDATION_ERROR"
+        assert flags[1] in problem["message"]
+        assert problem["details"] == [{"field": flags[1], "record": 1, "available_columns": ["name", "badge_id", "shift"]}]
+        assert path.read_bytes() == b"previous contents"
+
     def test_agents_create_from_csv_saves_expected_agent_list(self, tmp_path):
         from edsl import AgentList
 

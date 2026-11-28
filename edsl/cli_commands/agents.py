@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, save_edsl_object
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, load_any_object, output, raw_output_written, save_edsl_object
 
 
 def register(agents_group: click.Group) -> None:
@@ -15,6 +15,7 @@ def register(agents_group: click.Group) -> None:
     @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
+    @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
@@ -24,6 +25,7 @@ def register(agents_group: click.Group) -> None:
         xlsx_path: str | None,
         sheet: str | None,
         name_field: str | None,
+        select_fields: tuple[str, ...],
         instructions: str | None,
         codebook: str | None,
         output_path: str,
@@ -34,6 +36,7 @@ def register(agents_group: click.Group) -> None:
         Examples:
           ep agents create --from-csv people.csv --output agents.ep
           ep agents create --from-csv people.csv --name-field name --output agents.ep
+          ep agents create --from-csv people.csv --name-field badge_id --select district --select shift --output panel.ep
           ep agents create --from-csv people.csv --instructions instructions.txt --output agents.ep
           ep agents create --from-csv people.csv --instructions "Answer as this respondent." --output agents.ep
           ep agents create --from-csv people.csv --codebook '{"age":"Age in years","role":"Current role"}' --output agents.ep
@@ -54,10 +57,14 @@ def register(agents_group: click.Group) -> None:
                 exit_code=EXIT_USAGE,
             )
 
+        from edsl.agents.exceptions import AgentImportFieldError
+
         try:
             from edsl import AgentList
 
             kwargs = {}
+            if select_fields:
+                kwargs["select_fields"] = select_fields
             if name_field:
                 kwargs["name_field"] = name_field
             if instructions:
@@ -74,6 +81,13 @@ def register(agents_group: click.Group) -> None:
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
                 source = xlsx_path
 
+            warnings = []
+            destination = Path(output_path)
+            if select_fields and destination.suffix == ".ep" and destination.exists():
+                warnings.append(
+                    "This package keeps its existing history. To share only the selected "
+                    "source fields, create the AgentList at a new .ep path."
+                )
             saved = save_edsl_object(agents, output_path, object_type="AgentList")
             if raw_output_written(saved):
                 return
@@ -84,7 +98,15 @@ def register(agents_group: click.Group) -> None:
                     "agent_count": len(agents),
                     "trait_keys": sorted(_trait_keys(agents)),
                     "saved": saved,
-                }
+                },
+                warnings=warnings,
+            )
+        except AgentImportFieldError as exc:
+            error(
+                "VALIDATION_ERROR", exc.args[0],
+                details=[{"field": exc.field, "record": exc.record, "available_columns": exc.columns}],
+                suggestion="Check the source column names passed to --name-field and --select.",
+                exit_code=EXIT_VALIDATION,
             )
         except SystemExit:
             raise

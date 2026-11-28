@@ -26,3 +26,12 @@ ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_
 
 Use `ep agents create --help` for supported sources and transformations. Check
 the output with `ep inspect agents.ep` or `AgentList.git.load("agents.ep")`.
+
+
+For a handoff from a larger roster, select the permitted fields when creating the list. A new output path gives the recipient a package whose history starts with the selected fields.
+
+```sh
+ep agents create --from-csv outreach.csv --name-field badge_id --select district --select shift --output vendor-panel.ep
+```
+
+This stores the badge as the agent name and district and shift as traits. The same options work with `--from-xlsx`. Saving over an existing `.ep` retains its earlier commits.
