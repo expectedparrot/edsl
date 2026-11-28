@@ -402,6 +402,24 @@ You can also publish from a Jobs package with `--jobs`. Jobs used for human surv
 
 See [Humanize](/en/latest/humanize) for survey configuration and [Prolific studies](/en/latest/prolific) for participant recruitment.
 
+## Check a panel against recruitment quotas
+
+```bash
+ep agents check-quotas panel.ep --quotas recruitment.csv --by region --by shift --output exceptions.csv
+```
+
+Give one target per combination in the recruitment CSV, for example:
+
+```csv
+region,shift,count
+East,Day,3
+East,Night,1
+West,Day,1
+West,Night,3
+```
+
+Each agent counts once. Labels are compared as text with case and leading zeros preserved. The count column can be named `count`, `target`, or selected with `--count-column`. Without `--by`, the other columns define the groups. Unlisted combinations have target zero. The optional CSV contains one row per discrepancy or only its header when every target matches. In automation, `QUOTA_MISMATCH` and exit code 5 mean the comparison finished with discrepancies. A malformed plan or missing roster trait produces a validation error before an output is written.
+
 ## Inspect and export saved responses
 
 Use results commands on saved files:
