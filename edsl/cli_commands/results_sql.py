@@ -29,7 +29,7 @@ def _read_only(action, arg1, arg2, database, source):
 
 
 @click.command(
-    "sql", short_help="Calculate grouped measures or export a report with SQL."
+    "sql", short_help="Group, score or tabulate ranked answers with SQLite."
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
 @click.option("--query", help="A SQLite SELECT or WITH query on the table self.")
