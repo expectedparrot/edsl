@@ -1928,6 +1928,40 @@ class TestValidate:
 # ---------------------------------------------------------------------------
 
 class TestModels:
+    def test_inspect_saved_model_conditions(self, tmp_path):
+        from edsl import Model, ModelList
+
+        models = ModelList([
+            Model("gpt-4o-mini", service_name="openai", temperature=t, max_tokens=n)
+            for t, n in [(0, 128), (0.8, 128), (0, 256), (0, 512)]
+        ])
+        path = tmp_path / "lineup.ep"
+        models.git.save(path)
+        for options, shown in [([], 3), (["--sample", "0"], 0), (["--sample", "8"], 4)]:
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), *options])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["model_count"] == 4
+            assert data["sample_count"] == shown
+            assert data["models_not_shown"] == 4 - shown
+            assert data["models"] == [
+                {"model_name": model.model, "service_name": "openai", "parameters": model.parameters}
+                for model in models[:shown]
+            ]
+
+    def test_inspect_masks_model_authentication_parameters(self):
+        from edsl.cli_commands.inspect import _inspection_parameters
+
+        assert _inspection_parameters({
+            "max_tokens": 128,
+            "extra_headers": {"Authorization": "example"},
+            "options": [{"api-key": "example", "top_p": 0}],
+        }) == {
+            "max_tokens": 128,
+            "extra_headers": "***",
+            "options": [{"api-key": "***", "top_p": 0}],
+        }
+
     @pytest.fixture
     def fake_model_catalog(self, monkeypatch, tmp_path):
         import edsl.coop

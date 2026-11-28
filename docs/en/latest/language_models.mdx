@@ -109,6 +109,8 @@ These test models return fixed answers. Replace them with configurations from th
 
 For PDF, video, and audio inputs, choose a model that supports the specific media type; the image filter only describes image support. See [Files and media as scenarios](/en/latest/scenarios#data-and-files) for examples, including Google video and audio inputs.
 
+Run `ep inspect models.ep --sample 4` to read the first four saved configurations in order. Each JSON record includes the model name, service and generation parameters, so two entries for the same model can be compared. `model_count` and `models_not_shown` report the size and coverage of the sample. Use `--sample 0` for counts only.
+
 A ModelList can be inspected with `to_scenario_list()` or `to_dataset()`, filtered with `filter(expression)`, and saved with `save("models.ep")` for later `ModelList.load("models.ep")`. `ModelList.from_names(names)` constructs configurations from a list of model names; use explicit `Model(name, service_name=provider)` objects when the provider needs to be unambiguous.
 
 ## Provider tools

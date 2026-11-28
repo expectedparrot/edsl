@@ -155,18 +155,20 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "ModelList":
-        data.update(
-            {
-                "model_count": len(obj),
-                "models": [
-                    {
-                        "model_name": getattr(model, "model", None),
-                        "service_name": getattr(model, "_inference_service_", None),
-                    }
-                    for model in list(obj)[:sample or len(obj)]
-                ],
-            }
-        )
+        models = []
+        for model in obj[:sample]:
+            saved = model.to_dict(add_edsl_version=False)
+            models.append({
+                "model_name": saved["model"],
+                "service_name": saved["inference_service"],
+                "parameters": _inspection_parameters(saved["parameters"]),
+            })
+        data.update({
+            "model_count": len(obj),
+            "models": models,
+            "sample_count": len(models),
+            "models_not_shown": len(obj) - len(models),
+        })
     elif class_name == "Jobs":
         from edsl.language_models.output_token_policy import model_token_policy
 
@@ -223,6 +225,21 @@ def _prompt_summary(prompt) -> dict:
         "template_error": template_error,
         "text": text,
     }
+
+
+def _inspection_parameters(value):
+    """Keep generation settings visible while masking authentication overrides."""
+    if isinstance(value, list):
+        return [_inspection_parameters(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            normalized = str(key).lower().replace("-", "_")
+            sensitive = normalized in {"authorization", "token", "cookie", "headers", "extra_headers"}
+            sensitive |= normalized.endswith(("api_key", "apikey", "auth_token", "access_token", "password", "secret"))
+            result[key] = "***" if sensitive else _inspection_parameters(item)
+        return result
+    return value
 
 
 def _safe_len(value) -> int | None:
