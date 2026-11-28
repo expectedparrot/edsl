@@ -74,7 +74,9 @@ def response_rates(results, column, group_by, value, filter_expr):
     return list(groups.values())
 
 
-@click.command("rate")
+@click.command(
+    "rate", short_help="Count replies and export percentages by group to CSV."
+)
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
     "--column",

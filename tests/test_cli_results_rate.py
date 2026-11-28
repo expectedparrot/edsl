@@ -84,3 +84,11 @@ def test_checkbox_duplicates_nulls_and_value_types(tmp_path, flags, matched):
         )["data"]["rows"]
         == []
     )
+
+
+def test_results_discovery_includes_rates():
+    runner = CliRunner()
+    inventory = runner.invoke(app, ["results"])
+    assert "rate" in json.loads(inventory.output)["data"]["commands"]
+    help_text = runner.invoke(app, ["results", "--help"]).output
+    assert "ep results rate results.ep" in help_text
