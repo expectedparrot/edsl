@@ -2950,6 +2950,61 @@ class TestJobsCli:
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
 
+    @pytest.mark.parametrize("partial_status", ["partial_failed", "partially_failed"])
+    def test_wait_then_recover_partial_results(self, tmp_path, monkeypatch, partial_status):
+        import shlex
+        from edsl.results import Results
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                assert job_uuid == "job-uuid"
+                return {"status": partial_status, "results_uuid": "partial-uuid"}
+
+            def pull(self, identifier, expected_object_type):
+                assert (identifier, expected_object_type) == ("partial-uuid", "results")
+                return Results.example()
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        path = tmp_path / "available rows.ep"
+        runner = CliRunner()
+        wait = runner.invoke(cli_module.app, ["jobs", "wait", "job-uuid", "-o", str(path)])
+        assert wait.exit_code == 0, wait.output
+        receipt = json.loads(wait.output)["data"]
+        assert receipt["completed"] is False
+        assert receipt["results_uuid"] == "partial-uuid"
+        assert not path.exists()
+        command = shlex.split(receipt["commands"]["results"])
+        assert command[0] == "ep"
+        recovered = runner.invoke(cli_module.app, command[1:])
+        assert recovered.exit_code == 0, recovered.output
+        out = json.loads(recovered.output)
+        assert out["data"]["status"] == partial_status
+        assert out["data"]["saved"]["path"] == str(path)
+        assert path.exists()
+        assert out["data"]["commands"]["errors"] == receipt["commands"]["errors"]
+        assert any(isinstance(w, dict) and w.get("code") == "REMOTE_PARTIAL_RESULTS" for w in out["warnings"])
+
+    def test_wait_for_failed_job_without_results(self, monkeypatch):
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                return {"status": "failed", "results_uuid": None}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "wait", "job-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors job-uuid --output error.md"
+        }
+
+        missing = CliRunner().invoke(cli_module.app, ["jobs", "results", "job-uuid"])
+        assert missing.exit_code == cli_module.EXIT_NOT_FOUND
+        failure = json.loads(missing.output)["error"]
+        assert "failed" in failure["message"]
+        assert "ep jobs errors job-uuid" in failure["suggestion"]
+
     def test_jobs_results_fetches_and_saves_results(self, tmp_path, monkeypatch):
         from edsl.results import Results
         import edsl.coop
@@ -7195,7 +7250,7 @@ class TestRunValidation:
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         output_path = tmp_path / "wait-results.ep"
         captured = {}
@@ -7261,7 +7316,7 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,
@@ -7294,7 +7349,7 @@ class TestRunValidation:
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         def fake_run(self, **kwargs):
             job_info = SimpleNamespace(
@@ -7317,8 +7372,8 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "monotonic", fake_monotonic)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "monotonic", fake_monotonic)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,

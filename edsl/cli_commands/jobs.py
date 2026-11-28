@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import shlex
 import time
 from pathlib import Path
 
 import click
 
 from edsl.cli_shared import (
+    EXIT_ERROR,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
@@ -240,7 +242,7 @@ def register(jobs_group: click.Group) -> None:
     @click.option("--results", "results_uuid", default=None, help="Results UUID to fetch directly.")
     @click.option("--output", "-o", "output_path", default=None, help="Save Results to a JSON file or .ep package.")
     def jobs_results(job_uuid, results_uuid, output_path):
-        """Fetch results for a completed remote job."""
+        """Fetch published Results for a remote job, including a partially failed job."""
         if not job_uuid and not results_uuid:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
@@ -252,10 +254,15 @@ def register(jobs_group: click.Group) -> None:
                 status = coop.new_remote_inference_get(job_uuid=job_uuid)
                 results_uuid = status.get("results_uuid")
                 if not results_uuid:
+                    job_status = str(status.get("status") or "unknown").lower()
+                    if job_status in {"failed", "partial_failed", "partially_failed"}:
+                        suggestion = f"Read the error report with ep jobs errors {shlex.quote(job_uuid)} --output error.md."
+                    else:
+                        suggestion = f"Check the job with ep jobs status {shlex.quote(job_uuid)}."
                     error(
                         "RESULTS_NOT_AVAILABLE",
-                        f"No results UUID is available for job: {job_uuid}",
-                        suggestion="Use 'ep jobs status <job_uuid>' to check whether the job has completed.",
+                        f"No Results object is available for job {job_uuid} (status: {job_status}).",
+                        suggestion=suggestion,
                         exit_code=EXIT_NOT_FOUND,
                     )
 
@@ -273,7 +280,14 @@ def register(jobs_group: click.Group) -> None:
                 if raw_output_written(data["saved"]):
                     return
             reconciliation = data.get("cost_reconciliation", {})
-            output(data, warnings=[reconciliation["message"]] if reconciliation.get("status") == "mismatch" else [])
+            warnings = [reconciliation["message"]] if reconciliation.get("status") == "mismatch" else []
+            if str(data["status"]).lower() in {"partial_failed", "partially_failed"}:
+                warnings.append({
+                    "code": "REMOTE_PARTIAL_RESULTS",
+                    "message": "Coopr reported a partially failed job. Check the error report before interpreting these rows.",
+                })
+                data["commands"] = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -533,6 +547,9 @@ def _wait_for_remote_job(
 ) -> dict:
     from edsl.coop import Coop
 
+    if not job_uuid:
+        error("RUN_ERROR", "Background job did not return a job UUID.", exit_code=EXIT_ERROR)
+
     coop = Coop()
     terminal_statuses = {
         "completed",
@@ -582,6 +599,11 @@ def _wait_for_remote_job(
             if raw_output_written(data["saved"]):
                 return data
     elif normalized_status in {"failed", "partial_failed", "partially_failed"}:
-        data["commands"] = {"errors": f"ep jobs errors {job_uuid} --output error.md"}
+        data["commands"] = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+        if results_uuid:
+            data["results_uuid"] = results_uuid
+            data["commands"]["results"] = shlex.join(
+                ["ep", "jobs", "results", job_uuid, "--output", output_path or "partial-results.ep"]
+            )
 
     return data

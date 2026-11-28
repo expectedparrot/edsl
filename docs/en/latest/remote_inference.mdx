@@ -77,3 +77,5 @@ ep run jobs.ep --allow-partial --output partial-results.ep
 ```
 
 This command submits or runs the job; it is not a download command for an existing job. A run with no successful observations still fails. To retrieve a previously submitted job, use `ep jobs results JOB_UUID --output results.ep` and inspect its returned status and warnings.
+
+When `ep jobs wait JOB_UUID` or `ep run --background --wait` reports a failed or partially failed job, check the wait receipt's `commands`. If Coopr published a Results object, `commands.results` downloads it from that same job. The receipt uses your requested output path or defaults to `partial-results.ep`. Use `commands.errors` to investigate the missing answers.
