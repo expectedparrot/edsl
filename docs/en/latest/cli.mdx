@@ -282,6 +282,15 @@ Question-order blocks contain at least two contiguous, independent questions in 
 
 If validation fails, correct the reported problem before running the object.
 
+## Import an Excel worksheet
+
+```bash
+ep scenarios create --from-xlsx dispatch.xlsx --sheet "Approved stops" --output stops.ep
+ep agents create --from-xlsx dispatch.xlsx --sheet Dispatchers --name-field badge --output dispatchers.ep
+```
+
+Both commands use the stored cell values. Text IDs such as `07` and `007` remain distinct, and a depot code stored as the text `NA` stays `NA`. A blank cell remains missing, and a numeric measurement stays numeric. If Excel only displays the number 7 as `007` through a custom format, its stored value is still 7.
+
 ## Preview saved objects in Markdown
 
 ```bash

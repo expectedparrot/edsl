@@ -112,49 +112,35 @@ class ExcelSource(Source):
         except ImportError:
             raise ImportError("pandas is required to read Excel files")
 
-        # Get all sheets
-        all_sheets = pd.read_excel(self.file_path, sheet_name=None)
-
-        # If no sheet_name is provided and there is more than one sheet, print available sheets
-        sheet_name = self.sheet_name
-        if sheet_name is None:
-            if len(all_sheets) > 1:
-                sheet_names = list(all_sheets.keys())
-                available_sheets = ", ".join([f"'{name}'" for name in sheet_names])
-                raise ScenarioError(
-                    f"The Excel file contains multiple sheets: {available_sheets}. "
-                    "Please provide a sheet_name parameter."
-                )
-            else:
-                # If there is only one sheet, use it
-                sheet_name = list(all_sheets.keys())[0]
-
-        # Handle sheet name matching with case-insensitive fallback
-        if sheet_name is not None:
-            available_sheets = list(all_sheets.keys())
-
-            # First try exact match
-            if sheet_name not in available_sheets:
-                # Try case-insensitive match
-                sheet_name_lower = sheet_name.lower()
-                matching_sheets = [
-                    s for s in available_sheets if s.lower() == sheet_name_lower
-                ]
-
-                if matching_sheets:
-                    sheet_name = matching_sheets[0]  # Use the first match
-                else:
-                    # No match found, provide helpful error
-                    available_sheets_str = ", ".join(
-                        [f"'{name}'" for name in available_sheets]
-                    )
+        options = dict(self.kwargs)
+        # Keep the workbook's text and numeric cells distinct, including text IDs.
+        options.setdefault("dtype", object)
+        if not {"keep_default_na", "na_values", "na_filter"}.intersection(options):
+            options.update(keep_default_na=False, na_values=[""])
+        workbook_options = {
+            key: options.pop(key)
+            for key in ("engine", "engine_kwargs", "storage_options")
+            if key in options
+        }
+        with pd.ExcelFile(self.file_path, **workbook_options) as workbook:
+            sheets = workbook.sheet_names
+            available = ", ".join(repr(name) for name in sheets)
+            sheet_name = self.sheet_name
+            if sheet_name is None:
+                if len(sheets) != 1:
                     raise ScenarioError(
-                        f"Worksheet named '{sheet_name}' not found. "
-                        f"Available sheets: {available_sheets_str}"
+                        f"Expected one worksheet. Available sheets: {available}. "
+                        "Select one with --sheet in the CLI or sheet_name in Python."
                     )
-
-        # Load the specified or determined sheet
-        df = pd.read_excel(self.file_path, sheet_name=sheet_name, **self.kwargs)
+                sheet_name = sheets[0]
+            elif sheet_name not in sheets:
+                names = {name.lower(): name for name in sheets}
+                if sheet_name.lower() not in names:
+                    raise ScenarioError(
+                        f"Worksheet named '{sheet_name}' not found. Available sheets: {available}"
+                    )
+                sheet_name = names[sheet_name.lower()]
+            df = pd.read_excel(workbook, sheet_name=sheet_name, **options)
 
         # Skip specified rows if any
         if self.skip_rows:
@@ -162,25 +148,10 @@ class ExcelSource(Source):
             # Reset index to ensure continuous indexing
             df = df.reset_index(drop=True)
 
-        # Handle codebook if requested
         if self.use_codebook:
             codebook = {f"col_{i}": col for i, col in enumerate(df.columns)}
-            koobedoc = {col: f"col_{i}" for i, col in enumerate(df.columns)}
-
-            # Create scenarios with renamed columns
-            scenarios = []
-            for _, row in df.iterrows():
-                scenario_dict = {koobedoc.get(k): v for k, v in row.to_dict().items()}
-                scenarios.append(Scenario(scenario_dict))
-
-            result = ScenarioList(scenarios)
+            df.columns = list(codebook)
+        result = ScenarioList([Scenario(row) for row in df.to_dict(orient="records")])
+        if self.use_codebook:
             result.codebook = codebook
-            return result
-        else:
-            # Create scenarios with original column names
-            scenarios = []
-            for _, row in df.iterrows():
-                scenario_dict = row.to_dict()
-                scenarios.append(Scenario(scenario_dict))
-
-            return ScenarioList(scenarios)
+        return result
