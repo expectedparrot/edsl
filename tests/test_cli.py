@@ -6827,6 +6827,16 @@ class TestResults:
         assert err["code"] == "USAGE_ERROR"
         assert "ep results select" in err["suggestion"]
 
+    @pytest.mark.parametrize("command", ["first", "values"])
+    def test_single_column_rejects_repeated_flags(self, results_file, command):
+        result = CliRunner().invoke(cli_module.app, [
+            "results", command, results_file, "--column", "agent.age", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 2
+        err = json.loads(result.stdout)["error"]
+        assert err["code"] == "USAGE_ERROR"
+        assert "ep results select --file" in err["suggestion"]
+
     @pytest.mark.parametrize("value", [None, 0, ["a", "b"]])
     def test_first_distinguishes_empty_filter_from_matched_value(self, results_file, value):
         path = Path(results_file)

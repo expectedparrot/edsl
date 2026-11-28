@@ -381,7 +381,8 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("values")
     @click.argument("file_path", type=click.Path(exists=True))
-    @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
+    @click.option("--column", required=True, multiple=True, callback=_require_one_column,
+                  help="One column to extract, e.g. answer.q0. For multiple columns use ep results select.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", default=None, type=int, help="Max values.")
     def results_values(file_path, column, filter_expr, limit):
@@ -406,7 +407,8 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("first")
     @click.argument("file_path", type=click.Path(exists=True))
-    @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
+    @click.option("--column", required=True, multiple=True, callback=_require_one_column,
+                  help="One column to extract, e.g. answer.q0. For multiple columns use ep results select.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     def results_first(file_path, column, filter_expr):
         """Return the first value from one Results column.
@@ -465,6 +467,17 @@ def _select_dataset(results_obj, columns, filter_expr, order_by):
     if order_by:
         selected = selected.order_by(order_by)
     return selected.select(*columns)
+
+
+def _require_one_column(ctx, param, columns):
+    if len(columns) > 1:
+        error(
+            "USAGE_ERROR",
+            f"Expected a single --column, received {len(columns)}.",
+            "For multiple fields use ep results select --file FILE and repeat --column.",
+            exit_code=EXIT_USAGE,
+        )
+    return columns[0]
 
 
 def _column_values(results_obj, column, filter_expr):
