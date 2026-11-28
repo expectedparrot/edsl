@@ -1,6 +1,7 @@
 """Check the rendered text of saved survey questions for sample respondents."""
 
 import csv
+import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -109,6 +110,49 @@ def _run_checks(survey, cases, positions):
     return records
 
 
+_DEFAULT_COLUMNS = ("case", "question", "scope", "passed")
+_REPORT_FIELDS = (
+    *_DEFAULT_COLUMNS,
+    "result",
+    "missing_text",
+    "forbidden_text_found",
+    "unprovided_prior_answers",
+    "render_error",
+)
+
+
+def _report_columns(specs):
+    columns = {}
+    for spec in specs or _DEFAULT_COLUMNS:
+        field, sep, heading = spec.partition("=")
+        heading = heading if sep else field
+        if field not in _REPORT_FIELDS or not heading.strip() or heading in columns:
+            raise ValueError(
+                f"Invalid column {spec!r}. Use a field from {', '.join(_REPORT_FIELDS)} and unique nonempty headings."
+            )
+        columns[heading] = field
+    return columns
+
+
+def _write_report(report, records, columns):
+    with private_output(report) as temp, temp.open(
+        "w", encoding="utf-8", newline=""
+    ) as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        for record in records:
+            values = {**record, "result": "pass" if record["passed"] else "fail"}
+            row = {}
+            for heading, field in columns.items():
+                value = values.get(field, "")
+                row[heading] = (
+                    json.dumps(value, ensure_ascii=False)
+                    if isinstance(value, list)
+                    else value
+                )
+            writer.writerow(row)
+
+
 @click.command(
     "check-prompts",
     short_help="Test question wording, memory and piping across sample respondents.",
@@ -132,7 +176,14 @@ def _run_checks(survey, cases, positions):
     type=click.Path(dir_okay=False, path_type=Path),
     help="Save a CSV with every verdict, including failed checks.",
 )
-def check_prompts(survey_path, cases, rows, report):
+@click.option(
+    "--column",
+    "column_specs",
+    multiple=True,
+    metavar="FIELD[=HEADING]",
+    help="Select CSV fields in order or rename them, e.g. --column case=visit_id --column question --column result. result is pass/fail; passed is boolean.",
+)
+def check_prompts(survey_path, cases, rows, report, column_specs):
     """Render selected questions locally and check literal text, without inference.
 
     Each case supplies a name, optional answers, traits and scenario, and one
@@ -157,6 +208,12 @@ def check_prompts(survey_path, cases, rows, report):
     """
     from .surveys import _load_survey
 
+    if column_specs and not report:
+        error("USAGE_ERROR", "--column requires a CSV --output.", exit_code=EXIT_USAGE)
+    try:
+        columns = _report_columns(column_specs)
+    except ValueError as exc:
+        error("USAGE_ERROR", str(exc), exit_code=EXIT_USAGE)
     if report and (
         report.suffix.lower() != ".csv"
         or report.resolve() in {Path(survey_path).resolve(), Path(cases).resolve()}
@@ -190,16 +247,7 @@ def check_prompts(survey_path, cases, rows, report):
     records = _run_checks(survey, suite.cases, positions)
     if report:
         try:
-            with private_output(report) as temp, temp.open(
-                "w", encoding="utf-8", newline=""
-            ) as stream:
-                writer = csv.DictWriter(
-                    stream,
-                    fieldnames=["case", "question", "scope", "passed"],
-                    extrasaction="ignore",
-                )
-                writer.writeheader()
-                writer.writerows(records)
+            _write_report(report, records, columns)
         except OSError as exc:
             error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     input_hint = (

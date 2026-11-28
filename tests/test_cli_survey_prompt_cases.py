@@ -173,6 +173,32 @@ def test_csv_rows_expand_each_time_and_preserve_report_on_bad_inputs(tmp_path):
         assert [row["case"] for row in csv.DictReader(f)] == ["008", "8"]
     rows.write_text("ID,site name\n0009,Atrium\n")
     assert invoke().exit_code == 0
+    selected = CliRunner().invoke(
+        app,
+        [
+            *args,
+            "--column",
+            "case=visit_id",
+            "--column",
+            "question",
+            "--column",
+            "result",
+        ],
+        input=json.dumps(template),
+    )
+    assert selected.exit_code == 0
+    with report.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["visit_id", "question", "result"],
+            ["0009", "opening", "pass"],
+        ]
+    for bad in ["unknown", "question=", "question=visit_id"]:
+        result = CliRunner().invoke(
+            app,
+            [*args, "--column", "case=visit_id", "--column", bad],
+            input=json.dumps(template),
+        )
+        assert result.exit_code == 2
     original = report.read_bytes()
     assert b"0009" in original and b"008" not in original
     for bad in [

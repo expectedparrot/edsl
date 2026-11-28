@@ -42,4 +42,6 @@ When samples come from a CSV, JSON array or ScenarioList package, use `--rows` t
 ep surveys check-prompts survey.ep --rows visits.csv --cases template.json --output report.csv
 ```
 
+To write a joinable CSV directly, add `--column case=visit_id --column question --column result`. The `result` field contains `pass` or `fail`. Optional `missing_text` and `forbidden_text_found` fields record the literals behind a failure.
+
 Column names match exactly, including spaces. CSV values retain their spelling, including leading zeros. JSON or ScenarioList fields can carry typed scenario values or structured answers such as a checkbox list. Use text columns for case names and literal text assertions. Rerunning reads the current file and replaces the report after the cases have been validated.
