@@ -89,7 +89,7 @@ def register(agents_group: click.Group) -> None:
                 }
             )
         except CSVRecordError as exc:
-            report_csv_error(exc)
+            report_csv_error(exc, csv_path)
         except SystemExit:
             raise
         except Exception as e:

@@ -20,9 +20,26 @@ if TYPE_CHECKING:
 class CSVRecordError(ValueError):
     """A record cannot be read using the header's column layout."""
 
-    def __init__(self, message, record, start_line, end_line, **counts):
+    def __init__(
+        self,
+        message,
+        record,
+        start_line,
+        end_line,
+        *,
+        header=None,
+        fields=None,
+        **counts,
+    ):
         super().__init__(message)
-        self.details = {"record": record, "start_line": start_line, "end_line": end_line, **counts}
+        self.header = header
+        self.fields = fields
+        self.details = {
+            "record": record,
+            "start_line": start_line,
+            "end_line": end_line,
+            **counts,
+        }
 
 
 class DelimitedFileSource(Source):
@@ -95,7 +112,12 @@ class DelimitedFileSource(Source):
         else:
             # Assume it's a file path
             try:
-                with open(self.file_or_url, "r", encoding=self.encoding, newline="" if self.validate_rows else None) as f:
+                with open(
+                    self.file_or_url,
+                    "r",
+                    encoding=self.encoding,
+                    newline="" if self.validate_rows else None,
+                ) as f:
                     content = f.read()
             except UnicodeDecodeError:
                 # Try different encoding if specified encoding fails
@@ -105,7 +127,12 @@ class DelimitedFileSource(Source):
 
                 for encoding in encodings_to_try:
                     try:
-                        with open(self.file_or_url, "r", encoding=encoding, newline="" if self.validate_rows else None) as f:
+                        with open(
+                            self.file_or_url,
+                            "r",
+                            encoding=encoding,
+                            newline="" if self.validate_rows else None,
+                        ) as f:
                             content = f.read()
                         break
                     except UnicodeDecodeError:
@@ -127,7 +154,9 @@ class DelimitedFileSource(Source):
         options = dict(self.kwargs)
         if self.validate_rows:
             options["strict"] = True
-        reader = csv.reader(StringIO(content, newline=""), delimiter=self.delimiter, **options)
+        reader = csv.reader(
+            StringIO(content, newline=""), delimiter=self.delimiter, **options
+        )
 
         def records():
             number = 0 if self.has_header else 1
@@ -142,7 +171,9 @@ class DelimitedFileSource(Source):
                         raise
                     raise CSVRecordError(
                         f"CSV parsing failed at lines {start}–{reader.line_num}: {exc}.",
-                        number, start, reader.line_num,
+                        number,
+                        start,
+                        reader.line_num,
                     ) from exc
                 if self.validate_rows and not row:
                     continue
@@ -166,10 +197,18 @@ class DelimitedFileSource(Source):
                 elif self.validate_rows:
                     raise CSVRecordError(
                         f"Data record {number} (line {start}) has {len(row)} fields; the header has {len(header)}.",
-                        number, start, end, expected_fields=len(header), actual_fields=len(row),
+                        number,
+                        start,
+                        end,
+                        header=header,
+                        fields=row,
+                        expected_fields=len(header),
+                        actual_fields=len(row),
                     )
                 else:
-                    warnings.warn(f"Skipping row with {len(row)} values (expected {len(header)})")
+                    warnings.warn(
+                        f"Skipping row with {len(row)} values (expected {len(header)})"
+                    )
 
         return header, data_rows()
 
