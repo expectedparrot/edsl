@@ -225,14 +225,9 @@ def package_content_warning(obj, source, *, ref=None):
     if ref not in (None, "HEAD") or path.suffix != ".ep" or not path.is_file():
         return None
 
-    from edsl.base.git_package import git
+    from edsl.base.git_package import archived_content_changes
 
-    # ZIP extraction doesn't preserve executable bits. Only compare content.
-    changes = git(
-        obj.git.worktree_path, "-c", "core.filemode=false", "diff",
-        "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
-        "HEAD", "--", capture=True,
-    )
+    changes = archived_content_changes(obj.git.worktree_path, obj.git.commit)
     if not changes:
         return None
     if type(obj).__name__ == "Survey":
@@ -246,7 +241,7 @@ def package_content_warning(obj, source, *, ref=None):
         "code": "PACKAGE_CONTENT_MISMATCH",
         "message": "Tracked files in the archive differ from its saved revision. EDSL reopens the committed object.",
         "commit": obj.git.commit,
-        "changed_files": changes.rstrip("\0").split("\0"),
+        "changed_files": changes,
         "suggestion": suggestion,
     }
 

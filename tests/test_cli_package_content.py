@@ -39,6 +39,7 @@ def test_dirty_archive_validation_and_local_inspection(tmp_path):
     }
     for command in [
         ("inspect", handoff),
+        ("surveys", "show", handoff),
         ("surveys", "questions", handoff, "--ref", "HEAD"),
     ]:
         response = invoke(*command)
@@ -65,3 +66,23 @@ def test_other_object_type_and_untracked_sidecar(tmp_path):
     assert invoke("validate", "--file", handoff, exit_code=5)["error"]["details"][0][
         "changed_files"
     ] == [name]
+
+
+def test_check_uses_saved_revision_and_handles_checkout_line_endings(tmp_path):
+    import subprocess
+
+    from edsl.base.git_package import archived_content_changes
+
+    survey = Survey.example()
+    survey.git.save(tmp_path / "approved.ep", sync_coop=False)
+    tree = survey.git.worktree_path
+    name = "questions/000001.json"
+    path = tree / name
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    path.write_bytes(data.replace(b"\n", b"\r\n"))
+    assert archived_content_changes(tree, survey.git.commit) == []
+    subprocess.run(["git", "-C", str(tree), "update-index", "--assume-unchanged", name], check=True)
+    question = json.loads(data)
+    question["question_text"] = "New question wording"
+    path.write_text(json.dumps(question), encoding="utf-8")
+    assert archived_content_changes(tree, survey.git.commit) == [name]

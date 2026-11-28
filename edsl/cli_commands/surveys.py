@@ -750,7 +750,8 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            output(_survey_summary(survey))
+            mismatch = package_content_warning(survey, survey_path)
+            output(_survey_summary(survey), warnings=[mismatch] if mismatch else None)
         except SystemExit:
             raise
         except Exception as e:
