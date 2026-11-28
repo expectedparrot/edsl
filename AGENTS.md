@@ -275,6 +275,8 @@ Survey commands let agents construct surveys without writing Python.
 ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
 ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
 ep surveys update-question survey.ep q1 --option A --option B --option C
+ep surveys update-question survey.ep debrief --interview-guide-file moderator.md --max-turns 3 --output review.ep
+ep surveys questions review.ep
 ep surveys rename-question survey.ep q0 introduction --output renamed.ep
 ep surveys questions survey.ep
 ep surveys show survey.ep

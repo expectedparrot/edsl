@@ -286,7 +286,12 @@ def scenarios(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def surveys(ctx):
-    """Create and inspect Survey objects.
+    """Create, edit and inspect Survey objects.
+
+    Edit an existing question with ep surveys update-question. For an AI interview,
+    --interview-guide-file reads the moderator's text and --max-turns sets its
+    length. Use --output to save a separate revision. Reopen the saved settings
+    with ep surveys questions.
 
     For web survey styling and respondent settings, use ep humanize schema create.
     Use --base-schema approved.json --append-css designer.css to extend a theme.
