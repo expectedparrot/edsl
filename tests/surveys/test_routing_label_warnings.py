@@ -62,3 +62,58 @@ def test_skips_computed_answers_and_dynamic_comparands():
     for expression in ("{{ mode.answer }}.lower() == 'online'", "{{ mode.answer }} == '{{ scenario.expected }}'"):
         survey.add_skip_rule("follow", expression)
     assert routing_label_warnings(survey) == existing
+
+
+def test_locates_after_rule_and_caps_the_choices_returned_per_warning():
+    options = [f"Branch {i}" for i in range(25)]
+    branch = QuestionMultipleChoice(question_name="branch", question_text="Which branch?", question_options=options)
+    note = QuestionFreeText(question_name="note", question_text="Why?")
+    survey = Survey([branch, note])
+    survey.add_stop_rule("branch", "branch == 'Old site' or branch in ('Old site', 'Branch 24')")
+    warning, = routing_label_warnings(survey)
+    assert (warning["rule_question"], warning["phase"], warning["label"]) == ("branch", "after", "Old site")
+    assert warning["choices"] == options[:20] and warning["choice_count"] == 25
+
+
+def test_repaired_branch_and_real_free_text_match_are_valid():
+    from edsl import QuestionYesNo
+
+    callback = QuestionYesNo(question_name="callback", question_text="Call you?")
+    referral = QuestionFreeText(question_name="referral", question_text="Who referred you?")
+    when = QuestionFreeText(question_name="when", question_text="When?")
+    survey = Survey([callback, referral, when])
+    survey.add_skip_rule("when", "{{ callback.answer }} == 'No' or {{ referral.answer }} == 'Partner'")
+    assert routing_label_warnings(survey) == []
+
+
+def test_warning_report_roundtrips_and_is_replaced_on_a_clean_validation(tmp_path):
+    import csv
+
+    path, report = tmp_path / "study.ep", tmp_path / "checks" / "warnings.csv"
+    survey_with_rules().git.save(path, sync_coop=False)
+    args = ["validate", "--file", str(path), "--warnings-csv", str(report)]
+    response = CliRunner().invoke(app, args)
+    assert response.exit_code == 0, response.output
+    body = json.loads(response.output)
+    assert body["data"]["warnings_report"] == {"path": str(report), "count": 3}
+    with report.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row["label"] for row in rows] == [w["label"] for w in body["warnings"]]
+    assert json.loads(rows[0]["choices"]) == ["At a desk", "Online"]
+    Survey.example().git.save(path, sync_coop=False)
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert report.read_text().splitlines() == ["code,message"]
+
+
+def test_invalid_inputs_and_collisions_preserve_existing_files(tmp_path):
+    source = tmp_path / "source.json"
+    source.write_text('{"invalid":true}')
+    report = tmp_path / "review.csv"
+    report.write_text("previous")
+    args = ["validate", "--file", str(source), "--warnings-csv"]
+    assert CliRunner().invoke(app, args + [str(report)]).exit_code != 0
+    assert report.read_text() == "previous"
+    original = json.dumps(survey_with_rules().to_dict())
+    source.write_text(original)
+    assert CliRunner().invoke(app, args + [str(source)]).exit_code == 2
+    assert source.read_text() == original

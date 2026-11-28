@@ -89,6 +89,6 @@ def routing_label_warnings(survey):
                 "label": label,
                 "choices": choices[:20],
                 "choice_count": len(choices),
-                "suggestion": "Check the intended answer label, update the rule if needed, and verify the affected paths.",
+                "suggestion": "Check the intended answer label and verify the affected paths. To save the findings, run ep validate --file SURVEY.ep --warnings-csv review.csv.",
             })
     return warnings

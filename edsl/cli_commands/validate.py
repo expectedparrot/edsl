@@ -2,21 +2,40 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
+from pathlib import Path
 from typing import Optional
 
 import click
 
 from edsl.cli_shared import (
+    EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
     is_serialized_prompt,
     load_any_object,
     output,
+    private_output,
     read_serialized_object,
 )
+
+
+def _write_warnings_csv(path, warnings):
+    rows = [warning if isinstance(warning, dict) else {"message": warning} for warning in warnings]
+    columns = dict.fromkeys(["code", "message"])
+    for row in rows:
+        columns.update(dict.fromkeys(row))
+    with private_output(path) as temporary, temporary.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(columns))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({
+                key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+                for key, value in row.items()
+            })
 
 
 def register(app: click.Group) -> None:
@@ -28,13 +47,12 @@ def register(app: click.Group) -> None:
     @click.option("--file", "file_path", default=None, help="Path to JSON file to validate.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON string.")
     @click.option("--type", "force_type", default=None, help="Force validation as type.")
-    def validate(file_path, json_data, force_type):
+    @click.option("--warnings-csv", type=click.Path(dir_okay=False, path_type=Path), help="Save one CSV row per warning, including a header when there are none.")
+    def validate(file_path, json_data, force_type, warnings_csv):
         """Validate a question, survey, or job spec without executing."""
         raw = None
         loaded_type = None
         if file_path:
-            from pathlib import Path
-
             path = Path(file_path)
             if path.is_dir() or path.suffix == ".ep":
                 loaded = load_any_object(file_path)
@@ -64,6 +82,20 @@ def register(app: click.Group) -> None:
 
         warnings_list = []
 
+        def report(data):
+            if warnings_csv is not None:
+                source = Path(file_path).resolve() if file_path and file_path != "-" else None
+                if source and (source in warnings_csv.resolve().parents or
+                               (warnings_csv.exists() and source.samefile(warnings_csv))):
+                    error("USAGE_ERROR", "Choose a warnings report separate from the input.", exit_code=EXIT_USAGE)
+                try:
+                    _write_warnings_csv(warnings_csv, warnings_list)
+                except OSError as exc:
+                    error("WRITE_ERROR", f"Could not save warnings report: {exc}", exit_code=EXIT_ERROR)
+                data["warnings_report"] = {"path": str(warnings_csv), "count": len(warnings_list)}
+            output(data, warnings=warnings_list)
+
+
         # Detect object type
         obj_type = force_type
         if not obj_type:
@@ -90,34 +122,34 @@ def register(app: click.Group) -> None:
         try:
             if obj_type == "question":
                 normalized = _validate_question(raw, warnings_list)
-                output({"valid": True, "object_type": "question", "normalized": normalized}, warnings=warnings_list)
+                report({"valid": True, "object_type": "question", "normalized": normalized})
             elif obj_type == "job":
                 from edsl.jobs import Jobs
                 from .routing_labels import routing_label_warnings
 
                 job = Jobs.from_dict(raw)
                 warnings_list.extend(routing_label_warnings(job.survey))
-                output({"valid": True, "object_type": "job", "normalized": raw}, warnings=warnings_list)
+                report({"valid": True, "object_type": "job", "normalized": raw})
             elif obj_type == "job_lightweight":
                 _validate_lightweight_job(raw, warnings_list)
-                output({"valid": True, "object_type": "job_lightweight", "normalized": raw}, warnings=warnings_list)
+                report({"valid": True, "object_type": "job_lightweight", "normalized": raw})
             elif obj_type == "survey":
                 from edsl.surveys import Survey
                 from .routing_labels import routing_label_warnings
 
                 survey = Survey.from_dict(raw)
                 warnings_list.extend(routing_label_warnings(survey))
-                output({"valid": True, "object_type": "survey", "normalized": raw}, warnings=warnings_list)
+                report({"valid": True, "object_type": "survey", "normalized": raw})
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList
                 AgentList.from_dict(raw)
-                output({"valid": True, "object_type": "agent_list", "normalized": raw}, warnings=warnings_list)
+                report({"valid": True, "object_type": "agent_list", "normalized": raw})
             elif obj_type == "scenario_list":
                 from edsl.scenarios import ScenarioList
                 ScenarioList.from_dict(raw)
-                output({"valid": True, "object_type": "scenario_list", "normalized": raw}, warnings=warnings_list)
+                report({"valid": True, "object_type": "scenario_list", "normalized": raw})
             elif obj_type == "prompt":
-                output(_validate_prompt(raw, warnings_list), warnings=warnings_list)
+                report(_validate_prompt(raw, warnings_list))
             else:
                 error("VALIDATION_ERROR", "Could not determine object type from input.",
                        suggestion="Use --type to specify: question, survey, job, agent_list, scenario_list, prompt.",
