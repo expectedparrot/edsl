@@ -282,6 +282,28 @@ Question-order blocks contain at least two contiguous, independent questions in 
 
 If validation fails, correct the reported problem before running the object.
 
+### Check a Word programming proof
+
+Send a vendor an editable programming specification, check the returned proof
+locally, then save the survey it describes.
+
+```bash
+ep surveys export-docx survey.ep --output proof.docx
+ep validate --file revised.docx
+ep surveys import-docx revised.docx --output revised.ep
+```
+
+Validation reads the visible EDSL question headings, choice codes and routing
+instructions. A successful response includes the reconstructed survey. A rule
+comparing a coded answer to `2.5` in a three-option question returns a validation
+error naming that question and its allowed code range. A numerical question can
+still have a fractional threshold.
+
+For an ordinary Word questionnaire, the CLI reports the unrecognized format
+and previews up to 20 body paragraphs. Read the original for any tables or
+remaining text. Use the recovered wording and field notes with
+`ep surveys create`, `ep surveys add-question`, and the appropriate survey rules.
+
 ## Preview saved objects in Markdown
 
 ```bash

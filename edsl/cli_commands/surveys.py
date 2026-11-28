@@ -13,6 +13,7 @@ from edsl.cli_shared import (
     EXIT_VALIDATION,
     error,
     load_any_object,
+    load_survey_docx,
     markdown_page,
     output,
     raw_output_written,
@@ -44,11 +45,12 @@ def register(surveys_group: click.Group) -> None:
     @click.argument("docx_path", type=click.Path(exists=True))
     @click.option("--output", "output_path", required=True, help="Output Survey .ep package, JSON file, or '-' for raw JSON stdout.")
     def import_docx(docx_path: str, output_path: str):
-        """Import a vendor-ready DOCX as a Survey."""
-        try:
-            from edsl.surveys import Survey
+        """Rebuild a Survey from an EDSL programming DOCX and its visible edits.
 
-            survey = Survey.from_docx(docx_path)
+        Check a proof before saving with ep validate --file proof.docx.
+        """
+        try:
+            survey = load_survey_docx(docx_path)
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return

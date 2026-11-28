@@ -149,6 +149,28 @@ def read_package_manifest(path: Path) -> dict:
             return json.loads(manifest_file.read().decode("utf-8"))
 
 
+def load_survey_docx(path):
+    """Read the visible Word questionnaire fields for import and validation."""
+    from edsl.surveys import Survey
+    from edsl.surveys.survey_export import UnrecognizedSurveyDocx
+
+    if not Path(path).is_file():
+        error("FILE_NOT_FOUND", f"Word document not found: {path}", exit_code=EXIT_NOT_FOUND)
+    try:
+        return Survey.from_docx(path)
+    except UnrecognizedSurveyDocx as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Read the questionnaire wording and field notes, then use 'ep surveys create' and "
+              "'ep surveys add-question' to build a Survey. The preview contains body paragraphs only.",
+              exit_code=EXIT_VALIDATION, details=[exc.preview])
+    except ImportError as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Install the edsl[file-formats] extra.", EXIT_ERROR)
+    except ValueError as exc:
+        error("VALIDATION_ERROR", str(exc), "Check the question IDs, response codes and visible routing instructions in the Word proof.", EXIT_VALIDATION)
+    except Exception as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Check that the file is a readable .docx document.", EXIT_ERROR)
+
+
 def read_serialized_object(path: Path) -> dict:
     if str(path) == "-":
         return read_json_file("-")
