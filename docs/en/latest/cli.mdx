@@ -282,6 +282,21 @@ The command renders locally without inference. A check can specify `scope` as
 `user`, `system`, or `either` (the default). Expectation failures return exit
 code 5, with all verdicts in the JSON details and the requested CSV.
 
+If the examples come from a table that changes each week, use field references
+in the same cases file. For example, the template below uses the CSV's visit ID
+as the case name and looks for that visitor's own tasting note in the comparison.
+
+```json
+{"cases":[{"name":{"$field":"visit_id"},"answers":{"first_note":{"$field":"note"}},"checks":[{"question":"comparison","expect_text":[{"$field":"note"}]}]}]}
+```
+
+```bash
+ep surveys check-prompts tasting.ep --cases template.json --rows visits.csv --output report.csv
+```
+
+CSV preserves strings including leading zeros. A JSON array of records or a
+saved ScenarioList can supply typed values such as a list of checkbox answers.
+
 ### Edit the inputs to a simulation
 
 Use `edit-item` with a local agent, scenario, or model list. Positions start at zero. A patch merges nested fields, so changing one trait or model parameter preserves its siblings. Insert without an index to append, or use `--remove --index N` to delete an item. Pass `--output` to write a separate list.

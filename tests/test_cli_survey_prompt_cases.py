@@ -125,3 +125,102 @@ def test_reports_omitted_memory_and_piped_answers_without_failing_intentional_om
         "unprovided_prior_answers"
         not in json.loads(invoke().output)["data"]["checks"][0]
     )
+
+
+def test_csv_rows_expand_each_time_and_preserve_report_on_bad_inputs(tmp_path):
+    survey = Survey(
+        [
+            QuestionFreeText(
+                question_name="opening", question_text="Visit {{ scenario.place }}."
+            )
+        ]
+    )
+    path = tmp_path / "survey.ep"
+    survey.git.save(path, sync_coop=False)
+    template = {
+        "cases": [
+            {
+                "name": {"$field": "ID"},
+                "scenario": {"place": {"$field": "site name"}},
+                "checks": [
+                    {"question": "opening", "expect_text": [{"$field": "site name"}]}
+                ],
+            }
+        ]
+    }
+    rows = tmp_path / "rows.csv"
+    rows.write_text(
+        '\ufeffID,site name\r\n008,"Quai, ouest"\r\n8,Annex\r\n', encoding="utf-8"
+    )
+    report = tmp_path / "audit.csv"
+    args = [
+        "surveys",
+        "check-prompts",
+        str(path),
+        "--cases",
+        "-",
+        "--rows",
+        str(rows),
+        "-o",
+        str(report),
+    ]
+
+    def invoke():
+        return CliRunner().invoke(app, args, input=json.dumps(template))
+
+    assert invoke().exit_code == 0
+    with report.open(newline="") as f:
+        assert [row["case"] for row in csv.DictReader(f)] == ["008", "8"]
+    rows.write_text("ID,site name\n0009,Atrium\n")
+    assert invoke().exit_code == 0
+    original = report.read_bytes()
+    assert b"0009" in original and b"008" not in original
+    for bad in [
+        "ID,name\n1,Annex\n",
+        "ID,ID\n1,2\n",
+        "ID,site name\n1\n",
+        "ID,site name\n1,A\n1,B\n",
+        "ID,site name\n",
+    ]:
+        rows.write_text(bad)
+        result = invoke()
+        assert result.exit_code == 2 and json.loads(result.output)["status"] == "error"
+        assert report.read_bytes() == original
+    rows.write_text("ID,site name\n9,A\n")
+    args[-1] = str(rows)
+    assert invoke().exit_code == 2 and rows.read_text().endswith("9,A\n")
+
+
+def test_typed_row_references_are_preserved_and_never_expanded_as_templates(tmp_path):
+    from edsl import Scenario, ScenarioList
+    from edsl.cli_commands.prompt_case_rows import expand_prompt_cases
+
+    one = {
+        "id": "q01",
+        "answers": ["A", "B"],
+        "nested": {"$field": "not_a_reference"},
+        "count": 0,
+    }
+    cases = {
+        "cases": [
+            {
+                "name": {"$field": "id"},
+                "answers": {
+                    "first": {"$field": "answers"},
+                    "second": {"$field": "nested"},
+                },
+                "scenario": {"n": {"$field": "count"}},
+            }
+        ]
+    }
+    raw = tmp_path / "rows.json"
+    raw.write_text(json.dumps([one]))
+    package = tmp_path / "rows.ep"
+    ScenarioList([Scenario(one)]).git.save(package, sync_coop=False)
+    for source in (raw, package):
+        row = expand_prompt_cases(cases, source)["cases"][0]
+        assert row == {
+            "name": "q01",
+            "answers": {"first": ["A", "B"], "second": {"$field": "not_a_reference"}},
+            "scenario": {"n": 0},
+        }

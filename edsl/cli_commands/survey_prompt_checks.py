@@ -121,13 +121,18 @@ def _run_checks(survey, cases, positions):
     help="JSON file of named prompt cases, or '-' for stdin.",
 )
 @click.option(
+    "--rows",
+    type=click.Path(exists=True, path_type=Path),
+    help='Expand the case templates once per CSV, JSON or ScenarioList .ep row. Use {"$field":"column"} for a value.',
+)
+@click.option(
     "--output",
     "-o",
     "report",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Save a CSV with every verdict, including failed checks.",
 )
-def check_prompts(survey_path, cases, report):
+def check_prompts(survey_path, cases, rows, report):
     """Render selected questions locally and check literal text, without inference.
 
     Each case supplies a name, optional answers, traits and scenario, and one
@@ -145,12 +150,23 @@ def check_prompts(survey_path, cases, report):
       "checks":[{"question":"closing","expect_text":["bright"]}]}]}
 
     ep surveys check-prompts survey.ep --cases visits.json --output report.csv
+
+    For a changing table, put {"$field":"visit_id"} in the case name and
+    {"$field":"source column"} wherever a case needs a value.
+    ep surveys check-prompts survey.ep --cases template.json --rows visits.csv -o report.csv
     """
     from .surveys import _load_survey
 
     if report and (
         report.suffix.lower() != ".csv"
         or report.resolve() in {Path(survey_path).resolve(), Path(cases).resolve()}
+        or (
+            rows
+            and (
+                report.resolve() == rows.resolve()
+                or rows.resolve() in report.resolve().parents
+            )
+        )
     ):
         error(
             "USAGE_ERROR", "Choose a separate .csv report file.", exit_code=EXIT_USAGE
@@ -161,9 +177,14 @@ def check_prompts(survey_path, cases, report):
         error("INVALID_SURVEY", str(exc), exit_code=EXIT_VALIDATION)
     positions = {name: index for index, name in enumerate(survey.question_names)}
     try:
-        suite = PromptSuite.model_validate(read_json_file(cases))
+        document = read_json_file(cases)
+        if rows:
+            from .prompt_case_rows import expand_prompt_cases
+
+            document = expand_prompt_cases(document, rows)
+        suite = PromptSuite.model_validate(document)
         _validate_cases(suite.cases, positions)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, csv.Error) as exc:
         error("INVALID_PROMPT_CASES", str(exc), exit_code=EXIT_USAGE)
 
     records = _run_checks(survey, suite.cases, positions)
