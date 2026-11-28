@@ -332,7 +332,8 @@ def _survey_diff_summary(
                             "questions_to_randomize": "Randomization", "options_to_pin": "Pinned options",
                             "question_groups": "Question groups", "name": "Survey name"}
             label = f"Changed {field_labels.get(name, name.replace('_', ' '))}"
-            detail = json.dumps({k: change[k] for k in ("before", "after") if k in change}, ensure_ascii=False)
+            details = change.get("assignment_before_routing") or {k: change[k] for k in ("before", "after") if k in change}
+            detail = json.dumps(details, ensure_ascii=False)
             if len(detail) > 400:
                 detail = detail[:400] + "… (see patch)"
         elif role == "order":

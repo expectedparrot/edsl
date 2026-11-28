@@ -37,6 +37,57 @@ def _changed_values(before, after):
     return changes
 
 
+def sampling_assignment(policy):
+    """Describe the v1 sample before interview routing is applied."""
+    if (
+        not isinstance(policy, dict)
+        or policy.get("version") != 1
+        or policy.get("method") != "uniform_without_replacement"
+    ):
+        return None
+    eligible = policy.get("eligible_questions")
+    required = policy.get("required_questions")
+    size = policy.get("sample_size")
+    if (
+        not isinstance(eligible, list)
+        or not isinstance(required, list)
+        or type(size) is not int
+    ):
+        return None
+    remaining = size - len(required)
+    if not 0 <= remaining <= len(eligible) - len(required) or not all(
+        name in eligible for name in required
+    ):
+        return None
+    optional = [name for name in eligible if name not in required]
+    return {
+        "total_from_eligible_questions": size,
+        "required_within_total": required,
+        "additional_slots": remaining,
+        "additional_candidates": optional if remaining else [],
+        "never_sampled": [] if remaining else optional,
+    }
+
+
+def _settings(definition):
+    settings = {k: v for k, v in definition.items() if k != "questions"}
+    # MemoryPlan caches ordered question names and texts as well as recall links.
+    # Report a divergent cache, but don't call an exact copy of a wording edit a
+    # change to the memory policy. Preserve all other memory fields.
+    memory = settings.get("memory_plan")
+    if isinstance(memory, dict):
+        memory = dict(memory)
+        questions = [q for q in definition["questions"] if "question_name" in q]
+        for cached, field in (
+            ("survey_question_names", "question_name"),
+            ("survey_question_texts", "question_text"),
+        ):
+            if memory.get(cached) == [q.get(field) for q in questions]:
+                del memory[cached]
+        settings["memory_plan"] = memory
+    return settings
+
+
 def survey_changes(before, after):
     """List added/removed/edited elements, reordered common elements, and settings."""
     old = _elements(before)
@@ -82,10 +133,13 @@ def survey_changes(before, after):
             }
         )
 
-    old_settings = {k: v for k, v in before.items() if k != "questions"}
-    new_settings = {k: v for k, v in after.items() if k != "questions"}
-    for field, delta in _changed_values(old_settings, new_settings).items():
-        changes.append(
-            {"kind": "changed", "element": "setting", "name": field, **delta}
-        )
+    for field, delta in _changed_values(_settings(before), _settings(after)).items():
+        change = {"kind": "changed", "element": "setting", "name": field, **delta}
+        if field == "question_sampling":
+            change["assignment_before_routing"] = {
+                side: assignment
+                for side, policy in delta.items()
+                if (assignment := sampling_assignment(policy)) is not None
+            }
+        changes.append(change)
     return changes

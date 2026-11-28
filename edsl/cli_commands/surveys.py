@@ -933,6 +933,8 @@ def _load_survey(path: str, *, preview=False):
 
 
 def _survey_summary(survey, saved: dict | None = None) -> dict:
+    from edsl.surveys.revision_diff import sampling_assignment
+
     rules = _non_default_rules(survey)
     data = {
         "object_type": "Survey",
@@ -952,6 +954,8 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if survey.question_sampling:
+        data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
         data["saved"] = saved
     return data

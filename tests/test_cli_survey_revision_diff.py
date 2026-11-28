@@ -44,6 +44,15 @@ def test_history_includes_experimental_policies_in_cli_and_viewer(tmp_path):
     assert set(changes) == {"question_sampling", "scale_direction_randomization"}
     assert changes["question_sampling"]["before"]["sample_size"] == 2
     assert changes["question_sampling"]["after"]["required_questions"] == ["a"]
+    assignment = changes["question_sampling"]["assignment_before_routing"]
+    assert assignment["before"]["additional_slots"] == 2
+    assert assignment["after"] == {
+        "total_from_eligible_questions": 1,
+        "required_within_total": ["a"],
+        "additional_slots": 0,
+        "additional_candidates": [],
+        "never_sampled": ["b", "c"],
+    }
     assert "before" not in changes["scale_direction_randomization"]
     html = _survey_diff_summary(survey.git.worktree_path, "HEAD^", "HEAD")
     assert {item["label"] for item in html} == {
@@ -60,7 +69,7 @@ def test_compare_independent_packages_and_select_ref(tmp_path):
     first.git.save(b, message="Independent archive")
     assert invoke(a, b)["data"]["changed"] is False
     Survey([QuestionFreeText(question_name="q", question_text="When?")]).git.save(b)
-    field = invoke(a, b)["data"]["changes"][0]
+    (field,) = invoke(a, b)["data"]["changes"]
     assert field["fields"]["question_text"] == {"before": "Why?", "after": "When?"}
     assert not invoke(a, b, "--to-ref", "HEAD^")["data"]["changed"]
     assert invoke(a, code=5)["error"]["code"] == "SURVEY_DIFF_ERROR"
@@ -84,3 +93,22 @@ def test_insertions_reordering_instructions_and_new_settings_are_detected():
     assert changes[1]["fields"] == {"text": {"before": "First", "after": "Second"}}
     assert changes[2]["after"] == ["b", "brief", "c", "a"]
     assert changes[3]["name"] == "future_policy"
+
+
+def test_preserves_real_recall_changes_and_divergent_cached_text():
+    q = {"question_name": "q", "question_text": "Why?"}
+    original = {
+        "questions": [q],
+        "memory_plan": {"survey_question_texts": ["Why?"], "data": {}},
+    }
+    changed = {
+        "questions": [q],
+        "memory_plan": {
+            "survey_question_texts": ["Older wording"],
+            "data": {"follow": {"prior_questions": ["q"]}},
+        },
+    }
+    (change,) = survey_changes(original, changed)
+    assert change["name"] == "memory_plan"
+    assert change["before"] == {"data": {}}
+    assert change["after"] == changed["memory_plan"]
