@@ -97,3 +97,53 @@ def test_export_mismatches_but_keep_report_on_invalid_input(tmp_path):
     cases.write_text("[]")
     assert CliRunner().invoke(app, [*args, "-o", str(report)]).exit_code == 2
     assert report.read_bytes() == original
+
+
+def test_export_selected_response_schemas_with_independent_local_definitions(tmp_path):
+    from edsl import QuestionDistribution, QuestionNumericalRange
+
+    window = QuestionNumericalRange(
+        question_name="window", question_text="How long?", min_value=5, max_value=95
+    )
+    mix = QuestionDistribution(
+        question_name="mix",
+        question_text="How likely?",
+        question_options=["On time", "Late"],
+    )
+    survey = Survey([window, mix, QuestionBudget.example()])
+    source = tmp_path / "dispatch.ep"
+    survey.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    runner = CliRunner()
+    args = ["surveys", "response-schema", str(source)]
+    all_schemas = json.loads(runner.invoke(app, args).output)["data"]["schemas"]
+    assert list(all_schemas) == survey.question_names
+    assert all("answer" in schema["required"] for schema in all_schemas.values())
+    answer = all_schemas["window"]["properties"]["answer"]
+    interval = all_schemas["window"]["$defs"][answer["$ref"].split("/")[-1]]
+    assert interval["properties"]["min"]["minimum"] == 5
+    assert interval["properties"]["max"]["maximum"] == 95
+    target = tmp_path / "contracts.json"
+    result = runner.invoke(app, [*args, "mix", "window", "-o", str(target)])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(target.read_text())
+    assert list(saved) == ["mix", "window"]
+    assert saved == {n: all_schemas[n] for n in saved}
+    assert saved["mix"]["properties"]["answer"]["required"] == ["On time", "Late"]
+    for bad in [["unknown"], ["window", "window"]]:
+        result = runner.invoke(app, [*args, *bad, "-o", str(target)])
+        assert result.exit_code == 2 and json.loads(result.output)["status"] == "error"
+        assert json.loads(target.read_text()) == saved
+    assert source.read_bytes() == original
+
+
+def test_response_schema_invalid_input_leaves_existing_report_intact(tmp_path):
+    source = tmp_path / "bad.ep"
+    source.write_bytes(b"not a survey package")
+    target = tmp_path / "report.json"
+    target.write_text("prior")
+    result = CliRunner().invoke(
+        app, ["surveys", "response-schema", str(source), "-o", str(target)]
+    )
+    assert result.exit_code and json.loads(result.output)["status"] == "error"
+    assert target.read_text() == "prior"

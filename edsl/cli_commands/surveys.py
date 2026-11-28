@@ -21,9 +21,10 @@ from edsl.cli_shared import (
 
 
 def register(surveys_group: click.Group) -> None:
-    from .survey_answers import check_answers
+    from .survey_answers import check_answers, response_schema
 
     surveys_group.add_command(check_answers)
+    surveys_group.add_command(response_schema)
 
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))

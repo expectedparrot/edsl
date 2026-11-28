@@ -18,7 +18,6 @@ from edsl.cli_shared import (
 )
 from edsl.questions.exceptions import QuestionAnswerValidationError
 
-
 _REPORT_COLUMNS = (
     "case_id",
     "question",
@@ -75,6 +74,7 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
 
     Each case has question and answer, with optional case_id and expected
     ("accept" or "reject"). Omit expected to observe the actual behavior.
+    Use ep surveys response-schema to inspect the expected response shape.
     All expectations are checked in one invocation. A mismatch exits 5 and
     error.details contains the full set of observations.
 
@@ -137,7 +137,7 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
             error(
                 "VALIDATION_ERROR",
                 f"{failures} of {len(checks)} answer cases disagreed with expectations.",
-                suggestion="Compare expected and observed in details, then review the saved question's constraints.",
+                suggestion="Compare expected and observed in details, then inspect the question with ep surveys response-schema.",
                 details=checks,
                 exit_code=EXIT_VALIDATION,
             )
@@ -221,3 +221,94 @@ def _check_cases(survey, items):
             )
         checks.append(check)
     return checks
+
+
+@click.command(
+    "response-schema",
+    short_help="Inspect or export saved questions' JSON response schemas.",
+)
+@click.argument("survey_path", type=click.Path(exists=True))
+@click.argument("question_names", nargs=-1)
+@click.option(
+    "--output",
+    "-o",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write a JSON object keyed by question name.",
+)
+def response_schema(survey_path, question_names, output_path):
+    """Show JSON Schema for the structured response to each selected question.
+
+    Supply question names in the desired order, or omit them for the whole
+    survey. Each schema describes a response record with an answer field.
+    Its local references resolve within that question's schema. These are
+    saved, unrendered questions. Additional Python validators may enforce
+    rules such as ordering and totals. Test actual values with check-answers.
+
+    \b
+    ep surveys response-schema survey.ep
+    ep surveys response-schema survey.ep arrival forecast --output contracts.json
+    """
+    from pydantic.json_schema import GenerateJsonSchema
+    from .surveys import _load_survey
+
+    if output_path:
+        target = output_path.resolve()
+        source = Path(survey_path).resolve()
+        if (
+            output_path.suffix.lower() != ".json"
+            or target == source
+            or source in target.parents
+        ):
+            error(
+                "USAGE_ERROR",
+                "Choose a separate .json file outside the input survey.",
+                exit_code=EXIT_USAGE,
+            )
+    try:
+        survey = _load_survey(survey_path, preview=True)
+    except Exception as exc:
+        error(
+            "INVALID_SURVEY",
+            f"Could not load the saved survey: {exc}",
+            exit_code=EXIT_VALIDATION,
+        )
+    questions = survey.question_names_to_questions()
+    names = question_names or list(questions)
+    missing = [name for name in names if name not in questions]
+    if missing or len(names) != len(set(names)):
+        error(
+            "USAGE_ERROR",
+            (
+                f"Unknown questions: {', '.join(missing)}."
+                if missing
+                else "Supply each question name once."
+            ),
+            suggestion=f"Available questions: {', '.join(questions)}.",
+            exit_code=EXIT_USAGE,
+        )
+    schemas = {}
+    for name in names:
+        try:
+            schema = questions[name].response_model.model_json_schema(mode="validation")
+            schema.setdefault("$schema", GenerateJsonSchema.schema_dialect)
+            schemas[name] = schema
+        except Exception as exc:
+            error(
+                "RESPONSE_SCHEMA_ERROR",
+                f"Could not generate JSON Schema for question {name!r}: {exc}",
+                suggestion="Select questions with a structured response model that supports JSON Schema.",
+                exit_code=EXIT_VALIDATION,
+            )
+    if output_path:
+        try:
+            with private_output(output_path) as temp:
+                temp.write_text(
+                    json.dumps(schemas, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+        except OSError as exc:
+            error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
+        output({"saved": {"path": str(output_path), "question_names": list(schemas)}})
+    else:
+        output({"schemas": schemas})
