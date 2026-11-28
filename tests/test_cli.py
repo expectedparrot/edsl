@@ -2902,6 +2902,27 @@ class TestJobsCli:
             "results": "ep jobs results original-job --output partial-results.ep",
         }
 
+    @pytest.mark.parametrize("prefix", ["", "https://example.com/content/"])
+    def test_inspect_remote_results_exposes_job_lookup(self, tmp_path, monkeypatch, prefix):
+        import edsl.cli_commands.inspect as inspect_command
+        from edsl.results import Results
+
+        identifier = "feac9f17-7b35-4e00-9e6b-69e0859d2499"
+        obj = Results.example()
+        monkeypatch.setattr(inspect_command, "load_any_object", lambda *args, **kwargs: obj)
+        runner = CliRunner()
+        outcome = runner.invoke(cli_module.app, ["inspect", prefix + identifier])
+        assert outcome.exit_code == 0, outcome.output
+        info = json.loads(outcome.output)["data"]
+        assert info["commands"]["job_status"] == f"ep jobs status --results {identifier}"
+
+        local = tmp_path / identifier
+        local.touch()
+        for target in (str(local), "https://example.com/content/team/" + identifier, "-"):
+            outcome = runner.invoke(cli_module.app, ["inspect", target])
+            assert outcome.exit_code == 0, outcome.output
+            assert "commands" not in json.loads(outcome.output)["data"]
+
     def test_jobs_cancel_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["jobs", "cancel", "job-uuid"])
 

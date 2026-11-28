@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import click
 
@@ -95,6 +97,16 @@ def register(app: click.Group) -> None:
                 )
             obj = load_any_object(target, expected_object_type=object_type)
             data = _summary(obj, sample=3 if sample is None else max(0, sample))
+            if data["object_type"] == "Results" and target != "-" and not Path(target).exists():
+                result_id = _remote_results_uuid(target)
+                if result_id:
+                    data = {
+                        "commands": {
+                            "job_status": f"ep jobs status --results {result_id}",
+                            "download": f"ep jobs results --results {result_id} --output results.ep",
+                        },
+                        **data,
+                    }
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
@@ -118,6 +130,19 @@ def register(app: click.Group) -> None:
                 suggestion="Check the path, UUID, URL, or --type value.",
                 exit_code=EXIT_ERROR,
             )
+
+
+def _remote_results_uuid(target):
+    # Content URLs may also end in owner/alias, which cannot identify a job.
+    if target.startswith(("http://", "https://")):
+        parts = urlsplit(target).path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "content":
+            return None
+        target = parts[1]
+    try:
+        return UUID(target)
+    except ValueError:
+        return None
 
 
 def _summary(obj, sample: int) -> dict:
