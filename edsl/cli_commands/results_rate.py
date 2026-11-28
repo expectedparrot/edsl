@@ -2,6 +2,7 @@
 
 import csv
 import json
+import shlex
 from math import isfinite
 from pathlib import Path
 
@@ -171,7 +172,21 @@ def results_rate(
     selected. An empty list is an answered row with no selections. With --weight,
     percent is the share of answering weight that matched. A zero base has no percent.
     """
-    if (value is None) == (value_json is None):
+    if value is None and value_json is None:
+        counts = shlex.join(["ep", "results", "review", file_path, "--column", column])
+        # Review summarizes the whole file. Do not suggest it for a filtered subset.
+        suggestion = "Use --value LABEL for a text answer or --value-json for a number or boolean."
+        if not filter_expr and not weight:
+            suggestion += (
+                f" To see overall answer counts across the file, run {counts}."
+            )
+        error(
+            "USAGE_ERROR",
+            "Choose an answer to calculate its response rate.",
+            suggestion,
+            EXIT_USAGE,
+        )
+    if value is not None and value_json is not None:
         error(
             "USAGE_ERROR",
             "Supply exactly one of --value TEXT or --value-json JSON.",

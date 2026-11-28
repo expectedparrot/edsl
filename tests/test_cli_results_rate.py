@@ -217,3 +217,23 @@ def test_weighted_rate_handles_very_large_weights(tmp_path):
     assert "range" in error["message"]
     (row,) = run(path, *args, "--filter", "answer.choice == 'Yes'")["data"]["rows"]
     assert row["percent"] == 100
+
+
+def test_missing_rate_target_links_to_exact_overall_counts(tmp_path):
+    import shlex
+
+    path = saved(tmp_path, [("01", "Yes")]).rename(tmp_path / "this study.ep")
+    error = run(path, "--group-by", "scenario.site", success=False)["error"]
+    assert error["code"] == "USAGE_ERROR"
+    assert "--value LABEL" in error["suggestion"]
+    prefix, command = error["suggestion"].split("run ")
+    assert "overall" in prefix
+    args = shlex.split(command.removesuffix("."))
+    assert args == ["ep", "results", "review", str(path), "--column", "answer.choice"]
+    review = CliRunner().invoke(app, args[1:])
+    assert json.loads(review.output)["data"]["answer_distributions"][0]["unique"] == 1
+    for flags in (("--filter", "scenario.site == '01'"), ("--weight", "scenario.w")):
+        assert (
+            "results review"
+            not in run(path, *flags, success=False)["error"]["suggestion"]
+        )
