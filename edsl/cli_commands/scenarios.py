@@ -117,6 +117,10 @@ def register(scenarios_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    from .scenario_join import join_scenarios
+
+    scenarios_group.add_command(join_scenarios)
+
     @scenarios_group.command("transform")
     @click.argument("scenarios_path")
     @click.option("--select", "select_fields", multiple=True, help="Field to keep. Repeat for multiple fields.")

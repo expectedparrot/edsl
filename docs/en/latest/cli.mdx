@@ -180,6 +180,18 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+### Enrich scenarios from a lookup table
+
+For a study where each visit needs the correct site's rate for the period, attach it before building the job. Each combination of the repeated `--on` fields must identify a single lookup row.
+
+```bash
+ep scenarios join visits.ep rates.ep --on site --on period \
+  --id-field visit_id --output priced-visits.ep
+```
+
+The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must have a rate. Duplicate lookup keys fail with both lookup row positions. Non-key fields must have distinct names across inputs.
+
+
 To read a survey in the terminal, print its Markdown questionnaire or save it for review:
 
 ```bash
