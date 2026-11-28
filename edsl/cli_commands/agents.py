@@ -98,8 +98,8 @@ def register(agents_group: click.Group) -> None:
 
     @agents_group.command("transform")
     @click.argument("agents_path")
-    @click.option("--select", "select_traits", multiple=True, help="Select traits only. To retain agent names or instructions, use --keep.")
-    @click.option("--keep", "keep_fields", multiple=True, help="Keep a trait or agent field. Repeat for each, including name and instruction when needed.")
+    @click.option("--select", "select_traits", multiple=True, help="Select traits. Add --keep name or --keep instruction to retain those fields.")
+    @click.option("--keep", "keep_fields", multiple=True, help="Keep a trait or agent field alongside any selected traits. Repeat for additional fields.")
     @click.option("--drop", "drop_traits", multiple=True, help="Trait to drop. Repeat for multiple traits.")
     @click.option("--rename", "renames", multiple=True, help="Rename trait as OLD=NEW. Repeat for multiple traits.")
     @click.option("--filter", "filter_expression", default=None, help="Filter expression evaluated against agent traits.")
@@ -132,12 +132,6 @@ def register(agents_group: click.Group) -> None:
           ep agents transform agents.ep --filter "age >= 30" --sample 10 --seed demo
           ep agents transform agents.ep --rename role=occupation --add-trait cohort='"A"'
         """
-        if select_traits and keep_fields:
-            error(
-                "USAGE_ERROR", "--select and --keep specify different projections.",
-                suggestion="Use repeated --keep flags for all traits and agent fields you want to retain.",
-                exit_code=EXIT_USAGE,
-            )
         warnings = []
         try:
             from edsl import AgentList
@@ -148,7 +142,9 @@ def register(agents_group: click.Group) -> None:
 
             if filter_expression:
                 agents = agents.filter(filter_expression)
-            if select_traits:
+            if keep_fields:
+                agents = agents.keep(*select_traits, *keep_fields)
+            elif select_traits:
                 selected = agents.select(*select_traits)
                 if any(
                     original.name != result.name or original.instruction != result.instruction
@@ -156,11 +152,9 @@ def register(agents_group: click.Group) -> None:
                 ):
                     warnings.append(
                         "Trait selection removed agent names or reset instructions. To retain them, "
-                        "use --keep name --keep instruction and repeat --keep for each desired trait."
+                        "add --keep name --keep instruction to the selection."
                     )
                 agents = selected
-            if keep_fields:
-                agents = agents.keep(*keep_fields)
             if drop_traits:
                 agents = agents.drop(*drop_traits)
             for old_name, new_name in _parse_renames(renames).items():

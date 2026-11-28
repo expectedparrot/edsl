@@ -678,11 +678,16 @@ class TestObjectTransformCli:
         assert [a.codebook for a in kept] == [{"role": "Job"}, {"role": "Job"}]
         assert source.read_bytes() == original_bytes
 
+        mixed = CliRunner().invoke(cli_module.app, [
+            *args, "--select", "role", "--keep", "name", "--keep", "instruction",
+        ])
+        assert mixed.exit_code == 0, mixed.output
+        assert AgentList.git.load(destination, sync_coop=False).to_dict() == kept.to_dict()
+
         before = destination.read_bytes()
-        for flags in (["--keep", "rol"], ["--keep", "name", "--select", "role"]):
-            invalid = CliRunner().invoke(cli_module.app, [*args, *flags])
-            assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
-            assert destination.read_bytes() == before
+        invalid = CliRunner().invoke(cli_module.app, [*args, "--keep", "rol"])
+        assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
+        assert destination.read_bytes() == before
 
         selected = CliRunner().invoke(cli_module.app, [*args, "--select", "role"])
         assert selected.exit_code == 0, selected.output

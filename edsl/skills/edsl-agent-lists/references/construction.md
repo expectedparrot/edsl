@@ -32,7 +32,7 @@ the output with `ep inspect agents.ep` or `AgentList.git.load("agents.ep")`.
 To keep the same respondents and their directions in a smaller simulation panel, include the agent fields alongside the desired traits:
 
 ```sh
-ep agents transform panel.ep --keep name --keep instruction --keep role --output briefing.ep
+ep agents transform panel.ep --select role --keep name --keep instruction --output briefing.ep
 ```
 
 Repeat `--keep` for each additional trait. EDSL carries its codebook description with it.
