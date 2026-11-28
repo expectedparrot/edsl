@@ -16,6 +16,8 @@ To test an instrument's saved answer constraints without running a job, use
 `ep surveys check-answers survey.ep --cases checks.json`. Supply a JSON array
 of cases such as `{"case_id":"zero","question":"quantity","answer":0,"expected":"accept"}`.
 Rejected values, normalized answers and expectation mismatches appear in the JSON receipt.
+Use `--output audit.csv` to save all decisions, including mismatches. Repeat
+`--column` to choose the report fields and their order.
 
 EDSL questions are stateless by default. When a later question depends on an earlier choice, pipe each relevant answer into its question text with `{{ question_name.answer }}` or use an appropriate memory mode. Do not add unrelated prior answers.
 

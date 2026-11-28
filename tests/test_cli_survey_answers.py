@@ -53,3 +53,47 @@ def test_mixed_batch_returns_every_actual_observation_and_preserves_source(tmp_p
         result = runner.invoke(app, [*args, "--cases", "-"], input=json.dumps(values))
         assert result.exit_code == 2 and json.loads(result.output)["status"] == "error"
     assert source.read_bytes() == original
+
+
+def test_export_mismatches_but_keep_report_on_invalid_input(tmp_path):
+    import csv
+
+    source = tmp_path / "survey.ep"
+    q = QuestionBudget.example()
+    Survey([q]).git.save(source, sync_coop=False)
+    report = tmp_path / "audit.csv"
+    cases = tmp_path / "input.csv"
+    case = {
+        "case_id": "subtotal, low",
+        "question": q.name,
+        "answer": [0, 10, 10, 10],
+        "expected": "accept",
+    }
+    cases.write_text(json.dumps([case]))
+    args = [
+        "surveys",
+        "check-answers",
+        str(source),
+        "--cases",
+        str(cases),
+        "--column",
+        "case_id",
+        "--column",
+        "observed",
+    ]
+    result = CliRunner().invoke(app, [*args, "-o", str(report)])
+    assert (
+        result.exit_code == 5
+        and json.loads(result.output)["error"]["details"][0]["passed"] is False
+    )
+    with report.open(newline="") as f:
+        assert list(csv.reader(f)) == [
+            ["case_id", "observed"],
+            ["subtotal, low", "reject"],
+        ]
+    original = report.read_bytes()
+    result = CliRunner().invoke(app, [*args, "-o", str(cases)])
+    assert result.exit_code == 2 and json.loads(cases.read_text()) == [case]
+    cases.write_text("[]")
+    assert CliRunner().invoke(app, [*args, "-o", str(report)]).exit_code == 2
+    assert report.read_bytes() == original
