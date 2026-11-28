@@ -415,6 +415,20 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+For a categorical response, use `ep results rate` to count the total result rows,
+answered rows, rows matching one value, and percent matching among answered
+rows. Each result row is one observation. A group with zero replies has a
+blank percent in CSV and `null` in JSON. A group with replies and zero matches
+has a numeric zero. Repeat `--group-by` to report joint groups.
+
+```bash
+ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region --output recommendation.csv
+```
+
+For checkbox responses each row contributes at most one match. Nulls are
+unanswered, while an empty list means a recorded answer with no choices.
+Use `--value-json 1` for a numeric answer or `--value 01` for a text code.
+
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
 For randomized surveys, inspect assignment and exposure provenance as structured columns:
