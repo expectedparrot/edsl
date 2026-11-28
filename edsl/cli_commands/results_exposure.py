@@ -13,7 +13,7 @@ from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, 
     "--file",
     "file_option",
     type=click.Path(exists=True),
-    help="Results file, alternatively to PATH.",
+    help="Results file. Accepts the same input as the positional path.",
 )
 @click.option(
     "--question", multiple=True, help="Select questions to compare. Repeat for several."

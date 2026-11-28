@@ -329,7 +329,7 @@ class Result(Base, UserDict):
             values = randomization.get(field)
             if isinstance(values, list):
                 randomization[field] = [rename_dict.get(value, value) for value in values]
-        if "exposure_order_ties" in randomization:
+        if isinstance(randomization.get("exposure_order_ties"), list):
             randomization["exposure_order_ties"] = [
                 [rename_dict.get(name, name) for name in group]
                 for group in randomization["exposure_order_ties"]

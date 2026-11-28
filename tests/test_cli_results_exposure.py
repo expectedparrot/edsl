@@ -86,3 +86,37 @@ def test_missing_and_explicit_false_are_distinct():
     assert report["all_presented"] is False
     assert report["not_presented"] == ["y"]
     assert presentation_order(events, ["x"])["first_question"] == "x"
+
+
+def test_completed_model_answers_do_not_prove_presentation_order(tmp_path):
+    from edsl import Agent, Model, Scenario
+    from edsl.results import Result
+
+    survey = Survey(
+        [QuestionFreeText(question_name=q, question_text=q) for q in ("x", "y")]
+    )
+    model_row = Result(
+        agent=Agent(),
+        model=Model("test"),
+        scenario=Scenario(),
+        iteration=0,
+        answer={"x": "done", "y": "done"},
+        randomization={
+            "planned_question_order": ["x", "y"],
+            "exposure_order_basis": "answer_completion_time",
+            "exposure_order": ["y", "x"],
+            "exposure_events": {
+                q: {"presented": True, "answered": True} for q in ("x", "y")
+            },
+        },
+    )
+    path = tmp_path / "dry-run.ep"
+    Results(survey=survey, data=[model_row]).git.save(path, sync_coop=False)
+    result = CliRunner().invoke(app, ["results", "exposure", str(path)])
+    assert result.exit_code == 0, result.output
+    row = json.loads(result.output)["data"]["rows"][0]
+    assert row["planned_question_order"] == ["x", "y"]
+    assert row["answer_completion_order"] == ["y", "x"]
+    assert row["all_presented"] is True
+    assert row["first_question"] is None
+    assert row["start_time_groups"] == []
