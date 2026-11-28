@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, error, load_results_object, output
+from edsl.cli_shared import EXIT_ERROR, error, load_results_object, output, private_output
 
 
 def _bounded(value, text_chars: int):
@@ -243,36 +243,58 @@ def register(results_group: click.Group) -> None:
     @click.argument("file_path", type=click.Path(exists=True))
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
-    @click.option("--format", "export_format", type=click.Choice(["csv", "json"]), default="csv", show_default=True)
-    @click.option("--output", "-o", "output_path", required=True, help="Output CSV or JSON path.")
+    @click.option("--format", "export_format", type=click.Choice(["csv", "json", "xlsx"]), help="Defaults to the output extension for .csv, .json and .xlsx, or CSV otherwise.")
+    @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON or Excel workbook.")
     def results_export(file_path, column, filter_expr, export_format, output_path):
-        """Export selected Results rows to CSV or JSON.
+        """Export selected Results rows to CSV, JSON or an Excel workbook.
 
         \b
         Examples:
           ep results export results.ep --output results.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
+          ep results export results.ep --column scenario.topic --column answer.q0 --output responses.xlsx
         """
         try:
             results_obj = load_results_object(file_path)
-            dataset = _select_dataset(results_obj, column, filter_expr, None)
-            rows = dataset.to_dicts(remove_prefix=False)
             path = Path(output_path)
+            if export_format is None:
+                suffix = path.suffix.lower().lstrip(".")
+                export_format = suffix if suffix in {"csv", "json", "xlsx"} else "csv"
+            filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
+            if not filtered and results_obj:
+                dataset = results_obj.select(*column).head(0)
+            else:
+                dataset = filtered.select(*column)
             path.parent.mkdir(parents=True, exist_ok=True)
-            if export_format == "csv":
+            if export_format == "xlsx":
+                from edsl.dataset.file_exports import ExcelExport
+
+                try:
+                    workbook = ExcelExport(dataset).format_data(literal_strings=True)
+                except ModuleNotFoundError as exc:
+                    if exc.name != "openpyxl":
+                        raise
+                    error("MISSING_DEPENDENCY", "Excel export requires openpyxl.",
+                          "Install openpyxl in the environment that runs ep, or use a .csv output path.",
+                          exit_code=EXIT_ERROR)
+                with private_output(path) as temporary:
+                    temporary.write_bytes(workbook)
+            elif export_format == "csv":
                 import csv as csv_mod
 
-                fieldnames = list(rows[0].keys()) if rows else []
+                rows = dataset.to_dicts(remove_prefix=False)
                 with path.open("w", newline="", encoding="utf-8") as f:
+                    fieldnames = list(rows[0]) if rows else dataset.keys()
                     writer = csv_mod.DictWriter(f, fieldnames=fieldnames)
                     writer.writeheader()
                     writer.writerows(rows)
             else:
                 import json
 
+                rows = dataset.to_dicts(remove_prefix=False)
                 path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
-            output({"path": str(path), "format": export_format, "row_count": len(rows)})
+            output({"path": str(path), "format": export_format, "row_count": len(dataset)})
         except SystemExit:
             raise
         except Exception as e:

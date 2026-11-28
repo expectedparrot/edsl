@@ -417,6 +417,13 @@ ep results export results.ep \
 
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
+Use `.xlsx` for a native Excel workbook. Repeat `--column` in the desired order and use `--filter` to select the rows. The workbook keeps identifiers stored as text, numeric answers, blank cells, and literal response text. Lists and dictionaries occupy one cell as JSON. Excel export uses the optional `openpyxl` dependency in the environment running `ep`.
+
+```bash
+ep results export results.ep --filter "scenario.wave == 'spring'" \
+  --column scenario.participant_id --column answer.rating --output spring.xlsx
+```
+
 For randomized surveys, inspect assignment and exposure provenance as structured columns:
 
 ```bash

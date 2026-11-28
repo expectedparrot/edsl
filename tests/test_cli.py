@@ -6717,6 +6717,45 @@ class TestResults:
         assert csv_path.read_text(encoding="utf-8").startswith("answer.q0")
         assert json.loads(json_path.read_text(encoding="utf-8"))[0]["answer.q0"] == "hello"
 
+    def test_results_excel_export_preserves_literals_types_and_empty_groups(self, tmp_path, results_file, monkeypatch):
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+
+        src = Path(results_file)
+        data = json.loads(src.read_text())
+        data["data"][0]["scenario"].update(code="00017", absent=None)
+        data["data"][0]["answer"].update(q0="=2+2", error_label="#N/A", count=0, items=["A", "B"])
+        src.write_text(json.dumps(data))
+        dest = tmp_path / "report.XLSX"
+        names = ["scenario.code", "answer.count", "scenario.absent", "answer.q0", "answer.error_label", "answer.items"]
+        args = ["results", "export", results_file, "--output", str(dest)]
+        for name in names:
+            args.extend(["--column", name])
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"] == {"path": str(dest), "format": "xlsx", "row_count": 1}
+        book = load_workbook(dest, read_only=True)
+        try:
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == names
+            assert [cell.value for cell in row] == ["00017", 0, None, "=2+2", "#N/A", '["A", "B"]']
+            assert [row[i].data_type for i in (0, 1, 3, 4)] == ["s", "n", "s", "s"]
+        finally:
+            book.close()
+        result = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert list(book.active.values) == [tuple(names)]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        monkeypatch.setitem(sys.modules, "openpyxl", None)
+        result = runner.invoke(cli_module.app, args)
+        assert json.loads(result.stdout)["error"]["code"] == "MISSING_DEPENDENCY"
+        assert dest.read_bytes() == previous
+
     def test_results_sample_is_reproducible(self, results_file):
         first = CliRunner().invoke(
             cli_module.app,
