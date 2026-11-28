@@ -132,6 +132,7 @@ def register(group, edit):
 
         Uses the saved question model when overridden, otherwise the test model.
         Supply earlier answers to check piping and memory in the rendered user prompt.
+        Use ep surveys check-prompts to replay a file of assertions across respondents.
         """
         try:
             survey = _load_survey(survey_path, preview=True)

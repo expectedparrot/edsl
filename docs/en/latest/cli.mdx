@@ -264,6 +264,22 @@ The following check fails if the note is missing or the ID appears in either pro
 ep surveys preview-prompt revised.ep comparison --answers '{"first_note":"floral","panel_id":"PRIVATE_390"}' --expect-text floral --forbid-text PRIVATE_390
 ```
 
+To check several respondents at once, save named cases in a JSON file. Each case
+can include `scenario`, `traits`, and the full `answers` history. Only earlier
+answers are visible at each question in the survey's saved order.
+
+```json
+{"cases":[{"name":"morning","answers":{"first_note":"floral","panel_id":"PRIVATE_390"},"checks":[{"question":"first_note","forbid_text":["PRIVATE_390"]},{"question":"comparison","expect_text":["floral"],"forbid_text":["PRIVATE_390"]}]}]}
+```
+
+```bash
+ep surveys check-prompts revised.ep --cases cases.json --output results.csv
+```
+
+The command renders locally without inference. A check can specify `scope` as
+`user`, `system`, or `either` (the default). Expectation failures return exit
+code 5, with all verdicts in the JSON details and the requested CSV.
+
 ### Edit the inputs to a simulation
 
 Use `edit-item` with a local agent, scenario, or model list. Positions start at zero. A patch merges nested fields, so changing one trait or model parameter preserves its siblings. Insert without an index to append, or use `--remove --index N` to delete an item. Pass `--output` to write a separate list.

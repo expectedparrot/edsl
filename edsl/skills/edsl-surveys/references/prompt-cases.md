@@ -1,0 +1,24 @@
+# Checking rendered prompts across respondents
+
+Give each respondent a name and a list of checks. In each check, use literal text that uniquely identifies a sample answer or scenario value. The same text in an answer option could otherwise pass a memory check.
+
+```json
+{
+  "cases": [{
+    "name": "morning visit",
+    "answers": {"badge": "K-381", "first_note": "floral aroma"},
+    "scenario": {"site": "North Hall"},
+    "traits": {"role": "visitor"},
+    "checks": [
+      {"question": "first_note", "scope": "user", "expect_text": ["North Hall"], "forbid_text": ["K-381"]},
+      {"question": "comparison", "expect_text": ["floral aroma"], "forbid_text": ["K-381"]}
+    ]
+  }]
+}
+```
+
+```bash
+ep surveys check-prompts tasting.ep --cases respondents.json --output report.csv
+```
+
+The checker renders the named questions in the saved survey with the sample context. It supplies only answers from preceding questions in the saved order. By default each required literal can appear in either prompt, and forbidden literals must be absent from both. Set `scope` to `user` or `system` to test one prompt. A failed run exits with code 5, includes every verdict in `error.details`, and still writes the CSV. Use `ep surveys preview-prompt` to inspect one full rendering. Use `check-paths` to verify which questions a respondent reaches.

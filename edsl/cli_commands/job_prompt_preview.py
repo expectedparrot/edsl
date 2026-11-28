@@ -17,11 +17,17 @@ from edsl.cli_shared import (
 )
 
 
-def check_prompt_text(data, expect_text, forbid_text):
-    """Apply literal checks to the user and system prompts returned by a preview."""
-    texts = (data["user_prompt"], data["system_prompt"])
+def prompt_text_mismatches(data, expect_text, forbid_text, scope="either"):
+    """Find missing required literals and disallowed literals present in scope."""
+    texts = (data["user_prompt"], data["system_prompt"]) if scope == "either" else (data[f"{scope}_prompt"],)
     missing = [value for value in expect_text if not any(value in text for text in texts)]
     forbidden = [value for value in forbid_text if any(value in text for text in texts)]
+    return missing, forbidden
+
+
+def check_prompt_text(data, expect_text, forbid_text):
+    """Apply literal checks to the user and system prompts returned by a preview."""
+    missing, forbidden = prompt_text_mismatches(data, expect_text, forbid_text)
     if missing or forbidden:
         error(
             "PROMPT_TEXT_MISMATCH",

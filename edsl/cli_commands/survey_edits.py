@@ -157,7 +157,10 @@ def register(group):
 
     from .survey_question_model import register as register_question_model
 
+    from .survey_prompt_checks import check_prompts
+
     register_question_model(group, edit)
+    group.add_command(check_prompts)
 
     @group.command("update-question", cls=SurveyEditCommand)
     @click.argument("survey_path", type=local_file)
