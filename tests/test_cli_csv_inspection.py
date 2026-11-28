@@ -31,6 +31,7 @@ def test_rejects_partial_rosters_after_multiline_fields(
     )
     err = invoke(*args, code=5)["error"]
     assert err["code"] == "INVALID_CSV"
+    assert ("which column is missing" if actual < 3 else "unquoted comma") in err["suggestion"]
     assert err["details"] == [
         {
             "path": str(source),

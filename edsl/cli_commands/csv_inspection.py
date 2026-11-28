@@ -14,10 +14,22 @@ def report_csv_error(exc, path, *, preview=False):
         ):
             details[name] = [s if len(s) <= 100 else s[:99] + "…" for s in cells[:12]]
 
+    suggestion = "Check the quoted fields in this record. Double a quote inside a quoted field."
+    if exc.fields is not None:
+        if len(exc.fields) < len(exc.header):
+            suggestion = (
+                "Ask the source for the complete record. The field count cannot tell which "
+                "column is missing. An intentionally empty field still needs its delimiter."
+            )
+        else:
+            suggestion = (
+                "Check for an extra delimiter or an unquoted comma. Quote each field containing "
+                "commas or newlines, and double quotes inside a quoted field."
+            )
     error(
         "INVALID_CSV",
         str(exc),
-        suggestion="Check the reported record against the header. Quote fields containing commas or newlines and double any quotes inside a quoted field. Check for missing delimiters.",
+        suggestion=suggestion,
         details=[details],
         exit_code=EXIT_VALIDATION,
     )
