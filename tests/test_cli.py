@@ -2887,6 +2887,21 @@ class TestJobsCli:
         out = json.loads(result.output)
         assert out["data"]["status"] == "completed"
 
+    def test_status_from_results_uuid_returns_job_recovery_commands(self, monkeypatch):
+        from edsl.coop import Coop
+
+        def lookup(self, job_uuid, results_uuid, include_json_string):
+            assert job_uuid is None and results_uuid == "results-uuid"
+            return {"status": "partial_failed", "job_uuid": "original-job", "results_uuid": results_uuid}
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", lookup)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "status", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors original-job --output error.md",
+            "results": "ep jobs results original-job --output partial-results.ep",
+        }
+
     def test_jobs_cancel_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["jobs", "cancel", "job-uuid"])
 
@@ -3040,6 +3055,20 @@ class TestJobsCli:
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
 
+    def test_direct_results_offer_status_lookup_without_fetching_it(self, monkeypatch):
+        from edsl.coop import Coop
+        from edsl.results import Results
+
+        monkeypatch.setattr(Coop, "pull", lambda self, identifier, expected_object_type: Results.example())
+
+        def unexpected_status(self, **kwargs):
+            pytest.fail("Direct object downloads do not require access to the job")
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", unexpected_status)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "results", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {"status": "ep jobs status --results results-uuid"}
+
     def test_jobs_results_requires_available_results_uuid(self, monkeypatch):
         import edsl.coop
 
@@ -3144,6 +3173,7 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["data"]["saved_to"] == str(output_path)
+        assert json.loads(result.output)["data"]["commands"] == {"markdown": "ep jobs errors job-uuid"}
         assert json.loads(output_path.read_text(encoding="utf-8")) == envelope
 
     def test_jobs_errors_rejects_unknown_format(self, monkeypatch):

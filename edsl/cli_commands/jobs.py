@@ -226,7 +226,11 @@ def register(jobs_group: click.Group) -> None:
                 results_uuid=results_uuid,
                 include_json_string=include_json,
             )
-            output(jsonable(result))
+            data = jsonable(result)
+            commands = _failed_job_commands(job_uuid or result.get("job_uuid"), result)
+            if commands:
+                data["commands"] = commands
+            output(data)
         except SystemExit:
             raise
         except Exception as e:
@@ -275,6 +279,8 @@ def register(jobs_group: click.Group) -> None:
             }
             if status is not None:
                 data["cost_reconciliation"] = results_obj.reconcile_job_cost(status, notify=False)
+            else:
+                data["commands"] = {"status": shlex.join(["ep", "jobs", "status", "--results", results_uuid])}
             if output_path:
                 data["saved"] = save_results(results_obj, output_path)
                 if raw_output_written(data["saved"]):
@@ -324,6 +330,8 @@ def register(jobs_group: click.Group) -> None:
             if error_format == "json":
                 task_history = Coop().get_error_report_task_history(job_uuid)
                 data = {**task_history, "saved_to": None}
+                if task_history.get("has_task_history") is False:
+                    data["commands"] = {"markdown": f"ep jobs errors {shlex.quote(job_uuid)}"}
                 if output_path:
                     path = Path(output_path)
                     path.write_text(
@@ -539,6 +547,17 @@ def _load_json_object_or_file(value: str) -> dict:
     return data
 
 
+def _failed_job_commands(job_uuid, status, output_path=None):
+    if not job_uuid or str(status.get("status")).lower() not in {"failed", "partial_failed", "partially_failed"}:
+        return {}
+    commands = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+    if status.get("results_uuid"):
+        commands["results"] = shlex.join(
+            ["ep", "jobs", "results", job_uuid, "--output", output_path or "partial-results.ep"]
+        )
+    return commands
+
+
 def _wait_for_remote_job(
     job_uuid: str,
     poll_interval: float,
@@ -598,12 +617,9 @@ def _wait_for_remote_job(
             data["saved"] = save_results(results_obj, output_path)
             if raw_output_written(data["saved"]):
                 return data
-    elif normalized_status in {"failed", "partial_failed", "partially_failed"}:
-        data["commands"] = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+    elif commands := _failed_job_commands(job_uuid, status_data, output_path):
+        data["commands"] = commands
         if results_uuid:
             data["results_uuid"] = results_uuid
-            data["commands"]["results"] = shlex.join(
-                ["ep", "jobs", "results", job_uuid, "--output", output_path or "partial-results.ep"]
-            )
 
     return data
