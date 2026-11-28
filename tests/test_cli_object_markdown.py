@@ -207,3 +207,19 @@ def test_local_relative_object_precedes_remote_alias(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["inspect", "alice/example.json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["data"]["object_type"] == "Survey"
+
+
+@pytest.mark.parametrize("sample", [None, 0, 1, 8])
+def test_survey_inspection_samples_match_show_with_rule_count(tmp_path, sample):
+    survey = Survey.example()
+    path = tmp_path / "survey.ep"
+    survey.git.save(path)
+    runner = CliRunner()
+    args = [] if sample is None else ["--sample", str(sample)]
+    result = runner.invoke(app, ["inspect", str(path), *args])
+    shown = runner.invoke(app, ["surveys", "show", str(path)])
+    assert result.exit_code == shown.exit_code == 0
+    summary = json.loads(result.output)["data"]
+    full = json.loads(shown.output)["data"]
+    assert summary["sample_questions"] == full["questions"][:3 if sample is None else sample]
+    assert summary["rule_count"] == full["rule_count"] > 0
