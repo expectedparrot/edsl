@@ -36,7 +36,11 @@ def test_keyed_matches_keep_roster_and_schedule_scenario_then_model(tmp_path):
     assert [iv.agent.name for iv in job.generate_interviews()] == ["Two", "Two", "One", "One", "Two", "Two"]
     original = path.read_bytes()
     for extra, code in [(["--expect-interviews", "3"], 5), (["--pair-agents-scenarios"], 2)]:
-        assert runner.invoke(app, args + ["--match-agents-scenarios", "desk", "owner", *extra]).exit_code == code
+        failure = runner.invoke(app, args + ["--match-agents-scenarios", "desk", "owner", *extra])
+        assert failure.exit_code == code
+        if code == 5:
+            detail, = json.loads(failure.output)["error"]["details"]
+            assert detail["matching"] == data["matching"]
         assert path.read_bytes() == original
 
 

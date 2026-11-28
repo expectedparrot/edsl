@@ -164,8 +164,12 @@ def register(jobs_group: click.Group) -> None:
                 error(
                     "INTERVIEW_COUNT_MISMATCH",
                     f"Expected {expect_interviews} interviews per iteration, but this job plans {len(job)}.",
-                    suggestion="Check component counts. For one scenario per agent, align both lists by respondent and use --pair-agents-scenarios.",
-                    details=[plan], exit_code=EXIT_VALIDATION,
+                    suggestion=(
+                        "Each matched scenario is scheduled once per model. Check the scenario and model counts."
+                        if match_agents_scenarios else
+                        "Check component counts. For aligned rows use --pair-agents-scenarios. For designated owners use --match-agents-scenarios AGENT_FIELD SCENARIO_FIELD."
+                    ),
+                    details=[{**plan, **match_summary}], exit_code=EXIT_VALIDATION,
                 )
             saved = save_edsl_object(job, output_path, object_type="Jobs")
             if raw_output_written(saved):
