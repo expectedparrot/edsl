@@ -1979,6 +1979,24 @@ class TestModels:
         assert runner.invoke(cli_module.app, args[:-1] + [str(source)]).exit_code == 2
         assert source.read_bytes() == original
 
+    def test_model_settings_export_empty_and_wrong_type(self, tmp_path):
+        from edsl import ModelList, Survey
+
+        source = tmp_path / "models.json"
+        source.write_text(json.dumps(ModelList([]).to_dict()))
+        target = tmp_path / "settings.csv"
+        runner = CliRunner()
+        args = ["models", "export", str(source), "--output", str(target)]
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+        source.write_text(json.dumps(Survey.example().to_dict()))
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 2
+        assert "Survey" in json.loads(result.stdout)["error"]["message"]
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+
     def test_inspect_masks_model_authentication_parameters(self):
         from edsl.cli_commands.models import _inspection_parameters
 
