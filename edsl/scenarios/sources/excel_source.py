@@ -72,7 +72,7 @@ class ExcelSource(Source):
             )
 
             # Write to Excel file with multiple sheets
-            with pd.ExcelWriter(temp_path) as writer:
+            with pd.ExcelWriter(temp_path, engine="openpyxl") as writer:
                 df1.to_excel(writer, sheet_name="Sheet1", index=False)
                 df2.to_excel(writer, sheet_name="Sheet2", index=False)
 

@@ -61,7 +61,7 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect an EDSL object or preview sheets in an Excel workbook.
 
         \b
         Examples:
