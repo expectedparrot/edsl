@@ -12,7 +12,7 @@ For balanced A/B studies, save one assignment per respondent. Build with `ep job
 
 Use `ep inspect agents.ep --markdown --page 1 --page-size 5` to present a page of agents with stacked traits and instructions. The same command previews saved scenarios, models, jobs, results, surveys, collections, and prompts. Check the exit code before presenting the Markdown.
 
-Before reusing archived responses, run `ep results check-survey results.ep --against jobs.ep` to compare the saved survey definitions, then verify the expected respondent or scenario IDs and their counts in Results.
+Before reusing archived responses, run `ep results check-survey results.ep --against jobs.ep` to compare the saved survey definitions, then run `ep results check-assignments results.ep --against jobs.ep -n 2 --by agent.name --by scenario.site --by scenario.material --by model.model` with the intended number of iterations and the fields that distinguish your assignments. Include the stimulus or model parameters when those differences matter. A mismatch returns the planned and received counts and can still write a complete exceptions CSV with `-o exceptions.csv`. Rename an output column with `--by scenario.site=site` or `--by iteration.iteration=round`.
 
 Common files include `study_survey.py`, `study_scenario_list.py`, `study_agent_list.py`, and optionally `study_model_list.py`. Use `ep models create` for ordinary model selections when it covers the needed configuration.
 

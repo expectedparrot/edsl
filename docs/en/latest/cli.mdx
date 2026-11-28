@@ -623,6 +623,7 @@ See [Humanize](/en/latest/humanize) for survey configuration and [Prolific studi
 Use results commands on saved files:
 
 ```bash
+ep results check-assignments results.ep --against study.ep -n 2 --by agent.name --by scenario.site --by model.model -o assignment-exceptions.csv
 ep results columns --file results.ep
 ep results select --file results.ep \
   --column answer.feedback --column model.model --limit 5

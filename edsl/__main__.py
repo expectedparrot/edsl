@@ -201,6 +201,7 @@ def results(ctx):
 
     \b
     Examples:
+      ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
       ep results summary results.ep
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
@@ -210,7 +211,7 @@ def results(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep results <command> --help' for details.",
         })
 

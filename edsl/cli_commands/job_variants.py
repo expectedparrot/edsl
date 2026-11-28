@@ -27,13 +27,17 @@ def field_value(interview, field):
         value = interview.agent.name
     elif source == "agent" and name in interview.agent.traits:
         value = interview.agent.traits[name]
+    elif field == "agent.agent_name":
+        value = interview.agent.name
     elif field == "model.model":
         value = interview.model.model
     elif field == "model.inference_service":
         value = interview.model._inference_service_
+    elif source == "model" and name in interview.model.parameters:
+        value = interview.model.parameters[name]
     else:
         raise ValueError(
-            f"Missing assignment field {field!r}. Use scenario.FIELD, agent.TRAIT, agent.name, model.model or model.inference_service."
+            f"Missing assignment field {field!r}. Use scenario.FIELD, agent.TRAIT, agent.name, model.model, model.inference_service or model.PARAMETER."
         )
     if value is None:
         raise ValueError(f"Assignment field {field!r} is null.")
@@ -58,8 +62,9 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
                 if v is not None and k != "name"
             )
             names.update(("model.model", "model.inference_service"))
+            names.update(f"model.{k}" for k, v in interview.model.parameters.items() if v is not None)
             if interview.agent.name is not None:
-                names.add("agent.name")
+                names.update(("agent.name", "agent.agent_name"))
             available_fields = (
                 names if available_fields is None else available_fields & names
             )

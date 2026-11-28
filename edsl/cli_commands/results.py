@@ -195,6 +195,10 @@ def _survey_differences(expected, recorded):
 
 
 def register(results_group: click.Group) -> None:
+    from .results_assignments import check_assignments
+
+    results_group.add_command(check_assignments)
+
     @results_group.command("check-survey")
     @click.argument("results_path", type=click.Path(exists=True))
     @click.option("--against", required=True, type=click.Path(exists=True), help="Expected local Jobs or Survey file.")
@@ -202,7 +206,7 @@ def register(results_group: click.Group) -> None:
         """Check the survey saved in Results against the intended instrument.
 
         Compares the full stored definition, including questions, instructions, rules,
-        and memory. Check respondent coverage and completed answers separately.
+        and memory. Use results check-assignments for scheduled respondent coverage.
         """
         from edsl import Jobs, Results, Survey
 
