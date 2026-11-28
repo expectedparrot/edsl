@@ -3687,6 +3687,39 @@ class TestHumanizeCli:
             "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
         }
 
+    def test_humanize_assert_expected_pages(self, tmp_path):
+        from edsl import Survey
+        from edsl.instructions import Instruction
+        from edsl.questions import QuestionFreeText
+
+        survey = Survey([Instruction(name="intro", text="Welcome"),
+                         QuestionFreeText(question_name="flavor", question_text="Favorite flavor?")])
+        instrument = tmp_path / "survey.json"
+        schema = tmp_path / "web.json"
+        instrument.write_text(json.dumps(survey.to_dict()))
+        schema.write_text("{}")
+        args = ["humanize", "schema", "validate", "--survey", str(instrument), "--schema", str(schema)]
+        runner = CliRunner()
+        for flags in (["--expect-page-count", "2"], ["--expect-page", "", "--expect-page", "flavor"]):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == 0, result.output
+            assert json.loads(result.output)["data"]["valid"]
+        for flags, expected_code in (
+            (["--expect-page-count", "3"], 5),
+            (["--expect-page", "flavor", "--expect-page", ""], 5),
+            (["--expect-page", "", "--expect-page", "flavor", "--expect-page", "extra"], 5),
+            (["--expect-page", "a,,b"], 2),
+            (["--expect-page-count", "2", "--expect-page", "flavor"], 2),
+        ):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == expected_code, result.output
+            failure = json.loads(result.output)["error"]
+            if expected_code == 5:
+                assert failure["details"][0]["actual_pages"] == [[], ["flavor"]]
+        result = runner.invoke(cli_module.app, args + ["--expect-page", "", "--expect-page", "wrong"])
+        detail = json.loads(result.output)["error"]["details"][0]
+        assert (detail["page"], detail["actual_questions"], detail["expected_questions"]) == (2, ["flavor"], ["wrong"])
+
     def test_humanize_schema_create_from_direct_controls(self, tmp_path):
         from edsl.questions import (
             QuestionFreeText,

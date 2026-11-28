@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
+from itertools import zip_longest
 from pathlib import Path
 from typing import Optional
 
@@ -47,6 +48,56 @@ _ASSET_NOT_FOUND_SUGGESTION = (
 # Stands in for the uuid of a --logo-file upload while the schema is built and
 # validated, so that nothing is uploaded for a command that fails locally.
 _PENDING_LOGO_ASSET_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+def _check_expected_pages(layout, page_count, page_specs):
+    """Compare page boundaries after schema validation and before emitting success."""
+    if page_count is None and not page_specs:
+        return
+    expected = []
+    for spec in page_specs:
+        names = [part.strip() for part in spec.split(",")] if spec.strip() else []
+        if "" in names:
+            error(
+                "USAGE_ERROR",
+                "Empty question name inside --expect-page.",
+                "Use comma-separated names, or an empty string for an instruction-only page.",
+                EXIT_USAGE,
+            )
+        expected.append(names)
+    if expected and page_count is not None and len(expected) != page_count:
+        error(
+            "USAGE_ERROR",
+            "--expect-page-count differs from the number of --expect-page flags.",
+            "Supply one --expect-page per page in the complete layout.",
+            EXIT_USAGE,
+        )
+    actual = [page["question_names"] for page in layout["pages"]]
+    count = len(expected) if expected else page_count
+    if count == len(actual) and (not expected or expected == actual):
+        return
+    details = {
+        "expected_page_count": count,
+        "actual_page_count": len(actual),
+        "presentation": layout["presentation"],
+        "actual_pages": actual,
+    }
+    message = f"Expected {count} pages, found {len(actual)}."
+    if expected:
+        for index, (wanted, found) in enumerate(zip_longest(expected, actual), start=1):
+            if wanted != found:
+                details.update(
+                    page=index, expected_questions=wanted, actual_questions=found
+                )
+                message = f"The saved layout first differs from the expected layout on page {index}."
+                break
+    error(
+        "VALIDATION_ERROR",
+        message,
+        "Check group boundaries with 'ep surveys set-groups --help' and the schema's presentation setting.",
+        EXIT_VALIDATION,
+        details=[details],
+    )
 
 
 def register(humanize: click.Group) -> None:
@@ -677,7 +728,10 @@ def register(humanize: click.Group) -> None:
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--answers", help="Sample answers as JSON or a file. Render local question wording and interview guides for all branches. Use surveys check-paths for routing.")
-    def humanize_schema_validate(survey_path, schema_path, answers):
+    @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
+    @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
+                  help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")
+    def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs):
         """Validate the schema and report its layout, assistant, and interview context."""
         try:
             from edsl.coop.coop_humanize_schema import describe_humanize_layout
@@ -689,6 +743,7 @@ def register(humanize: click.Group) -> None:
             samples = load_json_object(answers) if answers is not None else None
             context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
             layout = describe_humanize_layout(survey, humanize_schema_data)
+            _check_expected_pages(layout, expect_page_count, page_specs)
             output({"valid": True, **context, "layout": layout}, warnings=warnings)
         except SystemExit:
             raise

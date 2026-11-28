@@ -128,12 +128,19 @@ def test_insert_group_and_check_both_respondent_paths(tmp_path):
         "--groups",
         json.dumps(
             {
-                "start": ["channel", "channel"],
+                "start": ["channel"],
                 "details": ["receipt", "receipt"],
                 "finish": ["notes", "notes"],
             }
         ),
     )
+    before = package.read_bytes()
+    invalid = invoke(
+        "surveys", "set-groups", package, "--groups",
+        '{"valid":["channel"],"invalid":[]}', success=False,
+    )
+    assert "[only_question]" in invalid["error"]["message"]
+    assert package.read_bytes() == before
     base = tmp_path / "original.json"
     base.write_text('{"questions":{"notes":{"optional":true}}}')
     invoke(

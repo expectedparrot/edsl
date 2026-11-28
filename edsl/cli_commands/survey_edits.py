@@ -52,13 +52,16 @@ def replace_question(survey, name, replacement):
 def set_groups(survey, groups):
     if not isinstance(groups, dict):
         raise ValueError(
-            "Groups must be an object mapping group names to [first, last]."
+            "Groups must be an object mapping group names to [only] or [first, last]."
         )
     survey.question_groups = {}
     for name, bounds in groups.items():
-        if not isinstance(bounds, list) or len(bounds) != 2:
-            raise ValueError(f"Expected two question names for group {name!r}.")
-        survey.add_question_group(bounds[0], bounds[1], name)
+        if not isinstance(bounds, list) or len(bounds) not in (1, 2):
+            raise ValueError(
+                f"Group {name!r} expects [only_question] or [first_question, last_question] "
+                "for an inclusive range."
+            )
+        survey.add_question_group(bounds[0], bounds[-1], name)
     return survey
 
 
@@ -290,7 +293,11 @@ def register(group):
     @click.option(
         "--groups",
         required=True,
-        help='JSON object or file, e.g. {"intro":["q1","q2"]}. Use {} to clear.',
+        help=(
+            "JSON object or file keyed by group identifiers distinct from question names. "
+            "Use one question name or the endpoints of an inclusive range, "
+            'e.g. {"intro":["q1"],"detail":["q2","q5"]}. Use {} to clear.'
+        ),
     )
     @click.option(
         "--output",
@@ -299,7 +306,10 @@ def register(group):
         help="Write a separate revision. Defaults to the input.",
     )
     def groups_cmd(survey_path, groups, output):
-        """Replace all question group boundaries in one local edit."""
+        """Replace all question group boundaries in one local edit.
+
+        Verify the configured screens with ep humanize schema validate --expect-page.
+        """
         edit(survey_path, output, lambda s: set_groups(s, load_json_object(groups)))
 
     @group.command("replace-rule", cls=SurveyEditCommand)
