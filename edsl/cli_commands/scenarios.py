@@ -16,6 +16,7 @@ def register(scenarios_group: click.Group) -> None:
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--from-image", "image_paths", multiple=True, type=click.Path(exists=True), help="Image file to include. Repeat for multiple images.")
     @click.option("--from-json", "json_source", default=None, help="JSON string or path containing a list of scenario dicts.")
+    @click.option("--from-jsonl", "jsonl_path", type=click.Path(exists=True, dir_okay=False), help="Read one JSON object per line, or restore EDSL ScenarioList JSONL.")
     @click.option("--from-list", "list_values", multiple=True, help="Value for one-field scenarios. Repeat for multiple values.")
     @click.option("--field", "list_field", default="value", show_default=True, help="Field name for --from-list.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
@@ -28,6 +29,7 @@ def register(scenarios_group: click.Group) -> None:
         xlsx_path: str | None,
         image_paths: tuple[str, ...],
         json_source: str | None,
+        jsonl_path: str | None,
         list_values: tuple[str, ...],
         list_field: str,
         sheet: str | None,
@@ -45,6 +47,7 @@ def register(scenarios_group: click.Group) -> None:
           ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
           ep scenarios create --from-image chart.png --from-image map.png --image-key image --filename-key source_file --output image_scenarios.ep
           ep scenarios create --from-json scenarios.json --output scenarios.ep
+          ep scenarios create --from-jsonl events.jsonl --output events.ep
           ep scenarios create --from-list AI --from-list Climate --field topic --output scenarios.ep
           ep scenarios create --from-csv topics.csv --output -
 
@@ -53,11 +56,11 @@ def register(scenarios_group: click.Group) -> None:
           ep inspect scenarios.ep
           ep run --survey survey.ep --scenario_list scenarios.ep --model gpt-4o
         """
-        source_count = sum(bool(value) for value in (csv_path, xlsx_path, image_paths, json_source, list_values))
+        source_count = sum(bool(value) for value in (csv_path, xlsx_path, image_paths, json_source, jsonl_path, list_values))
         if source_count != 1:
             error(
                 "USAGE_ERROR",
-                "Provide exactly one source: --from-csv, --from-xlsx, --from-image, --from-json, or --from-list.",
+                "Provide exactly one source: --from-csv, --from-xlsx, --from-image, --from-json, --from-jsonl, or --from-list.",
                 exit_code=EXIT_USAGE,
             )
 
@@ -73,6 +76,12 @@ def register(scenarios_group: click.Group) -> None:
                     kwargs["sheet_name"] = sheet
                 scenarios = ScenarioList.from_source("excel", xlsx_path, **kwargs)
                 source = xlsx_path
+            elif jsonl_path:
+                try:
+                    scenarios = ScenarioList.from_jsonl(Path(jsonl_path))
+                except ValueError as exc:
+                    error("INVALID_JSONL", str(exc), suggestion="Check the reported record in the JSON Lines file.", exit_code=EXIT_USAGE)
+                source = jsonl_path
             elif json_source:
                 scenarios = ScenarioList.from_list_of_dicts(_load_list_of_dicts(json_source))
                 source = json_source

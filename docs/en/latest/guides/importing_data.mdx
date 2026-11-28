@@ -52,7 +52,16 @@ The same approach works when your data comes from a spreadsheet, database, or Py
 | SQLite table | `ScenarioList.from_source("sqlite", "records.db", table="responses")` |
 | Parquet or Stata file | `ScenarioList.from_source("parquet", "records.parquet")` or `from_source("dta", "records.dta")` |
 
-`from_source()` normalizes column names to snake case by default. Pass `snakify=False` to preserve the source names. Some readers require optional format-specific dependencies. `ScenarioList.from_jsonl("scenarios.jsonl")` restores EDSL's serialized JSONL representation; it is not a general JSON row reader. For arbitrary JSON records, read them with Python's `json` module and use `from_list_of_dicts()`.
+`from_source()` normalizes column names to snake case by default. Pass `snakify=False` to preserve the source names. Some readers require optional format-specific dependencies.
+
+Import a Humanize event download or another file with one JSON object per line:
+
+```bash
+ep scenarios create --from-jsonl events.jsonl --output events.ep
+```
+
+`ScenarioList.from_jsonl("events.jsonl")` uses the same reader in Python. Each input object becomes one scenario, in file order, including the first record. Blank lines are skipped. Nested objects, lists, booleans and nulls keep their JSON types. Files produced by `ScenarioList.to_jsonl()` have an EDSL header that restores the codebook and identifies the format. For a single JSON array of records, use `ep scenarios create --from-json`.
+
 
 `AgentList.from_source()` supports the same source selection and accepts `instructions`, `codebook`, and `name_field` for profile imports. Instructions tell agents how to respond; a codebook explains what their trait fields mean. `AgentList.from_csv()` is a direct CSV alternative. To turn rows you have already prepared into profiles, use `AgentList.from_scenario_list(records)` or `records.to_agent_list()`.
 

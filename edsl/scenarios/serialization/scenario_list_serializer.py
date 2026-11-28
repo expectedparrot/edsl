@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from itertools import chain
 from pathlib import Path
 from typing import Callable, Generator, Iterable, Optional, Union, TYPE_CHECKING
 
@@ -174,7 +175,7 @@ class ScenarioListSerializer:
     def _open_lines(source: Union[str, Path, Iterable[str]]) -> Iterable[str]:
         """Normalise *source* into an iterable of lines."""
         if isinstance(source, Path):
-            with open(source, "r") as fh:
+            with open(source, encoding="utf-8-sig") as fh:
                 yield from fh
             return
 
@@ -183,7 +184,7 @@ class ScenarioListSerializer:
                 candidate = Path(source)
                 try:
                     if candidate.is_file():
-                        with open(candidate, "r") as fh:
+                        with open(candidate, encoding="utf-8-sig") as fh:
                             yield from fh
                         return
                 except OSError:
@@ -206,44 +207,48 @@ class ScenarioListSerializer:
             >>> sl == sl2
             True
         """
-        from edsl.scenarios.scenario import Scenario
         from edsl.scenarios.scenario_list import ScenarioList
 
-        lines = ScenarioListSerializer._open_lines(source)
-        line_iter = iter(lines)
-        meta = json.loads(next(line_iter))
-        has_blobs = meta.get("has_blobs", False)
+        metadata, rows = ScenarioListSerializer._records(source, blob_reader)
+        return ScenarioList(list(rows), codebook=metadata.get("codebook") or None)
 
-        scenarios = []
-        for line in line_iter:
+    @staticmethod
+    def _json_objects(source):
+        for number, line in enumerate(ScenarioListSerializer._open_lines(source), 1):
             if not line.strip():
                 continue
-            row = json.loads(line)
-            if has_blobs and blob_reader is not None:
-                row = _rehydrate_filestores(row, blob_reader)
-            scenarios.append(Scenario.from_dict(row))
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid JSON on line {number}, column {exc.colno}: {exc.msg}") from exc
+            if not isinstance(row, dict):
+                raise ValueError(f"Expected one JSON object on line {number}, found {type(row).__name__}.")
+            yield row
 
-        codebook = meta.get("codebook") or None
-        return ScenarioList(scenarios, codebook=codebook)
+    @staticmethod
+    def _records(source, blob_reader):
+        from edsl.scenarios.scenario import Scenario
+
+        rows = ScenarioListSerializer._json_objects(source)
+        first = next(rows, None)
+        if first is None:
+            return {}, iter(())
+        if first.get("__header__") is True and "edsl_class_name" in first:
+            if first["edsl_class_name"] != "ScenarioList":
+                raise ValueError(f"Expected a ScenarioList header, found {first['edsl_class_name']!r}.")
+            if first.get("has_blobs") and blob_reader is not None:
+                rows = (_rehydrate_filestores(row, blob_reader) for row in rows)
+            return first, map(Scenario.from_dict, rows)
+        return {}, map(Scenario, chain((first,), rows))
 
     @staticmethod
     def iter_scenarios_from_jsonl(
         source: Union[str, Path, Iterable[str]],
         blob_reader: Optional[Callable[[str], str]] = None,
     ) -> Generator["Scenario", None, None]:
-        """Lazily yield Scenario objects from a JSONL source."""
-        from edsl.scenarios.scenario import Scenario
-
-        lines = ScenarioListSerializer._open_lines(source)
-        line_iter = iter(lines)
-        meta = json.loads(next(line_iter))
-        has_blobs = meta.get("has_blobs", False)
-        for line in line_iter:
-            if line.strip():
-                row = json.loads(line)
-                if has_blobs and blob_reader is not None:
-                    row = _rehydrate_filestores(row, blob_reader)
-                yield Scenario.from_dict(row)
+        """Yield one scenario per data record, with or without an EDSL header."""
+        _, rows = ScenarioListSerializer._records(source, blob_reader)
+        yield from rows
 
 
 if __name__ == "__main__":

@@ -631,6 +631,49 @@ class TestProfilesCli:
 
 
 class TestObjectTransformCli:
+    def test_scenarios_import_event_jsonl(self, tmp_path):
+        from edsl import ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        fixture = tmp_path / "events.jsonl"
+        target = tmp_path / "events.ep"
+        rows = [{"id": "007", "payload": {"path": "test", "picks": [False, None]}}, {"id": "7"}]
+        original = "\n\n".join(json.dumps(row) for row in rows)
+        fixture.write_text(original)
+        args = ["scenarios", "create", "--from-jsonl", str(fixture), "-o", str(target)]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["scenario_count"] == 2
+        scenarios = ScenarioList.git.load(target)
+        assert [dict(row) for row in scenarios] == rows
+        assert [dict(row) for row in ScenarioListSerializer.iter_scenarios_from_jsonl(fixture)] == rows
+
+        before = target.read_bytes()
+        for invalid in ("[]", '{"bad": }'):
+            fixture.write_text(original + "\n" + invalid)
+            result = CliRunner().invoke(cli_module.app, args)
+            assert result.exit_code == 2
+            err = json.loads(result.stdout)["error"]
+            assert err["code"] == "INVALID_JSONL" and "line 4" in err["message"]
+            assert target.read_bytes() == before
+
+    def test_scenario_jsonl_headers_and_empty_sources(self, tmp_path):
+        from edsl import Scenario, ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        saved = ScenarioList([Scenario({"badge": "007"})], codebook={"badge": "Badge number"})
+        restored = ScenarioList.from_jsonl(saved.to_jsonl())
+        assert restored.codebook == saved.codebook and restored[0] == saved[0]
+        assert list(ScenarioListSerializer.iter_scenarios_from_jsonl(saved.to_jsonl())) == list(saved)
+        assert len(ScenarioList.from_jsonl(iter([" ", "\n"]))) == 0
+        row = {"comment": "x" * 2048}
+        assert dict(ScenarioList.from_jsonl(json.dumps(row))[0]) == row
+        with pytest.raises(ValueError, match="Expected a ScenarioList header"):
+            ScenarioList.from_jsonl(Scenario({"badge": "007"}).to_jsonl())
+        assert dict(ScenarioList.from_jsonl('{"__header__": true, "badge": "007"}')[0]) == {
+            "__header__": True, "badge": "007"
+        }
+
     def test_objects_group_lists_commands(self):
         result = CliRunner().invoke(cli_module.app, ["objects"])
 
