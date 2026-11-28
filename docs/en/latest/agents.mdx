@@ -52,7 +52,10 @@ Inspect prompts for every affected question and preserve the function with the s
 | `agent.add_trait("role", "reviewer")` | Return a new Agent with the added or replaced trait. |
 | `agent.remove_trait("role")` | Return a new Agent without that trait. |
 | `agents.select("role", "experience")` | Return an AgentList containing only the named traits. |
+| `agents.keep("name", "instruction", "role")` | Keep respondent identities, their directions and the role trait. |
 | `agents.filter("experience == 'new user'")` | Return an AgentList with profiles matching the expression. |
+
+For an existing panel, use `ep agents transform panel.ep --keep name --keep instruction --keep role --output briefing.ep` to create a copy with the selected fields. Agents using the default instruction retain it.
 
 Using the profiles above, select new users before adding them to a job:
 
