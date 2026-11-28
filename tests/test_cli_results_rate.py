@@ -8,12 +8,14 @@ from edsl import Results
 from edsl.__main__ import app
 
 
-def saved(tmp_path, rows):
+def saved(tmp_path, rows, weights=None):
     data = Results.example().to_dict()
     records = []
-    for group, value in rows:
+    for idx, (group, value) in enumerate(rows):
         row = dict(data["data"][0])
         row["scenario"] = {**row["scenario"], "site": group}
+        if weights is not None:
+            row["scenario"]["w"] = weights[idx]
         row["answer"] = {"choice": value}
         records.append(row)
     data["data"] = records
@@ -137,3 +139,81 @@ def test_nonfinite_target_cannot_produce_invalid_json(tmp_path):
             run(path, "--value-json", value, success=False)["error"]["code"]
             == "USAGE_ERROR"
         )
+
+
+def test_weighted_checkbox_rates_preserve_raw_counts_and_empty_groups(tmp_path):
+    path = saved(
+        tmp_path,
+        [
+            ("01", ["A", "A"]),
+            ("01", []),
+            ("01", None),
+            ("01", ["B"]),
+            ("02", ["A"]),
+            ("03", None),
+            ("04", []),
+        ],
+        weights=["1.5", 0.5, None, 0, 0, None, 2],
+    )
+    args = ("--value", "A", "--group-by", "scenario.site", "--weight", "scenario.w")
+    data = run(path, *args)["data"]
+    assert data["weight"] == "scenario.w"
+    assert [
+        (
+            r["total"],
+            r["answered"],
+            r["matched"],
+            r["answered_weight"],
+            r["matched_weight"],
+            r["percent"],
+        )
+        for r in data["rows"]
+    ] == [
+        (4, 3, 1, 2, 1.5, 75),
+        (1, 1, 1, 0, 0, None),
+        (1, 0, 0, 0, 0, None),
+        (1, 1, 0, 2, 0, 0),
+    ]
+    out = tmp_path / "weighted.csv"
+    run(
+        path,
+        *args,
+        "-o",
+        out,
+        "--report-column",
+        "answered_weight",
+        "Base",
+        "--report-column",
+        "percent",
+        "Share"
+    )
+    assert out.read_text().splitlines() == [
+        "Base,Share",
+        "2.0,75.0",
+        "0.0,",
+        "0.0,",
+        "2.0,0.0",
+    ]
+
+
+@pytest.mark.parametrize("bad", [None, True, -1, " ", "bad", "NaN", "1e500", [], {}])
+def test_weight_validation_respects_filter_and_preserves_output(tmp_path, bad):
+    path = saved(tmp_path, [("A", "Yes"), ("B", "No")], weights=[1, bad])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    out = tmp_path / "prior.csv"
+    out.write_text("previous report")
+    error = run(path, *args, "-o", out, success=False)["error"]
+    assert error["code"] == "VALIDATION_ERROR" and "scenario.w" in error["message"]
+    assert "row 2" in error["message"]
+    assert out.read_text() == "previous report"
+    (row,) = run(path, *args, "--filter", "scenario.site == 'A'")["data"]["rows"]
+    assert row["percent"] == 100
+
+
+def test_weighted_rate_handles_very_large_weights(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("A", "No")], weights=[1e308, 1e308])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    error = run(path, *args, success=False)["error"]
+    assert "range" in error["message"]
+    (row,) = run(path, *args, "--filter", "answer.choice == 'Yes'")["data"]["rows"]
+    assert row["percent"] == 100

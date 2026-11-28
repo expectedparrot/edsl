@@ -35,6 +35,12 @@ For unweighted percentages of a categorical answer or checkbox choice, run
 Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
 for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
 
+For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
+weight column from the data). Report `answered` for the number of actual replies,
+`answered_weight` for the represented base, and `percent` for the weighted share.
+A recorded reply with weight zero still counts toward the number of replies.
+A zero represented base yields a blank percentage in CSV.
+
 ## Inspect inputs and check comparability
 
 Read the project files and inspect both `Results` objects before choosing

@@ -429,6 +429,13 @@ To deliver selected columns with reader-facing headings, repeat
 `--report-column FIELD HEADING` in the desired CSV order, for example
 `--report-column scenario.region Region --report-column answered Replies --report-column percent "Approval (%)"`.
 
+Use `--weight agent.survey_weight` to calculate a survey-weighted percentage.
+The command keeps the raw row counts, adds `answered_weight` and `matched_weight`,
+and calculates `percent` as 100 times their ratio (matched over answered).
+Answered rows need a finite, nonnegative number or numeric string. A zero-weight
+reply counts toward `answered`. Unanswered rows contribute no weight, and a
+zero total answering weight yields a blank CSV percentage or JSON `null`.
+
 For checkbox responses each row contributes at most one match. Nulls are
 unanswered, while an empty list means a recorded answer with no choices.
 Use `--value-json 1` for a numeric answer or `--value 01` for a text code.

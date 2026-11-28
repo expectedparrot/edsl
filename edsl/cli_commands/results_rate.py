@@ -17,8 +17,25 @@ from edsl.cli_shared import (
 )
 
 
-def response_rates(results, column, group_by, value, filter_expr):
+def _response_weight(raw, column, row_number):
+    try:
+        if raw is None or isinstance(raw, bool):
+            raise ValueError
+        weight = float(raw)
+        if not isfinite(weight) or weight < 0:
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError(
+            f"Invalid weight in {column} on filtered result row {row_number}. "
+            "Every answered row needs a finite, nonnegative numeric weight."
+        ) from None
+    return weight
+
+
+def response_rates(results, column, group_by, value, filter_expr, weight=None):
     columns = list(dict.fromkeys([*group_by, column]))
+    if weight is not None and weight not in columns:
+        columns.append(weight)
     available = set(results.columns)
     if results.survey is not None:
         available.update(f"answer.{name}" for name in results.survey.question_names)
@@ -28,12 +45,15 @@ def response_rates(results, column, group_by, value, filter_expr):
             f"Unknown Results columns: {unknown}. Use ep results columns --file to see qualified names."
         )
 
+    initial = {"total": 0, "answered": 0, "matched": 0}
+    if weight:
+        initial.update(answered_weight=0.0, matched_weight=0.0)
     groups = {}
     if not group_by:
-        groups[()] = {"total": 0, "answered": 0, "matched": 0}
+        groups[()] = initial.copy()
     selected = results.filter(filter_expr) if filter_expr else results
     parts = {name: name.split(".", 1) for name in columns}
-    for record in selected:
+    for row_number, record in enumerate(selected, start=1):
         fields = record.sub_dicts
         row = {
             name: fields[namespace].get(key) for name, (namespace, key) in parts.items()
@@ -48,9 +68,7 @@ def response_rates(results, column, group_by, value, filter_expr):
         if key not in groups:
             groups[key] = {
                 **dict(zip(group_by, labels)),
-                "total": 0,
-                "answered": 0,
-                "matched": 0,
+                **initial,
             }
         counts = groups[key]
         counts["total"] += 1
@@ -58,6 +76,13 @@ def response_rates(results, column, group_by, value, filter_expr):
         if answer is None:
             continue
         counts["answered"] += 1
+        if weight:
+            amount = _response_weight(row[weight], weight, row_number)
+            counts["answered_weight"] += amount
+            if not isfinite(counts["answered_weight"]):
+                raise ValueError(
+                    f"Total of {weight} exceeds the supported numeric range."
+                )
         choices = answer if isinstance(answer, list) else [answer]
         if any(isinstance(choice, (dict, list)) for choice in choices):
             raise ValueError(
@@ -68,15 +93,26 @@ def response_rates(results, column, group_by, value, filter_expr):
             for choice in choices
         ):
             counts["matched"] += 1
+            if weight:
+                counts["matched_weight"] += amount
     for counts in groups.values():
-        counts["percent"] = (
-            100 * counts["matched"] / counts["answered"] if counts["answered"] else None
-        )
+        if weight:
+            base = counts["answered_weight"]
+            counts["percent"] = (
+                (counts["matched_weight"] / base) * 100 if base else None
+            )
+        else:
+            counts["percent"] = (
+                100 * counts["matched"] / counts["answered"]
+                if counts["answered"]
+                else None
+            )
     return list(groups.values())
 
 
 @click.command(
-    "rate", short_help="Group percentages for single answers or checkbox choices."
+    "rate",
+    short_help="Group percentages for categorical or checkbox answers, optionally weighted.",
 )
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
@@ -97,6 +133,11 @@ def response_rates(results, column, group_by, value, filter_expr):
     help="Return rates by this qualified field. Repeat for joint groups.",
 )
 @click.option(
+    "--weight",
+    metavar="COLUMN",
+    help="Weight answering rows by a qualified numeric column, e.g. agent.survey_weight. Keep raw counts.",
+)
+@click.option(
     "--filter", "filter_expr", help="Filter result rows before computing rates."
 )
 @click.option(
@@ -111,7 +152,7 @@ def response_rates(results, column, group_by, value, filter_expr):
     multiple=True,
     nargs=2,
     metavar="FIELD HEADING",
-    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, total, answered, matched, and percent.",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
 )
 def results_rate(
     file_path,
@@ -119,6 +160,7 @@ def results_rate(
     value,
     value_json,
     group_by,
+    weight,
     filter_expr,
     output_path,
     report_column,
@@ -126,7 +168,8 @@ def results_rate(
     """Report counts and percent matching an answer among non-null replies.
 
     Each result row counts once. For checkbox answers, match if the label is
-    selected. An empty list is an answered row with no selections.
+    selected. An empty list is an answered row with no selections. With --weight,
+    percent is the share of answering weight that matched. A zero base has no percent.
     """
     if (value is None) == (value_json is None):
         error(
@@ -150,6 +193,8 @@ def results_rate(
             exit_code=EXIT_USAGE,
         )
     fields = [*group_by, "total", "answered", "matched", "percent"]
+    if weight:
+        fields.extend(["answered_weight", "matched_weight"])
     requested = report_column or [(field, field) for field in fields]
     if report_column:
         if not output_path:
@@ -190,7 +235,7 @@ def results_rate(
             )
     try:
         rows = response_rates(
-            load_results_object(file_path), column, group_by, value, filter_expr
+            load_results_object(file_path), column, group_by, value, filter_expr, weight
         )
         receipt = {
             "column": column,
@@ -198,6 +243,8 @@ def results_rate(
             "group_by": list(group_by),
             "group_count": len(rows),
         }
+        if weight:
+            receipt["weight"] = weight
         if output_path:
             output_path.parent.mkdir(parents=True, exist_ok=True)
             with private_output(output_path) as temporary, temporary.open(
