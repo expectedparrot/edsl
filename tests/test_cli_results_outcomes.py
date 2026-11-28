@@ -136,3 +136,16 @@ def test_historical_skip_marker_needs_no_response_or_call_evidence():
     assert _outcome(row, "q")["status"] == "skipped"
     row["raw_model_response"] = {"q_response_metadata": {"provider_calls_attempted": 1}}
     assert _outcome(row, "q")["status"] == "unvalidated"
+
+
+def test_file_option_matches_positional_path(package):
+    runner = CliRunner()
+    prefix = ["results", "outcomes"]
+    positional = runner.invoke(app, [*prefix, str(package)])
+    named = runner.invoke(app, [*prefix, "--file", str(package)])
+    assert named.exit_code == positional.exit_code == 0
+    assert json.loads(named.output) == json.loads(positional.output)
+    for args in ([], [str(package), "--file", str(package)]):
+        result = runner.invoke(app, [*prefix, *args])
+        assert result.exit_code == 2
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"

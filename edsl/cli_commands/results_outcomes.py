@@ -75,7 +75,13 @@ def _interview_failures(row, questions):
 
 
 @click.command()
-@click.argument("file_path", type=click.Path(exists=True))
+@click.argument("file_path", required=False, type=click.Path(exists=True))
+@click.option(
+    "--file",
+    "file_option",
+    type=click.Path(exists=True),
+    help="Results file, as an alternative to FILE_PATH.",
+)
 @click.option(
     "--question",
     "questions",
@@ -90,7 +96,7 @@ def _interview_failures(row, questions):
 )
 @click.option("--offset", default=0, type=click.IntRange(min=0), show_default=True)
 @click.option("--limit", default=20, type=click.IntRange(min=1), show_default=True)
-def outcomes(file_path, questions, columns, offset, limit):
+def outcomes(file_path, file_option, questions, columns, offset, limit):
     """Explain answered, skipped, blocked, failed, unvalidated, or unknown responses.
 
     Reads saved task evidence. An unknown outcome means the file cannot explain
@@ -101,7 +107,13 @@ def outcomes(file_path, questions, columns, offset, limit):
     ep results outcomes pilot.ep --question rating --column answer.collected
     """
     try:
-        results = load_results_object(file_path, sync_coop=False)
+        if (file_path is None) == (file_option is None):
+            error(
+                "USAGE_ERROR",
+                "Provide one Results file, either positionally or with --file.",
+                exit_code=EXIT_USAGE,
+            )
+        results = load_results_object(file_path or file_option, sync_coop=False)
         available_questions = dict.fromkeys(
             getattr(results.survey, "question_names", [])
         )
