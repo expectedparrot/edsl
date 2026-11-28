@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import click
@@ -11,11 +12,16 @@ from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, outp
 
 
 def register(scenarios_group: click.Group) -> None:
+    from .scenario_files import embed_file_columns, scenario_files
+
+    scenarios_group.add_command(scenario_files)
+
     @scenarios_group.command("create")
     @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--from-file", "file_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed one original file per scenario. Repeat for multiple PDFs, images, or other documents.")
     @click.option("--file-key", default=None, help="Scenario field for --from-file attachments (default: file).")
+    @click.option("--id-field", default=None, help="With --file-column, include this record ID in attachment errors.")
     @click.option("--file-column", "file_columns", multiple=True, help="Embed files named in this CSV or XLSX column. Use the imported field name. Paths are relative to the table folder. Repeat for more columns.")
     @click.option("--from-image", "image_paths", multiple=True, type=click.Path(exists=True), help="Image file to include. Repeat for multiple images.")
     @click.option("--from-json", "json_source", default=None, help="JSON string or path containing a list of scenario dicts.")
@@ -33,6 +39,7 @@ def register(scenarios_group: click.Group) -> None:
         file_paths: tuple[str, ...],
         file_key: str | None,
         file_columns: tuple[str, ...],
+        id_field: str | None,
         json_source: str | None,
         list_values: tuple[str, ...],
         list_field: str,
@@ -69,6 +76,8 @@ def register(scenarios_group: click.Group) -> None:
                 exit_code=EXIT_USAGE,
             )
 
+        if id_field and not file_columns:
+            error("USAGE_ERROR", "--id-field requires --file-column.", exit_code=EXIT_USAGE)
         if file_columns and not (csv_path or xlsx_path):
             error("USAGE_ERROR", "--file-column requires --from-csv or --from-xlsx.", exit_code=EXIT_USAGE)
         if file_key is not None and not file_paths:
@@ -78,7 +87,7 @@ def register(scenarios_group: click.Group) -> None:
             error("USAGE_ERROR", "The attachment and filename fields must be distinct and nonempty.", exit_code=EXIT_USAGE)
 
         try:
-            from edsl import Scenario, ScenarioList
+            from edsl import FileStore, Scenario, ScenarioList
 
             if csv_path:
                 scenarios = ScenarioList.from_source("csv", csv_path, snakify=snakify)
@@ -100,26 +109,33 @@ def register(scenarios_group: click.Group) -> None:
                 key = attachment_key if file_paths else image_key
                 scenario_items = []
                 for path in source:
-                    item = Scenario.from_file(path, key)
+                    if file_paths:
+                        item = Scenario({key: FileStore(path, extracted_text="")})
+                    else:
+                        item = Scenario.from_file(path, key)
                     item[filename_key] = str(Path(path))
                     scenario_items.append(item)
                 scenarios = ScenarioList(scenario_items)
 
             if file_columns:
-                _embed_file_columns(scenarios, file_columns, Path(source).resolve().parent)
+                embed_file_columns(scenarios, file_columns, Path(source).resolve().parent, id_field)
 
             saved = save_edsl_object(scenarios, output_path, object_type="ScenarioList")
             if raw_output_written(saved):
                 return
-            output(
-                {
-                    "object_type": "ScenarioList",
-                    "source": source,
-                    "scenario_count": len(scenarios),
-                    "keys": sorted(_scenario_keys(scenarios)),
-                    "saved": saved,
-                }
-            )
+            data = {
+                "object_type": "ScenarioList",
+                "source": source,
+                "scenario_count": len(scenarios),
+                "keys": sorted(_scenario_keys(scenarios)),
+                "saved": saved,
+            }
+            if file_paths or file_columns:
+                command = ["ep", "scenarios", "files", output_path]
+                if id_field:
+                    command.extend(["--id-field", id_field])
+                data["commands"] = {"files": shlex.join(command)}
+            output(data)
         except SystemExit:
             raise
         except Exception as e:
@@ -200,34 +216,6 @@ def register(scenarios_group: click.Group) -> None:
                 suggestion="Check the ScenarioList path, field names, filter expression, and output path.",
                 exit_code=EXIT_ERROR,
             )
-
-
-def _embed_file_columns(scenarios, columns, directory):
-    from edsl import FileStore
-    from edsl.cli_shared import EXIT_VALIDATION
-
-    columns = tuple(dict.fromkeys(columns))
-    missing = sorted(set(columns) - _scenario_keys(scenarios))
-    if missing:
-        error("VALIDATION_ERROR", f"Unknown file columns: {', '.join(missing)}.",
-              suggestion=f"Available imported fields: {', '.join(sorted(_scenario_keys(scenarios)))}.",
-              exit_code=EXIT_VALIDATION)
-
-    files = {}
-    for number, row in enumerate(scenarios, start=1):
-        for column in columns:
-            value = row.get(column)
-            if not isinstance(value, str) or not value.strip():
-                error("VALIDATION_ERROR", f"Record {number}, field {column!r} needs a file path.",
-                      exit_code=EXIT_VALIDATION)
-            path = (directory / value).resolve()
-            if Path(value).is_absolute() or not path.is_relative_to(directory) or not path.is_file():
-                error("VALIDATION_ERROR", f"Record {number}, field {column!r}: cannot embed {value!r}.",
-                      suggestion="Use a relative path to an existing file inside the table's directory.",
-                      exit_code=EXIT_VALIDATION)
-            if path not in files:
-                files[path] = FileStore(str(path))
-            row[column] = files[path]
 
 
 def _scenario_keys(scenarios) -> set[str]:

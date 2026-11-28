@@ -77,8 +77,7 @@ def test_failed_manifest_preserves_existing_output(tmp_path):
         table.write_text("proof,label\ngood.txt,valid\n" + value + ",invalid\n")
         code, receipt = create("--from-csv", table, "--file-column", "proof", "-o", target)
         assert code == 5, receipt
-        assert "Record 2" in receipt["error"]["message"]
-        assert value in receipt["error"]["message"]
+        assert receipt["error"]["details"] == [{"record": 2, "field": "proof", "path": value}]
         assert target.read_bytes() == b"keep previous output"
 
 
@@ -89,3 +88,50 @@ def test_file_input_reports_conflicts(tmp_path):
                  ("--from-file", f, "--file-key", "filename"), ("--from-file", f, "--file-key", "")]:
         code, receipt = create(*args, "-o", tmp_path / "out.ep")
         assert code == 2 and receipt["error"]["code"] == "USAGE_ERROR"
+
+
+def test_verify_pdf_attachments_without_parser_or_sources(tmp_path, monkeypatch):
+    import shlex
+    import hashlib
+
+    def unexpected_extraction(self):
+        pytest.fail("Embedding and checking original bytes must not require a parser")
+
+    monkeypatch.setattr(FileStore, "extract_text", unexpected_extraction)
+    source = tmp_path / "proof.pdf"
+    source.write_bytes(b"%PDF-1.7\r\nexample")
+    manifest = tmp_path / "batch.csv"
+    manifest.write_text("ticket,front\nB-3,proof.pdf\nC-1,proof.pdf\n")
+    output = tmp_path / "placement set.ep"
+    code, receipt = create("--from-csv", manifest, "--file-column", "front", "--id-field", "ticket", "-o", output)
+    assert code == 0, receipt
+    source.unlink()
+    command = shlex.split(receipt["data"]["commands"]["files"])
+    result = CliRunner().invoke(app, command[1:] + ["--limit", "1"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["attachment_count"] == 2 and data["truncated"]
+    assert data["files"] == [{
+        "record": 1, "record_id": "B-3", "field": "front", "embedded": True, "name": "proof.pdf",
+        "mime_type": "application/pdf", "size_bytes": 17,
+        "sha256": hashlib.sha256(b"%PDF-1.7\r\nexample").hexdigest(),
+    }]
+
+
+def test_manifest_reports_all_bad_paths_and_rejects_symlink_escape(tmp_path):
+    root = tmp_path / "batch"
+    root.mkdir()
+    outside = tmp_path / "private.txt"
+    outside.write_text("never embed")
+    try:
+        (root / "elsewhere.txt").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    table = root / "batch.csv"
+    table.write_text("ticket,front,back\nB-3,missing.pdf,elsewhere.txt\nC-1,,missing.pdf\n")
+    target = tmp_path / "deliver.ep"
+    code, receipt = create("--from-csv", table, "--file-column", "front", "--file-column", "back", "--id-field", "ticket", "-o", target)
+    assert code == 5 and not target.exists()
+    assert [(r["record_id"], r["field"]) for r in receipt["error"]["details"]] == [
+        ("B-3", "front"), ("B-3", "back"), ("C-1", "front"), ("C-1", "back"),
+    ]
