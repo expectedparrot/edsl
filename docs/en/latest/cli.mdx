@@ -402,25 +402,6 @@ You can also publish from a Jobs package with `--jobs`. Jobs used for human surv
 
 See [Humanize](/en/latest/humanize) for survey configuration and [Prolific studies](/en/latest/prolific) for participant recruitment.
 
-### Calculate a report with SQL
-
-`ep results sql` loads a saved Results file into a local SQLite table named
-`self`, with one row per response. Put qualified column names in brackets.
-SQL can calculate several measures with the same denominator, group records,
-or compute a pooled total in the same report.
-
-```sh
-ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
-```
-
-Use `--query-file analysis.sql` to rerun a calculation on a new file.
-The JSON preview shows up to 20 rows by default. A CSV includes every row the
-query returns. Use `--column` repeatedly to load just the inputs to a large
-analysis. Text identifiers retain leading zeros, numeric ratings remain
-numeric, and missing answers are SQL NULL. List and dictionary answers are
-JSON text. Use `ORDER BY` when the report requires a particular order.
-
-
 ## Inspect and export saved responses
 
 Use results commands on saved files:
@@ -450,6 +431,24 @@ ep results export results.ep \
   --column randomization.exposure_events \
   --output randomization.csv
 ```
+
+### Calculate a report with SQL
+
+`ep results sql` loads a saved Results file into a local SQLite table named
+`self`, with one row per response. Put qualified column names in brackets.
+SQL can calculate several measures with the same denominator, group records,
+or compute a pooled total in the same report.
+
+```sh
+ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
+```
+
+Use `--query-file analysis.sql` to rerun a calculation on a new file.
+The JSON preview shows up to 20 rows by default. A CSV includes every row the
+query returns. Use `--column` repeatedly to load just the inputs to a large
+analysis. Text identifiers retain leading zeros, numeric ratings remain
+numeric, and missing answers are SQL NULL. List and dictionary answers are
+JSON text. Use `ORDER BY` when the report requires a particular order.
 
 ## Automation conventions
 

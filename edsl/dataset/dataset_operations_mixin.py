@@ -12,6 +12,7 @@ ScenarioList, AgentList) to share the same data manipulation interface, enabling
 fluid operations across different parts of the EDSL ecosystem.
 """
 
+from contextlib import closing
 import io
 import warnings
 import textwrap
@@ -566,10 +567,10 @@ class DataOperationsBase:
             >>> len(r.sql("SELECT * FROM self", shape="long")) > len(r)
             True
         """
-        conn = self._db(remove_prefix=remove_prefix, shape=shape)
-        cursor = conn.execute(query)
-        col_names = [desc[0] for desc in cursor.description]
-        rows = cursor.fetchall()
+        with closing(self._db(remove_prefix=remove_prefix, shape=shape)) as conn:
+            cursor = conn.execute(query)
+            col_names = [desc[0] for desc in cursor.description]
+            rows = cursor.fetchall()
         from .dataset import Dataset
 
         if transpose or transpose_by:
