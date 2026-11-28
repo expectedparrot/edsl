@@ -342,7 +342,7 @@ edsl results select --file results.json --column answer.q0 --limit 5
 
 To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. Omit `--question` to see each question alongside its interview row. Repeat `--column` to include other answers or identifiers. The JSON reports the recorded answer, validation flag, task status, failure stage and code, and known provider-call count. Use `--limit` and `--offset` for additional records. Counts cover the full selection.
 
-A blocked task depends on an earlier failure. A skipped task has an explicit skip status. A blank with insufficient evidence is unknown. A false validation flag alone is reported as unvalidated because older Results can also record that flag on skipped questions.
+Blocked outcomes include failures recorded elsewhere in the same interview. When several tasks failed, this list alone cannot identify the blocking dependency. A null provider-call count means the count is unknown. A skipped task has an explicit skip status. A blank with insufficient evidence is unknown. A false validation flag alone is reported as unvalidated because older Results can also record that flag on skipped questions.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 

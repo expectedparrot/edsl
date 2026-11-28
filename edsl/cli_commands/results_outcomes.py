@@ -24,8 +24,14 @@ def _outcome(row, question):
         status = "failed"
     elif task == "skipped":
         status = "skipped"
+    elif (task is None and validated is False and answer is None
+          and raw.get(f"{question}_raw_model_response") is None
+          and metadata.get("provider_calls_attempted") in (0, None)
+          and (row.get("comments_dict") or {}).get(f"{question}_comment") in
+          ("Question skipped.", "Task was skipped.")):
+        status = "skipped"
     elif validated is False:
-        # Older writers also set validated=False for a routed skip.
+        # The validation flag alone does not identify a cause.
         status = "unvalidated"
     elif _answer_present(answer):
         status = "answered"
@@ -64,6 +70,9 @@ def outcomes(file_path, questions, columns, offset, limit):
         available_questions = dict.fromkeys(getattr(results.survey, "question_names", []))
         for row in results:
             available_questions.update(dict.fromkeys(row.get("answer") or {}))
+            for key in row.get("validated_dict") or {}:
+                if key.endswith("_validated"):
+                    available_questions[key.removesuffix("_validated")] = None
             for key in row.get("raw_model_response") or {}:
                 if key.endswith("_response_metadata"):
                     available_questions[key.removesuffix("_response_metadata")] = None
@@ -81,13 +90,26 @@ def outcomes(file_path, questions, columns, offset, limit):
         column_paths = {name: name.split(".", 1) for name in columns}
         counts = Counter()
         rows = []
+        unknown_calls = False
         total = 0
         for index, row in enumerate(results):
+            failures = None
             for question in selected:
                 item = _outcome(row, question)
                 counts[item["status"]] += 1
                 if offset <= total < offset + limit:
                     item["row_index"] = index
+                    unknown_calls |= item["provider_calls_attempted"] is None
+                    if item["status"] == "blocked":
+                        if failures is None:
+                            failures = []
+                            for name in available_questions:
+                                other = _outcome(row, name)
+                                if other["status"] == "failed":
+                                    failures.append({k: other[k] for k in (
+                                        "question", "failure_stage", "failure_code"
+                                    )})
+                        item["other_failures_in_interview"] = failures
                     if columns:
                         fields = row.sub_dicts
                         item["columns"] = {
@@ -96,8 +118,15 @@ def outcomes(file_path, questions, columns, offset, limit):
                         }
                     rows.append(item)
                 total += 1
+        warnings = []
+        if unknown_calls:
+            warnings.append({
+                "code": "UNKNOWN_PROVIDER_CALL_COUNT",
+                "message": "A null provider_calls_attempted means the saved file lacks a count. "
+                           "Only a recorded zero establishes that no provider call was attempted.",
+            })
         output({"outcome_counts": dict(counts), "total": total, "offset": offset,
-                "returned": len(rows), "rows": jsonable(rows)})
+                "returned": len(rows), "rows": jsonable(rows)}, warnings=warnings)
     except SystemExit:
         raise
     except Exception as exc:
