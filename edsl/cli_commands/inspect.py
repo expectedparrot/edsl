@@ -59,7 +59,7 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect a local object, UUID, URL, or shared owner/alias.
 
         \b
         Examples:

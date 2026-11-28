@@ -592,11 +592,12 @@ def register(surveys_group: click.Group) -> None:
         page: int | None,
         page_size: int | None,
     ):
-        """Summarize a Survey.
+        """Read questions and routing from a local survey or a shared owner/alias.
 
         \b
         Examples:
           ep surveys show survey.ep
+          ep surveys show owner/alias
           ep surveys show survey.ep --markdown
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
         """
