@@ -367,21 +367,33 @@ def register(surveys_group: click.Group) -> None:
     @click.argument("survey_path")
     @click.option("--full", "full_memory", is_flag=True, default=False, help="Remember all prior questions for each later question.")
     @click.option("--target", "targeted_memory", multiple=True, help="Targeted memory as FOCAL=PRIOR. Repeat for multiple prior questions.")
+    @click.option("--clear-for", "clear_for", multiple=True, metavar="FOCAL", help="Clear all prior answers recalled by this question. Repeat for other questions.")
+    @click.option("--forget", multiple=True, metavar="FOCAL=PRIOR", help="Remove just this prior answer from the focal question's memory. Repeat as needed.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def set_memory(survey_path: str, full_memory: bool, targeted_memory: tuple[str, ...], output_path: str | None):
-        """Configure Survey memory.
+    def set_memory(survey_path: str, full_memory: bool, targeted_memory: tuple[str, ...],
+                   clear_for: tuple[str, ...], forget: tuple[str, ...], output_path: str | None):
+        """Configure which prior answers each simulated respondent sees.
+
+        Apply --full first, then --clear-for, --forget, and finally --target.
+        Explicit answer piping in question text is independent of memory.
 
         \b
         Examples:
           ep surveys set-memory survey.ep --full
           ep surveys set-memory survey.ep --target q2=q0 --target q2=q1
+          ep surveys set-memory survey.ep --clear-for q1 --forget q2=q0 --output revised.ep
         """
-        if not full_memory and not targeted_memory:
-            error("USAGE_ERROR", "Provide --full or at least one --target FOCAL=PRIOR.", exit_code=EXIT_USAGE)
+        if not any((full_memory, targeted_memory, clear_for, forget)):
+            error("USAGE_ERROR", "Provide --full, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
         try:
             survey = _load_survey(survey_path, preview=True)
             if full_memory:
                 survey = survey.set_full_memory_mode()
+            for focal_question in clear_for:
+                survey.memory_plan.clear_memory_for(focal_question)
+            for focal_question, prior_questions in _parse_pairs(forget).items():
+                for prior in prior_questions:
+                    survey.memory_plan.forget_prior_answer(focal_question, prior)
             for focal_question, prior_question in _parse_pairs(targeted_memory).items():
                 for prior in prior_question:
                     survey = survey.add_targeted_memory(focal_question, prior)

@@ -179,3 +179,33 @@ def test_instruction_order_with_existing_change_instruction(tmp_path):
     details = invoke("show", path)
     assert details["item_order"][-2:] == ["extra", "second"]
     assert any(entry.get("drop") == ["intro"] for entry in details["instructions"])
+
+
+def test_selective_memory_edit_roundtrip(tmp_path):
+    source = tmp_path / "original.ep"
+    output = tmp_path / "revised.ep"
+    survey = Survey([choice(name, name + "?") for name in ("code", "note", "other", "pick")])
+    survey.set_full_memory_mode().git.save(source)
+    original = source.read_bytes()
+    options = (
+        "--clear-for", "note", "--clear-for", "other", "--target", "other=note",
+        "--forget", "pick=code",
+    )
+    receipt = invoke("set-memory", source, *options, "--output", output)
+    expected = {"other": ["note"], "pick": ["note", "other"]}
+    assert receipt["memory_plan"] == invoke("show", output)["memory_plan"] == expected
+    assert source.read_bytes() == original
+    sample = json.dumps({"code": "PRIVATE_SENTINEL", "note": "FIRST_NOTE", "other": "SECOND_NOTE"})
+    rendered = invoke("preview-prompt", output, "pick", "--answers", sample)["user_prompt"]
+    assert "PRIVATE_SENTINEL" not in rendered
+    assert all(note in rendered for note in ("FIRST_NOTE", "SECOND_NOTE"))
+    assert invoke("set-memory", output, *options)["memory_plan"] == expected
+    saved = output.read_bytes()
+    for bad in [
+        ("--clear-for", "unknown"),
+        ("--forget", "other=unknown"),
+        ("--forget", "note=pick"),
+        ("--forget", "pick"),
+    ]:
+        invoke("set-memory", output, "--clear-for", "pick", *bad, ok=False)
+        assert output.read_bytes() == saved

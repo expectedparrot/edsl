@@ -136,6 +136,22 @@ class MemoryPlan(UserDict):
         else:
             self[focal_question].add_prior_question(prior_question)
 
+    def clear_memory_for(self, focal_question: str) -> None:
+        """Clear the prior answers recalled by one question."""
+        self._check_valid_question_name(focal_question)
+        self.pop(focal_question, None)
+
+    def forget_prior_answer(self, focal_question: str, prior_question: str) -> None:
+        """Remove one prior answer while preserving the other memories in order."""
+        self._check_valid_question_name(focal_question)
+        self._check_valid_question_name(prior_question)
+        self._check_order(focal_question, prior_question)
+        if focal_question in self:
+            memory = self[focal_question]
+            memory.remove_prior_question(prior_question)
+            if not memory:
+                del self[focal_question]
+
     def add_memory_collection(
         self, focal_question: str, prior_questions: list[str]
     ) -> None:

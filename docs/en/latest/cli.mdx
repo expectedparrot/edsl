@@ -246,6 +246,19 @@ ep surveys preview-prompt eligibility.ep audit --answers '{"application":"Renewa
 
 The preview returns the model override and rendered user and system prompts without calling a provider. Use `--traits` and `--scenario` to supply additional sample inputs as JSON. For a question that inherits the job's model, the preview uses the test model. Use `ep surveys set-question-model eligibility.ep audit --clear` to restore the job's model and agent persona.
 
+To revise which prior answers a simulated respondent sees, inspect the survey's
+`memory_plan` with `ep surveys show`. Here the first tasting note becomes blind,
+and the comparison still recalls its tasting notes while dropping the panel ID.
+
+```bash
+ep surveys set-memory tasting.ep --clear-for first_note --forget comparison=panel_id --output revised.ep
+```
+
+Use `--clear-for` with repeated `--target FOCAL=PRIOR` to replace all memories
+for one question. Edits apply in the order `--full`, `--clear-for`, `--forget`,
+then `--target`. Question text can still pipe answers explicitly. Use
+`ep surveys preview-prompt` with sample answers to check what the model sees.
+
 ### Edit the inputs to a simulation
 
 Use `edit-item` with a local agent, scenario, or model list. Positions start at zero. A patch merges nested fields, so changing one trait or model parameter preserves its siblings. Insert without an index to append, or use `--remove --index N` to delete an item. Pass `--output` to write a separate list.
