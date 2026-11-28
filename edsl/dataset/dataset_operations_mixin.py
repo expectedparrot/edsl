@@ -33,6 +33,19 @@ if TYPE_CHECKING:
     from ..jobs import Job  # noqa: F401
 
 
+def _sqlite_value(value):
+    """Bind native cells without guessing types from their printed representation."""
+    if isinstance(value, int) and not -(2**63) <= value < 2**63:
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bytes)):
+        return value
+    if isinstance(value, (list, dict, tuple)):
+        import json
+
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)
+
+
 class DataOperationsBase:
     """
     Base class providing common data operations for EDSL container objects.
@@ -461,15 +474,12 @@ class DataOperationsBase:
         import csv
         import sqlite3
 
-        # Use to_csv to serialize all data to strings (handles complex objects)
-        csv_string = self.to_csv(remove_prefix=(remove_prefix and shape == "wide")).text
-        reader = csv.reader(io.StringIO(csv_string))
-        columns = next(reader)
-        rows = list(reader)
-
         conn = sqlite3.connect(":memory:")
-
         if shape == "long":
+            csv_string = self.to_csv(remove_prefix=False).text
+            reader = csv.reader(io.StringIO(csv_string))
+            columns = next(reader)
+            rows = list(reader)
             conn.execute(
                 "CREATE TABLE self (row_number INTEGER, key TEXT, value TEXT, data_type TEXT)"
             )
@@ -490,24 +500,14 @@ class DataOperationsBase:
                     )
                     row_num += 1
         else:
-            quoted_cols = [f'"{c}"' for c in columns]
-            conn.execute(f"CREATE TABLE self ({', '.join(quoted_cols)})")
-            placeholders = ", ".join(["?"] * len(columns))
-            for row in rows:
-                # Try to convert numeric strings back to numbers
-                typed_row = []
-                for val in row:
-                    if val == "":
-                        typed_row.append(None)
-                    else:
-                        try:
-                            typed_row.append(int(val))
-                        except ValueError:
-                            try:
-                                typed_row.append(float(val))
-                            except ValueError:
-                                typed_row.append(val)
-                conn.execute(f"INSERT INTO self VALUES ({placeholders})", typed_row)
+            columns, rows = self.make_tabular(remove_prefix=remove_prefix)
+            quoted = ['"' + name.replace('"', '""') + '"' for name in columns]
+            conn.execute(f"CREATE TABLE self ({', '.join(quoted)})")
+            placeholders = ", ".join("?" for _ in columns)
+            conn.executemany(
+                f"INSERT INTO self VALUES ({placeholders})",
+                (tuple(_sqlite_value(cell) for cell in row) for row in rows),
+            )
 
         conn.commit()
         return conn

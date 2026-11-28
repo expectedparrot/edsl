@@ -12,6 +12,13 @@ human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
 
+For a grouped scorecard, cross-tabulation, or pooled comparison from a saved
+Results file, `ep results sql feedback.ep --query-file analysis.sql --output report.csv`
+can write the table directly. Query `self` and use qualified names such as
+`[answer.rating]` and `[scenario.site]`. Discover the available names with
+`ep results columns --file feedback.ep`. Give report columns their desired
+headings with SQL aliases.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:

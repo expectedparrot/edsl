@@ -206,11 +206,12 @@ def results(ctx):
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
       ep results export results.ep --column answer.q0 --format csv --output answers.csv
+      ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
       ep results cost results.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state"],
+            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "sql", "summary", "cost", "state"],
             "help": "Use 'ep results <command> --help' for details.",
         })
 
