@@ -1949,15 +1949,47 @@ class TestModels:
                 for model in models[:shown]
             ]
 
+    def test_model_settings_csv(self, tmp_path):
+        import csv
+        from edsl import Model, ModelList
+
+        first = Model("test", canned_response="one, two")
+        second = Model("test", canned_response="three")
+        second.parameters.update({"details": [1, "two"], "model_name": "custom"})
+        source = tmp_path / "models.ep"
+        ModelList([first, second]).git.save(source)
+        original = source.read_bytes()
+        target = tmp_path / "nested" / "handoff.csv"
+        args = ["models", "export", str(source), "--output", str(target)]
+        fields = ["model_name", "canned_response", "details", "parameters.model_name"]
+        selection = [arg for field in fields for arg in ("--column", field)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + selection)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["columns"] == fields
+        with target.open(newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                fields, ["test", "one, two", "", ""], ["test", "three", '[1, "two"]', "custom"]
+            ]
+        exported = target.read_bytes()
+        result = runner.invoke(cli_module.app, args + ["--column", "missing"])
+        assert result.exit_code == 2
+        assert "canned_response" in json.loads(result.stdout)["error"]["suggestion"]
+        assert target.read_bytes() == exported
+        assert runner.invoke(cli_module.app, args[:-1] + [str(source)]).exit_code == 2
+        assert source.read_bytes() == original
+
     def test_inspect_masks_model_authentication_parameters(self):
-        from edsl.cli_commands.inspect import _inspection_parameters
+        from edsl.cli_commands.models import _inspection_parameters
 
         assert _inspection_parameters({
             "max_tokens": 128,
+            "stop_token": "</s>",
             "extra_headers": {"Authorization": "example"},
             "options": [{"api-key": "example", "top_p": 0}],
         }) == {
             "max_tokens": 128,
+            "stop_token": "</s>",
             "extra_headers": "***",
             "options": [{"api-key": "***", "top_p": 0}],
         }

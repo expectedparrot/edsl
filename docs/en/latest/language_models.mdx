@@ -111,6 +111,8 @@ For PDF, video, and audio inputs, choose a model that supports the specific medi
 
 Run `ep inspect models.ep --sample 4` to read the first four saved configurations in order. Each JSON record includes the model name, service and generation parameters, so two entries for the same model can be compared. `model_count` and `models_not_shown` report the size and coverage of the sample. Use `--sample 0` for counts only.
 
+For a replication table, run `ep models export models.ep --output lineup.csv`. The CSV keeps one row per saved entry in its original order, including repeated model names. To select columns, repeat `--column` with `model_name`, `service_name`, or a saved parameter such as `temperature`. An empty cell can mean the parameter was absent or null.
+
 A ModelList can be inspected with `to_scenario_list()` or `to_dataset()`, filtered with `filter(expression)`, and saved with `save("models.ep")` for later `ModelList.load("models.ep")`. `ModelList.from_names(names)` constructs configurations from a list of model names; use explicit `Model(name, service_name=provider)` objects when the provider needs to be unambiguous.
 
 ## Provider tools
