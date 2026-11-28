@@ -2295,7 +2295,12 @@ class TestModels:
 # ---------------------------------------------------------------------------
 
 class TestSearch:
-    def test_search_lists_shared_objects(self, monkeypatch):
+    @pytest.mark.parametrize("search_args", [
+        ["search", "--query", "economic policy"],
+        ["search", "economic policy"],
+        ["objects", "search", "economic", "policy"],
+    ])
+    def test_search_lists_shared_objects(self, monkeypatch, search_args):
         import edsl.coop
 
         class FakeSearchResult(list):
@@ -2310,7 +2315,7 @@ class TestSearch:
                     "page": 2,
                     "page_size": 5,
                     "community": True,
-                    "search_query": "economics",
+                    "search_query": "economic policy",
                     "object_type": "survey",
                     "visibility": "public",
                 }
@@ -2329,9 +2334,7 @@ class TestSearch:
         result = CliRunner().invoke(
             cli_module.app,
             [
-                "search",
-                "--query",
-                "economics",
+                *search_args,
                 "--type",
                 "survey",
                 "--visibility",
@@ -2354,7 +2357,7 @@ class TestSearch:
         assert out["data"]["current_page"] == 2
         assert out["data"]["total_pages"] == 4
         assert out["data"]["total_count"] == 19
-        assert out["data"]["query"] == "economics"
+        assert out["data"]["query"] == "economic policy"
         assert out["data"]["type"] == "survey"
         assert out["data"]["visibility"] == "public"
         assert out["data"]["community"] is True
@@ -2367,6 +2370,35 @@ class TestSearch:
                 "visibility": "public",
             }
         ]
+
+    def test_rejects_duplicate_query(self):
+        result = CliRunner().invoke(cli_module.app, ["search", "a", "-q", "b"])
+        assert result.exit_code == 2
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
+    @pytest.mark.parametrize(("args", "kwargs", "expect_hint"), [
+        ([], {}, True),
+        (["--visibility", "public"], {"visibility": "public"}, True),
+        (["--community"], {"community": True}, False),
+        (["--page", "2"], {"page": 2}, False),
+        (["--visibility", "private"], {"visibility": "private"}, False),
+    ])
+    def test_empty_search_scope_hint(self, monkeypatch, args, kwargs, expect_hint):
+        import edsl.coop
+
+        expected = {"community": False, "page": 1, "page_size": 10, **kwargs}
+
+        class FakeCoop:
+            def list(self, **params):
+                assert params == expected
+                return []
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["search", *args])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["objects"] == []
+        assert any("--community" in hint for hint in payload["warnings"]) == expect_hint
 
 
 # ---------------------------------------------------------------------------

@@ -725,7 +725,13 @@ objects that have no package format, such as prompts. Other regular files
                     data[attr] = getattr(result, attr)
             if hasattr(result, "page_size"):
                 data["page_size"] = getattr(result, "page_size")
-            output(data)
+            warnings = []
+            if not objects and page == 1 and not community and visibility in (None, "public"):
+                warnings.append(
+                    "Searched objects you own or that were shared with you. "
+                    "Add --community to search the public library."
+                )
+            output(data, warnings=warnings)
 
         except SystemExit:
             raise
@@ -736,14 +742,23 @@ objects that have no package format, such as prompts. Other regular files
 
 
     @app.command("search")
+    @click.argument("terms", nargs=-1)
     @click.option("--query", "-q", default=None, help="Search by description.")
     @click.option("--type", "obj_type", default=None, help="Filter by object type.")
-    @click.option("--visibility", default=None, help="public, private, unlisted.")
-    @click.option("--community", is_flag=True, default=False, help="Search community objects.")
+    @click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")
+    @click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")
     @click.option("--page", default=1, type=int, help="Page number.")
     @click.option("--page_size", default=10, type=int, help="Results per page (max 100).")
-    def search(query, obj_type, visibility, community, page, page_size):
-        """Search for shared EDSL objects."""
+    def search(terms, query, obj_type, visibility, community, page, page_size):
+        """Search descriptions of objects you own or that were shared with you.
+
+        For the public library, use ep search "research topic" --community.
+        """
+        if terms:
+            if query is not None:
+                error("USAGE_ERROR", "Search text supplied twice.",
+                      suggestion="Use positional search terms or --query.", exit_code=EXIT_USAGE)
+            query = " ".join(terms)
         _search_objects(query, obj_type, visibility, community, page, page_size)
 
 
