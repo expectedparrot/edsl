@@ -44,3 +44,12 @@ def test_builder_points_to_the_complete_catalog_before_and_after_a_bad_guess(tmp
     diagnostic = json.loads(result.output)["error"]
     assert diagnostic["code"] == "UNKNOWN_QUESTION_TYPE" and "ep schema list" in diagnostic["suggestion"]
     assert not (tmp_path / "survey.ep").exists()
+
+
+def test_question_schema_points_to_registered_variants():
+    related = schema("show", "--question-type", "numerical")["related_question_types"]
+    assert [item["name"] for item in related] == ["numerical_range"]
+    assert "interval" in related[0]["description"]
+    reverse = schema("show", "--question-type", "numerical_range")["related_question_types"]
+    assert [item["name"] for item in reverse] == ["numerical"]
+    assert "related_question_types" not in schema("show", "--class", "Survey")

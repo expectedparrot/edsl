@@ -127,11 +127,16 @@ def register(schema: click.Group) -> None:
             error("RUN_ERROR", f"Failed to generate example for '{schema_type}': {e}",
                    exit_code=EXIT_ERROR)
 
-        output({
-            "type": schema_type,
-            "description": desc,
-            "example": serialized,
-        })
+        data = {"type": schema_type, "description": desc, "example": serialized}
+        if question_type:
+            related = [
+                {"name": name, "description": description}
+                for name, (_, description) in classes.items()
+                if name.startswith(question_type + "_") or question_type.startswith(name + "_")
+            ]
+            if related:
+                data["related_question_types"] = related
+        output(data)
 
 
     @schema.command("error")
