@@ -40,7 +40,7 @@ def register(scenarios_group: click.Group) -> None:
         filename_key: str,
         output_path: str,
     ):
-        """Create a ScenarioList from tabular data or images.
+        """Import and optionally filter JSON Lines, tabular records, or images.
 
         \b
         Examples:
