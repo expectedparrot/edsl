@@ -114,6 +114,7 @@ def test_reports_omitted_memory_and_piped_answers_without_failing_intentional_om
 
     result = invoke()
     assert result.exit_code == 0
+    assert "unprovided_prior_answers" in json.loads(result.output)["warnings"][0]
     check = json.loads(result.output)["data"]["checks"][0]
     assert check["unprovided_prior_answers"] == ["badge", "opening"]
     case["checks"][0]["expect_text"] = ["OAK-BENCH"]

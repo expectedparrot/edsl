@@ -181,15 +181,19 @@ def check_prompts(survey_path, cases, report):
                 writer.writerows(records)
         except OSError as exc:
             error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
+    input_hint = (
+        "Some referenced prior questions have no sample answer. Check unprovided_prior_answers, "
+        "then supply those values in the case's answers under the survey question names if the respondent answered them. "
+        "Scenario fields describe the stimulus."
+    )
+    incomplete = any(row.get("unprovided_prior_answers") for row in records)
     failed = sum(not row["passed"] for row in records)
     if failed:
-        hint = "Inspect missing or forbidden text and render errors in details. Use ep surveys preview-prompt to read one full prompt."
-        if any(row.get("unprovided_prior_answers") for row in records):
-            hint = (
-                "Some referenced prior questions have no sample answer. Check unprovided_prior_answers in details, "
-                "then supply those values in the case's answers under the survey question names if the respondent answered them. "
-                "Scenario fields describe the stimulus."
-            )
+        hint = (
+            input_hint
+            if incomplete
+            else "Inspect missing or forbidden text and render errors in details. Use ep surveys preview-prompt to read one full prompt."
+        )
         error(
             "PROMPT_TEXT_MISMATCH",
             f"{failed} of {len(records)} prompt checks failed.",
@@ -197,4 +201,7 @@ def check_prompts(survey_path, cases, report):
             details=records,
             exit_code=EXIT_VALIDATION,
         )
-    output({"checks": records, **({"saved": {"path": str(report)}} if report else {})})
+    data = {"checks": records}
+    if report:
+        data["saved"] = {"path": str(report)}
+    output(data, warnings=[input_hint] if incomplete else [])
