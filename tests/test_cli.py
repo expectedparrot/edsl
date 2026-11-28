@@ -6764,6 +6764,19 @@ class TestResults:
         review = json.loads(result.output)["data"]
         assert review["selected_columns"] == ["answer.q0", "agent.age"]
 
+    @pytest.mark.parametrize("selector", ["q0", "answer.*"])
+    def test_results_review_resolves_selectors(self, results_file, selector):
+        response = CliRunner().invoke(cli_module.app, [
+            "results", "review", results_file, "--column", selector, "--column", "age", "--columns", "1",
+        ])
+        assert response.exit_code == 0, response.output
+        data = json.loads(response.stdout)["data"]
+        assert data["selected_columns"] == ["answer.q0"]
+        assert data["columns_truncated"] == 1
+        assert data["missingness"] == []
+        assert data["representative_rows"] == [{"answer.q0": "hello"}]
+        assert data["answer_distributions"][0]["column"] == "answer.q0"
+
     def test_results_review_returns_report_ready_summaries(self, tmp_path):
         from edsl import Agent, AgentList, QuestionLinearScale, Survey
 

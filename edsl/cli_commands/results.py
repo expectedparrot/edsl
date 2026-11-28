@@ -51,12 +51,18 @@ def _review(
     text_chars: int, requested_columns=(), group_by=(),
 ):
     columns = sorted(results_obj.columns)
-    preferred = list(requested_columns) or [
-        column for prefix in ("answer.", "agent.", "scenario.", "model.")
-        for column in columns if column.startswith(prefix)
-    ]
-    selected = preferred[:max_columns]
-    rows = results_obj.select(*selected).to_dicts(remove_prefix=False) if selected else []
+    if requested_columns:
+        dataset = results_obj.select(*requested_columns)
+        preferred = list(dict.fromkeys(dataset.keys()))
+        selected = preferred[:max_columns]
+        rows = dataset.select(*selected).to_dicts(remove_prefix=False)
+    else:
+        preferred = [
+            column for prefix in ("answer.", "agent.", "scenario.", "model.")
+            for column in columns if column.startswith(prefix)
+        ]
+        selected = preferred[:max_columns]
+        rows = results_obj.select(*selected).to_dicts(remove_prefix=False) if selected else []
     missingness = []
     for column in selected:
         missing = sum(row.get(column) is None for row in rows)
