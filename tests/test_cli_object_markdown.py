@@ -170,3 +170,40 @@ def test_long_scenario_fields_stack_and_escape():
     assert r"**city\|state**" in rendered
     assert "Town &lt;west&gt;" in rendered
     assert "Long text. Long text." in rendered
+
+
+@pytest.mark.parametrize(("reference", "type_arg", "expected_type"), [
+    ("alice/daily", "Survey", "survey"),
+    ("https://www.expectedparrot.com/content/alice/daily", "survey", "survey"),
+    ("2c217109-bbc5-41bd-bbd9-bb49ad00eb97", "AgentList", "agent_list"),
+    ("alice/models", "ModelList", "model_list"),
+])
+def test_remote_inspect_uses_coop_identifier_and_type(monkeypatch, reference, type_arg, expected_type):
+    from edsl.config import CONFIG
+    from edsl.coop import Coop
+
+    def pull(self, identifier, expected_object_type):
+        expected_id = reference
+        if reference.startswith("alice/"):
+            expected_id = f"{CONFIG.EXPECTED_PARROT_URL.rstrip('/')}/content/{reference}"
+        assert identifier == expected_id
+        assert expected_object_type == expected_type
+        return {"survey": Survey, "agent_list": AgentList, "model_list": ModelList}[expected_type].example()
+
+    monkeypatch.setattr(Coop, "pull", pull)
+    result = CliRunner().invoke(app, ["inspect", reference, "--type", type_arg])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+
+
+def test_local_relative_object_precedes_remote_alias(tmp_path, monkeypatch):
+    from edsl.coop import Coop
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "alice").mkdir()
+    path = tmp_path / "alice" / "example.json"
+    path.write_text(json.dumps(Survey.example().to_dict()))
+    monkeypatch.setattr(Coop, "pull", lambda *args, **kwargs: pytest.fail("Unexpected remote lookup"))
+    result = CliRunner().invoke(app, ["inspect", "alice/example.json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["object_type"] == "Survey"

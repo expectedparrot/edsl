@@ -186,6 +186,14 @@ def load_git_object(path: Path, *, sync_coop: bool = True):
     )
 
 
+def coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
+    """Expand an owner/alias for the Coop client. UUIDs and URLs pass through."""
+    parts = identifier.rstrip("/").split("/")
+    if len(parts) == 2 and all(part and part not in {".", ".."} for part in parts):
+        return f"{expected_parrot_url.rstrip('/')}/content/{parts[0]}/{parts[1]}"
+    return identifier
+
+
 def load_any_object(
     target: str, expected_object_type: str | None = None, *, preview: bool = False
 ):
@@ -197,9 +205,17 @@ def load_any_object(
             return load_git_object(path, sync_coop=not preview)
         return load_openable_json(path, preview=preview)
 
+    from edsl.config import CONFIG
     from edsl.coop import Coop
 
-    return Coop().pull(target, expected_object_type=expected_object_type)
+    identifier = coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+    if expected_object_type:
+        from edsl.coop.utils import ObjectRegistry
+
+        expected_object_type = ObjectRegistry().edsl_class_to_object_type.get(
+            expected_object_type, expected_object_type
+        )
+    return Coop().pull(identifier, expected_object_type=expected_object_type)
 
 
 def load_openable_json(path: Path, *, preview: bool = False):

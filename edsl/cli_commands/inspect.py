@@ -26,7 +26,7 @@ def register(app: click.Group) -> None:
         "--type",
         "object_type",
         default=None,
-        help="Expected remote object type when inspecting a UUID or URL.",
+        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
     @click.option(
         "--sample",
@@ -66,6 +66,7 @@ def register(app: click.Group) -> None:
           ep inspect survey.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
+          ep inspect owner/alias --type Survey --markdown
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5

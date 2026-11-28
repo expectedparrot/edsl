@@ -9,6 +9,7 @@ import sys
 import click
 
 from edsl.cli_shared import (
+    coop_content_identifier,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
@@ -49,7 +50,7 @@ def register(app: click.Group) -> None:
                     )
                 return
 
-            coop_identifier = _coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
+            coop_identifier = coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
             coop_client = Coop()
             coop_info = None if _is_uuid(identifier) else _plain_dict(
                 coop_client.get_metadata(coop_identifier)
@@ -176,17 +177,6 @@ def register(app: click.Group) -> None:
         )
 
 
-    def _coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
-        if identifier.startswith(("http://", "https://")):
-            return identifier
-        is_uuid = len(identifier) == 36 and identifier.count("-") == 4
-        if is_uuid:
-            return identifier
-        if "/" in identifier:
-            return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
-        return identifier
-
-
     def _default_clone_path(identifier: str, coop_info: dict, obj) -> str:
         alias = coop_info.get("alias")
         if not alias and "/" in identifier and not identifier.startswith(("http://", "https://")):
@@ -235,7 +225,7 @@ def register(app: click.Group) -> None:
             return obj.git._coop_identifier(coop_info)
         from edsl.config import CONFIG
 
-        return _coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+        return coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
 
 
     @app.command("push")
