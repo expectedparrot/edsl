@@ -21,6 +21,7 @@ from edsl.cli_shared import (
     private_output,
     read_serialized_object,
 )
+from .option_order import review_option_order
 
 
 def _write_warnings_csv(path, warnings, selected_columns):
@@ -139,7 +140,9 @@ def register(app: click.Group) -> None:
                 job = Jobs.from_dict(raw)
                 scope, findings = review_routing_labels(job.survey, source=file_path)
                 warnings_list.extend(findings)
-                report({"valid": True, "object_type": "job", "routing_label_check": scope, "normalized": raw})
+                option_scope, option_findings = review_option_order(job.survey)
+                warnings_list.extend(option_findings)
+                report({"valid": True, "object_type": "job", "routing_label_check": scope, "option_order_check": option_scope, "normalized": raw})
             elif obj_type == "job_lightweight":
                 _validate_lightweight_job(raw, warnings_list)
                 report({"valid": True, "object_type": "job_lightweight", "normalized": raw})
@@ -150,7 +153,9 @@ def register(app: click.Group) -> None:
                 survey = Survey.from_dict(raw)
                 scope, findings = review_routing_labels(survey, source=file_path)
                 warnings_list.extend(findings)
-                report({"valid": True, "object_type": "survey", "routing_label_check": scope, "normalized": raw})
+                option_scope, option_findings = review_option_order(survey)
+                warnings_list.extend(option_findings)
+                report({"valid": True, "object_type": "survey", "routing_label_check": scope, "option_order_check": option_scope, "normalized": raw})
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList
                 AgentList.from_dict(raw)

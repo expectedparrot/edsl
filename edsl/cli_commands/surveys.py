@@ -19,6 +19,8 @@ from edsl.cli_shared import (
     save_edsl_object,
 )
 
+from .option_order import review_option_order
+
 
 def register(surveys_group: click.Group) -> None:
     @surveys_group.command("export-docx")
@@ -387,6 +389,7 @@ def register(surveys_group: click.Group) -> None:
 
         try:
             survey = _load_survey(survey_path)
+            pin_options = {}
             if clear:
                 survey.questions_to_randomize = []
                 survey.options_to_pin = {}
@@ -409,10 +412,17 @@ def register(surveys_group: click.Group) -> None:
                 survey.questions_to_randomize = list(question_names)
                 survey.options_to_pin = pin_options
 
+            option_scope, option_findings = review_option_order(survey)
+            invalid = [f for f in option_findings if f["code"] == "UNKNOWN_PINNED_OPTION"
+                       and f["label"] in pin_options.get(f["question"], [])]
+            if invalid:
+                error("INVALID_PINNED_OPTIONS", "Some requested pins match no fixed choice.",
+                      suggestion="Use the exact current choice values shown in the error details.",
+                      details=invalid, exit_code=EXIT_VALIDATION)
             saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            output({**_survey_summary(survey, saved=saved), "option_order_check": option_scope}, warnings=option_findings)
         except SystemExit:
             raise
         except Exception as e:
@@ -626,7 +636,8 @@ def register(surveys_group: click.Group) -> None:
             from .routing_labels import review_routing_labels
 
             scope, findings = review_routing_labels(survey, source=survey_path)
-            output({"routing_label_check": scope, **_survey_summary(survey)}, warnings=findings)
+            option_scope, option_findings = review_option_order(survey)
+            output({"routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}, warnings=[*findings, *option_findings])
         except SystemExit:
             raise
         except Exception as e:
