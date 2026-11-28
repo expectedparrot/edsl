@@ -205,7 +205,8 @@ def results(ctx):
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
-      ep results export results.ep --column answer.q0 --format csv --output answers.csv
+      ep results export results.ep --column answer.q0 --output answers.csv
+      ep results export results.ep --filter "agent.age > 30" --column answer.q0 --output answers.xlsx
       ep results cost results.ep
     """
     if ctx.invoked_subcommand is None:

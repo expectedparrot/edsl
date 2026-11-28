@@ -239,7 +239,7 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("export")
+    @results_group.command("export", short_help="Export rows to an Excel workbook (.xlsx), CSV or JSON.")
     @click.argument("file_path", type=click.Path(exists=True))
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
