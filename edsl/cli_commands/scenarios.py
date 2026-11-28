@@ -12,13 +12,13 @@ from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, outp
 
 def register(scenarios_group: click.Group) -> None:
     @scenarios_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
-    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Read CSV fields as text. For an Excel source use --from-xlsx to retain numeric cell types.")
+    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Read Excel cells directly, preserving text IDs, literal codes like NA, and numeric measurements.")
     @click.option("--from-image", "image_paths", multiple=True, type=click.Path(exists=True), help="Image file to include. Repeat for multiple images.")
     @click.option("--from-json", "json_source", default=None, help="JSON string or path containing a list of scenario dicts.")
     @click.option("--from-list", "list_values", multiple=True, help="Value for one-field scenarios. Repeat for multiple values.")
     @click.option("--field", "list_field", default="value", show_default=True, help="Field name for --from-list.")
-    @click.option("--sheet", default=None, help="Excel sheet name.")
+    @click.option("--sheet", default=None, help="Excel sheet name. Use ep inspect FILE.xlsx to see sheets and sample rows.")
     @click.option("--snakify/--no-snakify", default=True, show_default=True, help="Normalize field names when supported.")
     @click.option("--image-key", default="image", show_default=True, help="Scenario key for image content.")
     @click.option("--filename-key", default="filename", show_default=True, help="Scenario key for image filename metadata.")

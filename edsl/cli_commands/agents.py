@@ -12,9 +12,9 @@ from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, outp
 
 def register(agents_group: click.Group) -> None:
     @agents_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
-    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
-    @click.option("--sheet", default=None, help="Excel sheet name.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Read CSV fields as text. For an Excel source use --from-xlsx to retain numeric cell types.")
+    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Read Excel cells directly, preserving text IDs, literal codes like NA, and numeric measurements.")
+    @click.option("--sheet", default=None, help="Excel sheet name. Use ep inspect FILE.xlsx to see sheets and sample rows.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")

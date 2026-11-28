@@ -63,3 +63,24 @@ def test_explicit_pandas_options_and_codebook(workbook):
 def test_ambiguous_or_missing_sheet_names_are_actionable(workbook, requested):
     with pytest.raises(ScenarioError, match="Available sheets: 'Archive', 'Approved'"):
         ScenarioList.from_source("excel", str(workbook), sheet_name=requested)
+
+
+def test_inspect_source_before_import(workbook):
+    runner = CliRunner()
+
+    def inspect(*options):
+        reply = runner.invoke(app, ["inspect", str(workbook), *options])
+        assert reply.exit_code == 0, reply.output
+        return json.loads(reply.output)["data"]
+
+    data = inspect()
+    assert data["sheet_names"] == ["Archive", "Approved"]
+    assert data["sheets"][0]["sample"] == []
+    selected, = inspect("--sheet", "approved", "--sample", "1")["sheets"]
+    assert selected["name"] == "Approved"
+    assert selected["headers"] == ["badge", "depot", "hours", "visit", "comment"]
+    assert selected["sample"] == [["07", "NA", 7.5, 1, None]]
+    assert all(sheet["sample"] == [] for sheet in inspect("--sample", "0")["sheets"])
+    error = runner.invoke(app, ["inspect", str(workbook), "--sheet", "other"])
+    assert error.exit_code == 2
+    assert json.loads(error.output)["error"]["details"][0]["sheet_names"] == data["sheet_names"]
