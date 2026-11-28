@@ -209,3 +209,11 @@ def test_selective_memory_edit_roundtrip(tmp_path):
     ]:
         invoke("set-memory", output, "--clear-for", "pick", *bad, ok=False)
         assert output.read_bytes() == saved
+
+    # Reapplying full recall to an existing plan and declaring existing targets
+    # should work in one request, including on retry.
+    args = ("--full", "--forget", "pick=code", "--target", "pick=note")
+    for _ in range(2):
+        plan = invoke("set-memory", output, *args)["memory_plan"]
+        assert plan["pick"] == ["note", "other"]
+        assert plan["other"] == ["code", "note"]

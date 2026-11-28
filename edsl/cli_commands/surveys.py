@@ -370,8 +370,14 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--clear-for", "clear_for", multiple=True, metavar="FOCAL", help="Clear all prior answers recalled by this question. Repeat for other questions.")
     @click.option("--forget", multiple=True, metavar="FOCAL=PRIOR", help="Remove just this prior answer from the focal question's memory. Repeat as needed.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def set_memory(survey_path: str, full_memory: bool, targeted_memory: tuple[str, ...],
-                   clear_for: tuple[str, ...], forget: tuple[str, ...], output_path: str | None):
+    def set_memory(
+        survey_path: str,
+        full_memory: bool,
+        targeted_memory: tuple[str, ...],
+        clear_for: tuple[str, ...],
+        forget: tuple[str, ...],
+        output_path: str | None,
+    ):
         """Configure which prior answers each simulated respondent sees.
 
         Apply --full first, then --clear-for, --forget, and finally --target.
@@ -388,15 +394,17 @@ def register(surveys_group: click.Group) -> None:
         try:
             survey = _load_survey(survey_path, preview=True)
             if full_memory:
-                survey = survey.set_full_memory_mode()
+                survey.memory_plan.clear()
+                survey.set_full_memory_mode()
             for focal_question in clear_for:
                 survey.memory_plan.clear_memory_for(focal_question)
             for focal_question, prior_questions in _parse_pairs(forget).items():
                 for prior in prior_questions:
                     survey.memory_plan.forget_prior_answer(focal_question, prior)
-            for focal_question, prior_question in _parse_pairs(targeted_memory).items():
-                for prior in prior_question:
-                    survey = survey.add_targeted_memory(focal_question, prior)
+            for focal_question, prior_questions in _parse_pairs(targeted_memory).items():
+                for prior in prior_questions:
+                    if prior not in survey.memory_plan.get(focal_question, ()):
+                        survey.add_targeted_memory(focal_question, prior)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
