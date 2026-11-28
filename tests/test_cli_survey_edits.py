@@ -361,3 +361,34 @@ def test_replace_question_type_retains_names_routes_groups_and_memory(tmp_path):
             success=False,
         )
     assert target.read_bytes() == previous
+
+
+def test_append_humanize_styles_in_cascade_order(tmp_path):
+    package = tmp_path / "survey.ep"
+    Survey.example().git.save(package)
+    approved = tmp_path / "approved.json"
+    base = {
+        "survey": {"custom_css": "p { color: navy }"},
+        "questions": {"q0": {"optional": True}},
+    }
+    approved.write_text(json.dumps(base))
+    first = tmp_path / "update.css"
+    designer = "p { color: teal }"
+    first.write_text(designer, encoding="utf-8-sig")
+    second = tmp_path / "phone.css"
+    second.write_text("@media(max-width:500px) { p { color: black } }")
+    saved = tmp_path / "pilot.json"
+    args = ("humanize", "schema", "create", "--survey", package, "--base-schema", approved)
+    invoke(*args, "--append-css", first, "--append-css", second, "-o", saved)
+    expected = "\n".join([base["survey"]["custom_css"], designer, second.read_text()])
+    assert json.loads(saved.read_text()) == {**base, "survey": {"custom_css": expected}}
+    assert json.loads(approved.read_text()) == base
+
+    result = invoke(*args, "--custom-css", second, "--append-css", first)
+    assert result["data"]["schema"]["survey"]["custom_css"] == second.read_text() + "\n" + designer
+
+    second.write_bytes(b"\xff")
+    before = saved.read_bytes()
+    failed = invoke(*args, "--append-css", first, "--append-css", second, "-o", saved, success=False)
+    assert failed["error"]["code"] == "VALIDATION_ERROR"
+    assert saved.read_bytes() == before

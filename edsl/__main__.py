@@ -287,6 +287,9 @@ def scenarios(ctx):
 def surveys(ctx):
     """Create and inspect Survey objects.
 
+    For web survey styling and respondent settings, use ep humanize schema create.
+    Use --base-schema approved.json --append-css designer.css to extend a theme.
+
     \b
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
@@ -362,6 +365,7 @@ def humanize(ctx):
 
     \b
     Examples:
+      ep humanize schema create --survey survey.ep --base-schema approved.json --append-css designer.css -o pilot.json
       ep humanize create --survey survey.ep --name "Customer feedback"
       ep humanize list
       ep humanize status <humanize_uuid>

@@ -199,6 +199,7 @@ For a survey with questions named `channel`, `receipt`, and `notes`, this exampl
 ep surveys add-skip-rule checkout.ep --question receipt --expression "{{ channel.answer }} == 'Online'"
 ep surveys set-groups checkout.ep --groups '{"start":["channel"],"details":["receipt"],"finish":["notes"]}'
 ep humanize schema create --survey checkout.ep --base-schema settings.json --presentation group --optional receipt --output revised-settings.json
+ep humanize schema create --survey checkout.ep --base-schema settings.json --append-css designer.css --output pilot.json
 ep surveys check-paths checkout.ep --schema revised-settings.json --paths paths.json
 ```
 

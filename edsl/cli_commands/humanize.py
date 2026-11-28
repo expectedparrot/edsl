@@ -123,11 +123,15 @@ def register(humanize: click.Group) -> None:
     @humanize.group("css", invoke_without_command=True)
     @click.pass_context
     def humanize_css(ctx):
-        """Manage humanize CSS."""
+        """Manage the stylesheet for a deployed survey.
+
+        For local settings, use ep humanize schema create --survey survey.ep
+        --base-schema approved.json --append-css designer.css -o pilot.json.
+        """
         if ctx.invoked_subcommand is None:
             output({
                 "commands": ["patch"],
-                "help": "Use 'ep humanize css <command> --help' for details.",
+                "help": "Use ep humanize css patch for a deployed survey, or ep humanize schema create --help for a local stylesheet.",
             })
 
 
@@ -777,7 +781,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="CSS file to store in survey.custom_css.")
+    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet with this file.")
+    @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
     @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Not available here: upload with 'ep humanize assets upload', then pass --logo-asset.")
@@ -808,6 +813,7 @@ def register(humanize: click.Group) -> None:
         hidden_checklist_questions,
         visible_checklist_questions,
         custom_css_path,
+        append_css_paths,
         javascript_specs,
         logo_asset,
         logo_file,
@@ -859,6 +865,7 @@ def register(humanize: click.Group) -> None:
                 hidden_checklist_questions=hidden_checklist_questions,
                 visible_checklist_questions=visible_checklist_questions,
                 custom_css_path=custom_css_path,
+                append_css_paths=append_css_paths,
                 javascript_specs=javascript_specs,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
@@ -3116,6 +3123,7 @@ def register(humanize: click.Group) -> None:
         clear_logo=False,
         back_button=False,
         no_back_past_questions=(),
+        append_css_paths=(),
     ) -> dict:
         schema = json.loads(json.dumps(base_schema or {}))
         questions = schema.setdefault("questions", {})
@@ -3136,7 +3144,7 @@ def register(humanize: click.Group) -> None:
             checklist_item_specs,
             hidden_checklist_questions,
             visible_checklist_questions,
-            custom_css_path,
+            custom_css_path or append_css_paths,
             javascript_specs,
             clear_javascript_questions,
             logo_asset,
@@ -3244,6 +3252,11 @@ def register(humanize: click.Group) -> None:
 
         if custom_css_path:
             schema.setdefault("survey", {})["custom_css"] = Path(custom_css_path).read_text(encoding="utf-8")
+        if append_css_paths:
+            settings = schema.setdefault("survey", {})
+            parts = [settings["custom_css"]] if settings.get("custom_css") else []
+            parts.extend(Path(path).read_text(encoding="utf-8-sig") for path in append_css_paths)
+            settings["custom_css"] = "\n".join(parts)
 
         scripted = set()
         for question_name, hook, script_path in _parse_javascript_specs(javascript_specs):
