@@ -30,6 +30,8 @@ To combine existing questionnaires, run `ep surveys compose first.ep second.ep -
 
 To restore selected fields from an approved draft, find the revision with `ep log survey.ep` and read its wording and choices with `ep surveys questions survey.ep --ref COMMIT`. Apply those fields to the current package with `ep surveys update-question`. This also updates the wording stored in its memory plan.
 
+Use `ep surveys update-question survey.ep debrief --interview-guide-file moderator.md --max-turns 3 --output review.ep` to install an approved interviewer guide and keep the original instrument. The same two options work on `create` and `add-question`. Read back the saved `interview_guide`, `max_turns`, and participant-facing `question_text` with `ep surveys questions review.ep`.
+
 To change an existing question's type, use `ep surveys replace-question intake.ep rating --question-json '{"type":"linear_scale","options":[1,2,3,4,5]}'`. This keeps its name, position, routes and memory. The replacement inherits wording if omitted. Supply all settings for the new type, such as `interview_guide` for an AI interview. For browser follow-ups, pipe the earlier answer into that guide. Read back the saved survey and exercise each language and path.
 
 For a survey with multiple versions, use `ep jobs variants` to find a representative interview index for each assignment group. On each version check a valid boundary with `ep jobs test-case --expect` and an invalid one with `--expect-rejection QUESTION`. For count-only questions use `ep jobs preview-prompt --expect-comments false` and inspect the rendered wording.

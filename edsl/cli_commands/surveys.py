@@ -22,6 +22,33 @@ from edsl.cli_shared import (
 )
 
 
+def interview_options(command):
+    command = click.option(
+        "--interview-guide-file", type=click.Path(path_type=Path),
+        help="Use the exact UTF-8 text of a file as the interviewer's guide.",
+    )(command)
+    return click.option("--max-turns", type=click.IntRange(min=1),
+                        help="Maximum interviewer turns for an interview question.")(command)
+
+
+def apply_interview_options(fields, question_type, guide_file, max_turns):
+    if guide_file is None and max_turns is None:
+        return
+    if question_type != "interview":
+        error("USAGE_ERROR", "Interview options require a question of type interview.", exit_code=EXIT_USAGE)
+    for key, value in (("interview_guide", guide_file), ("max_turns", max_turns)):
+        if value is None:
+            continue
+        if key in fields:
+            error("USAGE_ERROR", f"{key} was specified twice.", exit_code=EXIT_USAGE)
+        if key == "interview_guide":
+            try:
+                value = guide_file.read_bytes().decode("utf-8")
+            except (OSError, UnicodeError) as exc:
+                error("USAGE_ERROR", f"Cannot read the UTF-8 interview guide {guide_file}: {exc}", exit_code=EXIT_USAGE)
+        fields[key] = value
+
+
 class SurveyEditCommand(click.Command):
     """Serialize in-place edits from load through save, across CLI processes."""
 
@@ -134,6 +161,7 @@ def register(surveys_group: click.Group) -> None:
             )
 
     @surveys_group.command("create")
+    @interview_options
     @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
     @click.option("--question-name", required=True, help="Question name.")
     @click.option("--question-text", required=True, help="Question text.")
@@ -162,7 +190,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--param", "params", multiple=True, help="Escape hatch: extra constructor param as KEY=JSON.")
     @click.option("--question-json", default=None, help="Question spec JSON string or path. Merged after direct flags.")
     @click.option("--output", "-o", "output_path", required=True, help="Output .ep package, serialized file, or '-' for raw JSON stdout.")
-    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], question_json: str | None, output_path: str):
+    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
         """Create a Survey with one question.
 
         \b
@@ -202,6 +230,8 @@ def register(surveys_group: click.Group) -> None:
                 answering_instructions=answering_instructions,
                 question_presentation=question_presentation,
                 params=params,
+                interview_guide_file=interview_guide_file,
+                max_turns=max_turns,
                 question_json=question_json,
             )
             survey = Survey(questions=[question])
@@ -220,6 +250,7 @@ def register(surveys_group: click.Group) -> None:
             )
 
     @surveys_group.command("add-question", cls=SurveyEditCommand)
+    @interview_options
     @click.argument("survey_path")
     @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
     @click.option("--question-name", required=True, help="Question name.")
@@ -251,7 +282,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--index", default=None, type=int, help="Insert question at this zero-based index. Defaults to append.")
     @click.option("--replace", is_flag=True, default=False, help="Replace an existing question with the same --question-name.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], question_json: str | None, index: int | None, replace: bool, output_path: str | None):
+    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
         """Add one question to an existing Survey.
 
         \b
@@ -289,6 +320,8 @@ def register(surveys_group: click.Group) -> None:
                 answering_instructions=answering_instructions,
                 question_presentation=question_presentation,
                 params=params,
+                interview_guide_file=interview_guide_file,
+                max_turns=max_turns,
                 question_json=question_json,
             )
             if replace:
@@ -960,6 +993,8 @@ def _build_question_from_fields(
     answering_instructions: str | None = None,
     question_presentation: str | None = None,
     params: tuple[str, ...] = (),
+    interview_guide_file: Path | None = None,
+    max_turns: int | None = None,
     question_json: str | None = None,
 ):
     spec = {
@@ -996,6 +1031,7 @@ def _build_question_from_fields(
     spec.update(_parse_json_params(params))
     if question_json:
         spec.update(load_json_object(question_json))
+    apply_interview_options(spec, spec.get("type") or spec["question_type"], interview_guide_file, max_turns)
     return _build_question(spec)
 
 
@@ -1075,6 +1111,8 @@ def _question_summary(question) -> dict:
         "question_type": question.question_type,
         "question_text": question.question_text,
     }
+    if question.question_type == "interview":
+        data.update(interview_guide=question.interview_guide, max_turns=question.max_turns)
     if getattr(question, "_is_thinking_question", False):
         from .survey_question_model import model_override
 

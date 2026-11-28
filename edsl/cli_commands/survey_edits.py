@@ -139,6 +139,8 @@ def replace_rule(
 def register(group):
     from .surveys import (
         SurveyEditCommand,
+        apply_interview_options,
+        interview_options,
         _load_survey,
         _save_survey_edit,
         _survey_output,
@@ -163,6 +165,7 @@ def register(group):
     group.add_command(check_prompts)
 
     @group.command("update-question", cls=SurveyEditCommand)
+    @interview_options
     @click.argument("survey_path", type=local_file)
     @click.argument("name")
     @click.option("--patch", help="JSON object or file of question fields to change.")
@@ -179,8 +182,24 @@ def register(group):
         type=click.Path(dir_okay=False),
         help="Write a separate revision. Defaults to the input.",
     )
-    def update(survey_path, name, patch, question_text, options, output):
-        """Change selected fields while keeping the rest of the question and survey."""
+    def update(
+        survey_path,
+        name,
+        patch,
+        question_text,
+        options,
+        output,
+        interview_guide_file,
+        max_turns,
+    ):
+        """Change selected fields while keeping the rest of the question and survey.
+
+        To revise an AI interview guide and check the saved settings:
+
+        \b
+        ep surveys update-question survey.ep debrief --interview-guide-file guide.md --max-turns 3 --output review.ep
+        ep surveys questions review.ep
+        """
         fields = load_json_object(patch) if patch is not None else {}
         for key, value in (
             ("question_text", question_text),
@@ -194,7 +213,14 @@ def register(group):
                         exit_code=EXIT_USAGE,
                     )
                 fields[key] = value
-        edit(survey_path, output, lambda s: update_question(s, name, fields))
+
+        def apply(survey):
+            apply_interview_options(
+                fields, survey.get(name).question_type, interview_guide_file, max_turns
+            )
+            return update_question(survey, name, fields)
+
+        edit(survey_path, output, apply)
 
     @group.command("replace-question", cls=SurveyEditCommand)
     @click.argument("survey_path", type=local_file)

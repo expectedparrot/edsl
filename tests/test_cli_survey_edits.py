@@ -392,3 +392,66 @@ def test_append_humanize_styles_in_cascade_order(tmp_path):
     failed = invoke(*args, "--append-css", first, "--append-css", second, "-o", saved, success=False)
     assert failed["error"]["code"] == "VALIDATION_ERROR"
     assert saved.read_bytes() == before
+
+
+def test_edit_interview_from_approved_guide(tmp_path):
+    guide = tmp_path / "moderator.md"
+    guide.write_bytes("## Départ\r\nAsk about {{ crossing.answer }}.\r\n".encode())
+    original = tmp_path / "original.ep"
+    revision = tmp_path / "review.ep"
+    question_flags = [
+        "--question-type",
+        "interview",
+        "--question-name",
+        "debrief",
+        "--question-text",
+        "Describe the trip.",
+        "--interview-guide-file",
+        guide,
+    ]
+    invoke("surveys", "create", *question_flags, "--max-turns", "7", "-o", original)
+    before = original.read_bytes()
+    invoke(
+        "surveys",
+        "update-question",
+        original,
+        "debrief",
+        "--interview-guide-file",
+        guide,
+        "--max-turns",
+        "3",
+        "--output",
+        revision,
+    )
+    assert original.read_bytes() == before
+    for path, turns in [(original, 7), (revision, 3)]:
+        (q,) = invoke("surveys", "questions", path)["data"]["questions"]
+        assert q["interview_guide"].encode() == guide.read_bytes()
+        assert q["question_text"] == "Describe the trip."
+        assert q["max_turns"] == turns
+
+    second = tmp_path / "second.ep"
+    invoke(
+        "surveys",
+        "create",
+        "--question-type",
+        "free_text",
+        "--question-name",
+        "crossing",
+        "--question-text",
+        "Which crossing?",
+        "-o",
+        second,
+    )
+    invoke("surveys", "add-question", second, *question_flags, "--max-turns", "2")
+    stable = second.read_bytes()
+    for name, flags in [
+        ("debrief", ["--interview-guide-file", tmp_path / "missing.md"]),
+        ("crossing", ["--max-turns", "2"]),
+        ("debrief", ["--patch", '{"max_turns":8}', "--max-turns", "2"]),
+    ]:
+        response = invoke(
+            "surveys", "update-question", second, name, *flags, success=False
+        )
+        assert response["error"]["code"] == "USAGE_ERROR"
+        assert second.read_bytes() == stable
