@@ -47,6 +47,21 @@ def _sqlite_value(value):
     return str(value)
 
 
+def _add_sqlite_table(connection, name, columns, rows):
+    """Add one wide table. Bind cell values and quote all identifiers."""
+    def quote(identifier):
+        return '"' + identifier.replace('"', '""') + '"'
+
+    table = quote(name)
+    fields = ", ".join(quote(col) for col in columns)
+    connection.execute(f"CREATE TABLE {table} ({fields})")
+    placeholders = ", ".join("?" for _ in columns)
+    connection.executemany(
+        f"INSERT INTO {table} VALUES ({placeholders})",
+        (tuple(_sqlite_value(cell) for cell in row) for row in rows),
+    )
+
+
 class DataOperationsBase:
     """
     Base class providing common data operations for EDSL container objects.
@@ -502,13 +517,7 @@ class DataOperationsBase:
                     row_num += 1
         else:
             columns, rows = self.make_tabular(remove_prefix=remove_prefix)
-            quoted = ['"' + name.replace('"', '""') + '"' for name in columns]
-            conn.execute(f"CREATE TABLE self ({', '.join(quoted)})")
-            placeholders = ", ".join("?" for _ in columns)
-            conn.executemany(
-                f"INSERT INTO self VALUES ({placeholders})",
-                (tuple(_sqlite_value(cell) for cell in row) for row in rows),
-            )
+            _add_sqlite_table(conn, "self", columns, rows)
 
         conn.commit()
         return conn

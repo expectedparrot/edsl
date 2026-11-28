@@ -28,10 +28,52 @@ def _read_only(action, arg1, arg2, database, source):
     return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
 
+def _add_input_table(database, name, path):
+    from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
+
+    try:
+        if path.suffix.lower() != ".csv":
+            dataset = load_results_object(str(path)).select()
+            columns, rows = dataset.make_tabular(remove_prefix=False)
+            _add_sqlite_table(database, name, columns, rows)
+            return
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            headers = next(reader, [])
+            if not headers or any(not col.strip() for col in headers):
+                raise ValueError("CSV requires a nonblank header for every column.")
+            if len({col.casefold() for col in headers}) != len(headers):
+                raise ValueError("CSV column names must be unique.")
+
+            def records():
+                for number, row in enumerate(reader, 1):
+                    if not row:
+                        continue
+                    if len(row) != len(headers):
+                        raise ValueError(
+                            f"CSV data record {number} (ending on line {reader.line_num}) "
+                            f"has {len(row)} fields; expected {len(headers)}."
+                        )
+                    yield row
+
+            _add_sqlite_table(database, name, headers, records())
+    except (csv.Error, ValueError, OSError, sqlite3.Error) as exc:
+        raise ValueError(f"Cannot load {path} as table {name!r}: {exc}") from exc
+
+
 @click.command(
-    "sql", short_help="Group, score or tabulate ranked answers with SQLite."
+    "sql",
+    short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
+@click.option(
+    "--table",
+    "tables",
+    type=(str, click.Path(exists=True, path_type=Path)),
+    multiple=True,
+    metavar="NAME FILE",
+    help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
+)
 @click.option("--query", help="A SQLite SELECT or WITH query on the table self.")
 @click.option(
     "--query-file",
@@ -41,7 +83,7 @@ def _read_only(action, arg1, arg2, database, source):
 @click.option(
     "--column",
     multiple=True,
-    help="Load only these Results columns. Repeat for additional columns.",
+    help="Load only these columns from the primary Results table self. Repeat for additional columns.",
 )
 @click.option(
     "--output",
@@ -55,8 +97,13 @@ def _read_only(action, arg1, arg2, database, source):
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
-def results_sql(file_path, query, query_file, column, output_path, limit):
+def results_sql(file_path, tables, query, query_file, column, output_path, limit):
     """Query one row per Results record using SQLite, without running inference.
+
+    The primary Results table is self. For a second wave or recruitment roster,
+    use --table followup after.ep --table roster roster.csv and JOIN by ID.
+    Results keep native types. CSV cells are text, including leading zeros and
+    empty strings. Cast numeric measures in your query when needed.
 
     Use brackets around qualified input columns such as [answer.rating].
     To see available fields, use ep results columns --file RESULTS.ep.
@@ -76,12 +123,27 @@ def results_sql(file_path, query, query_file, column, output_path, limit):
             "Use LIMIT inside the SQL to restrict a CSV export.",
             exit_code=EXIT_USAGE,
         )
+    names = {"self"}
+    for name, _ in tables:
+        if (
+            not name.isidentifier()
+            or name.casefold() in names
+            or name.casefold().startswith("sqlite_")
+        ):
+            error(
+                "USAGE_ERROR",
+                f"Invalid or duplicate table name {name!r}.",
+                suggestion="Choose distinct identifier names other than self or sqlite_*.",
+                exit_code=EXIT_USAGE,
+            )
+        names.add(name.casefold())
     if output_path:
         target = output_path.resolve()
+        sources = [file_path.resolve(), *(path.resolve() for _, path in tables)]
         if (
             target.suffix.lower() != ".csv"
-            or target in (file_path.resolve(), query_file and query_file.resolve())
-            or file_path.resolve() in target.parents
+            or (query_file and target == query_file.resolve())
+            or any(target == source or source in target.parents for source in sources)
         ):
             error(
                 "USAGE_ERROR",
@@ -93,6 +155,8 @@ def results_sql(file_path, query, query_file, column, output_path, limit):
         results = load_results_object(str(file_path))
         dataset = results.select(*column)
         with closing(dataset._db(remove_prefix=False)) as database:
+            for name, path in tables:
+                _add_input_table(database, name, path)
             database.set_authorizer(_read_only)
             cursor = database.execute(statement)
             if cursor.description is None:
@@ -121,20 +185,25 @@ def results_sql(file_path, query, query_file, column, output_path, limit):
                 }
         output(data)
     except sqlite3.Error as exc:
-        suggestion = "Use one read-only query on self. Check the available fields with ep results columns --file."
+        suggestion = "Use one read-only query on self and any named --table inputs. Check the available fields with ep results columns --file."
         if "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "
                 "For a custom sorting expression, wrap the combined query: "
                 "SELECT * FROM ( ... ) AS report ORDER BY expression."
             )
-        error("VALIDATION_ERROR", str(exc), suggestion=suggestion, exit_code=EXIT_VALIDATION)
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion=suggestion,
+            exit_code=EXIT_VALIDATION,
+        )
     except OSError as exc:
         error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     except Exception as exc:
         error(
             "VALIDATION_ERROR",
             str(exc),
-            suggestion="Use one read-only query on self. Check qualified Results column names with ep results columns --file.",
+            suggestion="Use one read-only query on self and any named --table inputs. Check qualified Results column names with ep results columns --file.",
             exit_code=EXIT_VALIDATION,
         )

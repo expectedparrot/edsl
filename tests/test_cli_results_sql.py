@@ -87,3 +87,55 @@ def test_cli_preview_csv_and_failure_preserve_output(tmp_path):
     fixed = invoke(["--query", "SELECT * FROM (" + combined + ")" + custom_order])
     assert fixed["data"]["rows"] == [{"label": "ZZ"}, {"label": "Total"}]
     assert src.read_bytes() == original
+
+
+def test_join_multiple_inputs_preserves_types_and_input_files(tmp_path):
+    src = tmp_path / "wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    csv_path = tmp_path / "roster.csv"
+    csv_path.write_text('code,"Display name"\n007,"Depot, north"\n07,Annex\n7,Other\n')
+    args = [
+        "results",
+        "sql",
+        str(src),
+        "--table",
+        "roster",
+        str(csv_path),
+        "--table",
+        "followup",
+        str(src),
+    ]
+    qry = """SELECT r.code, r.[Display name] AS name, COUNT(*) AS n FROM self AS s
+        JOIN followup AS f ON f.rowid = s.rowid
+        JOIN roster AS r ON r.code = '007' GROUP BY r.code, name"""
+    runner = CliRunner()
+    result = runner.invoke(app, [*args, "--query", qry])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["rows"] == [
+        {"code": "007", "name": "Depot, north", "n": 4}
+    ]
+    original = csv_path.read_bytes()
+    for extra in (
+        ["--table", "SELF", str(src)],
+        ["--table", "ROSTER", str(src)],
+        ["--table", "sqlite_test", str(src)],
+        ["--output", str(csv_path)],
+    ):
+        bad = runner.invoke(app, [*args, "--query", qry, *extra])
+        assert bad.exit_code == 2
+        assert csv_path.read_bytes() == original
+    target = tmp_path / "report.csv"
+    target.write_text("previous report\n")
+    for contents in [
+        "a,A\n1,2\n",
+        "a,\n1,2\n",
+        'a,b\n"line\nbreak",ok\nshort\n',
+        'a,b\n"unclosed,field\n',
+    ]:
+        csv_path.write_text(contents)
+        error = runner.invoke(app, [*args, "--query", qry, "--output", str(target)])
+        assert (
+            error.exit_code == 5
+            and "roster" in json.loads(error.output)["error"]["message"]
+        )
+        assert target.read_text() == "previous report\n"

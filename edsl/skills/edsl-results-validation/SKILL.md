@@ -148,3 +148,9 @@ cannot establish.
 
 Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
+
+For a panel or roster comparison, load the other inputs in the same query with
+`ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
+Refer to the primary wave as `self` and join using the study's identifiers.
+CSV identifiers stay text. Use a left join from the roster when invited people
+with no responses belong in the denominator.
