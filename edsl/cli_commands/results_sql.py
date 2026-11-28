@@ -120,6 +120,15 @@ def results_sql(file_path, query, query_file, column, output_path, limit):
                     "truncated": len(rows) > limit,
                 }
         output(data)
+    except sqlite3.Error as exc:
+        suggestion = "Use one read-only query on self. Check the available fields with ep results columns --file."
+        if "ORDER BY term does not match any column in the result set" in str(exc):
+            suggestion = (
+                "After UNION, INTERSECT or EXCEPT, sort by a result column. "
+                "For a custom sorting expression, wrap the combined query: "
+                "SELECT * FROM ( ... ) AS report ORDER BY expression."
+            )
+        error("VALIDATION_ERROR", str(exc), suggestion=suggestion, exit_code=EXIT_VALIDATION)
     except OSError as exc:
         error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     except Exception as exc:

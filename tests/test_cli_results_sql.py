@@ -79,4 +79,11 @@ def test_cli_preview_csv_and_failure_preserve_output(tmp_path):
         invoke(["--query", "SELECT 1", "--query-file", str(query_file)], 2)["status"]
         == "error"
     )
+    combined = "SELECT 'ZZ' AS label UNION ALL SELECT 'Total'"
+    custom_order = " ORDER BY label = 'Total', label"
+    failure = invoke(["--query", combined + custom_order, "-o", str(saved)], 5)
+    assert "SELECT * FROM (" in failure["error"]["suggestion"]
+    assert saved.read_bytes() == previous
+    fixed = invoke(["--query", "SELECT * FROM (" + combined + ")" + custom_order])
+    assert fixed["data"]["rows"] == [{"label": "ZZ"}, {"label": "Total"}]
     assert src.read_bytes() == original
