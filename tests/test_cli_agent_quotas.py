@@ -32,8 +32,14 @@ def test_checks_joint_cells_and_writes_exceptions(tmp_path):
     assert mismatch["code"] == "QUOTA_MISMATCH"
     assert report["target_total"] == report["agent_count"] == 2
     assert report["exception_count"] == 4
+    assert report["cells_checked"] == 4
+    assert report["marginals_match"] == {"clinic": True, "shift": True}
     out = tmp_path / "exceptions.csv"
-    run(panel, plan, "--output", out, code=5)
+    (saved,) = run(panel, plan, "--output", out, code=5)["error"]["details"]
+    assert (
+        saved["exceptions"] == report["exceptions"]
+        and not saved["exceptions_truncated"]
+    )
     with out.open(newline="") as f:
         assert list(csv.reader(f)) == [
             ["clinic", "shift", "target", "actual"],
@@ -83,3 +89,17 @@ def test_invalid_plan_or_roster_preserves_previous_report(tmp_path):
         )
         assert out.read_text() == "previous report\n"
     assert run(panel, plan, "-o", plan, code=2)["error"]["code"] == "USAGE_ERROR"
+
+
+def test_large_exception_report_keeps_full_csv_and_identifies_wrong_margin(tmp_path):
+    panel = tmp_path / "panel.ep"
+    AgentList([Agent(traits={"site": "A", "team": "X"})]).git.save(panel)
+    plan = tmp_path / "quota.csv"
+    plan.write_text("site,team,count\n" + "".join(f"{i},X,1\n" for i in range(11)))
+    out = tmp_path / "report.csv"
+    (report,) = run(panel, plan, "-o", out, code=5)["error"]["details"]
+    assert report["exception_count"] == 12
+    assert report["marginals_match"] == {"site": False, "team": False}
+    assert len(report["exceptions"]) == 10 and report["exceptions_truncated"]
+    with out.open(newline="") as f:
+        assert len(list(csv.DictReader(f))) == 12

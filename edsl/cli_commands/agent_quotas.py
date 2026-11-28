@@ -135,9 +135,13 @@ def check_quotas(panel_path, quotas, by, count_column, destination):
             raise ValueError("Expected a saved AgentList as the first argument.")
         actual = count_panel(panel, by)
         exceptions = []
-        for cell in sorted(targets.keys() | actual.keys()):
+        marginal_deltas = {trait: Counter() for trait in by}
+        cells = targets.keys() | actual.keys()
+        for cell in sorted(cells):
             target = targets.get(cell, 0)
             if actual[cell] != target:
+                for trait, label in zip(by, cell):
+                    marginal_deltas[trait][label] += actual[cell] - target
                 exceptions.append(
                     {
                         "traits": dict(zip(by, cell)),
@@ -149,7 +153,14 @@ def check_quotas(panel_path, quotas, by, count_column, destination):
             "by": by,
             "target_total": sum(targets.values()),
             "agent_count": len(panel),
+            "cells_checked": len(cells),
+            "marginals_match": {
+                trait: not any(deltas.values())
+                for trait, deltas in marginal_deltas.items()
+            },
             "exception_count": len(exceptions),
+            "exceptions": exceptions[:10] if destination else exceptions,
+            "exceptions_truncated": bool(destination and len(exceptions) > 10),
         }
         if destination:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -168,8 +179,6 @@ def check_quotas(panel_path, quotas, by, count_column, destination):
                         [*item["traits"].values(), item["target"], item["actual"]]
                     )
             report["path"] = str(destination)
-        else:
-            report["exceptions"] = exceptions
     except Exception as exc:
         error(
             "VALIDATION_ERROR",
