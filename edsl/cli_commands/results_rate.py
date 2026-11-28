@@ -76,7 +76,7 @@ def response_rates(results, column, group_by, value, filter_expr):
 
 
 @click.command(
-    "rate", short_help="Count replies and export percentages by group to CSV."
+    "rate", short_help="Group percentages for single answers or checkbox choices."
 )
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
