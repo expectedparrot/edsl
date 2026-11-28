@@ -6639,6 +6639,48 @@ class TestResults:
         assert isinstance(data, list)
         assert len(data) > 0
 
+    @pytest.mark.parametrize("command, flags", [
+        ("columns", []), ("select", ["--column", "answer.q0"]),
+        ("head", ["--limit", "1", "--column", "answer.q0"]),
+        ("sample", ["--limit", "1", "--column", "answer.q0"]),
+        ("summary", []), ("review", ["--column", "answer.q0"]),
+        ("values", ["--column", "answer.q0"]), ("first", ["--column", "answer.q0"]),
+        ("cost", []), ("export", []),
+    ])
+    def test_results_input_spellings_agree(self, results_file, tmp_path, command, flags):
+        if command == "export":
+            flags = ["--output", str(tmp_path / "answers.csv")]
+        runner = CliRunner()
+        positional = runner.invoke(cli_module.app, ["results", command, results_file, *flags])
+        option = runner.invoke(cli_module.app, ["results", command, *flags, "--file", results_file])
+        assert positional.exit_code == option.exit_code == 0, (positional.output, option.output)
+        assert json.loads(positional.stdout) == json.loads(option.stdout)
+
+    @pytest.mark.parametrize("command", ["columns", "select"])
+    def test_results_preserve_stdin(self, results_file, command):
+        runner = CliRunner()
+        for args in (["-"], ["--file", "-"]):
+            response = runner.invoke(cli_module.app, ["results", command, *args], input=Path(results_file).read_text())
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["status"] == "ok"
+
+    def test_results_report_missing_and_duplicate_input(self, results_file):
+        runner = CliRunner()
+        for args in ([], [results_file, "--file", results_file], ["--file", results_file, "--file", results_file]):
+            response = runner.invoke(cli_module.app, ["results", "columns", *args])
+            assert response.exit_code == 2, response.output
+            problem = json.loads(response.stdout)["error"]
+            assert problem["code"] == "USAGE_ERROR"
+            assert "--file" in problem["suggestion"]
+
+    @pytest.mark.parametrize("command", ["head", "sample"])
+    def test_results_limit_alias(self, results_file, command):
+        runner = CliRunner()
+        for flag in ("--rows", "--limit"):
+            response = runner.invoke(cli_module.app, ["results", command, results_file, flag, "0"])
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["data"]["data"] == []
+
     def test_select_wildcard(self, results_file):
         out = run_cli("results", "select", "--file", results_file, "--column", "answer.*")
         data = out["data"]["data"]

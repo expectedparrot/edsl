@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sys
+from functools import wraps
 from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, error, load_results_object, output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, output
 
 
 def _bounded(value, text_chars: int):
@@ -138,15 +139,40 @@ def _review(
     }
 
 
+def _results_input(*, check_exists=True):
+    # columns and select use the Results loader's stdin and missing-file handling.
+    path_type = click.Path(exists=check_exists)
+
+    def decorate(command):
+        @click.argument("file_path", required=False, type=path_type)
+        @click.option("--file", "file_options", multiple=True, type=path_type,
+                      help="Results input file. Can also be given as a positional argument.")
+        @wraps(command)
+        def with_input(file_path, file_options, **kwargs):
+            paths = (*file_options, file_path) if file_path is not None else file_options
+            if len(paths) != 1:
+                error(
+                    "USAGE_ERROR",
+                    "Expected one Results input file." if not paths else "Received multiple Results input files.",
+                    "Pass one file as a positional argument or with --file.",
+                    exit_code=EXIT_USAGE,
+                )
+            return command(file_path=paths[0], **kwargs)
+
+        return with_input
+
+    return decorate
+
+
 def register(results_group: click.Group) -> None:
     @results_group.command("columns")
-    @click.option("--file", "file_path", required=True, help="Path to serialized Results .ep, JSON, or JSON.gz.")
+    @_results_input(check_exists=False)
     def results_columns(file_path):
         """List available columns in a Results file.
 
         \b
         Examples:
-          ep results columns --file results.ep
+          ep results columns results.ep
           ep results columns --file results.json
         """
         try:
@@ -156,7 +182,7 @@ def register(results_group: click.Group) -> None:
             error("VALIDATION_ERROR", f"Failed to load Results: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("select")
-    @click.option("--file", "file_path", required=True, help="Path to serialized Results .ep, JSON, or JSON.gz.")
+    @_results_input(check_exists=False)
     @click.option("--column", multiple=True, help="Column to select. Repeat for multiple: --column answer.q0 --column agent.age")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--order_by", default=None, help="Sort by column.")
@@ -167,7 +193,7 @@ def register(results_group: click.Group) -> None:
 
         \b
         Examples:
-          ep results select --file results.ep --column answer.q0
+          ep results select results.ep --column answer.q0
           ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
           ep results select --file results.ep --filter "agent.age > 30" --order_by answer.q0
           ep results select --file results.ep --column answer.q0 --csv
@@ -216,10 +242,10 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("head")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
-    @click.option("--rows", default=5, type=int, show_default=True, help="Number of rows.")
+    @click.option("--rows", "--limit", default=5, type=int, show_default=True, help="Number of rows.")
     def results_head(file_path, column, filter_expr, rows):
         """Return the first rows from a Results file.
 
@@ -240,7 +266,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("export")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json"]), default="csv", show_default=True)
@@ -279,7 +305,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Export failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("summary")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     def results_summary(file_path):
         """Summarize a Results file.
 
@@ -311,7 +337,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Summary failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("review")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option(
         "--column", "requested_columns", multiple=True,
         help="Column to review. Repeat for multiple columns.",
@@ -356,10 +382,10 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Review failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("sample")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
-    @click.option("--rows", default=5, type=int, show_default=True, help="Number of rows.")
+    @click.option("--rows", "--limit", default=5, type=int, show_default=True, help="Number of rows.")
     @click.option("--seed", default=42, type=int, show_default=True, help="Random seed.")
     def results_sample(file_path, column, filter_expr, rows, seed):
         """Return a reproducible random sample from a Results file.
@@ -393,7 +419,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Sample failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("values")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", default=None, type=int, help="Max values.")
@@ -420,7 +446,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"Value extraction failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("first")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     def results_first(file_path, column, filter_expr):
@@ -450,7 +476,7 @@ def register(results_group: click.Group) -> None:
             error("RUN_ERROR", f"First-value extraction failed: {e}", exit_code=EXIT_ERROR)
 
     @results_group.command("cost")
-    @click.argument("file_path", type=click.Path(exists=True))
+    @_results_input()
     def results_cost(file_path):
         """Compute actual job cost from a Results file.
 

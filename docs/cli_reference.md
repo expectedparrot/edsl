@@ -335,10 +335,12 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 ## Results
 
 ```bash
-edsl results columns --file results.ep
-edsl results select --file results.ep --column "answer.*"
+ep results columns results.ep
+ep results select results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
+
+Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 
