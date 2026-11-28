@@ -15,7 +15,8 @@ def review_option_order(survey):
     pins = survey.options_to_pin
     warnings = []
     deferred = []
-    checked = []
+    verified = []
+    checked = 0
 
     if not isinstance(pins, dict):
         warnings.append(
@@ -61,7 +62,8 @@ def review_option_order(survey):
         if isinstance(choices, (str, dict)) or _contains_template(choices):
             deferred.append({"question": name, "pins": pinned})
             continue
-        checked.append(name)
+        checked += 1
+        warning_count = len(warnings)
         choices = choices if isinstance(choices, list) else []
         for value in pinned:
             if value not in choices:
@@ -89,5 +91,22 @@ def review_option_order(survey):
                 }
             )
 
-    scope = {"fixed_questions_checked": checked, "requires_interview_data": deferred}
+        if len(warnings) == warning_count:
+            verified.append(
+                {
+                    "question": name,
+                    "movable_count": len(movable),
+                    "pinned_slots": [
+                        {"value": value, "position": position}
+                        for position, value in enumerate(choices, start=1)
+                        if value in pinned
+                    ],
+                }
+            )
+
+    scope = {
+        "fixed_question_count": checked,
+        "verified_fixed_shuffles": verified,
+        "requires_interview_data": deferred,
+    }
     return scope, warnings

@@ -57,7 +57,14 @@ def test_existing_packages_report_ineffective_order_and_deferred_choices(
         ("INEFFECTIVE_OPTION_SHUFFLE", "alert"),
     }
     assert data["data"]["option_order_check"] == {
-        "fixed_questions_checked": ["fare", "alert", "valid"],
+        "fixed_question_count": 3,
+        "verified_fixed_shuffles": [
+            {
+                "question": "valid",
+                "movable_count": 2,
+                "pinned_slots": [{"value": "None", "position": 3}],
+            }
+        ],
         "requires_interview_data": [{"question": "local", "pins": ["None"]}],
     }
     assert path.read_bytes() == before

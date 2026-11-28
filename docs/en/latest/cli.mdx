@@ -217,7 +217,7 @@ ep surveys show survey.ep
 ep validate --file survey.ep
 ```
 
-Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pins, pins that match no current fixed choice, and shuffles with fewer than two different movable values. For example, pinning both Email and Text in a three-choice list leaves App as the only movable option. Every draw then produces the same order. The `data.option_order_check.requires_interview_data` list identifies questions with templated choices. Check those with representative scenario values or prior answers. Setting a new pin that matches no fixed choice returns a validation error before saving the edit.
+Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pins, pins that match no current fixed choice, and shuffles with fewer than two different movable values. For example, pinning both Email and Text in a three-choice list leaves App as the only movable option. Every draw then produces the same order. For a verified fixed shuffle, the receipt lists the pinned values and their one-based slots along with the number of movable options. The `data.option_order_check.requires_interview_data` list identifies questions with templated choices. Check those with representative scenario values or prior answers. Setting a new pin that matches no fixed choice returns a validation error before saving the edit.
 
 Use `--clear` to remove the survey's option-randomization settings. See [Surveys](/en/latest/surveys#randomize-answer-option-order) for execution behavior and Python examples.
 
