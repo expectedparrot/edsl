@@ -2,6 +2,7 @@
 
 import csv
 import json
+from math import isfinite
 from pathlib import Path
 
 import click
@@ -177,10 +178,14 @@ def results_rate(
                 "Expected a JSON scalar for --value-json.",
                 exit_code=EXIT_USAGE,
             )
-        if value is None or isinstance(value, (list, dict)):
+        if (
+            value is None
+            or isinstance(value, (list, dict))
+            or (isinstance(value, float) and not isfinite(value))
+        ):
             error(
                 "USAGE_ERROR",
-                "Choose a text, numeric or boolean answer value.",
+                "Choose a text, finite numeric or boolean answer value.",
                 exit_code=EXIT_USAGE,
             )
     try:

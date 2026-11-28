@@ -128,3 +128,12 @@ def test_select_and_label_report_columns(tmp_path):
         success=False
     )
     assert out.read_bytes() == before
+
+
+def test_nonfinite_target_cannot_produce_invalid_json(tmp_path):
+    path = saved(tmp_path, [("1", 1)])
+    for value in ("NaN", "1e999"):
+        assert (
+            run(path, "--value-json", value, success=False)["error"]["code"]
+            == "USAGE_ERROR"
+        )
