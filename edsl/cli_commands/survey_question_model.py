@@ -125,7 +125,9 @@ def register(group, edit):
     )
     @click.option("--traits", help="Simulated agent traits as a JSON object or file.")
     @click.option("--scenario", help="Scenario values as a JSON object or file.")
-    def preview_prompt(survey_path, name, answers, traits, scenario):
+    @click.option("--expect-text", multiple=True, help="Require this literal text in either prompt. Repeatable.")
+    @click.option("--forbid-text", multiple=True, help="Reject this literal text in either prompt. Repeatable.")
+    def preview_prompt(survey_path, name, answers, traits, scenario, expect_text, forbid_text):
         """Render a question's text prompts locally with sample answers, without inference.
 
         Uses the saved question model when overridden, otherwise the test model.
@@ -137,7 +139,11 @@ def register(group, edit):
                 load_json_object(value) if value is not None else {}
                 for value in (answers, traits, scenario)
             ]
-            output(preview(survey, name, *args))
+            from .job_prompt_preview import check_prompt_text
+
+            data = preview(survey, name, *args)
+            check_prompt_text(data, expect_text, forbid_text)
+            output(data)
         except Exception as exc:
             error(
                 "VALIDATION_ERROR",

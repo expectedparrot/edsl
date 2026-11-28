@@ -17,6 +17,21 @@ from edsl.cli_shared import (
 )
 
 
+def check_prompt_text(data, expect_text, forbid_text):
+    """Apply literal checks to the user and system prompts returned by a preview."""
+    texts = (data["user_prompt"], data["system_prompt"])
+    missing = [value for value in expect_text if not any(value in text for text in texts)]
+    forbidden = [value for value in forbid_text if any(value in text for text in texts)]
+    if missing or forbidden:
+        error(
+            "PROMPT_TEXT_MISMATCH",
+            "The rendered prompts failed the requested text checks.",
+            suggestion="Inspect both prompts below. Check answer piping, memory, scenario and respondent traits.",
+            details=[{**data, "missing_text": missing, "forbidden_text_found": forbidden}],
+            exit_code=EXIT_VALIDATION,
+        )
+
+
 def _attachment_summary(file):
     """Inspect embedded bytes without reconstructing the original file on disk."""
     content = b64decode(file.base64_string)
@@ -215,26 +230,7 @@ def register(group):
                     details=[{**data, "expected_sha256": expected_digests}],
                     exit_code=EXIT_VALIDATION,
                 )
-            missing = [
-                s for s in expect_text if not any(s in text for text in texts.values())
-            ]
-            forbidden = [
-                s for s in forbid_text if any(s in text for text in texts.values())
-            ]
-            if missing or forbidden:
-                error(
-                    "PROMPT_TEXT_MISMATCH",
-                    "The rendered prompts failed the requested text checks.",
-                    suggestion="Inspect the prompts below. Check the assignment, Jinja condition, and which respondent traits the question receives.",
-                    details=[
-                        {
-                            **data,
-                            "missing_text": missing,
-                            "forbidden_text_found": forbidden,
-                        }
-                    ],
-                    exit_code=EXIT_VALIDATION,
-                )
+            check_prompt_text(data, expect_text, forbid_text)
             output(data)
         except Exception as exc:
             error(

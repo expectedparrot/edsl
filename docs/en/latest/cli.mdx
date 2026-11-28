@@ -258,6 +258,11 @@ Use `--clear-for` with repeated `--target FOCAL=PRIOR` to replace all memories
 for one question. Edits apply in the order `--full`, `--clear-for`, `--forget`,
 then `--target`. Question text can still pipe answers explicitly. Use
 `ep surveys preview-prompt` with sample answers to check what the model sees.
+The following check fails if the note is missing or the ID appears in either prompt.
+
+```bash
+ep surveys preview-prompt revised.ep comparison --answers '{"first_note":"floral","panel_id":"PRIVATE_390"}' --expect-text floral --forbid-text PRIVATE_390
+```
 
 ### Edit the inputs to a simulation
 

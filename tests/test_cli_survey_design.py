@@ -150,7 +150,11 @@ def test_preview_includes_only_configured_memory(tmp_path):
     args = ("preview-prompt", path, "review", "--answers", '{"prior":"SAMPLE_ANSWER"}')
     assert "SAMPLE_ANSWER" not in invoke(*args)["user_prompt"]
     invoke("set-memory", path, "--target", "review=prior")
-    assert "SAMPLE_ANSWER" in invoke(*args)["user_prompt"]
+    assert "SAMPLE_ANSWER" in invoke(*args, "--expect-text", "SAMPLE_ANSWER", "--forbid-text", "SECRET")["user_prompt"]
+    mismatch = invoke(*args, "--expect-text", "ABSENT", "--forbid-text", "SAMPLE_ANSWER", ok=False)
+    assert mismatch["code"] == "PROMPT_TEXT_MISMATCH"
+    assert mismatch["details"][0]["missing_text"] == ["ABSENT"]
+    assert mismatch["details"][0]["forbidden_text_found"] == ["SAMPLE_ANSWER"]
 
 
 def test_instruction_order_with_existing_change_instruction(tmp_path):
