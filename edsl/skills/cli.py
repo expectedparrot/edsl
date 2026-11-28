@@ -394,6 +394,39 @@ def _package_matches(query: _SearchQuery, limit: int) -> list[dict]:
     ]
 
 
+def _section_match(skill: dict, query: _SearchQuery) -> dict | None:
+    """Find query terms shared by a Markdown heading and text underneath it."""
+    for doc in _read_skill_files(skill):
+        headings = []
+        fence = None
+        for number, line in enumerate(doc["content"].splitlines(), 1):
+            text = line.strip()
+            delimiter = re.match(r"^(`{3,}|~{3,})", text)
+            if delimiter:
+                marker = delimiter[1]
+                if fence is None:
+                    fence = marker
+                elif marker.startswith(fence) and text == marker:
+                    fence = None
+                continue
+            if fence or not text:
+                continue
+            heading = re.match(r"^(#{1,6})\s+(.+)", text)
+            if heading:
+                level = len(heading[1])
+                headings = [h for h in headings if h[0] < level]
+                remaining = headings[-1][2] if headings else query.stems
+                remaining = remaining.difference(query.stem(w) for w in _words(heading[2]))
+                headings.append((level, heading[2], remaining))
+                continue
+            if headings:
+                remaining = headings[-1][2]
+                if len(remaining) < len(query.stems) and remaining.issubset(query.stem(w) for w in _words(text)):
+                    title = " / ".join(label for _, label, _ in headings)
+                    return {"path": doc["path"], "line": number, "text": f"{title} — {text}"[:360]}
+    return None
+
+
 @skills.command("search")
 @click.argument("query")
 @click.option("--limit", type=click.IntRange(1, 50), default=10, show_default=True,
@@ -405,7 +438,8 @@ def search_skills(query: str, limit: int, human: bool, snippets: bool):
     search = _SearchQuery(query)
     q = search.text
     ranked = []
-    for skill in _skills():
+    bundles = _skills()
+    for skill in bundles:
         name, description = skill["name"].casefold(), skill["description"].casefold()
         searchable_files = _searchable_files(skill)
         body = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in searchable_files).casefold()
@@ -431,12 +465,26 @@ def search_skills(query: str, limit: int, human: bool, snippets: bool):
         ranked.append((rank, skill["name"], row))
     ranked.sort(key=lambda item: (item[0], item[1]))
     results = [row for _, _, row in ranked[:limit]]
+    if not results and len(search.stems) >= 2:
+        for skill in bundles:
+            section = _section_match(skill, search)
+            if section:
+                command = shlex.join(["ep", "skills", "show", skill["name"], "--reference", section["path"]])
+                row = {"name": skill["name"], "description": skill["description"],
+                       "match": "section", "show_command": command}
+                if snippets:
+                    row["snippet"] = section
+                results.append(row)
+                if len(results) == limit:
+                    break
     packages = _package_matches(search, limit)
     if human:
         if not results and not packages:
             click.echo("No matching EDSL skills or research packages found.")
         for item in results:
             click.echo(f"{item['name']} [{item['match']}] — {item['description']}")
+            if item.get("show_command"):
+                click.echo(f"  fetch: {item['show_command']}")
             if item.get("snippet"):
                 snippet = item["snippet"]
                 click.echo(f"  {snippet['path']}:{snippet['line']}: {snippet['text']}")

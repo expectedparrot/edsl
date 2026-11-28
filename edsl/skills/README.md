@@ -39,6 +39,9 @@ when that field is present. Add `--human` to print the Markdown directly. `--lim
 release snapshot. Search recognizes related English word forms, so `forecast`
 finds `forecasting` and `coded interviews` finds `interview coding`. Multiword
 queries can match in any order within a method, description, or skill passage.
+When no bundled skill matches directly, search also
+checks a heading together with the text beneath it and returns the command to
+read the matching file.
 To update a listing, edit `packages.json` in [expectedparrot/directory](https://github.com/expectedparrot/directory).
 EDSL's **Sync research package catalog** workflow checks directory main daily at
 07:17 UTC and can also be run manually from EDSL’s Actions tab on main.

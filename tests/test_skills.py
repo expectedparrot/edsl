@@ -264,3 +264,26 @@ def test_qualtrics_import_search_surfaces_both_source_workflows():
     ref = runner.invoke(skills_command, ["show", "edsl:edsl-surveys", "--reference", "references/qualtrics-migration.md"])
     assert ref.exit_code == 0, ref.output
     assert "ChoiceOrder" in json.loads(ref.output)["data"]["files"][0]["content"]
+
+
+def test_search_matches_parent_heading_and_text_in_one_section(tmp_path, monkeypatch):
+    from edsl.skills import cli
+
+    monkeypatch.setattr(cli, "SKILLS_ROOT", tmp_path)
+    (tmp_path / "packages.json").write_text("[]")
+    skill = tmp_path / "edsl-notes"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("# Methods\n\n[Procedures](procedures.md)\n")
+    (skill / "procedures.md").write_text(
+        "# Fieldwork\n## Screening\n### Examples\nUse contrasting answers.\n"
+        "## Incentives\nEstimate payments.\n"
+    )
+    runner = CliRunner()
+    args = ["search", "fieldwork screening answers"]
+    hit, = json.loads(runner.invoke(skills_command, args).output)["data"]["results"]
+    assert hit["match"] == "section"
+    assert hit["show_command"] == "ep skills show edsl-notes --reference procedures.md"
+    hit, = json.loads(runner.invoke(skills_command, [*args, "--snippets"]).output)["data"]["results"]
+    assert hit["snippet"]["line"] == 4
+    assert hit["snippet"]["path"] == "procedures.md"
+    assert not json.loads(runner.invoke(skills_command, ["search", "screening payments"]).output)["data"]["results"]
