@@ -150,6 +150,15 @@ def _summary(obj, sample: int) -> dict:
                 "agents_not_shown": len(obj) - len(records),
             }
         )
+        if 0 < len(records) < len(obj):
+            data["panel_variation"] = {
+                "varying_fields": [
+                    field for field in ("instruction", "codebook")
+                    if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
+                ],
+                "scope": "all agents",
+                "inspect_all": f"--sample {len(obj)}",
+            }
     elif class_name == "ScenarioList":
         data.update(
             {

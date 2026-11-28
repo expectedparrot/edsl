@@ -670,6 +670,14 @@ class TestObjectTransformCli:
             data = json.loads(result.stdout)["data"]
             assert data["sample_count"] == min(count, 2)
             assert data["agents_not_shown"] == 2 - min(count, 2)
+            if count == 1:
+                assert data["panel_variation"] == {
+                    "varying_fields": ["instruction", "codebook"],
+                    "scope": "all agents",
+                    "inspect_all": "--sample 2",
+                }
+            else:
+                assert "panel_variation" not in data
             assert data["trait_keys"] == ["delay"]
             for row, agent in zip(data["sample"], panel):
                 assert row["name"] == agent.name and row["traits"] == agent.traits
