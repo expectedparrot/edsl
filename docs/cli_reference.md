@@ -340,6 +340,8 @@ edsl results select --file results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
 
+Use `ep results exposure pilot.ep --question shade --question lights --column scenario.session` to check which question appeared first in each interview. The report compares recorded presentation start times. It groups simultaneous starts, lists explicit skips and unknown flags separately, and leaves the first question unknown if any selected question lacks presentation evidence or the earliest start is tied. Model answer completion and planned order appear in separately labeled fields when recorded. This command works on previously saved Results by reading their underlying events.
+
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 
 ## Live Tests
