@@ -17,3 +17,5 @@ For detailed API behavior, use [survey reference](references/survey-reference.md
 Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
 
 Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They describe research workflows or platform processes and are not part of the EDSL API.
+
+For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. Check the assignment settings as well as the changed questions before describing what a participant would experience.

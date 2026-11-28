@@ -229,6 +229,16 @@ ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
+### Review saved survey revisions
+
+```bash
+ep surveys diff platform.ep
+ep surveys diff platform.ep --from-ref HEAD~2 --to-ref HEAD
+ep surveys diff approved.ep revised.ep
+```
+
+One package compares the selected commit with its first parent. Two packages compare their saved definitions, even if they have independent history. The receipt identifies both commits and lists changes to questions, instructions, order and survey settings, including sampling, scale direction, recall and routing. An empty change list means the stored survey definitions agree. Use `ep log platform.ep` to find older commit IDs. Both the CLI and the version history in `ep open` use the same comparison.
+
 ### Assign treatment conditions
 
 

@@ -420,7 +420,10 @@ objects that have no package format, such as prompts. Other regular files
     @click.option("-n", "--max-count", type=int, default=None, help="Show at most this many commits.")
     @click.option("--oneline", is_flag=True, default=False, help="One '<short commit> <message>' line per commit.")
     def log_object(object_path, max_count, oneline):
-        """Show the commit history in a git-backed .ep package, newest first."""
+        """Show the commit history in a git-backed .ep package, newest first.
+
+        For the definition changes between survey saves, use ep surveys diff SURVEY.ep.
+        """
         import shutil
 
         from edsl.base import git_package as gitpkg

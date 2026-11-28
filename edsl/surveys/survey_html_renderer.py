@@ -312,124 +312,41 @@ def _survey_diff_summary(
     path: Path, previous: str, commit: str
 ) -> list[dict[str, str]]:
     try:
+        from .revision_diff import survey_changes
         from .survey_git import _read_survey_dict_at_ref
 
         before = _read_survey_dict_at_ref(path, previous)
         after = _read_survey_dict_at_ref(path, commit)
+        changes = survey_changes(before, after)
     except Exception:
-        return []
+        return [{"kind": "unavailable", "label": "Survey comparison unavailable",
+                 "detail": "Could not compare the stored definitions. See the Git patch."}]
 
-    items: list[dict[str, str]] = []
-    before_questions = {
-        question.get("question_name", f"q{index}"): question
-        for index, question in enumerate(before.get("questions") or [])
-    }
-    after_questions = {
-        question.get("question_name", f"q{index}"): question
-        for index, question in enumerate(after.get("questions") or [])
-    }
-    before_order = list(before_questions)
-    after_order = list(after_questions)
-
-    for name in after_order:
-        if name not in before_questions:
-            question = after_questions[name]
-            items.append(
-                {
-                    "kind": "added",
-                    "label": f"Added question {name}",
-                    "detail": _question_summary(question),
-                }
-            )
-    for name in before_order:
-        if name not in after_questions:
-            question = before_questions[name]
-            items.append(
-                {
-                    "kind": "removed",
-                    "label": f"Removed question {name}",
-                    "detail": _question_summary(question),
-                }
-            )
-    for name in after_order:
-        if name in before_questions and after_questions[name] != before_questions[name]:
-            items.append(
-                {
-                    "kind": "changed",
-                    "label": f"Changed question {name}",
-                    "detail": _changed_question_fields(
-                        before_questions[name], after_questions[name]
-                    ),
-                }
-            )
-    if before_order != after_order and set(before_order) == set(after_order):
-        items.append(
-            {
-                "kind": "reordered",
-                "label": "Reordered questions",
-                "detail": f"{' -> '.join(before_order)} became {' -> '.join(after_order)}",
-            }
-        )
-
-    for key, label in [
-        ("rule_collection", "Skip logic"),
-        ("memory_plan", "Memory"),
-        ("question_groups", "Question groups"),
-        ("questions_to_randomize", "Randomization"),
-        ("options_to_pin", "Pinned options"),
-        ("name", "Survey name"),
-    ]:
-        if before.get(key) != after.get(key):
-            items.append(
-                {
-                    "kind": "changed",
-                    "label": f"Changed {label}",
-                    "detail": _value_change_summary(before.get(key), after.get(key)),
-                }
-            )
-
-    if not items:
-        items.append(
-            {
-                "kind": "unchanged",
-                "label": "No survey-level changes detected",
-                "detail": "Only package metadata changed.",
-            }
-        )
-    return items
-
-
-def _question_summary(question: dict[str, Any]) -> str:
-    question_type = question.get("question_type") or "question"
-    question_text = str(question.get("question_text") or "").strip()
-    if question_text:
-        return f"{question_type}: {question_text}"
-    return str(question_type)
-
-
-def _changed_question_fields(before: dict[str, Any], after: dict[str, Any]) -> str:
-    changed = [
-        key
-        for key in sorted(set(before) | set(after))
-        if before.get(key) != after.get(key)
-    ]
-    return ", ".join(changed) if changed else "Question changed"
-
-
-def _value_change_summary(before: Any, after: Any) -> str:
-    before_count = _collection_size(before)
-    after_count = _collection_size(after)
-    if before_count is not None and after_count is not None:
-        return f"{before_count} entries -> {after_count} entries"
-    return "Value changed"
-
-
-def _collection_size(value: Any) -> int | None:
-    if isinstance(value, dict):
-        return len(value)
-    if isinstance(value, list):
-        return len(value)
-    return None
+    items = []
+    for change in changes:
+        kind, role = change["kind"], change["element"]
+        name = change.get("name", "")
+        label = f"{kind.capitalize()} {role} {name}"
+        if role == "setting":
+            field_labels = {"rule_collection": "Skip logic", "memory_plan": "Memory",
+                            "questions_to_randomize": "Randomization", "options_to_pin": "Pinned options",
+                            "question_groups": "Question groups", "name": "Survey name"}
+            label = f"Changed {field_labels.get(name, name.replace('_', ' '))}"
+            detail = json.dumps({k: change[k] for k in ("before", "after") if k in change}, ensure_ascii=False)
+            if len(detail) > 400:
+                detail = detail[:400] + "… (see patch)"
+        elif role == "order":
+            label = "Reordered survey elements"
+            detail = " → ".join(change["before"]) + " became " + " → ".join(change["after"])
+        elif kind == "changed":
+            detail = ", ".join(change["fields"])
+        else:
+            item = change.get("before", change.get("after", {}))
+            detail = (f"{item.get('question_type', 'question')}: {item['question_text']}"
+                      if item.get("question_text") else item.get("text") or role)
+        items.append({"kind": kind, "label": label, "detail": detail})
+    return items or [{"kind": "unchanged", "label": "No survey-level changes detected",
+                      "detail": "Only package metadata changed."}]
 
 
 def _question_details(question: dict[str, Any]) -> list[tuple[str, Any]]:
