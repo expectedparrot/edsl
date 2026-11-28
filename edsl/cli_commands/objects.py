@@ -424,9 +424,11 @@ objects that have no package format, such as prompts. Other regular files
 
         For the definition changes between survey saves, use ep surveys diff SURVEY.ep.
         """
+        import shlex
         import shutil
 
         from edsl.base import git_package as gitpkg
+        from edsl.surveys.survey_git import FORMAT_NAME as survey_format
 
         source_path = Path(object_path)
         try:
@@ -440,13 +442,17 @@ objects that have no package format, such as prompts. Other regular files
                 commits = gitpkg.GitPackage(
                     worktree_path, package_suffix=".ep", object_type="object"
                 ).log()
+                is_survey_history = len(commits) > 1 and gitpkg.read_manifest_file(worktree_path).get("format") == survey_format
             finally:
                 if unpacked:
                     shutil.rmtree(worktree_path, ignore_errors=True)
             commits = commits[:max_count] if max_count is not None else commits
             if oneline:
                 commits = [f"{entry['commit'][:7]} {entry['message']}" for entry in commits]
-            output({"path": str(source_path), "commits": commits})
+            data = {"path": str(source_path), "commits": commits}
+            if is_survey_history:
+                data["compare_latest"] = shlex.join(["ep", "surveys", "diff", str(source_path)])
+            output(data)
         except SystemExit:
             raise
         except Exception as e:

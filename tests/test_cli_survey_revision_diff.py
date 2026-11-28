@@ -28,13 +28,22 @@ def test_history_includes_experimental_policies_in_cli_and_viewer(tmp_path):
             )
         ]
     )
-    path = tmp_path / "review.ep"
+    path = tmp_path / "station review.ep"
     survey.sample_questions(["a", "b", "c"], 2)
     first = survey.git.save(path)
     survey.sample_questions(["a", "b", "c"], 1, ["a"])
     survey.randomize_scale_direction("sat")
     last = survey.git.save(path)
     before = path.read_bytes()
+    import shlex
+
+    history = CliRunner().invoke(app, ["log", "-n", "1", str(path)])
+    assert shlex.split(json.loads(history.output)["data"]["compare_latest"]) == [
+        "ep",
+        "surveys",
+        "diff",
+        str(path),
+    ]
     data = invoke(path)["data"]
     assert (
         data["before"]["commit"] == first["commit"]
