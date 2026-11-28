@@ -236,7 +236,9 @@ JSON `warnings`. For example, if a pickup follow-up still tests whether the
 previous answer equals `Counter service`, but the choice was renamed to
 `Collect at a branch`, the warning identifies the follow-up, the answer
 field, the old label, and the current choices. Validating a saved Jobs object
-checks its embedded survey as well.
+checks its embedded survey as well. `data.routing_label_check` counts the fixed labels
+checked and lists up to ten comparisons against free-text answers. A visitor can
+type a former ticket label in a referral box even after the ticket option changes.
 
 To hand off the findings, run `ep validate --file survey.ep --warnings-csv review.csv`.
 The CSV includes one row per validation warning. A clean instrument produces

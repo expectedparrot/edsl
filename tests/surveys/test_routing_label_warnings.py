@@ -5,7 +5,7 @@ from click.testing import CliRunner
 
 from edsl import Jobs, QuestionCheckBox, QuestionFreeText, QuestionMultipleChoice, Survey
 from edsl.__main__ import app
-from edsl.cli_commands.routing_labels import routing_label_warnings
+from edsl.cli_commands.routing_labels import review_routing_labels
 
 
 def survey_with_rules():
@@ -53,15 +53,15 @@ def test_skips_choices_that_may_change_or_allow_other_answers(options, permissiv
     f = QuestionFreeText(question_name="note", question_text="Why?")
     s = Survey([q, f])
     s.add_rule("mode", "{{ mode.answer }} == 'Elsewhere'", "note")
-    assert routing_label_warnings(s) == []
+    assert review_routing_labels(s)[1] == []
 
 
 def test_skips_computed_answers_and_dynamic_comparands():
     survey = survey_with_rules()
-    existing = routing_label_warnings(survey)
+    existing = review_routing_labels(survey)[1]
     for expression in ("{{ mode.answer }}.lower() == 'online'", "{{ mode.answer }} == '{{ scenario.expected }}'"):
         survey.add_skip_rule("follow", expression)
-    assert routing_label_warnings(survey) == existing
+    assert review_routing_labels(survey)[1] == existing
 
 
 def test_locates_after_rule_and_caps_the_choices_returned_per_warning():
@@ -70,7 +70,7 @@ def test_locates_after_rule_and_caps_the_choices_returned_per_warning():
     note = QuestionFreeText(question_name="note", question_text="Why?")
     survey = Survey([branch, note])
     survey.add_stop_rule("branch", "branch == 'Old site' or branch in ('Old site', 'Branch 24')")
-    warning, = routing_label_warnings(survey)
+    warning, = review_routing_labels(survey)[1]
     assert (warning["rule_question"], warning["phase"], warning["label"]) == ("branch", "after", "Old site")
     assert warning["choices"] == options[:20] and warning["choice_count"] == 25
 
@@ -83,7 +83,7 @@ def test_repaired_branch_and_real_free_text_match_are_valid():
     when = QuestionFreeText(question_name="when", question_text="When?")
     survey = Survey([callback, referral, when])
     survey.add_skip_rule("when", "{{ callback.answer }} == 'No' or {{ referral.answer }} == 'Partner'")
-    assert routing_label_warnings(survey) == []
+    assert review_routing_labels(survey)[1] == []
 
 
 def test_warning_report_roundtrips_and_is_replaced_on_a_clean_validation(tmp_path):
@@ -156,3 +156,36 @@ def test_warning_columns_select_and_order_fields_and_protect_existing_report(tmp
     Survey.example().git.save(source, sync_coop=False)
     assert CliRunner().invoke(app, args + selected).exit_code == 0
     assert target.read_text().splitlines() == ["label,rule_question"]
+
+
+def test_clean_review_explains_why_a_retired_label_can_still_be_typed():
+    survey = Survey([
+        QuestionMultipleChoice(question_name="ticket", question_text="Ticket?", question_options=["Pass", "Workshop"]),
+        QuestionFreeText(question_name="referral", question_text="Who referred you?"),
+        QuestionFreeText(question_name="follow", question_text="Tell us more."),
+    ])
+    survey.add_skip_rule("follow", "{{ referral.answer }} != 'Studio tour' or {{ ticket.answer }} == 'Pass'")
+    result = CliRunner().invoke(app, ["validate", "--json", json.dumps(survey.to_dict())])
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert body["warnings"] == []
+    check = body["data"]["routing_label_check"]
+    assert check["fixed_choice_labels_checked"] == 1
+    assert check["unknown_fixed_choice_labels"] == check["rules_without_a_fixed_choice_check"] == 0
+    assert check["free_text_comparison_count"] == 1
+    assert check["free_text_comparisons"] == [{"rule_question": "follow", "answer_question": "referral", "literal": "Studio tour"}]
+
+
+def test_scope_limits_free_text_preview_and_counts_all_literals():
+    survey = Survey([
+        QuestionFreeText(question_name="referral", question_text="Who referred you?"),
+        QuestionFreeText(question_name="follow", question_text="Tell us more."),
+    ])
+    partners = [f"Partner {n}" for n in range(12)]
+    survey.add_skip_rule("follow", f"referral in {partners!r}")
+    check, warnings = review_routing_labels(survey)
+    assert warnings == []
+    assert check["fixed_choice_labels_checked"] == 0
+    assert check["rules_without_a_fixed_choice_check"] == 1
+    assert check["free_text_comparison_count"] == 12
+    assert [row["literal"] for row in check["free_text_comparisons"]] == partners[:10]

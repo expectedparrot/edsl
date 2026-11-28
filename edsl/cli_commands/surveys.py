@@ -623,9 +623,10 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            from .routing_labels import routing_label_warnings
+            from .routing_labels import review_routing_labels
 
-            output(_survey_summary(survey), warnings=routing_label_warnings(survey))
+            scope, findings = review_routing_labels(survey)
+            output({"routing_label_check": scope, **_survey_summary(survey)}, warnings=findings)
         except SystemExit:
             raise
         except Exception as e:

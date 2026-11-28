@@ -134,21 +134,23 @@ def register(app: click.Group) -> None:
                 report({"valid": True, "object_type": "question", "normalized": normalized})
             elif obj_type == "job":
                 from edsl.jobs import Jobs
-                from .routing_labels import routing_label_warnings
+                from .routing_labels import review_routing_labels
 
                 job = Jobs.from_dict(raw)
-                warnings_list.extend(routing_label_warnings(job.survey))
-                report({"valid": True, "object_type": "job", "normalized": raw})
+                scope, findings = review_routing_labels(job.survey)
+                warnings_list.extend(findings)
+                report({"valid": True, "object_type": "job", "routing_label_check": scope, "normalized": raw})
             elif obj_type == "job_lightweight":
                 _validate_lightweight_job(raw, warnings_list)
                 report({"valid": True, "object_type": "job_lightweight", "normalized": raw})
             elif obj_type == "survey":
                 from edsl.surveys import Survey
-                from .routing_labels import routing_label_warnings
+                from .routing_labels import review_routing_labels
 
                 survey = Survey.from_dict(raw)
-                warnings_list.extend(routing_label_warnings(survey))
-                report({"valid": True, "object_type": "survey", "normalized": raw})
+                scope, findings = review_routing_labels(survey)
+                warnings_list.extend(findings)
+                report({"valid": True, "object_type": "survey", "routing_label_check": scope, "normalized": raw})
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList
                 AgentList.from_dict(raw)

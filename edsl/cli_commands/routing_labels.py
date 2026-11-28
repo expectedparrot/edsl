@@ -52,8 +52,10 @@ def _static_text(value):
     return isinstance(value, str) and not any(tag in value for tag in ("{{", "{%", "{#"))
 
 
-def routing_label_warnings(survey):
-    questions = {}
+def review_routing_labels(survey):
+    """Return the scope of the static choice check and any missing labels."""
+    fixed = {}
+    free_text = {q.question_name for q in survey.questions if q.question_type == "free_text"}
     for question in survey.questions:
         if question.question_type not in ("multiple_choice", "yes_no", "checkbox"):
             continue
@@ -63,20 +65,36 @@ def routing_label_warnings(survey):
             and not getattr(question, "permissive", False)
             and not getattr(question, "probabilistic_response", None)
         ):
-            questions[question.question_name] = question
+            fixed[question.question_name] = question
     warnings = []
-    for rule in survey.rule_collection.non_default_rules:
+    open_answers = []
+    open_count = checked = checked_rules = 0
+    rules = survey.rule_collection.non_default_rules
+    names = survey.question_names
+    for rule in rules:
+        checked_before = checked
+        at = names[rule.current_q]
         seen = set()
         for name, literal, types in _literal_comparisons(rule.expression):
-            question = questions.get(name)
-            if question is None or question.question_type not in types or not isinstance(literal, ast.Constant):
+            if not isinstance(literal, ast.Constant) or not _static_text(literal.value):
                 continue
             label = literal.value
-            choices = question.question_options
-            if not _static_text(label) or label in choices or (name, label) in seen:
+            if (name, label) in seen:
+                continue
+            if name in free_text:
+                seen.add((name, label))
+                open_count += 1
+                if len(open_answers) < 10:
+                    open_answers.append({"rule_question": at, "answer_question": name, "literal": label})
+                continue
+            question = fixed.get(name)
+            if question is None or question.question_type not in types:
                 continue
             seen.add((name, label))
-            at = survey.question_names[rule.current_q]
+            checked += 1
+            choices = question.question_options
+            if label in choices:
+                continue
             phase = "before" if rule.before_rule else "after"
             warnings.append({
                 "code": "UNKNOWN_ROUTING_LABEL",
@@ -91,4 +109,15 @@ def routing_label_warnings(survey):
                 "choice_count": len(choices),
                 "suggestion": "Check the intended answer label and verify the affected paths. To export the rule locations and old labels, use ep validate --file SURVEY.ep --warnings-csv review.csv --warning-column rule_question --warning-column label.",
             })
-    return warnings
+        if checked > checked_before:
+            checked_rules += 1
+    summary = {
+        "fixed_choice_labels_checked": checked,
+        "unknown_fixed_choice_labels": len(warnings),
+        "rules_without_a_fixed_choice_check": len(rules) - checked_rules,
+        "free_text_comparison_count": open_count,
+        "free_text_comparisons": open_answers,
+    }
+    if open_count:
+        summary["free_text_note"] = "Respondents can type these values. A comparison against a free-text answer does not require a matching choice label."
+    return summary, warnings
