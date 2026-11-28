@@ -110,5 +110,17 @@ def test_preserves_real_recall_changes_and_divergent_cached_text():
     }
     (change,) = survey_changes(original, changed)
     assert change["name"] == "memory_plan"
-    assert change["before"] == {"data": {}}
+    assert change["before"] == original["memory_plan"]
     assert change["after"] == changed["memory_plan"]
+
+
+def test_missing_mirrored_wording_is_still_a_definition_change():
+    original = {
+        "questions": [{"question_name": "q", "question_text": "Why?"}],
+        "memory_plan": {"survey_question_texts": ["Why?"], "data": {}},
+    }
+    (change,) = survey_changes(original, {**original, "memory_plan": {"data": {}}})
+    assert (
+        change["name"] == "memory_plan" and "survey_question_texts" in change["before"]
+    )
+    assert "survey_question_texts" not in change["after"]

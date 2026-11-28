@@ -69,23 +69,32 @@ def sampling_assignment(policy):
     }
 
 
-def _settings(definition):
-    settings = {k: v for k, v in definition.items() if k != "questions"}
-    # MemoryPlan caches ordered question names and texts as well as recall links.
-    # Report a divergent cache, but don't call an exact copy of a wording edit a
-    # change to the memory policy. Preserve all other memory fields.
-    memory = settings.get("memory_plan")
-    if isinstance(memory, dict):
-        memory = dict(memory)
-        questions = [q for q in definition["questions"] if "question_name" in q]
+def _changed_settings(before, after):
+    settings = [
+        {k: v for k, v in doc.items() if k != "questions"} for doc in (before, after)
+    ]
+    # MemoryPlan carries copies of the survey's names and wording. Suppress
+    # a mirror only if it exists and agrees with its own survey on both sides.
+    # Missing or divergent stored values must remain visible.
+    if all(isinstance(side.get("memory_plan"), dict) for side in settings):
+        memories = [dict(side["memory_plan"]) for side in settings]
+        questions = [
+            [q for q in doc["questions"] if "question_name" in q]
+            for doc in (before, after)
+        ]
         for cached, field in (
             ("survey_question_names", "question_name"),
             ("survey_question_texts", "question_text"),
         ):
-            if memory.get(cached) == [q.get(field) for q in questions]:
-                del memory[cached]
-        settings["memory_plan"] = memory
-    return settings
+            if all(
+                memory.get(cached) == [q.get(field) for q in items]
+                for memory, items in zip(memories, questions)
+            ):
+                for memory in memories:
+                    del memory[cached]
+        for side, memory in zip(settings, memories):
+            side["memory_plan"] = memory
+    return _changed_values(*settings)
 
 
 def survey_changes(before, after):
@@ -133,7 +142,7 @@ def survey_changes(before, after):
             }
         )
 
-    for field, delta in _changed_values(_settings(before), _settings(after)).items():
+    for field, delta in _changed_settings(before, after).items():
         change = {"kind": "changed", "element": "setting", "name": field, **delta}
         if field == "question_sampling":
             change["assignment_before_routing"] = {
