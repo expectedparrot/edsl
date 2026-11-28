@@ -76,11 +76,16 @@ def register(agents_group: click.Group) -> None:
             saved = save_edsl_object(agents, output_path, object_type="AgentList")
             if raw_output_written(saved):
                 return
+            default_count = sum(agent.instructions.is_default_instruction() for agent in agents)
             output(
                 {
                     "object_type": "AgentList",
                     "source": source,
                     "agent_count": len(agents),
+                    "respondent_instructions": {
+                        "default_count": default_count,
+                        "custom_count": len(agents) - default_count,
+                    },
                     "trait_keys": sorted(_trait_keys(agents)),
                     "saved": saved,
                 }

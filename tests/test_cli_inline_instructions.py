@@ -12,7 +12,9 @@ from edsl.cli_shared import read_text_or_value
 def invoke(*args):
     result = CliRunner().invoke(app, list(map(str, args)))
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["status"] == "ok"
+    envelope = json.loads(result.output)
+    assert envelope["status"] == "ok"
+    return envelope["data"]
 
 
 @pytest.mark.parametrize("from_file", [False, True])
@@ -25,7 +27,10 @@ def test_long_instructions_survive_agent_and_survey_packages(tmp_path, from_file
     panel = tmp_path / "panel.ep"
     survey = tmp_path / "survey.ep"
     csv.write_text("region\nEast\nWest\n", encoding="utf-8")
-    invoke("agents", "create", "--from-csv", csv, "--instructions", arg, "-o", panel)
+    receipt = invoke(
+        "agents", "create", "--from-csv", csv, "--instructions", arg, "-o", panel
+    )
+    assert receipt["respondent_instructions"] == {"default_count": 0, "custom_count": 2}
     assert [a.instruction for a in AgentList.git.load(panel, sync_coop=False)] == [
         text,
         text,
@@ -63,3 +68,12 @@ def test_file_errors_are_reported(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "read_text", denied)
     with pytest.raises(PermissionError):
         read_text_or_value(str(path))
+
+
+def test_agent_creation_reports_default_instructions(tmp_path):
+    csv = tmp_path / "people.csv"
+    csv.write_text("city\nEast\nWest\n")
+    receipt = invoke(
+        "agents", "create", "--from-csv", csv, "-o", tmp_path / "people.json"
+    )
+    assert receipt["respondent_instructions"] == {"default_count": 2, "custom_count": 0}
