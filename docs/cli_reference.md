@@ -340,7 +340,7 @@ ep results select results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
 
-Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`.
+Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`. To save the first two matching rows, use `ep results export results.ep --limit 2 --output preview.csv`. A limit of zero writes just the CSV header or an empty JSON array.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 

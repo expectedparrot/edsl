@@ -269,9 +269,10 @@ def register(results_group: click.Group) -> None:
     @_results_input()
     @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
+    @click.option("--limit", type=click.IntRange(min=0), help="Maximum rows to export after filtering, in input order.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json"]), default="csv", show_default=True)
     @click.option("--output", "-o", "output_path", required=True, help="Output CSV or JSON path.")
-    def results_export(file_path, column, filter_expr, export_format, output_path):
+    def results_export(file_path, column, filter_expr, limit, export_format, output_path):
         """Export selected Results rows to CSV or JSON.
 
         \b
@@ -283,13 +284,15 @@ def register(results_group: click.Group) -> None:
         try:
             results_obj = load_results_object(file_path)
             dataset = _select_dataset(results_obj, column, filter_expr, None)
+            if limit is not None:
+                dataset = dataset.head(limit)
             rows = dataset.to_dicts(remove_prefix=False)
             path = Path(output_path)
             path.parent.mkdir(parents=True, exist_ok=True)
             if export_format == "csv":
                 import csv as csv_mod
 
-                fieldnames = list(rows[0].keys()) if rows else []
+                fieldnames = list(dict.fromkeys(dataset.keys()))
                 with path.open("w", newline="", encoding="utf-8") as f:
                     writer = csv_mod.DictWriter(f, fieldnames=fieldnames)
                     writer.writeheader()

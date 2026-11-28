@@ -6681,6 +6681,36 @@ class TestResults:
             assert response.exit_code == 0, response.output
             assert json.loads(response.stdout)["data"]["data"] == []
 
+    def test_export_limit_applies_after_filter(self, tmp_path):
+        from edsl import Results
+
+        results = Results.example()
+        field = "how_feeling"
+        target = next(row.answer[field] for row in results if row.answer[field] != results[0].answer[field])
+        path = tmp_path / "records.json"
+        path.write_text(json.dumps(results.to_dict(), default=str))
+        dest = tmp_path / "selected.json"
+        args = [
+            "results", "export", str(path), "--column", "answer." + field,
+            "--filter", f"answer.{field} == {target!r}", "--format", "json", "--output", str(dest),
+        ]
+        runner = CliRunner()
+        limited = runner.invoke(cli_module.app, [*args, "--limit", "1"])
+        assert limited.exit_code == 0, limited.output
+        assert json.loads(limited.stdout)["data"]["row_count"] == 1
+        assert json.loads(dest.read_text()) == [{"answer." + field: target}]
+        empty = runner.invoke(cli_module.app, [*args, "--limit", "0"])
+        assert empty.exit_code == 0 and json.loads(dest.read_text()) == []
+
+    def test_zero_limit_export_keeps_csv_header(self, results_file, tmp_path):
+        path = tmp_path / "headers.csv"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", results_file, "--column", "answer.q0", "--limit", "0", "--output", str(path),
+        ])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert path.read_text().splitlines() == ["answer.q0"]
+
     def test_select_wildcard(self, results_file):
         out = run_cli("results", "select", "--file", results_file, "--column", "answer.*")
         data = out["data"]["data"]
