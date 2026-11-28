@@ -79,6 +79,8 @@ def register(scenarios_group: click.Group) -> None:
                 scenarios = ScenarioList.from_source("excel", xlsx_path, **kwargs)
                 source = xlsx_path
             elif jsonl_path:
+                if output_path != "-" and Path(jsonl_path).resolve() == Path(output_path).resolve():
+                    error("USAGE_ERROR", "Choose an output path different from the JSON Lines input.", exit_code=EXIT_USAGE)
                 try:
                     scenarios = ScenarioList.from_jsonl(Path(jsonl_path))
                 except ValueError as exc:
@@ -220,7 +222,8 @@ def _load_list_of_dicts(value: str) -> list[dict]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
-        error("INVALID_JSON", f"Failed to parse JSON: {e}", exit_code=EXIT_USAGE)
+        suggestion = "For a file with one JSON object per line, use --from-jsonl." if e.msg == "Extra data" else None
+        error("INVALID_JSON", f"Failed to parse JSON: {e}", suggestion=suggestion, exit_code=EXIT_USAGE)
     if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
         error("USAGE_ERROR", "Expected a JSON list of objects.", exit_code=EXIT_USAGE)
     return data

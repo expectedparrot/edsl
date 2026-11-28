@@ -648,6 +648,12 @@ class TestObjectTransformCli:
         assert [dict(row) for row in scenarios] == rows
         assert [dict(row) for row in ScenarioListSerializer.iter_scenarios_from_jsonl(fixture)] == rows
 
+        collision = CliRunner().invoke(cli_module.app, args[:-1] + [str(fixture)])
+        assert collision.exit_code == 2
+        assert fixture.read_text() == original
+        wrong_format = CliRunner().invoke(cli_module.app, [*args[:2], "--from-json", *args[3:]])
+        assert "--from-jsonl" in json.loads(wrong_format.stdout)["error"]["suggestion"]
+
         before = target.read_bytes()
         for invalid in ("[]", '{"bad": }'):
             fixture.write_text(original + "\n" + invalid)
