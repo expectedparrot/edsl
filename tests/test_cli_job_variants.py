@@ -2,7 +2,14 @@ import json
 
 from click.testing import CliRunner
 
-from edsl import Agent, Model, QuestionMultipleChoice, Scenario, Survey
+from edsl import (
+    Agent,
+    Model,
+    QuestionFreeText,
+    QuestionMultipleChoice,
+    Scenario,
+    Survey,
+)
 from edsl.__main__ import app
 
 
@@ -119,3 +126,67 @@ def test_skipped_reply_is_not_a_validation_rejection(tmp_path):
         code=5,
     )
     assert err["details"][0]["validation_rejected"] is False
+
+
+def test_export_expands_schedule_in_order_with_models_and_repeated_rows(tmp_path):
+    import csv
+
+    job = (
+        Survey(
+            [
+                QuestionFreeText(
+                    question_name="review",
+                    question_text="Review {{ scenario.case_id }}.",
+                )
+            ]
+        )
+        .by(Agent(name="Relief"), Agent(name="June"))
+        .by(
+            Scenario(case_id="007", tags=["urgent", "call"]),
+            Scenario(case_id="07", tags=[]),
+        )
+        .by(Model("test"))
+    )
+    job.assign([(1, 1, 0), (1, 0, 0), (1, 1, 0)])
+    source, report = tmp_path / "job.ep", tmp_path / "sheets" / "planned.csv"
+    job.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    fields = [
+        "scenario.case_id",
+        "agent.name",
+        "model.model",
+        "model.inference_service",
+        "scenario.tags",
+    ]
+    args = ["variants", source, "--output", report]
+    for field in fields:
+        args.extend(["--column", field])
+    result = invoke(*args, "--group-by", "model.model", "--expect-interviews", 3)
+    assert result["groups"][0]["interviews"] == 3
+    assert result["saved"] == {"path": str(report), "rows": 3, "columns": fields}
+    with report.open(newline="") as stream:
+        first, *rows = csv.reader(stream)
+    assert first == fields
+    assert rows == [
+        ["07", "June", "test", "test", "[]"],
+        ["007", "June", "test", "test", '["urgent", "call"]'],
+        ["07", "June", "test", "test", "[]"],
+    ]
+    assert set(fields) <= set(invoke("variants", source)["available_fields"])
+    prior = report.read_bytes()
+    assert (
+        invoke(*args, "--unique-by", "scenario.case_id", code=5)["code"]
+        == "ASSIGNMENT_MISMATCH"
+    )
+    assert (
+        invoke(*args, "--column", "scenario.absent", code=5)["code"]
+        == "VALIDATION_ERROR"
+    )
+    assert report.read_bytes() == prior
+    assert (
+        invoke("variants", source, "--csv", source, "--column", "agent.name", code=2)[
+            "code"
+        ]
+        == "USAGE_ERROR"
+    )
+    assert source.read_bytes() == original

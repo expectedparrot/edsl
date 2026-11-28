@@ -375,6 +375,22 @@ matches in scenario order, once per model. The JSON receipt reports the number
 of used and unused agents. On a missing or ambiguous match the error details
 identify the scenario rows, available ID fields and competing agent names.
 
+### Export the planned interview schedule
+
+Use `ep jobs variants assigned.ep` to list the fields available across the saved
+schedule. To hand off a run sheet, select one column per piece of information
+the coordinator needs:
+
+```bash
+ep jobs variants assigned.ep --csv run-sheet.csv --column scenario.claim_id --column agent.name --column model.model
+```
+
+The CSV contains a row per planned interview in assignment order, including
+intentional repeats. Include `model.inference_service` when a model name is
+available through multiple providers. Use the same fields with `--group-by`
+to count combinations or `--unique-by` to reject duplicates. If a requested
+check fails, the command preserves any previous export. It runs locally.
+
 ### Assign treatment conditions
 
 
