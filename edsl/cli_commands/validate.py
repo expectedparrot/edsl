@@ -23,18 +23,24 @@ from edsl.cli_shared import (
 )
 
 
-def _write_warnings_csv(path, warnings):
+def _write_warnings_csv(path, warnings, selected_columns):
     rows = [warning if isinstance(warning, dict) else {"message": warning} for warning in warnings]
     columns = dict.fromkeys(["code", "message"])
     for row in rows:
         columns.update(dict.fromkeys(row))
+    if selected_columns and rows:
+        unknown = [key for key in selected_columns if key not in columns]
+        if unknown:
+            error("USAGE_ERROR", f"Unknown warning column(s): {', '.join(unknown)}.",
+                  f"Available columns: {', '.join(columns)}.", exit_code=EXIT_USAGE)
+    fields = list(dict.fromkeys(selected_columns)) if selected_columns else list(columns)
     with private_output(path) as temporary, temporary.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(columns))
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for row in rows:
             writer.writerow({
                 key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
-                for key, value in row.items()
+                for key, value in row.items() if key in fields
             })
 
 
@@ -48,8 +54,11 @@ def register(app: click.Group) -> None:
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON string.")
     @click.option("--type", "force_type", default=None, help="Force validation as type.")
     @click.option("--warnings-csv", type=click.Path(dir_okay=False, path_type=Path), help="Save one CSV row per warning, including a header when there are none.")
-    def validate(file_path, json_data, force_type, warnings_csv):
+    @click.option("--warning-column", multiple=True, help="Write only these warning fields to --warnings-csv. Repeat in desired order.")
+    def validate(file_path, json_data, force_type, warnings_csv, warning_column):
         """Validate a question, survey, or job spec without executing."""
+        if warning_column and not warnings_csv:
+            error("USAGE_ERROR", "--warning-column requires --warnings-csv.", exit_code=EXIT_USAGE)
         raw = None
         loaded_type = None
         if file_path:
@@ -89,7 +98,7 @@ def register(app: click.Group) -> None:
                                (warnings_csv.exists() and source.samefile(warnings_csv))):
                     error("USAGE_ERROR", "Choose a warnings report separate from the input.", exit_code=EXIT_USAGE)
                 try:
-                    _write_warnings_csv(warnings_csv, warnings_list)
+                    _write_warnings_csv(warnings_csv, warnings_list, warning_column)
                 except OSError as exc:
                     error("WRITE_ERROR", f"Could not save warnings report: {exc}", exit_code=EXIT_ERROR)
                 data["warnings_report"] = {"path": str(warnings_csv), "count": len(warnings_list)}

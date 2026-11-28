@@ -133,3 +133,26 @@ def test_csv_preserves_preexisting_validation_warnings(tmp_path, kind, spec, fra
         row, = csv.DictReader(stream)
     assert fragment in row["message"]
     assert json.loads(result.output)["data"]["warnings_report"]["count"] == 1
+
+
+def test_warning_columns_select_and_order_fields_and_protect_existing_report(tmp_path):
+    import csv
+
+    source, target = tmp_path / "survey.ep", tmp_path / "review.csv"
+    survey_with_rules().git.save(source, sync_coop=False)
+    args = ["validate", "--file", str(source), "--warnings-csv", str(target)]
+    selected = ["--warning-column", "label", "--warning-column", "rule_question"]
+    result = CliRunner().invoke(app, args + selected)
+    assert result.exit_code == 0, result.output
+    with target.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        assert reader.fieldnames == ["label", "rule_question"]
+        assert {r["label"] for r in reader} == {"Walk-in", "Post", "Interpreter"}
+    previous = target.read_bytes()
+    bad = CliRunner().invoke(app, args + ["--warning-column", "question_location"])
+    assert bad.exit_code == 2 and "rule_question" in json.loads(bad.output)["error"]["suggestion"]
+    assert target.read_bytes() == previous
+    assert CliRunner().invoke(app, args[:3] + selected).exit_code == 2
+    Survey.example().git.save(source, sync_coop=False)
+    assert CliRunner().invoke(app, args + selected).exit_code == 0
+    assert target.read_text().splitlines() == ["label,rule_question"]

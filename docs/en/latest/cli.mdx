@@ -240,7 +240,9 @@ checks its embedded survey as well.
 
 To hand off the findings, run `ep validate --file survey.ep --warnings-csv review.csv`.
 The CSV includes one row per validation warning. A clean instrument produces
-a header-only report. The JSON receipt contains the report path and warning count.
+a header-only report. Repeat `--warning-column` to select the fields and their order,
+for example `--warning-column rule_question --warning-column label` for a short
+review sheet. The JSON receipt contains the report path and warning count.
 
 This check covers direct equality or membership comparisons with fixed text
 choices on multiple-choice, yes/no, and checkbox questions. A structurally
