@@ -12,4 +12,6 @@ Use `AgentList` to represent respondent personas or other agents in EDSL. Constr
 
 Compare a saved panel with its recruitment CSV using `ep agents check-quotas panel.ep --quotas quotas.csv --by region --by shift`. The check counts joint combinations and gives unlisted cells a target of zero. Add `--output exceptions.csv` for a handoff. A `QUOTA_MISMATCH` means the audit completed and the panel needs attention.
 
+For a stratified pilot drawn from an existing roster, use `ep agents sample-quotas roster.ep --quotas quotas.csv --seed pilot -o pilot.ep`. Reuse the seed and ordered roster to repeat the draw. If the command reports shortages, use the per-cell available counts to discuss recruitment or revised targets.
+
 Use `ep agents create --help` and `ep agents transform --help` for the installed CLI options. Related EDSL bundles: `edsl:edsl-scenario-lists`, `edsl:edsl-study-files`.

@@ -420,6 +420,14 @@ West,Night,3
 
 Each agent counts once. Labels are compared as text with case and leading zeros preserved. The count column can be named `count`, `target`, or selected with `--count-column`. Without `--by`, the other columns define the groups. Unlisted combinations have target zero. The receipt also reports whether each trait’s totals match on its own. All single-trait totals can agree while the joint quotas fail. When saving the CSV, the receipt includes the first ten discrepancies and a truncation flag. The optional CSV contains one row per discrepancy or only its header when every target matches. In automation, `QUOTA_MISMATCH` and exit code 5 mean the comparison finished with discrepancies. A malformed plan or missing roster trait produces a validation error before an output is written.
 
+To draw a pilot from an existing roster, use the same recruitment sheet with a seed.
+
+```bash
+ep agents sample-quotas roster.ep --quotas recruitment.csv --seed november-pilot -o pilot.ep
+```
+
+The draw samples roster entries without replacement within each joint cell and saves the selected personas in roster order, with their original traits and interview instructions. Reuse the same ordered roster, targets and seed to repeat it. A zero or unlisted cell contributes no members. If a cell has too few members, the command returns `INSUFFICIENT_ROSTER` with every affected combination, its target and the number available. An earlier pilot at the output path is preserved on a shortage.
+
 ## Inspect and export saved responses
 
 Use results commands on saved files:

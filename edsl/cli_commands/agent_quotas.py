@@ -1,18 +1,21 @@
-"""Compare the joint trait counts in a saved panel against a recruitment sheet."""
+"""Audit or sample a panel using joint recruitment quotas."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
+import random
 from pathlib import Path
 
 import click
 
 from edsl.cli_shared import (
+    EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
     load_any_object,
     output,
     private_output,
+    save_edsl_object,
 )
 
 
@@ -68,8 +71,7 @@ def read_plan(path, by, count_column):
     return by, targets
 
 
-def count_panel(panel, by):
-    counts = Counter()
+def panel_cells(panel, by):
     for index, agent in enumerate(panel):
         cell = []
         for field in by:
@@ -79,8 +81,7 @@ def count_panel(panel, by):
                     f"Agent at index {index} has a missing, blank or non-scalar trait {field!r}. Check the trait name and the roster."
                 )
             cell.append(str(value))
-        counts[tuple(cell)] += 1
-    return counts
+        yield tuple(cell)
 
 
 @click.command(
@@ -133,7 +134,7 @@ def check_quotas(panel_path, quotas, by, count_column, destination):
         panel = load_any_object(str(panel_path), preview=True)
         if not isinstance(panel, AgentList):
             raise ValueError("Expected a saved AgentList as the first argument.")
-        actual = count_panel(panel, by)
+        actual = Counter(panel_cells(panel, by))
         exceptions = []
         marginal_deltas = {trait: Counter() for trait in by}
         cells = targets.keys() | actual.keys()
@@ -195,3 +196,120 @@ def check_quotas(panel_path, quotas, by, count_column, destination):
             exit_code=EXIT_VALIDATION,
         )
     output(report)
+
+
+@click.command(
+    "sample-quotas", short_help="Draw a seeded panel to match a recruitment CSV."
+)
+@click.argument("panel_path", type=click.Path(exists=True, path_type=Path))
+@click.option(
+    "--quotas",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="CSV with the number of roster members to draw per trait combination.",
+)
+@click.option(
+    "--by",
+    multiple=True,
+    metavar="TRAIT",
+    help="Group by these traits together. Defaults to all non-count columns.",
+)
+@click.option(
+    "--count-column", help="Target column. Defaults to count or target if unambiguous."
+)
+@click.option(
+    "--seed",
+    required=True,
+    help="Text seed. Reuse with the same ordered roster to reproduce a draw.",
+)
+@click.option(
+    "--output",
+    "-o",
+    "destination",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Separate .ep AgentList for the selected members.",
+)
+def sample_quotas(panel_path, quotas, by, count_column, seed, destination):
+    """Sample roster entries without replacement within each joint quota cell.
+
+    Unlisted cells have target zero. The selected members keep their original
+    order, traits and interview instructions. If any cell is too small, report
+    the shortages and leave the destination untouched.
+    """
+    from edsl import AgentList
+
+    if (
+        destination.suffix != ".ep"
+        or destination.resolve().is_relative_to(panel_path.resolve())
+        or destination.resolve() == quotas.resolve()
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a separate .ep file for the sample.",
+            exit_code=EXIT_USAGE,
+        )
+    try:
+        by, targets = read_plan(quotas, by, count_column)
+        panel = load_any_object(str(panel_path), preview=True)
+        if not isinstance(panel, AgentList):
+            raise ValueError("Expected a saved AgentList as the first argument.")
+        pools = defaultdict(list)
+        for index, cell in enumerate(panel_cells(panel, by)):
+            if cell in targets:
+                pools[cell].append(index)
+        shortages = [
+            {
+                "traits": dict(zip(by, cell)),
+                "target": target,
+                "available": len(pools[cell]),
+            }
+            for cell, target in targets.items()
+            if len(pools[cell]) < target
+        ]
+        if shortages:
+            error(
+                "INSUFFICIENT_ROSTER",
+                f"{len(shortages)} recruitment cells have too few available members.",
+                suggestion="Recruit more members in the listed cells or revise the targets.",
+                details=shortages,
+                exit_code=EXIT_VALIDATION,
+            )
+        rng = random.Random(seed)
+        selected = sorted(
+            index
+            for cell in sorted(targets)
+            for index in rng.sample(pools[cell], targets[cell])
+        )
+        sample = AgentList(
+            [panel[index] for index in selected],
+            codebook=panel._codebook,
+            traits_presentation_template=panel._traits_presentation_template,
+        )
+    except Exception as exc:
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion="Check the roster and recruitment sheet.",
+            exit_code=EXIT_VALIDATION,
+        )
+
+    try:
+        saved = save_edsl_object(sample, str(destination), object_type="AgentList")
+    except Exception as exc:
+        error(
+            "SAVE_ERROR",
+            str(exc),
+            suggestion="Check that the destination is writable and any existing file is a valid AgentList package.",
+            exit_code=EXIT_ERROR,
+        )
+    output(
+        {
+            "by": by,
+            "seed": seed,
+            "roster_count": len(panel),
+            "sample_count": len(sample),
+            "quota_cells": len(targets),
+            "saved": saved,
+        }
+    )

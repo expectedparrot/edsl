@@ -103,3 +103,94 @@ def test_large_exception_report_keeps_full_csv_and_identifies_wrong_margin(tmp_p
     assert len(report["exceptions"]) == 10 and report["exceptions_truncated"]
     with out.open(newline="") as f:
         assert len(list(csv.DictReader(f))) == 12
+
+
+def draw(panel, plan, out, seed="pilot", code=0):
+    result = CliRunner().invoke(
+        app,
+        [
+            "agents",
+            "sample-quotas",
+            str(panel),
+            "--quotas",
+            str(plan),
+            "--seed",
+            seed,
+            "-o",
+            str(out),
+        ],
+    )
+    assert result.exit_code == code, result.output
+    return json.loads(result.output)
+
+
+def test_draw_repeats_joint_sample_and_preserves_personas(tmp_path):
+    from collections import Counter
+
+    panel = tmp_path / "full.ep"
+    agents = AgentList(
+        [
+            Agent(
+                name=f"member_{i}",
+                traits={"depot": depot, "shift": shift},
+                instruction=f"Describe your own trip to stop {i}.",
+            )
+            for i, (depot, shift) in enumerate(
+                [("01", "AM"), ("1", "AM"), ("NA", "PM"), ("02", "PM")] * 9
+            )
+        ],
+        codebook={"depot": "Printed depot code"},
+        traits_presentation_template="Depot: {{ depot }}",
+    )
+    agents.git.save(panel)
+    before = panel.read_bytes()
+    plan = tmp_path / "plan.csv"
+    out = tmp_path / "draw.ep"
+    plan.write_text("depot,shift,target\n01,AM,3\n1,AM,2\nNA,PM,0\n")
+    receipt = draw(panel, plan, out)["data"]
+    assert (
+        receipt["roster_count"],
+        receipt["sample_count"],
+        receipt["quota_cells"],
+    ) == (36, 5, 3)
+    first = AgentList.git.load(out)
+    assert Counter((a.traits["depot"], a.traits["shift"]) for a in first) == {
+        ("01", "AM"): 3,
+        ("1", "AM"): 2,
+    }
+    expected = {a.name: a.to_dict() for a in agents}
+    assert all(a.to_dict() == expected[a.name] for a in first)
+    names = [a.name for a in first]
+    assert (
+        names == [a.name for a in agents if a.name in set(names)]
+        and len(set(names)) == 5
+    )
+    plan.write_text("depot,shift,target\nNA,PM,0\n1,AM,2\n01,AM,3\n")
+    draw(panel, plan, out)
+    assert [a.name for a in AgentList.git.load(out)] == names
+    draw(panel, plan, out, seed="second draw")
+    assert [a.name for a in AgentList.git.load(out)] != names
+    assert panel.read_bytes() == before
+
+
+def test_draw_reports_every_shortage_and_preserves_output(tmp_path):
+    panel, plan, out = (
+        tmp_path / name for name in ("roster.ep", "targets.csv", "pilot.ep")
+    )
+    AgentList([Agent(traits={"depot": "1"})]).git.save(panel)
+    plan.write_text("depot,count\n1,0\n")
+    assert draw(panel, plan, out)["data"]["sample_count"] == 0
+    assert len(AgentList.git.load(out)) == 0
+    before = out.read_bytes()
+    plan.write_text("depot,count\n1,2\n01,3\n")
+    failure = draw(panel, plan, out, code=5)["error"]
+    assert failure["code"] == "INSUFFICIENT_ROSTER"
+    assert failure["details"] == [
+        {"traits": {"depot": "1"}, "target": 2, "available": 1},
+        {"traits": {"depot": "01"}, "target": 3, "available": 0},
+    ]
+    assert out.read_bytes() == before
+    assert draw(panel, plan, panel, code=2)["error"]["code"] == "USAGE_ERROR"
+    plan.write_text("missing,count\nX,1\n")
+    assert draw(panel, plan, out, code=5)["error"]["code"] == "VALIDATION_ERROR"
+    assert out.read_bytes() == before
