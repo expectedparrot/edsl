@@ -210,6 +210,12 @@ def test_inspect_suggests_runnable_schedule_for_saved_job(tmp_path, monkeypatch)
     response = runner.invoke(app, ["inspect", "--", source])
     assert response.exit_code == 0, response.output
     commands = json.loads(response.output)["data"]["commands"]
+    markdown = runner.invoke(app, ["inspect", "--markdown", "--", source])
+    assert markdown.exit_code == 0
+    assert commands["list_schedule_fields"] in markdown.output
+    historical = runner.invoke(app, ["inspect", "--markdown", "--ref", "HEAD", "--", source])
+    assert historical.exit_code == 0
+    assert commands["list_schedule_fields"] not in historical.output
     for command in commands.values():
         args = shlex.split(command)
         assert args[0] == "ep"

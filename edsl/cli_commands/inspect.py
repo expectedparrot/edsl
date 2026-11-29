@@ -96,7 +96,15 @@ def register(app: click.Group) -> None:
                 obj = load_any_object(
                     target, expected_object_type=object_type, preview=True, ref=ref
                 )
+                from edsl.jobs import Jobs
+
                 rendered = markdown_page(obj, page, page_size)
+                if isinstance(obj, Jobs) and ref is None and Path(target).exists():
+                    rendered += (
+                        "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
+                        "list the assignment fields:\n\n    "
+                        + _list_schedule_fields(target)
+                    )
                 if save_path:
                     save_edsl_object(obj, save_path, sync_coop=ref is None)
                 click.echo(rendered)
@@ -304,6 +312,10 @@ def _agent_summary(agent) -> dict:
     }
 
 
+def _list_schedule_fields(path: str) -> str:
+    return f"ep jobs variants -- {quote(path)}"
+
+
 def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
     """Suggest an ordered schedule export using identifiers present across the roster."""
     columns = []
@@ -321,7 +333,7 @@ def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
         columns.extend(("iteration", "treatment.condition"))
     flags = " ".join(f"--column {quote(field)}" for field in columns)
     return {
-        "list_schedule_fields": f"ep jobs variants -- {quote(path)}",
+        "list_schedule_fields": _list_schedule_fields(path),
         "export_schedule_csv": f"ep jobs variants --csv schedule.csv {flags} -- {quote(path)}",
     }
 
