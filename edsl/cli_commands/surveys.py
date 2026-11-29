@@ -1153,11 +1153,15 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
 
 
 def _question_summary(question) -> dict:
+    from edsl.coop.coop_humanize_schema import _is_background_question
+
     data = {
         "question_name": question.question_name,
         "question_type": question.question_type,
         "question_text": question.question_text,
     }
+    if _is_background_question(question):
+        data["humanize_visibility"] = "background"
     if question.question_type == "interview":
         data.update(interview_guide=question.interview_guide, max_turns=question.max_turns)
     if getattr(question, "_is_thinking_question", False):

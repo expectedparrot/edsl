@@ -42,11 +42,14 @@ are not visible pages, so do not attach participant instructions to them.
 Instructions after the last group also have no visible page; use a terminal
 `SurveyMessage` when the participant must read a final notice.
 
-For a local navigation check, use `survey.next_group()` and then
-`survey.next_group(current_group="background", answers={"role.answer": "..."})`,
-passing all answers collected so far. Inspect `group_name`, `question_names`,
-`items`, and `is_end`. Validate with
-`ep humanize schema validate --survey survey.ep --schema humanize.json`.
+Check the static layout with `ep humanize schema validate --survey survey.ep --schema humanize.json`. To see which pages each visitor would actually reach, supply named sets of answers to the saved routing questions. Include hypothetical results for background questions used by rules.
+
+```bash
+ep surveys check-paths survey.ep --schema humanize.json --routes '{"invited":{"eligible":"Yes"},"screened_out":{"eligible":"No"}}' --page-csv screens.csv
+```
+
+Read `data.routes[].pages[].items` for visible names in display order. The CSV contains the same names, one row per route and screen. Background questions appear separately in `background_questions` and background-only groups consume no screen number. To compare against previously agreed pages, use `--paths` with a list of expected steps per route, or an object containing `background_answers` and `pages`. The rehearsal runs locally without inference.
+
 Creation, structural redeployment, and live preview follow `edsl:edsl-human-survey`.
 
 ## SurveyMessage

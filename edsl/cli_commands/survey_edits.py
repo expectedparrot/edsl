@@ -405,7 +405,10 @@ def register(group):
             ),
         )
 
-    @group.command("check-paths")
+    @group.command(
+        "check-paths",
+        short_help="Rehearse visible web pages or check expected survey paths.",
+    )
     @click.argument("survey_path", type=local_file)
     @click.option(
         "--schema",
@@ -421,28 +424,45 @@ def register(group):
         type=click.Path(exists=True, dir_okay=False, path_type=Path),
         help="JSON file of named question-level cases with answers and expected_path.",
     )
-    def check_paths(survey_path, schema, paths, cases):
-        """Check respondent routes through the end of a saved survey.
+    @click.option(
+        "--routes",
+        help="Named sets of sample answers (JSON or file) for a grouped web survey. Include fixed background outcomes used in routing.",
+    )
+    @click.option(
+        "--page-csv",
+        type=click.Path(dir_okay=False, path_type=Path),
+        help="Save the respondent-visible items in display order, one row per route and page.",
+    )
+    def check_paths(survey_path, schema, paths, cases, routes, page_csv):
+        """Check routes through a saved survey without running models or publishing.
 
-        Use --cases to check individual questions. Write the expectations from
-        the research brief before constructing the survey. Supply answers for
-        questions used in rules. Optional scenario and agent dictionaries supply
-        rule context. Use --schema and --paths together to check grouped pages.
+        Use --cases for question-level assertions with optional scenario and agent
+        context. Write expected paths from the study brief. With grouped Humanize settings,
+        --routes traces the visible screens for each set of sample answers. Use
+        --paths to assert an expected sequence of pages. A background-only group
+        is traversed without serving a screen. Model outcomes are supplied locally.
 
         \b
+        ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
+        routes.json: {"referred":{"channel":"Desk","triage":"Callback"},"walk_in":{"channel":"Other"}}
         ep surveys check-paths survey.ep --cases paths.json
         {"cases":[{"name":"declines","answers":{"consent":"No"},"expected_path":["consent"]}]}
         """
-        if cases is not None and (paths is not None or schema is not None):
+        if cases is not None and (
+            schema is not None
+            or paths is not None
+            or routes is not None
+            or page_csv is not None
+        ):
             error(
                 "USAGE_ERROR",
-                "Use either --cases or --schema with --paths.",
+                "Use --cases alone for question-level assertions.",
                 exit_code=EXIT_USAGE,
             )
-        if cases is None and (paths is None or schema is None):
+        if cases is None and (schema is None or (paths is None) == (routes is None)):
             error(
                 "USAGE_ERROR",
-                "Provide --cases, or both --schema and --paths.",
+                "Provide --cases, or --schema with exactly one of --paths and --routes.",
                 exit_code=EXIT_USAGE,
             )
 
@@ -461,33 +481,22 @@ def register(group):
                 raise ValueError(
                     "The browser settings must enable grouped presentation."
                 )
-            paths = load_json_object(paths)
-            if not paths:
-                raise ValueError("Provide at least one named respondent path.")
-            for name, steps in paths.items():
-                if not isinstance(steps, list) or not steps:
-                    raise ValueError(f"Path {name!r} needs at least one page.")
-                current = survey.next_group()
-                answers = {}
-                for i, step in enumerate(steps, 1):
-                    expected = step["page"]
-                    if current["is_end"] or current["question_names"] != expected:
-                        raise ValueError(
-                            f"{name}, page {i}: expected {expected}, got {current['question_names']}"
-                        )
-                    submitted = step.get("answers", {})
-                    if not isinstance(submitted, dict) or not set(submitted).issubset(
-                        expected
-                    ):
-                        raise ValueError(
-                            f"{name}, page {i}: answer keys must be questions on this page."
-                        )
-                    answers.update({f"{k}.answer": v for k, v in submitted.items()})
-                    current = survey.next_group(current["group_name"], answers)
-                if not current["is_end"]:
-                    raise ValueError(
-                        f"{name}: expected end, got {current['question_names']}"
-                    )
-            output({"passed_paths": list(paths)})
+            from .survey_page_paths import grouped_page_report, write_page_csv
+
+            source = paths if paths is not None else routes
+            definitions = load_json_object(source)
+            traces = grouped_page_report(
+                survey, definitions, expectations=paths is not None
+            )
+            data = {"routes": traces}
+            if paths is not None:
+                data["passed_paths"] = list(definitions)
+            if page_csv is not None:
+                write_page_csv(page_csv, traces, [survey_path, schema, source])
+                data["saved"] = {
+                    "path": str(page_csv),
+                    "row_count": sum(len(r["pages"]) for r in traces),
+                }
+            output(data)
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)

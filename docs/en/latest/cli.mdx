@@ -220,6 +220,16 @@ Each path in `paths.json` lists the expected pages in order. Include the answers
 }
 ```
 
+To find out which screens a visitor would see, supply sample answers with `--routes`. You can give the command a file or inline JSON. For the checkout survey above, the store route visits three pages and the online route visits two.
+
+```bash
+ep surveys check-paths checkout.ep --schema revised-settings.json --routes '{"store":{"channel":"Store"},"online":{"channel":"Online"}}' --page-csv screens.csv
+```
+
+The CSV has one row per visible screen, with columns `route,page,items`. Each route starts at page 1. The items include messages and page instructions in display order. The JSON response also lists the background steps reached on each route. If a staff-only model question controls a branch, supply its hypothetical answer alongside the visitor’s answers. A background-only group consumes no screen number. To assert pages with `--paths` in this situation, give the route an object with `background_answers` and the usual `pages` list.
+
+This is a local rehearsal of a single pass through a fixed-order survey. It uses the saved groups and rules. Deployment, inference, and collection of human responses are separate operations.
+
 To change a question's type while keeping its name, position, routing and group membership, supply a full replacement definition. For example, convert a rating stored as text choices to a scale with numeric options.
 
 ```bash
