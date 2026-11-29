@@ -362,6 +362,7 @@ def humanize(ctx):
     \b
     Examples:
       ep humanize create --survey survey.ep --name "Customer feedback"
+      ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
@@ -371,7 +372,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview",
+                "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "agent-access", "schema", "css", "custom-js-access",

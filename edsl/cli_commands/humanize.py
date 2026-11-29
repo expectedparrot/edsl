@@ -49,6 +49,10 @@ _PENDING_LOGO_ASSET_UUID = "00000000-0000-0000-0000-000000000000"
 
 
 def register(humanize: click.Group) -> None:
+    from .humanize_contacts import check_contacts
+
+    humanize.add_command(check_contacts)
+
     @humanize.group("schema", invoke_without_command=True)
     @click.pass_context
     def humanize_schema(ctx):
