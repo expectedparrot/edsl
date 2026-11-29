@@ -114,10 +114,10 @@ def test_item_completion_script_uses_the_exposed_interview(tmp_path):
                     "--output", str(output)], check=True)
     with output.open(newline="") as file:
         assert list(csv.reader(file)) == [
-            ["wave", "item", "exposed", "answered", "mean"],
-            ["1", "speed", "1", "1", "0.0"],
-            ["2", "speed", "1", "0", ""],
-            ["3", "speed", "0", "0", ""],
+            ["wave", "item", "exposed", "answered", "mean", "completion_rate"],
+            ["1", "speed", "1", "1", "0.0", "1.0"],
+            ["2", "speed", "1", "0", "", "0.0"],
+            ["3", "speed", "0", "0", "", ""],
         ]
 
 

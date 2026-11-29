@@ -34,7 +34,8 @@ def audit(results, wave_field, items, minimum, maximum):
             key = (wave, item)
             count = answered[key]
             mean = round(total[key] / count, 2) if count else None
-            yield wave, item, exposed[key], count, mean
+            rate = count / exposed[key] if exposed[key] else None
+            yield wave, item, exposed[key], count, mean, rate
 
 
 def main():
@@ -55,9 +56,13 @@ def main():
     if unknown:
         parser.error(f"Unknown survey items: {sorted(unknown)}")
     rows = list(audit(results, args.wave_field, args.item, args.min_score, args.max_score))
-    with args.output.open("w", encoding="utf-8", newline="") as file:
+    try:
+        destination = args.output.open("x", encoding="utf-8", newline="")
+    except FileExistsError:
+        parser.error(f"Report already exists: {args.output}. Choose a new output path.")
+    with destination as file:
         writer = csv.writer(file)
-        writer.writerow(["wave", "item", "exposed", "answered", "mean"])
+        writer.writerow(["wave", "item", "exposed", "answered", "mean", "completion_rate"])
         writer.writerows(rows)
 
 
