@@ -676,14 +676,13 @@ def register(humanize: click.Group) -> None:
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
     def humanize_schema_validate(survey_path, schema_path):
-        """Validate a humanize schema against a survey."""
+        """Validate local web settings and warn about slider values the survey rejects."""
         try:
-            from edsl.coop.coop_humanize_schema import validate_humanize_schema
-
             survey = _load_survey_object(survey_path)
             humanize_schema_data = _read_json_or_gzip(schema_path)
-            validate_humanize_schema(survey, humanize_schema_data)
-            output({"valid": True})
+            warnings = []
+            _validate_humanize_schema(survey, humanize_schema_data, warnings=warnings)
+            output({"valid": True}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -800,11 +799,12 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
-            _validate_humanize_schema(survey, schema)
+            warnings = []
+            _validate_humanize_schema(survey, schema, warnings=warnings)
             data = {"schema": schema, "valid": True}
             if output_path:
                 data["saved"] = _write_json_schema(schema, output_path)
-            output(data)
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -3266,10 +3266,10 @@ def register(humanize: click.Group) -> None:
         return parsed
 
 
-    def _validate_humanize_schema(survey, schema: dict) -> None:
+    def _validate_humanize_schema(survey, schema: dict, *, warnings=None) -> None:
         from edsl.coop.coop_humanize_schema import validate_humanize_schema
 
-        validate_humanize_schema(survey, schema)
+        validate_humanize_schema(survey, schema, warnings=warnings)
 
 
     def _write_json_schema(schema: dict, output_path: str) -> dict:
