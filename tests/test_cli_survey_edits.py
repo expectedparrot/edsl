@@ -363,6 +363,35 @@ def test_replace_question_type_retains_names_routes_groups_and_memory(tmp_path):
     assert target.read_bytes() == previous
 
 
+def test_inline_radio_options_preserve_schema_and_validate_targets(tmp_path):
+    from edsl import QuestionLinearScale
+
+    package = tmp_path / "survey.ep"
+    scale = QuestionLinearScale(question_name="recommend", question_text="Recommend?", question_options=list(range(11)))
+    choice = QuestionMultipleChoice(question_name="reason", question_text="Main reason?", question_options=["A", "B"])
+    note = QuestionFreeText(question_name="note", question_text="Any notes?")
+    Survey([scale, choice, note]).git.save(package)
+    css = tmp_path / "theme.css"
+    css.write_text("body { color: navy }")
+    saved = tmp_path / "web.json"
+    args = ["humanize", "schema", "create", "--survey", package]
+    flags = ["--inline-options", "reason", "--inline-options", "recommend"]
+    invoke(*args, "--custom-css", css, *flags, "-o", saved)
+    original = saved.read_bytes()
+    schema = json.loads(original)
+    style = schema["survey"]["custom_css"]
+    assert style.startswith(css.read_text())
+    assert all(f'data-question-name="{q}"' in style for q in ["reason", "recommend"])
+    assert "note" not in style
+    assert invoke(*args, "--base-schema", saved, *flags)["data"]["schema"] == schema
+
+    for invalid in [["--inline-options", "missing"], ["--inline-options", "note"],
+                    ["--inline-options", "reason", "--format", "reason=dropdown"]]:
+        reply = invoke(*args, *invalid, "-o", saved, success=False)
+        assert reply["error"]["code"] == "USAGE_ERROR"
+        assert saved.read_bytes() == original
+
+
 def test_append_humanize_styles_in_cascade_order(tmp_path):
     package = tmp_path / "survey.ep"
     Survey.example().git.save(package)

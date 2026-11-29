@@ -200,6 +200,7 @@ ep surveys add-skip-rule checkout.ep --question receipt --expression "{{ channel
 ep surveys set-groups checkout.ep --groups '{"start":["channel"],"details":["receipt"],"finish":["notes"]}'
 ep humanize schema create --survey checkout.ep --base-schema settings.json --presentation group --optional receipt --output revised-settings.json
 ep humanize schema create --survey checkout.ep --base-schema settings.json --append-css designer.css --output pilot.json
+ep humanize schema create --survey feedback.ep --inline-options recommend --output feedback-web.json
 ep surveys check-paths checkout.ep --schema revised-settings.json --paths paths.json
 ```
 

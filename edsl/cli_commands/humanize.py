@@ -123,7 +123,7 @@ def register(humanize: click.Group) -> None:
     @humanize.group("css", invoke_without_command=True)
     @click.pass_context
     def humanize_css(ctx):
-        """Manage the stylesheet for a deployed survey.
+        """Manage survey CSS. For a horizontal radio scale, use schema create --inline-options QUESTION.
 
         For local settings, use ep humanize schema create --survey survey.ep
         --base-schema approved.json --append-css designer.css -o pilot.json.
@@ -131,7 +131,7 @@ def register(humanize: click.Group) -> None:
         if ctx.invoked_subcommand is None:
             output({
                 "commands": ["patch"],
-                "help": "Use ep humanize css patch for a deployed survey, or ep humanize schema create --help for a local stylesheet.",
+                "help": "Use ep humanize css patch for a deployed survey, or ep humanize schema create for a local stylesheet. Use --inline-options QUESTION for a horizontal, wrapping radio layout.",
             })
 
 
@@ -782,6 +782,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
     @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet with this file.")
+    @click.option("--inline-options", "inline_questions", multiple=True, metavar="QUESTION", help="Arrange the radio options of a linear scale or multiple-choice question in a horizontal row that wraps on smaller screens. Repeat for additional questions.")
     @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
     @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
@@ -814,6 +815,7 @@ def register(humanize: click.Group) -> None:
         visible_checklist_questions,
         custom_css_path,
         append_css_paths,
+        inline_questions,
         javascript_specs,
         logo_asset,
         logo_file,
@@ -866,6 +868,7 @@ def register(humanize: click.Group) -> None:
                 visible_checklist_questions=visible_checklist_questions,
                 custom_css_path=custom_css_path,
                 append_css_paths=append_css_paths,
+                inline_questions=inline_questions,
                 javascript_specs=javascript_specs,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
@@ -3124,6 +3127,7 @@ def register(humanize: click.Group) -> None:
         back_button=False,
         no_back_past_questions=(),
         append_css_paths=(),
+        inline_questions=(),
     ) -> dict:
         schema = json.loads(json.dumps(base_schema or {}))
         questions = schema.setdefault("questions", {})
@@ -3144,7 +3148,7 @@ def register(humanize: click.Group) -> None:
             checklist_item_specs,
             hidden_checklist_questions,
             visible_checklist_questions,
-            custom_css_path or append_css_paths,
+            custom_css_path or append_css_paths or inline_questions,
             javascript_specs,
             clear_javascript_questions,
             logo_asset,
@@ -3257,6 +3261,24 @@ def register(humanize: click.Group) -> None:
             parts = [settings["custom_css"]] if settings.get("custom_css") else []
             parts.extend(Path(path).read_text(encoding="utf-8-sig") for path in append_css_paths)
             settings["custom_css"] = "\n".join(parts)
+
+        for name in dict.fromkeys(inline_questions):
+            if survey is None or name not in survey.question_names:
+                _humanize_usage_error(f"--inline-options needs a named question in --survey. Unknown question: {name!r}.")
+            if survey[name].question_type not in {"linear_scale", "multiple_choice"}:
+                _humanize_usage_error(f"--inline-options supports linear_scale and multiple_choice. {name!r} is {survey[name].question_type}.")
+            entry = questions.get(name, {})
+            if (entry.get("format") or {}).get("type", "radio") != "radio":
+                _humanize_usage_error(f"--inline-options requires radio options for {name!r}.")
+            selector = f'.edsl-survey-item[data-question-name={json.dumps(name, ensure_ascii=False)}] .edsl-options'
+            rules = (
+                f"{selector} {{ display: flex; flex-flow: row wrap; align-items: center; gap: 0.5rem; }}\n"
+                f"{selector} > .edsl-option {{ margin-block: 0; max-width: 100%; overflow-wrap: anywhere; }}"
+            )
+            settings = schema.setdefault("survey", {})
+            css = settings.get("custom_css") or ""
+            if rules not in css:
+                settings["custom_css"] = f"{css}\n{rules}" if css else rules
 
         scripted = set()
         for question_name, hook, script_path in _parse_javascript_specs(javascript_specs):
