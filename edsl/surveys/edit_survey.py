@@ -296,6 +296,13 @@ class EditSurvey:
             if old_index > index:
                 self.survey._pseudo_indices[question_name] = old_index - 1
 
+        # Group bounds are inclusive. Later groups shift and containing groups shrink.
+        self.survey.question_groups = {
+            name: (start - int(index < start), end - int(index <= end))
+            for name, (start, end) in self.survey.question_groups.items()
+            if not start == index == end
+        }
+
         # Update rules
         from .rules import RuleCollection
 

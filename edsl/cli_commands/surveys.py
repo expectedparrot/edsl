@@ -783,7 +783,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--question", "question_name", required=True, help="Question name to remove.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     def drop_question(survey_path: str, question_name: str, output_path: str | None):
-        """Remove one question from a Survey.
+        """Remove one question from a Survey, keeping the other questions in their groups.
 
         Example:
           ep surveys drop-question survey.ep --question q1
