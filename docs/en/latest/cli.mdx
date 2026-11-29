@@ -418,14 +418,15 @@ ep results export results.ep \
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
 Use `.jsonl` or `.ndjson` for a partner feed with one UTF-8 JSON object per line.
-Repeat `--column` to select exactly the fields to share. Use `--header SOURCE NAME`
-to rename a selected field for the recipient. Omitting `--column` selects all
-available fields. Selection and renaming also work with CSV, JSON arrays and Excel.
+Repeat `--field SOURCE NAME` to select and name exactly the fields the recipient
+should receive. You can also use `--column` with optional `--header` labels. If
+no fields or columns are specified, the command exports all available fields.
+Both forms also work with CSV, JSON arrays and Excel.
 
 ```bash
 ep results export visitors.ep --filter "answer.share == 'Yes'" \
-  --column scenario.ticket_code --header scenario.ticket_code ticket \
-  --column answer.follow_up --header answer.follow_up requests --output referrals.ndjson
+  --field scenario.ticket_code ticket \
+  --field answer.follow_up requests --output referrals.ndjson
 ```
 
 JSON Lines keeps ordered arrays, nulls, numbers, and strings with leading zeros.

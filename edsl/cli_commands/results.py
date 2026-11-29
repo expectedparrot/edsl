@@ -316,12 +316,14 @@ def register(results_group: click.Group) -> None:
     @click.option("--column", multiple=True, help="Column to include. Repeat in the desired output order.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx"]), help="Defaults to the output extension for .csv, .json, .jsonl, .ndjson and .xlsx, or CSV otherwise.")
+    @click.option("--field", "named_fields", multiple=True, nargs=2, metavar="COLUMN NAME",
+                  help="Select and rename one field. Repeat for every field to include in the export.")
     @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
                   help="Rename a selected output field. Repeat --column to choose which fields are shared.")
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, filter_expr, export_format, headers, sheet_name, sheet_by, output_path):
+    def results_export(file_path, column, filter_expr, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
@@ -329,10 +331,19 @@ def register(results_group: click.Group) -> None:
           ep results export results.ep --output results.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
-          ep results export results.ep --filter "answer.share == 'Yes'" --column answer.q0 --header answer.q0 reply --output partner.ndjson
+          ep results export results.ep --filter "answer.share == 'Yes'" --field answer.q0 reply --output partner.ndjson
           ep results export results.ep --column answer.q0 --header answer.q0 Rating --sheet-name Feedback --output responses.xlsx
         """
         try:
+            if named_fields:
+                if column or headers:
+                    error("USAGE_ERROR", "--field already selects and renames columns.",
+                          "Repeat --field COLUMN NAME or use --column with optional --header.", exit_code=EXIT_USAGE)
+                column, names = zip(*named_fields)
+                if len(set(names)) != len(names):
+                    error("USAGE_ERROR", "Output field names must be unique.",
+                          "Give each --field a distinct output name.", exit_code=EXIT_USAGE)
+                headers = named_fields
             path = Path(output_path)
             if path.resolve().is_relative_to(Path(file_path).resolve()):
                 error("USAGE_ERROR", "The output must be separate from the input Results.",

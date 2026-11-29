@@ -6649,7 +6649,10 @@ class TestResults:
         args = ["results", "export", results_file, "--output", str(dest), *format_flags]
         for column, label in [("scenario.ticket", "ticket"), ("answer.things", "requests"),
                               ("answer.days", "days"), ("answer.q0", "note")]:
-            args.extend(["--column", column, "--header", column, label])
+            if extension == "txt":
+                args.extend(["--column", column, "--header", column, label])
+            else:
+                args.extend(["--field", column, label])
         result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.ok == True"])
         assert result.exit_code == 0, result.output
         data = json.loads(result.stdout)["data"]
@@ -6671,6 +6674,16 @@ class TestResults:
         assert run.exit_code == 0, run.output
         assert json.loads(run.stdout)["data"]["row_count"] == 1
         assert [json.loads(line) for line in dest.read_text().splitlines()] == [{"answer.q0": "hello"}]
+
+    def test_ambiguous_field_spec_preserves_existing_export(self, results_file, tmp_path):
+        dest = tmp_path / "partner.ndjson"
+        dest.write_text("previous")
+        args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
+        for extra in (["--column", "agent.age"], ["--header", "answer.q0", "answer"],
+                      ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
+            run = CliRunner().invoke(cli_module.app, args + extra)
+            assert run.exit_code == 2, run.output
+            assert dest.read_text() == "previous"
 
     def test_bad_json_lines_do_not_replace_previous_feed(self, results_file, tmp_path):
         source = Path(results_file)
@@ -6754,7 +6767,7 @@ class TestResults:
 
     def test_results_head_summary_and_export(self, tmp_path, results_file):
         csv_path = tmp_path / "results.csv"
-        json_path = tmp_path / "results.json"
+        json_path = tmp_path / "selected-rows.json"
 
         head = CliRunner().invoke(
             cli_module.app,
