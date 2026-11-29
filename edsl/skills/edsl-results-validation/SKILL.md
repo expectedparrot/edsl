@@ -122,6 +122,8 @@ missing-answer rule, weight variable, subgroup definitions, resampling unit,
 metric, random seed, and number of resamples. Do not claim representativeness or
 population validity from a convenience sample or a distance score alone.
 
+For a small preview, run `ep results head results.ep --limit 2`. For a handoff, `ep results export results.ep --column "answer.*" --limit 10 --output preview.csv` writes up to ten matching rows. Use `--limit 0` for a header-only CSV. The Results path can also be supplied with `--file`.
+
 ## Deliverables
 
 Create a reproducible analysis script and save outputs beside it, typically:
