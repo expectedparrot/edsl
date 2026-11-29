@@ -935,6 +935,7 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "question_count": len(survey.questions),
         "question_names": survey.question_names,
         "questions": [_question_summary(q) for q in survey.questions],
+        "item_order": [item.name for item in survey.recombined_questions_and_instructions()],
         "rule_count": len(rules),
         "rules": [_rule_summary(rule) for rule in rules],
         "question_groups": getattr(survey, "question_groups", {}),
@@ -961,6 +962,8 @@ def _question_summary(question) -> dict:
     }
     if hasattr(question, "question_options"):
         data["question_options"] = getattr(question, "question_options")
+    if getattr(question, "option_labels", None):
+        data["option_labels"] = question.option_labels
     for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections"):
         if hasattr(question, attr):
             data[attr] = getattr(question, attr)
@@ -1130,10 +1133,12 @@ def _memory_plan_summary(survey) -> dict:
 
 
 def _instruction_summary(survey) -> list[dict]:
-    instructions = getattr(survey, "_instruction_names_to_instructions", {}) or {}
+    from edsl.instructions import ChangeInstruction
+
     return [
-        {"name": name, "text": getattr(instruction, "text", str(instruction))}
-        for name, instruction in instructions.items()
+        {"name": name, "keep": item.keep, "drop": item.drop}
+        if isinstance(item, ChangeInstruction) else {"name": name, "text": item.text}
+        for name, item in survey._instruction_names_to_instructions.items()
     ]
 
 
