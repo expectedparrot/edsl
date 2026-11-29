@@ -1,5 +1,6 @@
 import csv
 import json
+import shlex
 
 import pytest
 from click.testing import CliRunner
@@ -162,3 +163,22 @@ def test_compact_question_list_identifies_the_staff_only_questions(form):
         for q in questions
         if q.get("humanize_visibility") == "background"
     ] == ["internal", "qualifies"]
+
+
+def test_survey_inspection_points_to_a_working_rehearsal(form):
+    path, schema = form
+    renamed = path.with_name("a visitor's survey.ep")
+    path.rename(renamed)
+    runner = CliRunner()
+    shown = runner.invoke(app, ["surveys", "show", str(renamed)])
+    assert shown.exit_code == 0, shown.output
+    guide = json.loads(shown.output)["data"]["grouped_presentation"]
+    assert guide["group_count"] == 4
+    command = shlex.split(guide["command_template"])
+    assert command[:4] == ["ep", "surveys", "check-paths", str(renamed)]
+    command[command.index("SETTINGS.json")] = str(schema)
+    command[command.index("ANSWERS.json")] = '{"declined":{"apply":"No"}}'
+    command[-1] = str(path.parent / "screens.csv")
+    checked = runner.invoke(app, command[1:])
+    assert checked.exit_code == 0, checked.output
+    assert json.loads(checked.output)["data"]["saved"]["row_count"] == 2

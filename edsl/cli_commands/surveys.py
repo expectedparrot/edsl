@@ -768,7 +768,21 @@ def register(surveys_group: click.Group) -> None:
                 click.echo(rendered)
                 return
             mismatch = package_content_warning(source, survey_path)
-            output({**_survey_summary(survey), "source_object_type": type(source).__name__}, warnings=[mismatch] if mismatch else None)
+            data = {"source_object_type": type(source).__name__}
+            if source is survey and survey.question_groups and Path(survey_path).is_file():
+                from shlex import join
+
+                path = f"./{survey_path}" if survey_path.startswith("-") else survey_path
+                data["grouped_presentation"] = {
+                    "group_count": len(survey.question_groups),
+                    "description": "With grouped web presentation, each visible group is one screen. "
+                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "command_template": join([
+                        "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
+                        "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
+                    ]),
+                }
+            output({**data, **_survey_summary(survey)}, warnings=[mismatch] if mismatch else None)
         except SystemExit:
             raise
         except Exception as e:

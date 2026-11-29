@@ -444,7 +444,7 @@ def register(group):
 
         \b
         ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
-        routes.json: {"referred":{"channel":"Desk","triage":"Callback"},"walk_in":{"channel":"Other"}}
+        routes.json: {"member":{"membership":"Current"},"new_visitor":{"membership":"New"}}
         ep surveys check-paths survey.ep --cases paths.json
         {"cases":[{"name":"declines","answers":{"consent":"No"},"expected_path":["consent"]}]}
         """
