@@ -140,3 +140,44 @@ def test_sample_pool_and_skip_to_named_destination_survive_move():
     survey.move_question("d", 2)
     (jump,) = survey.rule_collection.non_default_rules
     assert jump.before_rule and survey.questions[jump.next_q].name == "d"
+
+
+@pytest.mark.parametrize("condition", [
+    "{{ visit.answer }} == 'online'",
+    "visit == 'online'",
+    '''"{{ visit.answer }}" == "'online'"''',
+])
+def test_drop_refreshes_surviving_routing_inputs_and_refuses_a_dangling_one(tmp_path, condition):
+    from edsl.surveys.exceptions import SurveyRoutingDependencyError
+
+    survey = Survey(questions("badge", "visit", "entrance", "access", "close"))
+    survey.add_skip_rule("entrance", condition)
+    survey.add_stop_rule("access", "{{ visit.answer }} == 'leave'")
+    original = copy.deepcopy(survey.to_dict())
+    with pytest.raises(SurveyRoutingDependencyError) as exc:
+        survey.delete_question("visit")
+    assert [r["question"] for r in exc.value.affected_rules] == ["entrance", "access"]
+    assert survey.to_dict() == original
+
+    survey.delete_question("badge")
+    path = tmp_path / "revised.ep"
+    survey.git.save(path, sync_coop=False)
+    for form in [survey, Survey.git.load(path, sync_coop=False)]:
+        assert form.rule_collection.question_name_to_index == form.question_name_to_index
+        assert [r.named_questions_by_index for r in form.rule_collection.non_default_rules] == [[0], [0]]
+        assert form.next_question(form.get("visit"), {"visit.answer": "online"}).question_name == "access"
+    path_bytes = path.read_bytes()
+    result = CliRunner().invoke(app, ["surveys", "drop-question", str(path), "--question", "visit"])
+    assert result.exit_code == 5, result.output
+    error = json.loads(result.stdout)["error"]
+    assert [r["when"] for r in error["details"][0]["affected_rules"]] == ["before", "after"]
+    assert path.read_bytes() == path_bytes
+
+
+def test_drop_ignores_own_rules_literals_and_external_attributes():
+    survey = Survey(questions("mode", "other", "closing"))
+    survey.add_stop_rule("mode", "{{ mode.answer }} == 'end'")
+    survey.add_skip_rule("closing", "{{ scenario.mode }} == 'mode' or {{ other.answer }} == 'mode'")
+    survey.delete_question("mode")
+    assert survey.question_names == ["other", "closing"]
+    assert survey.rule_collection.non_default_rules[0].named_questions_by_index == [0]

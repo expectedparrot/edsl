@@ -358,7 +358,7 @@ renamed.codebook()
 
 | Task | Method and behavior |
 | --- | --- |
-| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
+| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
 | Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
 | Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
 | Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders a flow diagram and may require Graphviz. |

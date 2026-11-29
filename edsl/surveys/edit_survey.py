@@ -7,7 +7,9 @@ if TYPE_CHECKING:
     from .survey import Survey
     from ..instructions import Instruction, ChangeInstruction
 
-from .exceptions import SurveyError, SurveyCreationError, SurveySamplingCapacityError
+from .exceptions import (
+    SurveyError, SurveyCreationError, SurveyRoutingDependencyError, SurveySamplingCapacityError,
+)
 from .rules.rule import Rule
 from .base import RulePriority, EndOfSurvey
 
@@ -235,6 +237,38 @@ class EditSurvey:
 
         return self.survey
 
+    def _rules_after_deletion(self, index: int):
+        from .rules import RuleCollection
+
+        names = self.survey.question_names
+        removed = names[index]
+        surviving = [rule for rule in self.survey.rule_collection if rule.current_q != index]
+        affected = [
+            {"question": names[rule.current_q], "when": "before" if rule.before_rule else "after",
+             "expression": rule.expression}
+            for rule in surviving if removed in rule._extracted_question_names
+        ]
+        if affected:
+            raise SurveyRoutingDependencyError(removed, affected)
+
+        positions = {name: i for i, name in enumerate(names[:index] + names[index + 1:])}
+        rules = []
+        for rule in surviving:
+            target = rule.next_q
+            if isinstance(target, int):
+                target -= int(target > index)
+                if target == index == len(positions):
+                    target = EndOfSurvey
+            rules.append(Rule(
+                current_q=positions[names[rule.current_q]],
+                expression=rule.expression,
+                next_q=target,
+                question_name_to_index=positions,
+                priority=rule.priority,
+                before_rule=rule.before_rule,
+            ))
+        return RuleCollection(num_questions=len(positions), rules=rules, question_name_to_index=positions)
+
     def _remove_randomization_target(self, name: str) -> None:
         survey = self.survey
         sampling = survey.question_sampling
@@ -299,7 +333,7 @@ class EditSurvey:
             )
 
         deleted_question = self.survey._questions[index]
-        # Reject an impossible draw before mutating the survey or its policies.
+        remaining_rules = self._rules_after_deletion(index)
         self._remove_randomization_target(deleted_question.question_name)
         self.survey._questions.pop(index)
         del self.survey._pseudo_indices[deleted_question.question_name]
@@ -325,26 +359,7 @@ class EditSurvey:
             if not start == index == end
         }
 
-        # Update rules
-        from .rules import RuleCollection
-
-        new_rule_collection = RuleCollection(num_questions=len(self.survey.questions))
-        for rule in self.survey.rule_collection:
-            if rule.current_q == index:
-                continue  # Remove rules associated with the deleted question
-            if rule.current_q > index:
-                rule.current_q -= 1
-            if isinstance(rule.next_q, int) and rule.next_q > index:
-                rule.next_q -= 1
-
-            if rule.next_q == index:
-                if index == len(self.survey.questions):
-                    rule.next_q = EndOfSurvey
-                else:
-                    rule.next_q = index
-
-            new_rule_collection.add_rule(rule)
-        self.survey.rule_collection = new_rule_collection
+        self.survey.rule_collection = remaining_rules
 
         # Update memory plan if it exists
         if hasattr(self.survey, "memory_plan"):

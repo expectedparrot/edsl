@@ -792,7 +792,7 @@ def register(surveys_group: click.Group) -> None:
         Example:
           ep surveys drop-question survey.ep --question q1 --output revised.ep
         """
-        from edsl.surveys.exceptions import SurveySamplingCapacityError
+        from edsl.surveys.exceptions import SurveyRoutingDependencyError, SurveySamplingCapacityError
 
         try:
             survey = _load_survey(survey_path)
@@ -803,6 +803,13 @@ def register(surveys_group: click.Group) -> None:
             output(_survey_summary(survey, saved=saved))
         except SystemExit:
             raise
+        except SurveyRoutingDependencyError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Keep the routing question or revise the affected rules before removing it.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "affected_rules": exc.affected_rules}],
+            )
         except SurveySamplingCapacityError as exc:
             error(
                 "VALIDATION_ERROR", str(exc),

@@ -17,6 +17,19 @@ class SurveyError(BaseException):
     doc_page = "surveys"
 
 
+class SurveyRoutingDependencyError(SurveyError):
+    """A surviving routing rule needs the answer to the question being removed."""
+
+    def __init__(self, question_name: str, affected_rules: list[dict]):
+        self.question_name = question_name
+        self.affected_rules = affected_rules
+        owners = ", ".join(dict.fromkeys(rule["question"] for rule in affected_rules))
+        super().__init__(
+            f"Cannot remove {question_name!r}: routing at {owners} reads its answer.",
+            show_docs=False,
+        )
+
+
 class SurveySamplingCapacityError(SurveyError):
     """Removing an item would leave fewer eligible questions than the configured draw."""
 
