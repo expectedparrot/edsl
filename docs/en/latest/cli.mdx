@@ -89,6 +89,8 @@ ep run test-job.ep --local --output test-results.ep
 ep results select --file test-results.ep --column answer.feedback --limit 5
 ```
 
+To inspect a finished pilot, run `ep inspect test-results.ep --sample 3` for the first three answer rows. For a local Results file with recorded user prompts, the JSON summary also gives a bounded `commands.inspect_recorded_prompts` command. It selects stored wording alongside answers and available scenario fields. A missing prompt is returned as null.
+
 The selected answer is `A test response.` The completed responses are saved in `test-results.ep`; the `run` command returns execution metadata rather than response rows.
 
 Read each command's JSON response and check `status` before proceeding to the next command.

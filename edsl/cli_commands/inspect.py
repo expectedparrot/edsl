@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from pathlib import Path
+import shlex
 
 import click
 
@@ -32,7 +34,7 @@ def register(app: click.Group) -> None:
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON summary samples (default 3).",
+        help="Number of JSON samples. Results show answer rows only when requested.",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -94,7 +96,7 @@ def register(app: click.Group) -> None:
                     exit_code=EXIT_USAGE,
                 )
             obj = load_any_object(target, expected_object_type=object_type)
-            data = _summary(obj, sample=3 if sample is None else max(0, sample))
+            data = _summary(obj, sample=sample, target=target)
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
@@ -120,7 +122,9 @@ def register(app: click.Group) -> None:
             )
 
 
-def _summary(obj, sample: int) -> dict:
+def _summary(obj, sample: int | None, target: str) -> dict:
+    explicit_sample = sample is not None
+    sample = 3 if sample is None else max(0, sample)
     class_name = type(obj).__name__
     data = {
         "object_type": class_name,
@@ -185,12 +189,25 @@ def _summary(obj, sample: int) -> dict:
         )
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
+        answers = [c for c in columns if c.startswith("answer.")]
+        if explicit_sample:
+            data["sample"] = [
+                {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}
+                for row in islice(obj, sample)
+            ]
+        if Path(target).exists() and any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
+            command = ["ep", "results", "select", "--file", target]
+            for family in ("scenario", "answer"):
+                if any(c.startswith(family + ".") for c in columns):
+                    command.extend(["--column", family + ".*"])
+            command.extend(["--column", "prompt.*_user_prompt", "--limit", str(sample or 3)])
+            data["commands"] = {"inspect_recorded_prompts": shlex.join(command)}
         data.update(
             {
                 "result_count": len(obj),
                 "completion": obj.completion_summary(),
                 "columns": columns,
-                "answer_columns": [c for c in columns if c.startswith("answer.")],
+                "answer_columns": answers,
                 "scenario_columns": [c for c in columns if c.startswith("scenario.")],
                 "agent_columns": [c for c in columns if c.startswith("agent.")],
                 "model_columns": [c for c in columns if c.startswith("model.")],

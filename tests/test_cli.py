@@ -860,6 +860,36 @@ class TestObjectTransformCli:
         assert len(scenarios) == 1
         assert set(dict(scenarios[0])) == {"topic", "tone"}
 
+    def test_inspect_results_samples_and_replays_recorded_prompts(self, tmp_path):
+        import shlex
+        from edsl import Model, QuestionFreeText, ScenarioList
+
+        q = QuestionFreeText(question_name="commentary", question_text="Comment on {{ town }}.")
+        results = q.by(ScenarioList.from_list("town", ["West", "East"])).by(Model("test")).run(
+            disable_remote_inference=True, disable_remote_cache=True, cache=False,
+        )
+        results[1]["prompt"].pop("commentary_user_prompt")
+        results[1].answer["commentary"] = None
+        path = str(tmp_path / "resident's pilot.ep")
+        results.git.save(path)
+        def call(*args):
+            reply = CliRunner().invoke(cli_module.app, list(args))
+            assert reply.exit_code == 0, reply.output
+            return json.loads(reply.output)["data"]
+
+        assert "sample" not in call("inspect", path)
+        assert call("inspect", path, "--sample", "0")["sample"] == []
+        one = call("inspect", path, "--sample", "1")
+        assert one["sample"] == [{"answer.commentary": results[0].answer["commentary"]}]
+        two = call("inspect", path, "--sample", "2")
+        assert two["sample"][1] == {"answer.commentary": None}
+        command = shlex.split(two["commands"]["inspect_recorded_prompts"])
+        assert command[0] == "ep"
+        rows = call(*command[1:])["data"]
+        assert [r["scenario.town"] for r in rows] == ["West", "East"]
+        assert "Comment on West." in rows[0]["prompt.commentary_user_prompt"]
+        assert rows[1]["prompt.commentary_user_prompt"] is None
+
     def test_inspect_can_save_copy(self, tmp_path):
         from edsl.surveys import Survey
 
