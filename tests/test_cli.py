@@ -689,14 +689,18 @@ class TestObjectTransformCli:
         from edsl import Agent, AgentList
         from edsl.cli_commands.inspect import _summary
 
+        calls = []
+
         def runtime_traits():
-            raise AssertionError("Inspection evaluated a dynamic trait")
+            calls.append(True)
+            return {"computed": "runtime value"}
 
         agent = Agent(dynamic_traits_function=runtime_traits)
         summary = _summary(AgentList([agent]), sample=1)
         assert summary["trait_keys"] == []
         assert summary["sample"][0]["traits"] == {}
         assert summary["sample"][0]["has_dynamic_traits"] is True
+        assert calls == []
 
     def test_agents_create_from_csv_saves_expected_agent_list(self, tmp_path):
         from edsl import AgentList
