@@ -96,3 +96,50 @@ def test_join_keeps_repeats_and_reports_incomplete_coverage(tmp_path):
     assert runner.invoke(app, cmd + ["--check-only"]).exit_code == 2
     assert runner.invoke(app, cmd[:-2]).exit_code == 2
     assert dest.read_bytes() == before
+
+
+def test_required_lookup_values_distinguish_matches_and_populated_fields(tmp_path):
+    runner = CliRunner()
+    left, right, dest = [tmp_path / name for name in ("visits.json", "rates.json", "release.ep")]
+    codes = ["A", "B", "C", "D", "B", "E"]
+    save_list(left, [{"site": site, "visit": f"{i:03}"} for i, site in enumerate(codes, 1)])
+    rates = [
+        {"site": "A", "fee": 0, "active": False, "note": None},
+        {"site": "B", "fee": None, "active": True},
+        {"site": "C", "active": True},
+        {"site": "D", "fee": "  ", "active": True},
+        {"site": "unused", "fee": None},
+    ]
+    save_list(right, rates)
+    cmd = ["scenarios", "join", str(left), str(right), "--on", "site", "--id-field", "visit"]
+    check = ["--require-value", "fee", "--require-value", "active"]
+    ordinary = runner.invoke(app, cmd + ["--check-only"])
+    assert ordinary.exit_code == 0, ordinary.output
+    values = json.loads(ordinary.stdout)["data"]["lookup_values"]
+    assert values["missing_by_field"] == {"fee": 4, "note": 5}
+    dest.write_bytes(b"previous release")
+    result = runner.invoke(app, cmd + check + ["--output", str(dest)])
+    assert result.exit_code == 5, result.output
+    coverage = json.loads(result.stdout)["error"]["details"][0]
+    assert coverage["unmatched_rows"] == 1
+    assert coverage["unmatched_examples"][0]["id"] == "006"
+    values = coverage["lookup_values"]
+    assert values["incomplete_matched_rows"] == 4 and values["missing_by_field"] == {"fee": 4}
+    assert [(row["id"], row["missing_values"]) for row in values["examples"]] == [
+        ("002", {"fee": "null"}), ("003", {"fee": "absent"}), ("004", {"fee": "blank"}), ("005", {"fee": "null"})
+    ]
+    bounded = runner.invoke(app, cmd + check + ["--max-examples", "0", "--check-only"])
+    values = json.loads(bounded.stdout)["error"]["details"][0]["lookup_values"]
+    assert values["examples_truncated"] and values["examples"] == [] and values["incomplete_matched_rows"] == 4
+    unknown = runner.invoke(app, cmd + ["--require-value", "price", "--output", str(dest)])
+    assert unknown.exit_code == 5 and "fee" in json.loads(unknown.stdout)["error"]["suggestion"]
+    assert dest.read_bytes() == b"previous release"
+    save_list(right, [{"site": site, "fee": 0, "active": False, "note": None} for site in sorted(set(codes))])
+    dest = tmp_path / "verified.ep"
+    good = runner.invoke(app, cmd + check + ["--output", str(dest)])
+    assert good.exit_code == 0, good.output
+    receipt = json.loads(good.stdout)["data"]["lookup_values"]
+    assert receipt["checked_fields"] == ["active", "fee"] and receipt["incomplete_matched_rows"] == 0
+    saved = ScenarioList.git.load(dest, sync_coop=False)
+    assert [r["site"] for r in saved] == codes
+    assert all(r["fee"] == 0 and r["active"] is False for r in saved)

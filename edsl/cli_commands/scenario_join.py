@@ -1,5 +1,7 @@
 """Local many-to-one ScenarioList joins and coverage diagnostics."""
 
+from collections import Counter
+
 import click
 
 from edsl.cli_shared import (
@@ -84,8 +86,21 @@ def _duplicate_details(
     }
 
 
-def _coverage(left, lookup, fields, id_field, max_examples, require_match):
-    shared = (left.parameters & lookup.parameters) - set(fields)
+def _missing_values(row, fields):
+    gaps = {}
+    for field in fields:
+        if field not in row:
+            gaps[field] = "absent"
+        elif row[field] is None:
+            gaps[field] = "null"
+        elif isinstance(row[field], str) and not row[field].strip():
+            gaps[field] = "blank"
+    return gaps
+
+
+def _coverage(left, lookup, fields, id_field, max_examples, require_match, required_values=()):
+    payload = lookup.parameters - set(fields)
+    shared = left.parameters & payload
     if shared:
         error(
             "VALIDATION_ERROR",
@@ -94,6 +109,16 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match):
             EXIT_VALIDATION,
         )
 
+    unknown = set(required_values) - payload
+    if unknown:
+        error(
+            "VALIDATION_ERROR",
+            "Unknown lookup value fields: " + ", ".join(sorted(unknown)),
+            "Available non-key lookup fields: " + (", ".join(sorted(payload)) or "(none)"),
+            EXIT_VALIDATION,
+        )
+    checked = sorted(set(required_values) or payload)
+    gaps_by_key = {}
     lookup_rows = {}
     for index, row in enumerate(lookup, 1):
         key = _key(row, fields, "Lookup", index)
@@ -124,9 +149,15 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match):
                 ],
             )
         lookup_rows[key] = index
+        gaps = _missing_values(row, checked)
+        if gaps:
+            gaps_by_key[key] = gaps
 
     missing_count = 0
     examples = []
+    incomplete_rows = 0
+    missing_by_field = Counter()
+    incomplete_examples = []
     for index, row in enumerate(left, 1):
         key = _key(row, fields, "Input", index)
         example = _input_example(index, row, id_field)
@@ -134,6 +165,14 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match):
             missing_count += 1
             if len(examples) < max_examples:
                 examples.append({**example, "key": dict(zip(fields, key))})
+        elif key in gaps_by_key:
+            gaps = gaps_by_key[key]
+            incomplete_rows += 1
+            missing_by_field.update(gaps.keys())
+            if len(incomplete_examples) < max_examples:
+                incomplete_examples.append(
+                    {**example, "key": dict(zip(fields, key)), "missing_values": gaps}
+                )
 
     coverage = {
         "on": list(fields),
@@ -146,6 +185,23 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match):
     }
     if id_field:
         coverage["id_field"] = id_field
+    if incomplete_rows or required_values:
+        coverage["lookup_values"] = {
+            "checked_fields": checked,
+            "incomplete_matched_rows": incomplete_rows,
+            "missing_by_field": dict(missing_by_field),
+            "examples": incomplete_examples,
+            "examples_truncated": incomplete_rows > len(incomplete_examples),
+        }
+    if required_values and (missing_count or incomplete_rows):
+        error(
+            "VALIDATION_ERROR",
+            f"{missing_count + incomplete_rows} input rows lack a required lookup value "
+            f"({missing_count} unmatched, {incomplete_rows} matched but incomplete).",
+            "Check unmatched_examples and lookup_values in the coverage details.",
+            EXIT_VALIDATION,
+            details=[coverage],
+        )
     if require_match and missing_count:
         error(
             "VALIDATION_ERROR",
@@ -185,6 +241,13 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match):
     help="Fail before saving if any input row has no match.",
 )
 @click.option(
+    "--require-value",
+    "required_values",
+    multiple=True,
+    metavar="FIELD",
+    help="Require a matching row and a populated lookup field for every input. Repeat for more fields. Zero and false count as values.",
+)
+@click.option(
     "--output",
     "-o",
     "output_path",
@@ -202,6 +265,7 @@ def join_scenarios(
     id_field,
     max_examples,
     require_match,
+    required_values,
     output_path,
     check_only,
 ):
@@ -212,6 +276,7 @@ def join_scenarios(
 
     \b
     ep scenarios join visits.ep rates.ep --on site --on period --id-field visit_id -o priced.ep
+    ep scenarios join visits.ep rates.ep --on site --require-value fee_cents --id-field visit_id --check-only
     """
     from edsl import ScenarioList
 
@@ -233,7 +298,7 @@ def join_scenarios(
                 EXIT_USAGE,
             )
         coverage = _coverage(
-            left, lookup, fields, id_field, max_examples, require_match
+            left, lookup, fields, id_field, max_examples, require_match, required_values
         )
         if check_only:
             output(coverage)
