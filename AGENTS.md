@@ -281,6 +281,7 @@ ep surveys update-question survey.ep debrief --interview-guide-file moderator.md
 ep surveys questions review.ep
 ep surveys rename-question survey.ep q0 introduction --output renamed.ep
 ep surveys questions survey.ep
+ep surveys questions pilot.ep --question day_passes
 ep surveys show survey.ep
 ep surveys show survey.ep --markdown
 ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"

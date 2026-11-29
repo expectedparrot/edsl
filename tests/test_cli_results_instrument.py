@@ -168,3 +168,20 @@ def test_list_design_settings_and_read_exact_saved_questions(tmp_path):
         assert unknown.exit_code == 5
         assert demand.question_name in json.loads(unknown.stdout)["error"]["suggestion"]
         assert package.read_bytes() == original
+
+
+def test_read_one_stored_definition_before_and_after_price_edit(tmp_path):
+    from edsl import QuestionDemand
+
+    question = QuestionDemand(question_name="passes", question_text="How many?", prices=[2, 4, 9])
+    path = tmp_path / "prices.ep"
+    Survey([question]).git.save(path, sync_coop=False)
+    runner = CliRunner()
+    revision = runner.invoke(app, ["surveys", "update-question", str(path), "passes",
+                                   "--patch", '{"prices":[2,4,7]}'])
+    assert revision.exit_code == 0, revision.output
+    read = ["surveys", "questions", str(path), "--question", "passes"]
+    for flags, prices in [([], [2, 4, 7]), (["--ref", "HEAD~1"], [2, 4, 9])]:
+        result = runner.invoke(app, read + flags)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["questions"][0]["prices"] == prices
