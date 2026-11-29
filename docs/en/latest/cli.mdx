@@ -243,6 +243,14 @@ path, including unchanged copies. All entries use the same master and are return
 in argument order. A field with only a `before` value was present in the master
 and removed from the named copy.
 
+For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
+closing question_text` checks that the closing question’s wording changed and
+all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`
+for each required field. Added or removed questions, order changes, instruction
+edits and survey settings count as unexpected changes. A mismatch exits 5
+with the complete comparison in `error.details[0]`, including matching copies
+when several were checked. Review the new wording itself before approving it.
+
 One package compares the selected commit with its first parent. Two packages compare their saved definitions, even if they have independent history. The receipt identifies both commits and lists changes to questions, instructions, order and survey settings, including sampling, scale direction, recall and routing. For question sampling, the receipt gives the total, the required questions within it, any additional slots and the questions the sampler cannot select. Routing can still skip an assigned question. A wording edit that is also mirrored in the recall metadata is reported once. An empty change list means the stored survey definitions agree. Use `ep log platform.ep` to find older commit IDs. Both the CLI and the version history in `ep open` use the same comparison.
 
 ### Assign treatment conditions

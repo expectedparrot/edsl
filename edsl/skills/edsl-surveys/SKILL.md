@@ -22,4 +22,10 @@ For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compar
 In each comparison, `before` is the master and `after` is the named copy.
 A field with only a `before` value was removed from the copy. An empty change
 list means the copy also lacks any *required* revision that was absent in the master.
+For a release that requires changing *only* specified question fields, add
+`--expect-field QUESTION FIELD` for each required edit. For example,
+`ep surveys diff master.ep canal.ep ridge.ep --expect-field sessions permissive`
+checks both releases. A mismatch exits 5 and returns every comparison in
+`error.details[0]`. Read each `field_check` for missing or unexpected changes,
+then inspect the values to confirm that the edit did what the researcher authorized.
 Check the assignment settings as well as the changed questions before describing what a participant would experience.

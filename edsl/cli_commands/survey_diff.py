@@ -23,7 +23,12 @@ from edsl.cli_shared import EXIT_VALIDATION, error, output
 @click.option(
     "--to-ref", default="HEAD", show_default=True, help="Ending commit, tag or branch."
 )
-def survey_diff(before_path, after_paths, from_ref, to_ref):
+@click.option(
+    "--expect-field", "expected_fields", type=(str, str), multiple=True,
+    metavar="QUESTION FIELD",
+    help="Require exactly these existing question fields to change. Repeat for additional fields. Check the resulting values in changes.",
+)
+def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
     """Show what changed in the saved survey definition, including assignment policies.
 
     With one package compare the selected revision with its first parent.
@@ -46,7 +51,10 @@ def survey_diff(before_path, after_paths, from_ref, to_ref):
                     other = tree if target == source_path else _open_tree(target, candidate)
                     after, revision = _read_revision(other, path, to_ref)
                     changes = survey_changes(master, revision)
-                    comparisons.append({"after": after, "changed": bool(changes), "changes": changes})
+                    comparison = {"after": after, "changed": bool(changes), "changes": changes}
+                    if expected_fields:
+                        comparison["field_check"] = _check_changed_fields(changes, expected_fields)
+                    comparisons.append(comparison)
     except Exception as exc:
         error(
             "SURVEY_DIFF_ERROR", str(exc),
@@ -54,9 +62,41 @@ def survey_diff(before_path, after_paths, from_ref, to_ref):
             exit_code=EXIT_VALIDATION,
         )
     if len(comparisons) == 1:
-        output({"before": before, **comparisons[0]})
+        data = {"before": before, **comparisons[0]}
     else:
-        output({"before": before, "changed": any(c["changed"] for c in comparisons), "comparisons": comparisons})
+        data = {"before": before, "changed": any(c["changed"] for c in comparisons), "comparisons": comparisons}
+    if expected_fields:
+        data["expected_fields"] = [
+            {"question": name, "field": field} for name, field in sorted(set(expected_fields))
+        ]
+        failures = sum(not comp["field_check"]["passed"] for comp in comparisons)
+        if failures:
+            error(
+                "VALIDATION_ERROR",
+                f"{failures} of {len(comparisons)} survey comparisons differ from the expected set of changed fields.",
+                suggestion="Read each field_check for missing or unexpected edits. Inspect the before and after values in changes.",
+                details=[data], exit_code=EXIT_VALIDATION,
+            )
+    output(data)
+
+
+def _check_changed_fields(changes, expected_fields):
+    expected = set(expected_fields)
+    seen = set()
+    unexpected = []
+    for change in changes:
+        entry = {key: change[key] for key in ("kind", "element", "name") if key in change}
+        if change["kind"] == "changed" and change["element"] == "question":
+            name = change["name"]
+            fields = set(change["fields"])
+            seen.update((name, field) for field in fields)
+            extra = sorted(field for field in fields if (name, field) not in expected)
+            if not extra:
+                continue
+            entry["fields"] = extra
+        unexpected.append(entry)
+    missing = [{"question": name, "field": field} for name, field in sorted(expected - seen)]
+    return {"passed": not missing and not unexpected, "missing": missing, "unexpected": unexpected}
 
 
 def _open_tree(path, stack):

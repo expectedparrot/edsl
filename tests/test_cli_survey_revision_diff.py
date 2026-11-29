@@ -153,3 +153,39 @@ def test_many_candidates_compare_against_same_master(tmp_path):
     bad.write_bytes(b"invalid archive")
     failure = invoke(paths[0], paths[1], bad, code=5)
     assert str(bad) in failure["error"]["message"] and "data" not in failure
+
+
+def test_expect_field_distinguishes_required_missing_and_extra_edits(tmp_path):
+    paths = [tmp_path / f"{label}.ep" for label in ("master", "good", "extra", "wrong")]
+    for path, (a, b) in zip(paths, [("A", "B"), ("New A", "B"), ("New A", "New B"), ("Wrong A", "B")]):
+        Survey([QuestionFreeText(question_name="a", question_text=a),
+                QuestionFreeText(question_name="b", question_text=b)]).git.save(path, sync_coop=False)
+    flags = ["--expect-field", "a", "question_text"]
+    error = invoke(paths[0], paths[1], paths[2], paths[0], *flags, code=5)["error"]
+    report, = error["details"]
+    good, extra, identical = (c["field_check"] for c in report["comparisons"])
+    assert good == {"passed": True, "missing": [], "unexpected": []}
+    assert extra["unexpected"] == [{"element": "question", "kind": "changed", "name": "b",
+                                    "fields": ["question_text"]}]
+    assert identical["missing"] == [{"question": "a", "field": "question_text"}]
+    assert not extra["passed"] and not identical["passed"]
+    assert invoke(paths[0], paths[2], *flags, "--expect-field", "b", "question_text")["data"]["field_check"]["passed"]
+    # Scope matches even when the replacement value is substantively wrong.
+    wrong = invoke(paths[0], paths[3], *flags)["data"]
+    assert wrong["field_check"]["passed"]
+    assert wrong["changes"][0]["fields"]["question_text"]["after"] == "Wrong A"
+
+
+def test_non_field_changes_always_count_against_a_field_check():
+    from edsl.cli_commands.survey_diff import _check_changed_fields
+
+    changes = [
+        {"kind": "removed", "element": "question", "name": "q"},
+        {"kind": "added", "element": "question", "name": "replacement"},
+        {"kind": "changed", "element": "instruction", "name": "brief", "fields": {"text": {}}},
+        {"kind": "changed", "element": "setting", "name": "memory_plan"},
+        {"kind": "reordered", "element": "order"},
+    ]
+    result = _check_changed_fields(changes, [("q", "question_text")])
+    assert not result["passed"] and len(result["unexpected"]) == len(changes)
+    assert result["missing"] == [{"question": "q", "field": "question_text"}]
