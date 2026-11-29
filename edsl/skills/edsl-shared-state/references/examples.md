@@ -60,7 +60,21 @@ who shares the same state.
 
 ```python
 from edsl import QuestionMultipleChoice, Survey
-from edsl.sharedstate import SharedState, SharedStateMap, current
+from edsl.sharedstate import (
+    Command, Machine, SharedState, SharedStateMap, StateType,
+    arg, assign, current, field, state_field,
+)
+
+poll_machine = Machine(
+    name="ActivityPoll",
+    constants={},
+    fields={"votes": state_field(StateType.sequence(StateType.text()), [])},
+    commands={"vote": Command(
+        inputs={"activity": StateType.text()},
+        effects=(assign("votes", field("votes").appended(arg("activity"))),),
+    )},
+    view={"votes": field("votes")},
+)
 
 state_map = SharedStateMap(SharedState(poll=poll_machine), state_id="poll-v1")
 group = state_map.by(current.agent.group_id)
@@ -72,7 +86,7 @@ vote = QuestionMultipleChoice(
 survey = Survey([
     group.poll.read(),
     vote,
-    group.poll.vote(voter=current.agent.name, activity=vote.answer),
+    group.poll.vote(activity=vote.answer),
 ])
 ```
 
