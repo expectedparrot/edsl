@@ -7,13 +7,38 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, save_edsl_object
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, load_any_object, output, package_content_warning, raw_output_written, save_edsl_object
 
 
 def register(agents_group: click.Group) -> None:
     from . import list_edits
 
     list_edits.register(agents_group, "AgentList")
+
+    @agents_group.command("show")
+    @click.argument("path", type=click.Path(exists=True, dir_okay=False))
+    @click.option("--name", help="Exact saved name, including case and leading zeros.")
+    @click.option("--index", type=click.IntRange(min=0), help="Zero-based position in the saved panel.")
+    def show_agent(path, name, index):
+        """Read one stored agent and its position in a local panel."""
+        if (name is None) == (index is None):
+            error("USAGE_ERROR", "Choose one of --name or --index.",
+                  suggestion="Use ep inspect FILE for a panel summary.", exit_code=EXIT_USAGE)
+        try:
+            agents = load_any_object(path, preview=True)
+            if type(agents).__name__ != "AgentList":
+                raise ValueError(f"Expected AgentList, got {type(agents).__name__}.")
+            if name is not None:
+                index = list_edits.named_agent_index(agents, name)
+            if index >= len(agents):
+                raise ValueError(f"Index {index} is out of bounds for {len(agents)} agents.")
+            mismatch = package_content_warning(agents, path)
+            output(
+                {"index": index, "agent": agents[index].to_dict(add_edsl_version=False)},
+                warnings=[mismatch] if mismatch else None,
+            )
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     @agents_group.command("create")
     @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")

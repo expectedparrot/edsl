@@ -6,6 +6,7 @@ import shlex
 import click
 
 from edsl.cli_shared import (
+    EXIT_NOT_FOUND,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
@@ -15,6 +16,22 @@ from edsl.cli_shared import (
     raw_output_written,
     save_edsl_object,
 )
+
+
+def named_agent_index(agents, name):
+    """Resolve a printed name without dropping leading zeros or choosing between duplicates."""
+    matches = [
+        index for index, agent in enumerate(agents)
+        if agent.name is not None and str(agent.name) == name
+    ]
+    if not matches:
+        error("AGENT_NOT_FOUND", f"No agent has the exact name {name!r}.",
+              suggestion="Check the saved agent name, including case and leading zeros.", exit_code=EXIT_NOT_FOUND)
+    if len(matches) > 1:
+        error("AMBIGUOUS_AGENT_NAME", f"{len(matches)} agents have the printed name {name!r}.",
+              suggestion="Inspect the matching positions and use --index to choose one.",
+              details=[{"name": name, "indices": matches}], exit_code=EXIT_VALIDATION)
+    return matches[0]
 
 
 def register(group, object_type):
@@ -46,7 +63,7 @@ def register(group, object_type):
         type=click.Path(dir_okay=False),
         help="Write a separate file. Defaults to the input.",
     )
-    def edit_item(path, index, patch, insert, remove, destination):
+    def edit_item(path, index, patch, insert, remove, destination, name=None):
         """Insert, update, or remove one item in a local package."""
         if sum((patch is not None, insert is not None, remove)) != 1:
             error(
@@ -54,16 +71,20 @@ def register(group, object_type):
                 "Choose one of --patch, --insert, or --remove.",
                 exit_code=EXIT_USAGE,
             )
-        if index is None and insert is None:
+        if name is not None and (index is not None or insert is not None):
+            error("USAGE_ERROR", "Use --name by itself to identify an existing agent for a patch or removal.", exit_code=EXIT_USAGE)
+        if index is None and insert is None and name is None:
             error(
                 "USAGE_ERROR",
-                "--index is required when updating or removing an item.",
+                "Specify --name or --index for the agent." if object_type == "AgentList" else "--index is required when updating or removing an item.",
                 exit_code=EXIT_USAGE,
             )
         try:
             items = load_any_object(path, preview=True)
             if type(items).__name__ != object_type:
                 raise ValueError(f"Expected {object_type}, got {type(items).__name__}.")
+            if name is not None:
+                index = named_agent_index(items, name)
             if index is None:
                 index = len(items)
             last_index = len(items) if insert is not None else len(items) - 1
@@ -107,6 +128,11 @@ def register(group, object_type):
                 )
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+
+    if object_type == "AgentList":
+        edit_item.params.append(
+            click.Option(["--name"], help="Patch or remove the agent with this exact, unique saved name.")
+        )
 
 
 def _explain_misplaced_traits(original, recorded, fields):

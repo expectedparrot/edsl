@@ -156,3 +156,40 @@ def test_edit_job_replaces_selected_components_locally(tmp_path, monkeypatch):
     assert result.exit_code == 5
     assert json.loads(result.output)["error"]["code"] == "VALIDATION_ERROR"
     assert path.read_bytes() == before
+
+
+def test_agent_name_lookup_and_edit_match_printed_badges(tmp_path):
+    agents = AgentList([
+        Agent(name=name, traits={"depot": depot}, instruction="Use the spring roster.")
+        for name, depot in [(7, "A"), ("7", "B"), ("07", "C"), ("007", "D")]
+    ])
+    path = tmp_path / "spring.ep"
+    target = tmp_path / "new.ep"
+    agents.git.save(path, sync_coop=False)
+    original = path.read_bytes()
+    runner = CliRunner()
+
+    def invoke(command, flags, status=0):
+        result = runner.invoke(app, ["agents", command, str(path), *flags])
+        assert result.exit_code == status, result.output
+        return json.loads(result.stdout)
+
+    shown = invoke("show", ["--name", "007"])["data"]
+    assert shown == {"index": 3, "agent": agents[3].to_dict(add_edsl_version=False)}
+    assert invoke("show", ["--index", "1"])["data"]["agent"]["name"] == "7"
+    patch = ["--patch", '{"traits":{"depot":"E"}}', "--output", str(target)]
+    for command, flags in [("show", []), ("edit-item", patch)]:
+        ambiguous = invoke(command, ["--name", "7", *flags], 5)["error"]
+        assert ambiguous["code"] == "AMBIGUOUS_AGENT_NAME"
+        assert ambiguous["details"][0]["indices"] == [0, 1]
+        assert invoke(command, ["--name", "0007", *flags], 3)["error"]["code"] == "AGENT_NOT_FOUND"
+        invoke(command, ["--index", "1", "--name", "007", *flags], 2)
+    invoke("edit-item", ["--name", "007", "--insert", '{"traits":{}}', "-o", str(target)], 2)
+    assert not target.exists()
+    assert invoke("edit-item", ["--name", "007", *patch])["data"]["index"] == 3
+    saved = AgentList.git.load(target, sync_coop=False)
+    assert [a.traits["depot"] for a in saved] == ["A", "B", "C", "E"]
+    assert saved[3].instruction == agents[3].instruction
+    assert path.read_bytes() == original
+    invoke("edit-item", ["--name", "007", "--remove", "-o", str(target)])
+    assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == [7, "7", "07"]
