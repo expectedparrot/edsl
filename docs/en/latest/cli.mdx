@@ -241,7 +241,9 @@ ep surveys diff approved.ep north.ep east.ep west.ep
 With multiple candidate packages, `data.comparisons` contains an entry for each
 path, including unchanged copies. All entries use the same master and are returned
 in argument order. A field with only a `before` value was present in the master
-and removed from the named copy.
+and removed from the named copy. Edits to questions and instructions list their
+`added_fields` and `removed_fields` when present. Reversing the inputs reverses
+these directions.
 
 For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
 closing question_text` checks that the closing question’s wording changed and

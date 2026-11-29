@@ -20,7 +20,8 @@ Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They d
 
 For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`.
 In each comparison, `before` is the master and `after` is the named copy.
-A field with only a `before` value was removed from the copy. An empty change
+Read `removed_fields` as fields the named copy has already removed. To undo
+an unauthorized removal, restore the value in `fields.FIELD.before`. An empty change
 list means the copy also lacks any *required* revision that was absent in the master.
 For a release that requires changing *only* specified question fields, add
 `--expect-field QUESTION FIELD` for each required edit. For example,

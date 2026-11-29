@@ -189,3 +189,13 @@ def test_non_field_changes_always_count_against_a_field_check():
     result = _check_changed_fields(changes, [("q", "question_text")])
     assert not result["passed"] and len(result["unexpected"]) == len(changes)
     assert result["missing"] == [{"question": "q", "field": "question_text"}]
+
+
+def test_field_direction_distinguishes_removal_from_an_explicit_null():
+    before = {"questions": [{"question_name": "q", "optional": None, "count": 2}]}
+    after = {"questions": [{"question_name": "q", "new": False, "count": None}]}
+    forward, = survey_changes(before, after)
+    reverse, = survey_changes(after, before)
+    assert forward["removed_fields"] == reverse["added_fields"] == ["optional"]
+    assert forward["added_fields"] == reverse["removed_fields"] == ["new"]
+    assert forward["fields"]["count"] == {"before": 2, "after": None}

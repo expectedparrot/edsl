@@ -121,14 +121,14 @@ def survey_changes(before, after):
         if key in old:
             fields = _changed_values(old[key], item)
             if fields:
-                changes.append(
-                    {
-                        "kind": "changed",
-                        "element": key[0],
-                        "name": key[1],
-                        "fields": fields,
-                    }
-                )
+                change = {"kind": "changed", "element": key[0], "name": key[1], "fields": fields}
+                added = [field for field, delta in fields.items() if "before" not in delta]
+                removed = [field for field, delta in fields.items() if "after" not in delta]
+                if added:
+                    change["added_fields"] = added
+                if removed:
+                    change["removed_fields"] = removed
+                changes.append(change)
 
     old_common = [key for key in old if key in new]
     new_common = [key for key in new if key in old]
