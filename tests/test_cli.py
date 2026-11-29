@@ -6625,6 +6625,84 @@ class TestResults:
         path.write_text(json.dumps(results.to_dict(), indent=2, default=str))
         return str(path)
 
+    @pytest.mark.parametrize("extension,format_flags", [
+        ("ndjson", []), ("jsonl", []), ("txt", ["--format", "ndjson"]), ("txt", ["--format", "jsonl"])
+    ])
+    def test_export_json_lines_partner_projection(self, results_file, tmp_path, extension, format_flags):
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        base = saved["data"][0]
+        rows = [
+            ("007", True, [], None, "sí\nline two"),
+            ("private", False, ["X"], 9, "do not include"),
+            ("7", True, None, 0, '"Hey"'),
+            ("0007", True, ["X", "Y"], 2, None),
+        ]
+        saved["data"] = [
+            {**base, "scenario": {"ticket": ticket, "internal": "private"},
+             "answer": {"ok": ok, "things": things, "days": days, "q0": text}}
+            for ticket, ok, things, days, text in rows
+        ]
+        path.write_text(json.dumps(saved))
+        original = path.read_bytes()
+        dest = tmp_path / f"handoff.{extension}"
+        args = ["results", "export", results_file, "--output", str(dest), *format_flags]
+        for column, label in [("scenario.ticket", "ticket"), ("answer.things", "requests"),
+                              ("answer.days", "days"), ("answer.q0", "note")]:
+            args.extend(["--column", column, "--header", column, label])
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.ok == True"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)["data"]
+        assert data["format"] == "jsonl" and data["row_count"] == 3
+        assert data["headers"] == ["ticket", "requests", "days", "note"]
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [
+            {"ticket": t, "requests": choices, "days": d, "note": n} for t, ok, choices, d, n in rows if ok
+        ]
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.days == 100"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert dest.read_bytes() == b""
+        assert path.read_bytes() == original
+
+    def test_overlapping_feed_columns_write_one_record_per_result(self, results_file, tmp_path):
+        dest = tmp_path / "feed.jsonl"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file,
+                                 "--column", "answer.q0", "--column", "answer.*", "-o", str(dest)])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["row_count"] == 1
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [{"answer.q0": "hello"}]
+
+    def test_bad_json_lines_do_not_replace_previous_feed(self, results_file, tmp_path):
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        base = saved["data"][0]
+        saved["data"] = [{**base, "answer": {"q0": value}} for value in ["valid first row", float("inf")]]
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "partner.jsonl"
+        dest.write_text('{"prior": true}\n')
+        args = ["results", "export", results_file, "--column", "answer.q0", "--output", str(dest)]
+        run = CliRunner().invoke(cli_module.app, args)
+        assert run.exit_code == 5, run.output
+        assert "row 2" in json.loads(run.stdout)["error"]["message"]
+        assert dest.read_text() == '{"prior": true}\n'
+        run = CliRunner().invoke(cli_module.app, args + ["--column", "agent.age", "--header", "agent.age", "answer.q0"])
+        assert run.exit_code == 2 and dest.read_text() == '{"prior": true}\n'
+        original = source.read_bytes()
+        run = CliRunner().invoke(cli_module.app, ["results", "export", str(source), "--output", str(source)])
+        assert run.exit_code == 2 and source.read_bytes() == original
+
+    @pytest.mark.parametrize("extension", ["csv", "json"])
+    def test_export_renames_selected_fields(self, results_file, tmp_path, extension):
+        dest = tmp_path / f"out.{extension}"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file, "-o", str(dest),
+                                 "--column", "answer.q0", "--header", "answer.q0", "reply"])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["headers"] == ["reply"]
+        if extension == "csv":
+            assert dest.read_text().splitlines() == ["reply", "hello"]
+        else:
+            assert json.loads(dest.read_text()) == [{"reply": "hello"}]
+
     def test_columns(self, results_file):
         out = run_cli("results", "columns", "--file", results_file)
         cols = out["data"]["columns"]

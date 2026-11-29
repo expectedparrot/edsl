@@ -417,6 +417,22 @@ ep results export results.ep \
 
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
+Use `.jsonl` or `.ndjson` for a partner feed with one UTF-8 JSON object per line.
+Repeat `--column` to select exactly the fields to share. Use `--header SOURCE NAME`
+to rename a selected field for the recipient. Omitting `--column` selects all
+available fields. Selection and renaming also work with CSV, JSON arrays and Excel.
+
+```bash
+ep results export visitors.ep --filter "answer.share == 'Yes'" \
+  --column scenario.ticket_code --header scenario.ticket_code ticket \
+  --column answer.follow_up --header answer.follow_up requests --output referrals.ndjson
+```
+
+JSON Lines keeps ordered arrays, nulls, numbers, and strings with leading zeros.
+A newline in a response is escaped inside that record. No matching rows produces
+an empty file. The receipt includes the row count and final field names.
+This export can be read one line at a time by ordinary JSON consumers.
+
 Use `.xlsx` for a native Excel workbook. Repeat `--column` in the desired order and use `--filter` to select the rows. The workbook keeps identifiers stored as text, numeric answers, blank cells, and literal response text. Lists and dictionaries occupy one cell as JSON. Excel export uses the optional `openpyxl` dependency in the environment running `ep`.
 
 ```bash

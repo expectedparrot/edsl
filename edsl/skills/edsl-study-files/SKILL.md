@@ -15,3 +15,5 @@ Common files include `study_survey.py`, `study_scenario_list.py`, `study_agent_l
 Use the installed CLI help and `edsl:edsl-surveys` for current APIs. A scenario field must be consumed by the survey where required by the installed EDSL validation rules. `Agent.name` is a distinct constructor field, not a trait.
 
 This skill covers EDSL file and object conventions only. Study design choices, cost approval, remote execution policies, reporting workflows, and EP Agent scaffolds belong to the separately managed EP Agent environment (`ep-agent:workflow-file-layout`, `ep-agent:workflow-model-selection`).
+
+For a partner feed of selected Results, use `ep results export results.ep --filter "answer.share == 'Yes'" --column answer.follow_up --header answer.follow_up requests --output referrals.ndjson`. Repeat `--column` for each permitted field and `--header` for the recipient’s names. The JSON Lines export preserves arrays, nulls, and source order and returns the written row count.

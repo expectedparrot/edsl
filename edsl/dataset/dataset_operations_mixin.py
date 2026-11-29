@@ -756,21 +756,16 @@ class DataOperationsBase:
         [{'how_feeling': 'OK'}, {'how_feeling': 'Great'}, {'how_feeling': 'Terrible'}, {'how_feeling': 'OK'}]
 
         """
-        list_of_keys = []
-        list_of_values = []
-        for entry in self:
-            key, values = list(entry.items())[0]
-            list_of_keys.append(key)
-            list_of_values.append(values)
+        return list(self.iter_dicts(remove_prefix=remove_prefix))
 
+    def iter_dicts(self, remove_prefix: bool = True):
+        """Yield one row at a time in dataset order."""
+        keys = self.keys()
         if remove_prefix:
-            list_of_keys = [key.split(".")[-1] for key in list_of_keys]
-
-        list_of_dicts = []
-        for entries in zip(*list_of_values):
-            list_of_dicts.append(dict(zip(list_of_keys, entries)))
-
-        return list_of_dicts
+            keys = [key.split(".")[-1] for key in keys]
+        columns = [next(iter(entry.values())) for entry in self]
+        for values in zip(*columns):
+            yield dict(zip(keys, values))
 
     def to_list(self, flatten=False, remove_none=False, unzipped=False) -> list[list]:
         """Convert the results to a list of lists.
