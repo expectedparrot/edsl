@@ -21,6 +21,12 @@ Use `--output audit.csv` to save all decisions, including mismatches. Repeat
 
 For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
 
+Choose the grid type by the answer you need for **each row**. For one rating per row,
+use `matrix`. Its rows can come from an earlier checkbox through
+`--param 'question_items={{ used.answer }}'`. For several selections per fixed
+row, use `checkbox_matrix`. Compare the related types with
+`ep schema show --question-type checkbox_matrix`.
+
 EDSL questions are stateless by default. When a later question depends on an earlier choice, pipe each relevant answer into its question text with `{{ question_name.answer }}` or use an appropriate memory mode. Do not add unrelated prior answers.
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.

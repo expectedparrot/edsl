@@ -53,3 +53,12 @@ def test_question_schema_points_to_registered_variants():
     reverse = schema("show", "--question-type", "numerical_range")["related_question_types"]
     assert [item["name"] for item in reverse] == ["numerical"]
     assert "related_question_types" not in schema("show", "--class", "Survey")
+
+
+def test_matrix_variants_explain_selections_per_row():
+    for kind, other, phrase in [
+        ("checkbox_matrix", "matrix", "one choice per row"),
+        ("matrix", "checkbox_matrix", "multiple selections per row"),
+    ]:
+        related = schema("show", "--question-type", kind)["related_question_types"]
+        assert any(item["name"] == other and phrase in item["description"] for item in related)
