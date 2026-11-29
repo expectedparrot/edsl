@@ -735,7 +735,12 @@ def register(humanize: click.Group) -> None:
     @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
     @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
                   help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")
-    def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs):
+    @click.option("--wording-cases", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+                  help='Check exact local text for JSON cases with name, answers, and expected (question name to approved text).')
+    @click.option("--wording-csv", type=click.Path(dir_okay=False, path_type=Path),
+                  help="Write every wording comparison, including mismatches, to a CSV.")
+    def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs,
+                                 wording_cases, wording_csv):
         """Validate the schema and report its layout, assistant, and interview context."""
         try:
             from edsl.coop.coop_humanize_schema import describe_humanize_layout
@@ -744,10 +749,20 @@ def register(humanize: click.Group) -> None:
             survey = _load_survey_object(survey_path, local=True)
             humanize_schema_data = _read_json_or_gzip(schema_path)
             _validate_humanize_schema(survey, humanize_schema_data, survey_path)
+            if wording_cases is not None and answers is not None:
+                error("USAGE_ERROR", "Choose --answers for one preview or --wording-cases for a suite.", exit_code=EXIT_USAGE)
+            if wording_csv is not None and wording_cases is None:
+                error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
             samples = load_json_object(answers) if answers is not None else None
             context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
             layout = describe_humanize_layout(survey, humanize_schema_data)
             _check_expected_pages(layout, expect_page_count, page_specs)
+            if wording_cases is not None:
+                from .humanize_wording import check_wording
+
+                context["wording"] = check_wording(
+                    survey, humanize_schema_data, wording_cases, wording_csv, [survey_path, schema_path]
+                )
             output({"valid": True, **context, "layout": layout}, warnings=warnings)
         except SystemExit:
             raise
