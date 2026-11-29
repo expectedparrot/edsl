@@ -300,13 +300,13 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("export", short_help="Export rows to an Excel workbook (.xlsx), CSV or JSON.")
+    @results_group.command("export", short_help="Export Excel tabs by group (--sheet-by), CSV or JSON.")
     @click.argument("file_path", type=click.Path(exists=True))
-    @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
+    @click.option("--column", multiple=True, help="Column to include. Repeat in the desired output order.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "xlsx"]), help="Defaults to the output extension for .csv, .json and .xlsx, or CSV otherwise.")
     @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
-                  help="Excel display header for a selected, fully qualified column. Repeat per label.")
+                  help="Rename a selected Excel column. The --column flags set the display order.")
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON or Excel workbook.")
@@ -343,7 +343,8 @@ def register(results_group: click.Group) -> None:
                 labels = _excel_labels(dataset.keys(), headers, sheet_name)
                 titles = _sheet_titles(results_obj, filtered, sheet_by) if sheet_by is not None else None
                 try:
-                    workbook = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name).format_data(literal_strings=True, sheet_titles=titles)
+                    exporter = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name)
+                    workbook = exporter.format_data(literal_strings=True, sheet_titles=titles)
                 except ModuleNotFoundError as exc:
                     if exc.name != "openpyxl":
                         raise
@@ -370,6 +371,7 @@ def register(results_group: click.Group) -> None:
             if sheet_by is not None:
                 from collections import Counter
                 report["sheet_rows"] = dict(Counter(titles)) or {"Results": 0}
+                report["headers"] = exporter.header
             output(report)
         except SystemExit:
             raise

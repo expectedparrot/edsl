@@ -6805,7 +6805,9 @@ class TestResults:
         runner = CliRunner()
         result = runner.invoke(cli_module.app, args + ["--filter", "scenario.branch != 'Omitted'"])
         assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout)["data"]["sheet_rows"] == {"West": 2, "East": 1}
+        report = json.loads(result.stdout)["data"]
+        assert report["sheet_rows"] == {"West": 2, "East": 1}
+        assert report["headers"] == ["Slip", "answer.q0"]
         book = load_workbook(dest, read_only=True)
         try:
             assert book.sheetnames == ["West", "East"]
