@@ -154,3 +154,46 @@ def test_primary_name_matches_an_existing_query_without_reloading(tmp_path):
     assert json.loads(result.output)["data"]["rows"] == [{"n": 4}]
     clash = runner.invoke(app, [*args, "--table", "Spring", str(src), "--query", query])
     assert clash.exit_code == 2
+
+
+def test_stale_quoted_field_cannot_count_every_row_or_replace_report(tmp_path):
+    src = tmp_path / "saved wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    dest = tmp_path / "published.csv"
+    dest.write_text("previous report\n")
+    query = tmp_path / "monthly.sql"
+    query.write_text('SELECT count("answer.how_feelin") AS recorded FROM self')
+    result = CliRunner().invoke(
+        app, ["results", "sql", str(src), "--query-file", str(query), "--output", str(dest)]
+    )
+    assert result.exit_code == 5, result.output
+    err = json.loads(result.output)["error"]
+    assert "no such column" in err["message"]
+    assert "answer.how_feeling" in err["suggestion"]
+    assert dest.read_text() == "previous report\n"
+
+
+def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from edsl.cli_commands.results_sql import _check_quoted_columns
+
+    for legacy in (False, True):
+        if legacy:
+            monkeypatch.delattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML", raising=False)
+        with sqlite3.connect(":memory:") as conn:
+            query = """/* "absent" */ ; -- "absent"
+            WITH sample("odd`column", [strange"name]) AS (VALUES (3, 'it''s "fine"'))
+            SELECT "odd`column" AS "x""y", [strange"name], count("odd`column")
+            FROM sample GROUP BY "x""y" """
+            _check_quoted_columns(conn, query)
+            result = conn.execute(query)
+            assert result.fetchone() == (3, 'it\'s "fine"', 1)
+            assert [c[0] for c in result.description] == ['x"y', 'strange"name', 'count("odd`column")']
+            _check_quoted_columns(conn, '/* "skip" */ EXPLAIN SELECT 1 AS "step"')
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                bad = 'SELECT COUNT("typo")'
+                _check_quoted_columns(conn, bad)
+                conn.execute(bad)

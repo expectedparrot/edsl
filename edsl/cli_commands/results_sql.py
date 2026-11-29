@@ -1,8 +1,11 @@
 """Run a read-only analysis against a saved Results object."""
 
 import csv
+import re
 import sqlite3
 from contextlib import closing
+from difflib import get_close_matches
+from shlex import quote
 from pathlib import Path
 
 import click
@@ -16,6 +19,41 @@ from edsl.cli_shared import (
     output,
     private_output,
 )
+
+
+# SQLite quotes/comments that can contain a literal double quote. On Python
+# 3.10/3.11 there is no Connection.setconfig to turn off legacy DQS handling.
+_SQL_TOKENS = re.compile(
+    r"""--[^\n]*|/\*[\s\S]*?(?:\*/|$)|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]"""
+    r'|"(?:""|[^"])*"'
+)
+
+
+def _check_quoted_columns(database, statement):
+    if '"' not in statement:
+        return
+    if hasattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML"):
+        database.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
+        return
+
+    def strict_identifier(match):
+        token = match[0]
+        if token.startswith(("--", "/*")):
+            return " "
+        if not token.startswith('"'):
+            return token
+        name = token[1:-1].replace('""', '"')
+        return "`" + name.replace("`", "``") + "`"
+
+    strict_sql = _SQL_TOKENS.sub(strict_identifier, statement)
+    if strict_sql != statement:
+        # Ask SQLite itself to resolve names, including aliases and CTEs. Only
+        # compile here. Execute the original SQL to preserve expression headers.
+        strict_sql = strict_sql.lstrip(" \t\r\n\f;\ufeff")
+        if not re.match(r"EXPLAIN\b", strict_sql, re.IGNORECASE):
+            strict_sql = "EXPLAIN " + strict_sql
+        database.execute(strict_sql)
+
 
 
 def _read_only(action, arg1, arg2, database, source):
@@ -34,6 +72,7 @@ def _add_results_table(database, name, path, selected=()):
     dataset = load_results_object(str(path)).select(*selected)
     columns, rows = dataset.make_tabular(remove_prefix=False)
     _add_sqlite_table(database, name, columns, rows)
+    return columns
 
 
 def _add_csv_table(database, name, path):
@@ -60,6 +99,7 @@ def _add_csv_table(database, name, path):
                     yield row
 
             _add_sqlite_table(database, name, headers, records())
+            return headers
     except (csv.Error, ValueError, OSError, sqlite3.Error) as exc:
         raise ValueError(f"Cannot load {path} as table {name!r}: {exc}") from exc
 
@@ -118,7 +158,8 @@ def results_sql(
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
 
-    Use brackets around qualified input columns such as [answer.rating].
+    Use brackets or double quotes around column names, and single quotes for text.
+    A missing quoted column is an error.
     To see available fields, use ep results columns --file RESULTS.ep.
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
@@ -163,16 +204,18 @@ def results_sql(
                 "Choose a separate .csv output outside the input package.",
                 exit_code=EXIT_USAGE,
             )
+    available = set()
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
         with closing(sqlite3.connect(":memory:")) as database:
-            _add_results_table(database, primary_name, file_path, column)
+            available.update(_add_results_table(database, primary_name, file_path, column))
             for name, path in tables:
                 if path.suffix.lower() == ".csv":
-                    _add_csv_table(database, name, path)
+                    available.update(_add_csv_table(database, name, path))
                 else:
-                    _add_results_table(database, name, path)
+                    available.update(_add_results_table(database, name, path))
             database.set_authorizer(_read_only)
+            _check_quoted_columns(database, statement)
             cursor = database.execute(statement)
             if cursor.description is None:
                 raise ValueError("The query must return a table.")
@@ -201,7 +244,19 @@ def results_sql(
         output(data)
     except sqlite3.Error as exc:
         suggestion = "Use one read-only query on the primary Results table and any named --table inputs. Check the available fields with ep results columns --file."
-        if "ORDER BY term does not match any column in the result set" in str(exc):
+        if str(exc).startswith("no such column: "):
+            missing = str(exc).removeprefix("no such column: ")
+            if missing.endswith(' - should this be a string literal in single-quotes?'):
+                missing = missing.split(' - should this be a string literal in single-quotes?')[0]
+                missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
+            matches = get_close_matches(missing, available, n=3, cutoff=0.65)
+            suggestion = (
+                f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
+                "Use single quotes for text literals."
+            )
+            if matches:
+                suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+        elif "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "
                 "For a custom sorting expression, wrap the combined query: "

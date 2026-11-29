@@ -444,6 +444,9 @@ ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COU
 ```
 
 Use `--query-file analysis.sql` to rerun a calculation on a new file.
+Brackets and double quotes both identify columns. Use single quotes for text
+values. A misspelled column such as `COUNT("answer.ratng")` returns a validation
+error with similar loaded fields when available. An existing output CSV is preserved.
 The JSON preview shows up to 20 rows by default. A CSV includes every row the
 query returns. Use `--column` repeatedly to load just the inputs to a large
 analysis. Text identifiers retain leading zeros, numeric ratings remain
