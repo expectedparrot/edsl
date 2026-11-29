@@ -102,6 +102,16 @@ def test_incomplete_runner_read_preserves_existing_file(tmp_path, service, fault
         assert calls == ["status", "survey"]
 
 
+def test_internally_consistent_manifest_shorter_than_completed_count(tmp_path, service):
+    _, state, _, _, _ = service
+    state["latest_job_run_details"]["interview_details"] = {"completed_interviews": 3}
+    dest = tmp_path / "saved.json"
+    dest.write_bytes(b"previous delivery")
+    failure = invoke("results", "job", "-o", dest, expect=6)
+    assert "3 completed" in failure["error"]["message"]
+    assert dest.read_bytes() == b"previous delivery"
+
+
 def test_partial_wait_offers_recovery_without_filing_or_submitting(tmp_path, service):
     _, state, _, calls, _ = service
     state["status"] = "partial_failed"

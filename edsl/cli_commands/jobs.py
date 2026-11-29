@@ -620,6 +620,17 @@ def _recover_runner_results(coop, job_uuid):
             "Retry the job lookup when the saved job or published Results is available."
         ) from exc
     results = fetch_runner_results(coop, job_uuid, survey)
+    details = (record.get("latest_job_run_details") or {}).get("interview_details") or {}
+    completed = details.get("completed_interviews")
+    if (
+        record.get("status") == "completed"
+        and isinstance(completed, int)
+        and len(results) < completed
+    ):
+        raise ValueError(
+            f"The runner returned {len(results)} interviews, but the job reports "
+            f"{completed} completed. Retry when all results are available."
+        )
     results.job_uuid = job_uuid
     return results, None
 
