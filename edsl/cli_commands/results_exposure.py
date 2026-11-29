@@ -47,13 +47,17 @@ def exposure(path, file_option, question, column, offset, limit):
     try:
         results = load_results_object(path or file_option, sync_coop=False)
         names = dict.fromkeys(getattr(results.survey, "question_names", []))
+        derived = set(results.created_columns)
         for row in results:
             names.update(
                 dict.fromkeys(
                     (row.get("randomization") or {}).get("exposure_events") or {}
                 )
             )
-            names.update(dict.fromkeys(row.get("answer") or {}))
+            for name in row.get("answer") or {}:
+                raw = row.get("raw_model_response") or {}
+                if name not in derived or f"{name}_question_presented" in raw or f"{name}_started_at" in raw:
+                    names.setdefault(name)
         selected = list(dict.fromkeys(question)) or list(names)
         missing = [name for name in selected if name not in names]
         if missing:

@@ -52,7 +52,7 @@ def test_old_package_and_equal_start_renaming(tmp_path):
             ],
         )
 
-    results = make()
+    results = make().mutate("score = 1")
     provenance = results[0]["randomization"]
     assert provenance["exposure_order"] == ["y", "x"]
     assert provenance["exposure_order_basis"] == "question_start_time"
