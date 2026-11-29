@@ -6,7 +6,7 @@ import time
 import threading
 from functools import lru_cache
 
-from jinja2 import meta, TemplateSyntaxError, Undefined
+from jinja2 import meta, nodes, TemplateSyntaxError, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..utilities.jinja import make_environment
@@ -368,7 +368,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         if fragments:
             # Lint only authored template syntax, even for an unfinished customer quote.
             result._template_source = new_text
-        result.captured_variables = captured_vars
+        result.captured_variables = fragments.restore(captured_vars)
         return result
 
     @staticmethod
@@ -415,7 +415,10 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         _t_find = time.time()
         has_vars = _find_template_variables(text)
         _t_find_end = time.time()
-        if not all_replacements and not has_vars and "verbatim" not in text:
+        if not all_replacements and not has_vars and not (
+            "verbatim" in text
+            and any(node.name == "verbatim" for node in _PARSE_ENV.parse(text).find_all(nodes.Filter))
+        ):
             with _render_timing_lock:
                 _render_timing_accum["build_replacements"] += _t_repl_end - _t_repl
                 _render_timing_accum["find_template_vars"] += _t_find_end - _t_find

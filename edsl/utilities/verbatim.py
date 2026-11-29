@@ -15,13 +15,22 @@ _TOKEN = re.compile(r"\ue000EDSL_QUOTE_[0-9a-f]{32}\ue001")
 class VerbatimFragments(dict):
     def protect(self, text):
         token = f"\ue000EDSL_QUOTE_{uuid4().hex}\ue001"
-        self[token] = text
+        # A macro can quote text that was already protected in this render.
+        self[token] = self.restore(text)
         return token
 
-    def restore(self, text):
+    def restore(self, value):
         if not self:
-            return text
-        return _TOKEN.sub(lambda match: self.get(match[0], match[0]), text)
+            return value
+        if isinstance(value, str):
+            return _TOKEN.sub(lambda match: self.get(match[0], match[0]), value)
+        if isinstance(value, list):
+            return [self.restore(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(self.restore(item) for item in value)
+        if isinstance(value, dict):
+            return {self.restore(key): self.restore(item) for key, item in value.items()}
+        return value
 
 
 @pass_context

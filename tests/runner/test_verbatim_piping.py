@@ -92,3 +92,11 @@ def test_invalid_nested_text_has_actionable_error_and_clean_stdout(capsys):
     with pytest.raises(TemplateSyntaxError) as error:
         Prompt("Quote: {{").render({"value": "Hi"})
     assert "verbatim" not in str(error.value)
+
+
+def test_repeated_filter_and_captured_values_never_expose_internal_fragments():
+    text = '{{ vars.set("copied", [s|verbatim]) }}{{s|verbatim|verbatim}}'
+    result = Prompt(text).render({"s": "{{shop}}!"})
+    assert str(result) == "{{shop}}!"
+    assert result.captured_variables == {"copied": ["{{shop}}!"]}
+    assert str(Prompt("{{ '{{shop}}'|verbatim }}").render({})) == "{{shop}}"
