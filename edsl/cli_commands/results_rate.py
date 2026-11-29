@@ -122,7 +122,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
 
 @click.command(
     "rate",
-    short_help="Group percentages for categorical or checkbox answers, optionally weighted.",
+    short_help="Create a table of choice counts and percentages by group.",
 )
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
@@ -176,6 +176,9 @@ def results_rate(
     report_column,
 ):
     """Report counts and percent matching an answer among non-null replies.
+
+    Repeat --value for one report row per group and choice. With --output,
+    use --report-column value Choice to name the choice column.
 
     Each result row counts once. For checkbox answers, match if the label is
     selected. An empty list is an answered row with no selections. With --weight,
@@ -272,7 +275,14 @@ def results_rate(
                 writer = csv.writer(stream)
                 writer.writerow([label for _, label in requested])
                 writer.writerows([row[key] for key, _ in requested] for row in rows)
-            receipt["path"] = str(output_path)
+            # Each option repeats the same group denominator in the CSV.
+            group_rows = rows[::len(values)]
+            receipt.update(
+                path=str(output_path),
+                row_count=len(rows),
+                result_rows=sum(row["total"] for row in group_rows),
+                answered_rows=sum(row["answered"] for row in group_rows),
+            )
         else:
             receipt["rows"] = rows
         output(receipt)

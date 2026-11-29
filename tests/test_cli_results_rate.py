@@ -251,8 +251,9 @@ def test_repeated_rate_targets_share_the_base_and_keep_zero_cells(tmp_path):
         ("01", "B", 2, 1, 75), ("01", "A", 2, 1, 75), ("01", "C", 2, 0, 0),
         ("02", "B", 0, 0, None), ("02", "A", 0, 0, None), ("02", "C", 0, 0, None)]
     dest = tmp_path / "options.csv"
-    run(path, *args, "-o", dest, "--report-column", "value", "Improvement",
-        "--report-column", "percent", "Percent")
+    receipt = run(path, *args, "-o", dest, "--report-column", "value", "Improvement",
+                  "--report-column", "percent", "Percent")["data"]
+    assert (receipt["row_count"], receipt["result_rows"], receipt["answered_rows"]) == (6, 4, 2)
     assert dest.read_text().splitlines() == ["Improvement,Percent", "B,75.0", "A,75.0",
                                             "C,0.0", "B,", "A,", "C,"]
 

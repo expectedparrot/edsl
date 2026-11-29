@@ -42,6 +42,7 @@ Repeat `--value` for several choices in the same table, for example `--value Wal
 Each group gets one row per requested choice, including choices selected by nobody.
 Use `--report-column value Choice` to label the option in a CSV. Each percentage
 uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
+The CSV receipt reports output rows, filtered Results rows and answering rows; the latter two count each source row once across choices.
 A recorded reply with weight zero still counts toward the number of replies.
 A zero represented base yields a blank percentage in CSV.
 
