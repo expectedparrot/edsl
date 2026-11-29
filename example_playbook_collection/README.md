@@ -42,7 +42,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 - [Assign participants to scarce places](playbooks/matching-with-preferences.md)
 - [Allocate assets or costs under a fairness criterion](playbooks/fair-division.md)
 - [Synthesize evidence for a research decision](playbooks/literature-synthesis.md)
-- [Review a manuscript against its evidence](playbooks/manuscript-review.md)
+- [Review a manuscript against its evidence](playbooks/research-agent-manuscript-review.md)
 
 ### Explore products, conversations, and model behavior
 

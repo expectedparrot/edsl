@@ -257,10 +257,10 @@
       ]
     },
     {
-      "alias": "manuscript-review",
+      "alias": "research-agent-manuscript-review",
       "title": "Review a manuscript against its evidence",
       "description": "Produce a referee-style review in which substantive concerns can be traced to a particular claim, table, or passage.",
-      "file": "playbooks/manuscript-review.md",
+      "file": "playbooks/research-agent-manuscript-review.md",
       "group": "Collective choices and evidence reviews",
       "macaw_skills": [
         "research-referee-report"
