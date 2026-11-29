@@ -286,7 +286,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
     def template_variables(self) -> list[str]:
         """Return the variables in the template."""
         # Fast path: if no template syntax, return empty list
-        text = str(self)
+        text = getattr(self, "_template_source", str(self))
         if "{{" not in text and "{%" not in text:
             return []
         return _find_template_variables(text)
@@ -358,11 +358,17 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         """
 
         try:
+            from ..utilities.verbatim import VerbatimFragments
+
+            fragments = VerbatimFragments()
             template_vars = TemplateVars()
             new_text, captured_vars = self._render(
-                str(self), primary_replacement, template_vars, **additional_replacements
+                str(self), primary_replacement, template_vars, fragments, **additional_replacements
             )
-            result = Prompt(text=new_text)
+            result = Prompt(text=fragments.restore(new_text))
+            if fragments:
+                # Lint only authored template syntax, even for an unfinished customer quote.
+                result._template_source = new_text
             result.captured_variables = captured_vars
             return result
         except Exception as e:
@@ -375,6 +381,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         text: str,
         primary_replacement: dict,
         template_vars: TemplateVars,
+        fragments,
         **additional_replacements,
     ) -> tuple[str, Dict[str, Any]]:
         """
@@ -413,7 +420,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         _t_find = time.time()
         has_vars = _find_template_variables(text)
         _t_find_end = time.time()
-        if not all_replacements and not has_vars:
+        if not all_replacements and not has_vars and "verbatim" not in text:
             with _render_timing_lock:
                 _render_timing_accum["build_replacements"] += _t_repl_end - _t_repl
                 _render_timing_accum["find_template_vars"] += _t_find_end - _t_find
@@ -423,6 +430,10 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
 
             return restore_stem_literals(text), template_vars.get_all()
 
+        from ..utilities.verbatim import CONTEXT_KEY
+
+        all_replacements[CONTEXT_KEY] = fragments
+        all_replacements.setdefault("vars", template_vars)
         # Start with the original text
         current_text = text
         _template_render_time = 0.0
@@ -430,9 +441,6 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         for _ in range(MAX_NESTING):
             if "{{" in current_text or "{%" in current_text:
                 template = _get_compiled_template(current_text)
-
-                # Inject the vars object for this render call
-                template.globals["vars"] = template_vars
 
                 _t_render = time.time()
                 rendered_text = template.render(**all_replacements)
