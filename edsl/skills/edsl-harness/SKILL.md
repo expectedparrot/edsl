@@ -17,6 +17,28 @@ Use a distinctive method or short phrase. Search recognizes related English word
 
 For local edits to existing .ep files, start with the object's CLI commands (for surveys, `ep surveys --help`). Use their local edit and verification commands, and inspect the help for any companion browser settings.
 
+## Ask the researcher
+
+Ask when the answer would change the work. For example, if someone asks for
+help understanding why customers leave, ask whether they want a survey draft
+or help running the study from pilot through analysis. If they already asked
+for a specific edit, make it. Use a tool exposed in the current session for
+asking the user a question. Its name varies by harness. If no such tool is
+available in the current mode, ask in chat. Group questions the user can
+answer together. When one answer
+determines the next question, ask them in sequence. Wait for the answers
+before making decisions that depend on them.
+
+For a more involved brief, offer a tailored web questionnaire the researcher
+can complete on their own time. For example, ask whom they want to hear from,
+then show recruitment questions only if they choose human participants. If
+they choose the form, use `edsl:edsl-human-survey` to build and host it with
+`ep humanize create --survey brief.ep`. Give the researcher the respondent
+URL and keep the returned survey UUID. Once they finish, retrieve their
+answers with `ep humanize responses UUID --output brief-answers.ep`, read
+the completed response, and use it to continue the study. Keep those design
+decisions separate from the participant responses the study will collect.
+
 ## Find the right EDSL guidance
 
 Use the installed `ep` CLI. For a simple survey, start with
