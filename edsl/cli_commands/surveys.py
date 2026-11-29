@@ -719,12 +719,13 @@ def register(surveys_group: click.Group) -> None:
         page: int | None,
         page_size: int | None,
     ):
-        """Summarize a Survey.
+        """Show the questionnaire in a Survey, Jobs, or Results object.
 
         \b
         Examples:
           ep surveys show survey.ep
           ep surveys show survey.ep --markdown
+          ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
         """
         try:
@@ -737,7 +738,7 @@ def register(surveys_group: click.Group) -> None:
                     "Questionnaire display options require --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            survey = _load_survey(survey_path, preview=markdown)
+            source, survey = _read_stored_survey(survey_path)
             if markdown:
                 flags = dict(
                     with_question_names=with_question_names,
@@ -750,8 +751,8 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            mismatch = package_content_warning(survey, survey_path)
-            output(_survey_summary(survey), warnings=[mismatch] if mismatch else None)
+            mismatch = package_content_warning(source, survey_path)
+            output({**_survey_summary(survey), "source_object_type": type(source).__name__}, warnings=[mismatch] if mismatch else None)
         except SystemExit:
             raise
         except Exception as e:
@@ -822,12 +823,7 @@ def register(surveys_group: click.Group) -> None:
           ep surveys questions survey.ep
         """
         try:
-            from edsl import Jobs, Results, Survey
-
-            source = load_any_object(survey_path, preview=True, ref=ref)
-            survey = source.survey if isinstance(source, (Jobs, Results)) else source
-            if not isinstance(survey, Survey):
-                error("UNSUPPORTED_OBJECT", f"No saved survey found in {type(source).__name__}.", exit_code=EXIT_USAGE)
+            source, survey = _read_stored_survey(survey_path, ref=ref)
             mismatch = package_content_warning(source, survey_path, ref=ref)
             output(
                 {
@@ -1056,6 +1052,19 @@ def _survey_output(survey, saved: dict) -> dict:
         ],
         "saved": saved,
     }
+
+
+def _read_stored_survey(path: str, *, ref=None):
+    """Load the read-only source and the questionnaire it actually contains."""
+    from shlex import quote
+    from edsl import Jobs, Results, Survey
+
+    source = load_any_object(path, preview=True, ref=ref)
+    survey = source.survey if isinstance(source, (Jobs, Results)) else source
+    if not isinstance(survey, Survey):
+        error("UNSUPPORTED_OBJECT", f"No saved survey found in {type(source).__name__}.",
+              suggestion=f"Use ep inspect {quote(path)} to review the source object.", exit_code=EXIT_USAGE)
+    return source, survey
 
 
 def _load_survey(path: str, *, preview=False):

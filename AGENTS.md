@@ -294,7 +294,7 @@ ep surveys move-question survey.ep --help
 ep surveys drop-question survey.ep --help
 ```
 
-Use `ep surveys show survey.ep --markdown` to present the questionnaire in a terminal. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout contains Markdown. On failure, inspect the JSON error envelope.
+Use `ep surveys show survey.ep --markdown` to present the questionnaire in a terminal. The same command on Jobs or Results reads the saved survey, including routing, separately from the response rows. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout contains Markdown. On failure, inspect the JSON error envelope.
 
 For an independent judge or other per-question model, use `ep surveys set-question-model survey.ep NAME --service openai --model gpt-4o-mini --system-prompt "Apply the rubric."` and keep the original answer type. Pipe or configure memory for any prior answer the judge needs. Inspect the saved override and rendered prompts with `ep surveys preview-prompt survey.ep NAME --answers '{"q0":"sample answer"}'`. For grouped page directions, check `data.item_order` in `ep surveys show survey.ep`.
 

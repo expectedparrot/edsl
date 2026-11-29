@@ -46,6 +46,13 @@ def test_check_recorded_survey_and_inspect_each_source(tmp_path):
         info = json.loads(result.output)["data"]
         assert info["source_object_type"] == kind
         assert info["questions"][0]["question_text"] == wording
+        shown = runner.invoke(app, ["surveys", "show", str(path)])
+        assert shown.exit_code == 0, shown.output
+        summary = json.loads(shown.stdout)["data"]
+        assert summary["source_object_type"] == kind
+        assert summary["questions"][0]["question_text"] == wording
+        markdown = runner.invoke(app, ["surveys", "show", str(path), "--markdown", "--with-question-names"])
+        assert markdown.exit_code == 0 and wording in markdown.stdout and "[feedback]" in markdown.stdout
         inspected = runner.invoke(app, ["inspect", str(path)])
         assert (
             json.loads(inspected.output)["data"]["stored_survey"]["sample_questions"][
@@ -85,3 +92,29 @@ def test_pydantic_required_property_order_across_package_formats(tmp_path):
         app, ["results", "check-survey", str(results_path), "--against", str(job_path)]
     )
     assert check.exit_code == 0, check.output
+
+def test_embedded_show_routing_paging_and_edit_boundary(tmp_path):
+    from edsl import AgentList, QuestionMultipleChoice
+
+    survey = Survey([
+        QuestionMultipleChoice(question_name="ask", question_text="Continue?", question_options=["Yes", "No"]),
+        QuestionFreeText(question_name="explain", question_text="Tell us why."),
+    ])
+    survey.add_skip_rule("explain", "{{ ask.answer }} == 'No'")
+    results = tmp_path / "field results.ep"
+    Results(survey=survey, data=[]).git.save(results, sync_coop=False)
+    original = results.read_bytes()
+    runner = CliRunner()
+    selected = runner.invoke(app, ["surveys", "show", str(results), "--markdown", "--page", "2", "--page-size", "1"])
+    assert selected.exit_code == 0, selected.output
+    assert "Tell us why." in selected.stdout and "Skip this question" in selected.stdout
+    assert "Continue?" not in selected.stdout
+    edit = runner.invoke(app, ["surveys", "drop-question", str(results), "--question", "ask"])
+    assert edit.exit_code == 2 and json.loads(edit.stdout)["error"]["code"] == "UNSUPPORTED_OBJECT"
+    assert results.read_bytes() == original
+    panel = tmp_path / "my panel.ep"
+    AgentList.example().git.save(panel, sync_coop=False)
+    unsupported = runner.invoke(app, ["surveys", "show", str(panel)])
+    message = json.loads(unsupported.stdout)["error"]
+    assert message["code"] == "UNSUPPORTED_OBJECT" and "AgentList" in message["message"]
+    assert f"ep inspect '{panel}'" in message["suggestion"]
