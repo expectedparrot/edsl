@@ -137,6 +137,17 @@ class JobCostCalculator:
             if not questions:
                 rows_without_evidence += 1
             for question in sorted(questions):
+                metadata = raw.get(f"{question}_response_metadata")
+                if (
+                    isinstance(metadata, dict)
+                    and metadata.get("task_status") in ("skipped", "blocked")
+                    and metadata.get("provider_calls_attempted") == 0
+                    and question not in flags
+                    and f"{question}_cost" not in raw
+                    and f"{question}_raw_model_response" not in raw
+                ):
+                    # Scheduling evidence explicitly accounts for the absent reply.
+                    continue
                 flag = flags.get(question)
                 status = (
                     "cached"

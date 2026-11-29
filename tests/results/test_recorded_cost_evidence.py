@@ -115,3 +115,21 @@ def test_only_recorded_response_metadata_contributes_to_costs():
     assert [
         data["by_cache_status"][k]["unpriced"] for k in ("fresh", "cached", "unknown")
     ] == [1, 1, 2]
+
+
+def test_unsent_tasks_do_not_hide_a_genuinely_missing_response_price():
+    raw = {
+        "a_response_metadata": {"task_status": "skipped", "provider_calls_attempted": 0},
+        "b_response_metadata": {"task_status": "blocked", "provider_calls_attempted": 0},
+        "c_response_metadata": {"task_status": "skipped", "provider_calls_attempted": 1},
+        "d_response_metadata": {"task_status": "completed", "provider_calls_attempted": 0},
+        "e_response_metadata": {"task_status": "skipped", "provider_calls_attempted": 0},
+        "e_cost": 1.25,
+    }
+    report = JobCostCalculator([dict(raw_model_response=raw, cache_used_dict={"d": True, "e": False})]).recorded_cost_evidence(1)
+    assert report["issue_count"] == 2 and report["issues"][0]["question"] == "c"
+    assert report["by_cache_status"]["unknown"]["unpriced"] == 1
+    assert report["by_cache_status"]["cached"]["unpriced"] == 1
+    assert report["by_cache_status"]["fresh"]["recorded_usd"] == 1.25
+    skipped = JobCostCalculator([dict(raw_model_response={"a_response_metadata": raw["a_response_metadata"]})]).recorded_cost_evidence()
+    assert skipped["issue_count"] == 0 and skipped["rows_without_evidence"] == 0
