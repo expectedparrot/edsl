@@ -231,6 +231,18 @@ ep surveys set-scale-direction-randomization survey.ep --clear
 
 ### Review saved survey revisions
 
+To recover the questionnaire actually fielded, supply the wording and choices from
+your notes. Every clue must match in the same revision. Options are order-sensitive.
+
+```bash
+ep surveys find-revisions pilot.ep --question '{"question_text":"Which entrance?","question_options":["North","South"]}' --question '{"question_text":"Why?"}' --output appendix.ep
+```
+
+The report counts all committed revisions reachable from the current HEAD and returns
+the matching source hashes. `--limit` bounds the displayed list. Omit `--output` to inspect
+ambiguous matches. A unique match can be saved as a new independent Survey package,
+including its instructions, routing and memory. The original package keeps its history.
+
 ```bash
 ep surveys diff platform.ep
 ep surveys diff platform.ep --from-ref HEAD~2 --to-ref HEAD

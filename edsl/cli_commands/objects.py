@@ -422,7 +422,8 @@ objects that have no package format, such as prompts. Other regular files
     def log_object(object_path, max_count, oneline):
         """Show the commit history in a git-backed .ep package, newest first.
 
-        For the definition changes between survey saves, use ep surveys diff SURVEY.ep.
+        Compare two survey saves with ep surveys diff. To recover a draft by its
+        question wording or choices, use ep surveys find-revisions.
         """
         import shlex
         import shutil
@@ -451,6 +452,7 @@ objects that have no package format, such as prompts. Other regular files
                 commits = [f"{entry['commit'][:7]} {entry['message']}" for entry in commits]
             data = {"path": str(source_path), "commits": commits}
             if is_survey_history:
+                data["find_by_question"] = shlex.join(["ep", "surveys", "find-revisions", str(source_path), "--help"])
                 data["compare_latest"] = shlex.join(["ep", "surveys", "diff", str(source_path)])
             output(data)
         except SystemExit:

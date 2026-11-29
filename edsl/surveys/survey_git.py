@@ -154,18 +154,17 @@ def _init_package(path: Path) -> None:
     (path / "metadata").mkdir(exist_ok=True)
 
 
-def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
+def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
     manifest = _load_manifest_at_ref(path, ref)
+    return [
+        gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
+        for question_id in manifest["question_order"]
+    ]
+
+
+def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
     survey_dict = {
-        "questions": [
-            gitpkg.read_json_at_ref(
-                path,
-                f"questions/{question_id}.json",
-                ref,
-                error_cls=SurveyGitError,
-            )
-            for question_id in manifest.get("question_order", [])
-        ],
+        "questions": _read_questions_at_ref(path, ref),
         "memory_plan": _read_optional_json_at_ref(
             path, "metadata/memory_plan.json", ref, default={}
         ),

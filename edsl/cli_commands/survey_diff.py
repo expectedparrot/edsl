@@ -31,6 +31,7 @@ from edsl.cli_shared import EXIT_VALIDATION, error, output
 def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
     """Show what changed in the saved survey definition, including assignment policies.
 
+    To find a revision by wording or choices, use ep surveys find-revisions.
     With one package compare the selected revision with its first parent.
     With several packages compare each AFTER_PATH against the same BEFORE_PATH.
     Each comparison includes its source path, even when the definitions match.

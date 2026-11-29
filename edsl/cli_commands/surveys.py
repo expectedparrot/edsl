@@ -22,8 +22,10 @@ from edsl.cli_shared import (
 
 def register(surveys_group: click.Group) -> None:
     from .survey_diff import survey_diff
+    from .survey_history_search import find_revisions
 
     surveys_group.add_command(survey_diff)
+    surveys_group.add_command(find_revisions)
 
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
