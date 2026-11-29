@@ -128,6 +128,48 @@ def _add_csv_table(database, name, path):
         raise ValueError(f"Cannot load {path} as table {name!r}: {exc}") from exc
 
 
+def _sql_identifier(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _column_hint(missing, columns_by_table, file_path):
+    qualifier, dot, suffix = missing.partition(".")
+    source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
+    if source and dot:
+        columns = columns_by_table[source]
+        by_name = {c.lower(): c for c in columns}
+        # A CSV may use the bare header where Results uses a namespace prefix.
+        for candidate in (suffix, suffix.rsplit(".", 1)[-1]):
+            field = by_name.get(candidate.lower())
+            if field is not None:
+                expression = _sql_identifier(source) + "." + _sql_identifier(field)
+                return f"The loaded table {source!r} has column {field!r}. Use {expression} when referring to that input."
+        matches = get_close_matches(suffix, columns, n=3, cutoff=0.65)
+        fields = ", ".join(_sql_identifier(c) for c in (matches or columns[:5]))
+        return f"Check the column on the loaded table {source!r}. Its fields include {fields}."
+
+    available = {field for fields in columns_by_table.values() for field in fields}
+    for candidate in (missing, suffix):
+        if "." in candidate and candidate in available:
+            identifier = _sql_identifier(candidate)
+            if candidate == missing:
+                return f"Use {identifier} to quote the entire loaded column name, including its dot."
+            owners = ", ".join(repr(t) for t, fields in columns_by_table.items() if candidate in fields)
+            return (
+                f"The column {candidate!r} is present in {owners}. If {qualifier!r} aliases "
+                f"one of those inputs, use {_sql_identifier(qualifier)}.{identifier}."
+            )
+
+    suggestion = (
+        f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
+        "Use single quotes for text literals."
+    )
+    matches = get_close_matches(missing, available, n=3, cutoff=0.65)
+    if matches:
+        suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+    return suggestion
+
+
 @click.command(
     "sql",
     short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
@@ -228,16 +270,16 @@ def results_sql(
                 "Choose a separate .csv output outside the input package.",
                 exit_code=EXIT_USAGE,
             )
-    available = set()
+    columns_by_table = {}
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
         with closing(sqlite3.connect(":memory:")) as database:
-            available.update(_add_results_table(database, primary_name, file_path, column))
+            columns_by_table[primary_name] = _add_results_table(database, primary_name, file_path, column)
             for name, path in tables:
                 if path.suffix.lower() == ".csv":
-                    available.update(_add_csv_table(database, name, path))
+                    columns_by_table[name] = _add_csv_table(database, name, path)
                 else:
-                    available.update(_add_results_table(database, name, path))
+                    columns_by_table[name] = _add_results_table(database, name, path)
             database.set_authorizer(_read_only)
             _check_quoted_columns(database, statement)
             cursor = database.execute(statement)
@@ -273,25 +315,7 @@ def results_sql(
             if missing.endswith(' - should this be a string literal in single-quotes?'):
                 missing = missing.split(' - should this be a string literal in single-quotes?')[0]
                 missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
-            qualifier, _, suffix = missing.partition(".")
-            dotted_field = missing if missing in available else suffix
-            if "." in dotted_field and dotted_field in available:
-                identifier = '"' + dotted_field.replace('"', '""') + '"'
-                if dotted_field != missing:
-                    identifier = '"' + qualifier.replace('"', '""') + '".' + identifier
-                suggestion = (
-                    f"Use {identifier} for the loaded column {dotted_field!r}. "
-                    "Quote the entire field name, including its dot. When joining tables, "
-                    'put the table alias outside the quotes, as in t."answer.rating".'
-                )
-            else:
-                suggestion = (
-                    f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
-                    "Use single quotes for text literals."
-                )
-                matches = get_close_matches(missing, available, n=3, cutoff=0.65)
-                if matches:
-                    suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+            suggestion = _column_hint(missing, columns_by_table, file_path)
         elif "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "

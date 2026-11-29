@@ -220,3 +220,27 @@ def test_dotted_column_error_supplies_executable_identifier(tmp_path):
         assert corrected in json.loads(bad.output)["error"]["suggestion"]
         good = runner.invoke(app, [*args, f"SELECT {corrected} FROM self AS s"])
         assert good.exit_code == 0, good.output
+
+
+def test_column_hint_respects_named_input(tmp_path):
+    src = tmp_path / "wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    roster = tmp_path / "roster.csv"
+    roster.write_text("how_feeling,id\nOK,1\n")
+    runner = CliRunner()
+    args = ["results", "sql", str(src), "--table", "roster", str(roster), "--query"]
+    query = "SELECT ROSTER.answer.how_feeling AS feeling FROM roster JOIN self AS s ON s.rowid = roster.id"
+    result = runner.invoke(app, [*args, query])
+    assert result.exit_code == 5
+    hint = json.loads(result.output)["error"]["suggestion"]
+    corrected = '"roster"."how_feeling"'
+    assert corrected in hint
+    assert '"roster"."answer.how_feeling"' not in hint
+    result = runner.invoke(app, [*args, query.replace("ROSTER.answer.how_feeling", corrected)])
+    assert result.exit_code == 0
+    assert json.loads(result.output)["data"]["rows"] == [{"feeling": "OK"}]
+
+    result = runner.invoke(app, [*args, "SELECT roster.scenario.absent FROM roster"])
+    assert result.exit_code == 5
+    hint = json.loads(result.output)["error"]["suggestion"]
+    assert '"id"' in hint and "scenario.absent" not in hint

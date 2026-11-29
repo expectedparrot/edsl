@@ -437,8 +437,10 @@ ep results export results.ep \
 `ep results sql` loads a saved Results file into a local SQLite table named
 `self`, with one row per response. Quote each EDSL column name as a whole, for example
 `[scenario.branch_code]`. In a join, place the SQL table alias outside the
-identifier, as in `spring."answer.rating"`. The missing-column error shows this
-syntax when the named field is present in the loaded tables.
+identifier, as in `spring."answer.rating"`. CSV tables use their original headers. For example, load
+`--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
+when the CSV header is `branch`. Missing-column errors identify fields on the named
+input. For a query alias, the hint lists which loaded inputs have the dotted field.
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 

@@ -22,7 +22,10 @@ headings with SQL aliases.
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
 The primary wave is `self`. Use `--as spring` if an existing query calls it
-`spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a table aliased as `s`, write `s."scenario.site"` and `s."answer.rating"`. When SQLite reports a missing column, the CLI suggests the quoted identifier if that field exists in the loaded tables.
+`spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
+`FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
+On a missing-column error, read the suggested field for that input. If the query
+uses an alias such as `s`, check which table the alias names before applying the hint.
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
 
