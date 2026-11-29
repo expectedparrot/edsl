@@ -123,3 +123,36 @@ def test_count_includes_rows_when_no_numeric_columns_are_reviewed(tmp_path):
     assert segment["groups"][0]["count"] == 2
     assert segment["groups"][0]["numeric_counts"] == segment["groups"][0]["means"] == {}
     assert review["answer_distributions"][0]["values_truncated"] == 1
+
+
+def test_joint_review_keeps_cell_denominators_and_bounds(tmp_path):
+    path = saved(tmp_path, [
+        ("01", {"phase": "early", "score": 0}),
+        ("01", {"phase": "early", "score": None}),
+        ("01", {"phase": "late", "score": 8}),
+        (1, {"phase": "early", "score": None}),
+    ])
+    opts = ["--column", "answer.score", "--group-by", "scenario.district", "--group-by", "answer.phase"]
+    report = review_file(path, *opts)
+    assert len(report["segment_summaries"]) == 2
+    joint = report["joint_segment_summary"]
+    assert joint["group_by"] == ["scenario.district", "answer.phase"]
+    observed = {
+        (g["dimensions"]["scenario.district"]["value_type"], g["dimensions"]["answer.phase"]["value"]):
+        (g["count"], g["numeric_counts"]["answer.score"], g["means"].get("answer.score"))
+        for g in joint["groups"]
+    }
+    assert observed == {("string", "early"): (2, 1, 0), ("string", "late"): (1, 1, 8),
+                        ("number", "early"): (1, 0, None)}
+    assert review_file(path, *opts, "--values", "1")["joint_segment_summary"]["groups_truncated"] == 2
+    assert "joint_segment_summary" not in review_file(path, "--group-by", "scenario.district")
+
+
+def test_unknown_and_excessive_grouping_fields_are_actionable(tmp_path):
+    path = saved(tmp_path, [("01", {"score": 1})])
+    for fields in [("district_typo",), ("scenario.district", "answer.score", "model.model")]:
+        args = [arg for field in fields for arg in ("--group-by", field)]
+        response = CliRunner().invoke(app, ["results", "review", str(path), *args])
+        assert response.exit_code == 2
+        diagnostic = json.loads(response.output)["error"]
+        assert diagnostic["code"] == "USAGE_ERROR" and diagnostic["suggestion"]

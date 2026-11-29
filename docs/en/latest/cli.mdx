@@ -421,6 +421,17 @@ For a compact summary of answer frequencies and numerical means by district, run
 ep results review results.ep --column answer.remedy --column answer.rating --group-by agent.district
 ```
 
+To see how each visit type changed over time, request both grouping fields in one review.
+
+```bash
+ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
+```
+
+`segment_summaries` contains the separate period and visit-type totals.
+`joint_segment_summary` includes each observed period and visit-type combination.
+Its groups report the number of rows, the number with numeric answers, and the mean.
+Check `groups_truncated` before reporting a complete breakdown.
+
 `answer_distributions` counts distinct full answer values. `--text-chars` controls
 how much of each label is displayed. Long labels retain their beginning and end
 and carry `value_truncated: true`. `value_type` distinguishes text codes from
