@@ -115,7 +115,7 @@ def test_replace_one_rule_at_original_priority_and_change_destination(source):
     updated = run("show", source)["data"]["rules"]
     assert updated == [
         before[0],
-        {**before[1], "expression": args[-1], "next_q": 2},
+        {**before[1], "expression": args[-1], "next_q": 2, "when_true": "Continue at wrap"},
         before[2],
     ]
     run(*args, "--match-expression", args[-1], "--next", "EndOfSurvey")
