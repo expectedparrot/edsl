@@ -88,20 +88,33 @@ class QuestionRenamer:
 
         # Match literals first. An answer label or an attribute with the same
         # spelling as the question is data, not a reference to the question.
-        tokens = re.compile(
-            r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[.|]\s*\w+|\b\w+\b"""
+        # A Jinja test name following "is" or "is not" also has its own namespace.
+        literal = r"""(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")"""
+        attribute = r"[.|]\s*\w+"
+        word = r"\b\w+\b"
+        template = r"\{\{.*?\}\}|\{%.*?%\}"
+        jinja_tokens = re.compile(
+            "|".join((literal, attribute, r"\bis\s+(?:not\s+)?\w+", word))
         )
-
-        def expression(text):
-            return tokens.sub(lambda match: rename(match.group()), text)
 
         def piping(text):
             return re.sub(
-                r"\{\{.*?\}\}|\{%.*?%\}",
-                lambda m: expression(m.group()),
+                template,
+                lambda tag: jinja_tokens.sub(
+                    lambda token: rename(token.group()), tag.group()
+                ),
                 text,
                 flags=re.S,
             )
+
+        # A rule can mix bare names, template tags and quoted text containing tags.
+        rule_tokens = re.compile(
+            "|".join((literal, template, attribute, word)), flags=re.S
+        )
+
+        def rule_reference(token):
+            value = token.group()
+            return piping(value) if value.startswith(("{", "'", '"')) else rename(value)
 
         def update_templates(value):
             if isinstance(value, str):
@@ -124,7 +137,7 @@ class QuestionRenamer:
         )
         for rule in collection["rules"]:
             # Templates can also appear within quoted strings in rule expressions.
-            rule["expression"] = expression(piping(rule["expression"]))
+            rule["expression"] = rule_tokens.sub(rule_reference, rule["expression"])
             rule["question_name_to_index"] = rename_keys(rule["question_name_to_index"])
 
         memory = data["memory_plan"]

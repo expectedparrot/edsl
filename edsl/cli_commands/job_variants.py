@@ -1,6 +1,7 @@
 """Summarize the assignment schedule of a saved job before fieldwork."""
 
 from collections import Counter
+from collections.abc import Mapping
 from contextlib import ExitStack
 import csv
 import json
@@ -24,7 +25,10 @@ def field_value(interview, field):
     if field == "iteration":
         value = interview.iteration
     elif field == "treatment.condition":
-        assignment = getattr(interview, "treatment_assignment", None)
+        if isinstance(interview, Mapping):
+            assignment = interview.get("randomization", {}).get("treatment_assignment")
+        else:
+            assignment = getattr(interview, "treatment_assignment", None)
         if not assignment or assignment.get("condition") is None:
             raise ValueError(
                 "This interview has no assigned treatment condition. For an arm "

@@ -484,3 +484,25 @@ def test_edit_interview_from_approved_guide(tmp_path):
         )
         assert response["error"]["code"] == "USAGE_ERROR"
         assert second.read_bytes() == stable
+
+
+def test_rename_preserves_jinja_test_names(tmp_path):
+    from jinja2 import Template
+
+    text = (
+        "{% if defined.answer is defined %}{{ defined.answer }}{% endif %}"
+        "{{ defined.missing is not defined }}"
+    )
+    path = tmp_path / "survey.ep"
+    Survey(
+        [
+            QuestionFreeText(question_name="defined", question_text="Which?"),
+            QuestionFreeText(question_name="detail", question_text=text),
+        ]
+    ).git.save(path)
+    invoke("surveys", "rename-question", path, "defined", "response")
+    edited = Survey.git.load(path, sync_coop=False)
+    assert (
+        Template(edited.get("detail").question_text).render(response={"answer": "OK"})
+        == "OKTrue"
+    )

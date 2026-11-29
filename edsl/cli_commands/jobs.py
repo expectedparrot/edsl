@@ -230,6 +230,8 @@ def register(jobs_group: click.Group) -> None:
                     raise ValueError(f"--{name} requires {expected.__name__}, got {type(component).__name__}.")
                 setattr(job, name, component)
                 changed.append(name)
+            if job.treatment_assignment is not None:
+                job.set_treatment_assignment(job.treatment_assignment)
             saved = save_edsl_object(job, destination or path, sync_coop=False)
             if not raw_output_written(saved):
                 output({"object_type": "Jobs", "replaced": changed, "saved": saved}, warnings=scenario_field_warnings(job))

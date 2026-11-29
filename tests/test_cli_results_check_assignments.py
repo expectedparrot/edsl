@@ -95,3 +95,84 @@ def test_reconcile_planned_multiplicity_iterations_and_fields(tmp_path):
     save(rows)
     assert run("scenario.site")[0] == 0
     assert run("scenario.site", "scenario.stimulus")[0] == 5
+
+
+def test_saved_treatment_labels_match_schedule_and_survive_job_edits(tmp_path):
+    from edsl import Jobs, ScenarioList
+
+    survey = Survey(
+        [
+            QuestionFreeText(
+                question_name="q", question_text="How did cup {{ scenario.cup }} taste?"
+            )
+        ]
+    )
+    job = (
+        survey.by(Agent(name="Lou"))
+        .by(Scenario(cup="01"), Scenario(cup="02"))
+        .by(Model("test"))
+    )
+    job.set_treatment_assignment(
+        {
+            "version": 1,
+            "conditions": {"red": 0, "blue": 1},
+            "unit": "agent_iteration",
+            "planned_iterations": 2,
+            "schedule": {"agent:0|iteration:0": "red", "agent:0|iteration:1": "blue"},
+        }
+    )
+    job_path = tmp_path / "study.ep"
+    job.git.save(job_path, sync_coop=False)
+    runner = CliRunner()
+    scenarios = tmp_path / "cups.ep"
+    ScenarioList([Scenario(cup="A")]).git.save(scenarios)
+    before = job_path.read_bytes()
+    edit = ["jobs", "edit", str(job_path), "--scenarios", str(scenarios)]
+    rejected = runner.invoke(app, edit)
+    assert rejected.exit_code == 5
+    assert "unknown scenario index" in json.loads(rejected.output)["error"]["message"]
+    assert job_path.read_bytes() == before
+
+    ScenarioList([Scenario(cup="A"), Scenario(cup="B")]).git.save(
+        scenarios, allow_new_commit=True
+    )
+    accepted = runner.invoke(app, edit)
+    assert accepted.exit_code == 0, accepted.output
+    reopened = Jobs.git.load(job_path, sync_coop=False)
+    assert reopened.treatment_assignment.to_dict() == job.treatment_assignment.to_dict()
+
+    delivery = tmp_path / "delivery.ep"
+    rows = [
+        Result(
+            agent=job.agents[0],
+            scenario=reopened.scenarios[i],
+            model=job.models[0],
+            iteration=i,
+            answer={"q": "OK"},
+            survey=survey,
+            randomization={"treatment_assignment": {"condition": arm}},
+        )
+        for i, arm in enumerate(["red", "blue"])
+    ]
+    check = [
+        "results",
+        "check-assignments",
+        str(delivery),
+        "--against",
+        str(job_path),
+        "-n",
+        "2",
+        "--by",
+        "treatment.condition",
+    ]
+    Results(survey=survey, data=rows).git.save(delivery)
+    matched = runner.invoke(app, check)
+    assert matched.exit_code == 0, matched.output
+    assert json.loads(matched.output)["data"]["matches_selected_fields"]
+    rows[1]["randomization"]["treatment_assignment"]["condition"] = "red"
+    Results(survey=survey, data=rows).git.save(delivery, allow_new_commit=True)
+    mismatch = runner.invoke(app, check)
+    assert mismatch.exit_code == 5
+    problem = json.loads(mismatch.output)["error"]
+    assert problem["code"] == "ASSIGNMENT_MISMATCH"
+    assert problem["details"][0]["missing"] == problem["details"][0]["extra"] == 1
