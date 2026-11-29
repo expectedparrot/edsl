@@ -17,6 +17,20 @@ class SurveyError(BaseException):
     doc_page = "surveys"
 
 
+class SurveySamplingCapacityError(SurveyError):
+    """Removing an item would leave fewer eligible questions than the configured draw."""
+
+    def __init__(self, question_name: str, remaining: int, sample_size: int):
+        self.question_name = question_name
+        self.remaining = remaining
+        self.sample_size = sample_size
+        super().__init__(
+            f"Removing {question_name!r} leaves an eligible pool of {remaining} for a "
+            f"sample of {sample_size}. Change the eligible pool or sample size first.",
+            show_docs=False,
+        )
+
+
 class SurveyCreationError(SurveyError):
     """
     Exception raised when there's an error creating or modifying a survey.

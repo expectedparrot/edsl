@@ -315,8 +315,11 @@ def test_drop_that_would_break_draw_preserves_survey_and_destination(tmp_path):
     source = path.read_bytes()
     output.write_bytes(b"published")
     result = CliRunner().invoke(app, ["surveys", "drop-question", str(path), "--question", "q1", "-o", str(output)])
-    assert result.exit_code != 0
-    assert "Change the eligible pool or sample size" in json.loads(result.output)["error"]["message"]
+    assert result.exit_code == 5
+    diagnostic = json.loads(result.output)["error"]
+    assert diagnostic["code"] == "VALIDATION_ERROR"
+    assert "set-question-sampling" in diagnostic["suggestion"]
+    assert diagnostic["details"] == [{"question": "q1", "remaining_eligible": 1, "sample_size": 2}]
     assert path.read_bytes() == source and output.read_bytes() == b"published"
 
 

@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from .survey import Survey
     from ..instructions import Instruction, ChangeInstruction
 
-from .exceptions import SurveyError, SurveyCreationError
+from .exceptions import SurveyError, SurveyCreationError, SurveySamplingCapacityError
 from .rules.rule import Rule
 from .base import RulePriority, EndOfSurvey
 
@@ -243,10 +243,7 @@ class EditSurvey:
             remaining = len(sampling["eligible_questions"])
             size = sampling["sample_size"]
             if remaining < size:
-                raise SurveyError(
-                    f"Removing {name!r} leaves an eligible pool of {remaining} for a "
-                    f"sample of {size}. Change the eligible pool or sample size first."
-                )
+                raise SurveySamplingCapacityError(name, remaining, size)
             if name in sampling["required_questions"]:
                 sampling["required_questions"].remove(name)
             survey._question_sampling = sampling

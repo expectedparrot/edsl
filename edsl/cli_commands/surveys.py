@@ -788,6 +788,8 @@ def register(surveys_group: click.Group) -> None:
         Example:
           ep surveys drop-question survey.ep --question q1
         """
+        from edsl.surveys.exceptions import SurveySamplingCapacityError
+
         try:
             survey = _load_survey(survey_path)
             survey = survey.delete_question(question_name)
@@ -797,6 +799,14 @@ def register(surveys_group: click.Group) -> None:
             output(_survey_summary(survey, saved=saved))
         except SystemExit:
             raise
+        except SurveySamplingCapacityError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Use ep surveys set-question-sampling --help to revise the draw.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "remaining_eligible": exc.remaining,
+                          "sample_size": exc.sample_size}],
+            )
         except Exception as e:
             error(
                 "SURVEYS_DROP_QUESTION_ERROR",
