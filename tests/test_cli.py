@@ -6686,19 +6686,22 @@ class TestResults:
 
         results = Results.example()
         field = "how_feeling"
-        target = next(row.answer[field] for row in results if row.answer[field] != results[0].answer[field])
+        target = "included"
+        for index, row in enumerate(results):
+            row.answer[field] = target if index in (1, 2) else "other"
+            row.answer["record_id"] = index
         path = tmp_path / "records.json"
         path.write_text(json.dumps(results.to_dict(), default=str))
         dest = tmp_path / "selected.json"
         args = [
-            "results", "export", str(path), "--column", "answer." + field,
+            "results", "export", str(path), "--column", "answer.record_id",
             "--filter", f"answer.{field} == {target!r}", "--format", "json", "--output", str(dest),
         ]
         runner = CliRunner()
         limited = runner.invoke(cli_module.app, [*args, "--limit", "1"])
         assert limited.exit_code == 0, limited.output
         assert json.loads(limited.stdout)["data"]["row_count"] == 1
-        assert json.loads(dest.read_text()) == [{"answer." + field: target}]
+        assert json.loads(dest.read_text()) == [{"answer.record_id": 1}]
         empty = runner.invoke(cli_module.app, [*args, "--limit", "0"])
         assert empty.exit_code == 0 and json.loads(dest.read_text()) == []
 
