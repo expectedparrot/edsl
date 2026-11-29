@@ -200,3 +200,7 @@ def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
                 bad = 'SELECT COUNT("typo")'
                 _check_quoted_columns(conn, bad)
                 conn.execute(bad)
+            quoted_typo = 'SELECT "count(""id"")" FROM (SELECT 1 AS [count(`id`)])'
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                _check_quoted_columns(conn, quoted_typo)
+                conn.execute(quoted_typo)

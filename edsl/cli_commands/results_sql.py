@@ -36,55 +36,47 @@ def _check_quoted_columns(database, statement):
         database.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
         return
 
+    identifiers = {}
+
     def strict_identifier(match):
         token = match[0]
         if token.startswith(("--", "/*")):
             return " "
         if token.startswith('"'):
             name = token[1:-1].replace('""', '"')
+            identifiers[token] = name
             return "`" + name.replace("`", "``") + "`"
         return token
 
+    def compile_only(sql):
+        sql = sql.lstrip(" \t\r\n\f;\ufeff")
+        if not re.match(r"EXPLAIN\b", sql, re.IGNORECASE):
+            sql = "EXPLAIN " + sql
+        database.execute(sql)
+
     strict_sql = _SQL_TOKENS.sub(strict_identifier, statement)
-    if strict_sql == statement:
+    if not identifiers:
         return
-
-    # EXPLAIN resolves aliases and CTEs without reading the rows. Execute the
-    # original SQL afterwards, including its original expression headers.
-    strict_sql = strict_sql.lstrip(" \t\r\n\f;\ufeff")
-    if not re.match(r"EXPLAIN\b", strict_sql, re.IGNORECASE):
-        strict_sql = "EXPLAIN " + strict_sql
-    while True:
-        try:
-            database.execute(strict_sql)
-            return
-        except sqlite3.OperationalError as exc:
-            # SQLite names an unaliased subquery expression after its SQL text.
-            # If the quote conversion changed that generated name, translate
-            # the outer reference as well, e.g. [count("id")] -> [count(`id`)].
-            if not str(exc).startswith("no such column: "):
-                raise
-            missing = str(exc).removeprefix("no such column: ")
-            if '"' not in missing:
-                raise
-
-            def fix_reference(match):
+    try:
+        compile_only(strict_sql)
+    except sqlite3.OperationalError as exc:
+        if not str(exc).startswith("no such column: ") or '"' not in str(exc):
+            raise
+        # An outer query may refer to an implicit header like [count("id")].
+        # Requoting the inner expression changes that header in the probe.
+        # Check each spelling in isolation against the original query scopes.
+        for spelling, name in identifiers.items():
+            def check_one(match):
                 token = match[0]
-                if token.startswith("["):
-                    name = token[1:-1]
-                elif token.startswith("`"):
-                    name = token[1:-1].replace("``", "`")
-                else:
-                    return token
-                if name != missing and not missing.endswith("." + name):
-                    return token
-                fixed_name = _SQL_TOKENS.sub(strict_identifier, name)
-                return "`" + fixed_name.replace("`", "``") + "`" if fixed_name != name else token
+                return strict_identifier(match) if token == spelling or token.startswith(("--", "/*")) else token
 
-            revised = _SQL_TOKENS.sub(fix_reference, strict_sql)
-            if revised == strict_sql:
-                raise
-            strict_sql = revised
+            try:
+                compile_only(_SQL_TOKENS.sub(check_one, statement))
+            except sqlite3.OperationalError as probe_error:
+                missing = str(probe_error).removeprefix("no such column: ")
+                if missing == name or missing.endswith("." + name):
+                    raise
+    # The caller executes the original query, preserving expression headers.
 
 
 
