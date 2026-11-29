@@ -226,14 +226,14 @@ def _coverage(left, lookup, fields, id_field, max_examples, require_match, requi
 )
 @click.option(
     "--id-field",
-    help="Include this input identifier in the unmatched row examples.",
+    help="Include this input identifier in coverage and duplicate-key examples.",
 )
 @click.option(
     "--max-examples",
     type=click.IntRange(min=0),
     default=10,
     show_default=True,
-    help="Maximum unmatched rows to include in the receipt. Counts always cover all rows.",
+    help="Maximum examples per diagnostic. Counts always cover all rows.",
 )
 @click.option(
     "--require-match",

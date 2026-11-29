@@ -16,4 +16,4 @@ Use the installed CLI help and `edsl:edsl-surveys` for current APIs. A scenario 
 
 This skill covers EDSL file and object conventions only. Study design choices, cost approval, remote execution policies, reporting workflows, and EP Agent scaffolds belong to the separately managed EP Agent environment (`ep-agent:workflow-file-layout`, `ep-agent:workflow-model-selection`).
 
-To enrich one saved ScenarioList from another, use `ep scenarios join visits.ep rates.ep --on site --on period --id-field visit_id --output priced.ep`. Read the unmatched row count and examples before using the result in a job.
+To enrich one saved ScenarioList from another, use `ep scenarios join visits.ep rates.ep --on site --on period --id-field visit_id --output priced.ep`. When choosing between lookup tables, run the join on each candidate with `--check-only --require-value FIELD --id-field ID`. This reports each affected input record, including repeated keys. Read the unmatched and incomplete counts and their examples. If examples are truncated and you need every ID, increase `--max-examples`. Use the same required fields when saving the chosen join.
