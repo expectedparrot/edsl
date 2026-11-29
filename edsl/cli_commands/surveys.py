@@ -366,7 +366,7 @@ def register(surveys_group: click.Group) -> None:
                   help="Show the instruction only at these named questions. Repeat for more questions.")
     def add_instruction(survey_path: str, name: str, text: str, preamble: str, output_path: str | None,
                         before: str | None, target_questions: tuple[str, ...]):
-        """Add an Instruction object to a Survey.
+        """Add a reminder to selected questions or a survey section.
 
         Example:
           ep surveys add-instruction survey.ep --name intro --text instructions.txt

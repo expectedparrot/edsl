@@ -300,6 +300,7 @@ def surveys(ctx):
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
       ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
+      ep surveys add-instruction survey.ep --name cue --text cue.txt --for-question rating --output revised.ep
       ep surveys questions survey.ep
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep

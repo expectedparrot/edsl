@@ -196,6 +196,9 @@ def register(group):
     ):
         """Change selected fields while keeping the rest of the question and survey.
 
+        To keep approved wording and add a reminder to selected model prompts,
+        use ep surveys add-instruction with --for-question for each target.
+
         To revise an AI interview guide and check the saved settings:
 
         \b
