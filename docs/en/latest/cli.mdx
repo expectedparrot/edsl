@@ -322,6 +322,10 @@ ep surveys show survey.ep --markdown --with-question-names --with-question-types
 ep surveys show results.ep --markdown --with-question-names --expand-options > appendix.md
 ```
 
+With JSON output, each routing rule includes its condition (`expression`) and
+its effect (`when_true`). For example, `Skip entry_method and continue at next_visit`
+means a matching respondent bypasses the locker-entry question.
+
 Use either heading flag independently. With both flags, a heading reads
 `3. [age] “What is your age?” (numerical)`. By default it reads `3. “What is your age?”`.
 Dropdowns show the first five choices and a count of the remaining choices. Add

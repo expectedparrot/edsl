@@ -105,6 +105,8 @@ def test_embedded_show_routing_paging_and_edit_boundary(tmp_path):
     Results(survey=survey, data=[]).git.save(results, sync_coop=False)
     original = results.read_bytes()
     runner = CliRunner()
+    shown = runner.invoke(app, ["surveys", "show", str(results)])
+    assert json.loads(shown.stdout)["data"]["rules"][0]["when_true"] == "Skip explain and end the survey"
     selected = runner.invoke(app, ["surveys", "show", str(results), "--markdown", "--page", "2", "--page-size", "1"])
     assert selected.exit_code == 0, selected.output
     assert "Tell us why." in selected.stdout and "Skip this question" in selected.stdout
@@ -118,3 +120,18 @@ def test_embedded_show_routing_paging_and_edit_boundary(tmp_path):
     message = json.loads(unsupported.stdout)["error"]
     assert message["code"] == "UNSUPPORTED_OBJECT" and "AgentList" in message["message"]
     assert f"ep inspect '{panel}'" in message["suggestion"]
+
+
+
+def test_named_rule_effects_preserve_field_case():
+    from edsl.cli_commands.surveys import _survey_summary
+
+    survey = Survey([
+        QuestionFreeText(question_name=name, question_text=name)
+        for name in ["first", "middle", "lastItem"]
+    ])
+    survey.add_skip_rule("middle", "{{ first.answer }} == 'skip'")
+    survey.add_rule("first", "{{ first.answer }} == 'jump'", "lastItem")
+    survey.add_stop_rule("first", "{{ first.answer }} == 'stop'")
+    effects = {rule["when_true"] for rule in _survey_summary(survey)["rules"]}
+    assert effects == {"Skip middle and continue at lastItem", "Continue at lastItem", "End the survey"}

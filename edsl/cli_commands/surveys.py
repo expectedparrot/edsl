@@ -1139,8 +1139,16 @@ def _question_summary(question) -> dict:
 
 
 def _rule_summary(rule, question_names) -> dict:
+    question = question_names[rule.current_q] if rule.current_q in range(len(question_names)) else None
+    target = rule.next_q
+    if isinstance(target, int) and 0 <= target < len(question_names):
+        next_name = question_names[target]
+        effect = f"Skip {question} and continue at {next_name}" if rule.before_rule else f"Continue at {next_name}"
+    else:
+        effect = f"Skip {question} and end the survey" if rule.before_rule else "End the survey"
     return {
-        "question": question_names[rule.current_q] if rule.current_q in range(len(question_names)) else None,
+        "question": question,
+        "when_true": effect,
         "current_q": rule.current_q,
         "expression": rule.expression,
         "next_q": rule.next_q,
