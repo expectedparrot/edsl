@@ -8,6 +8,8 @@ tags: [edsl, surveys]
 
 Use this skill for EDSL API questions about survey construction and for implementing survey objects. Check installed-version help and schemas when CLI details may differ.
 
+When someone asks for a survey draft, save it as a local `.ep` file. Reopen it with `ep surveys show survey.ep` (use the filename you saved), check the questions, and give the researcher the file path. If they haven’t said how they’ll use it, offer to pilot it with simulated respondents or send it to people by link or email. Wait for their choice before running or sharing the survey.
+
 EDSL questions are stateless by default. To reuse an earlier answer in later wording, pipe it with `{{ question_name.answer }}`.
 
 When a respondent must **explain a rating or decision**, give the follow-up targeted memory of the question that elicited it. For example, after adding a free-text question named `why` following `rating`, run `ep surveys set-memory survey.ep --target why=rating` (Python: `survey.add_targeted_memory("why", "rating")`). The follow-up receives the earlier question and its answer, including scenario details rendered in that question. If essential details appeared elsewhere, include those details explicitly. Inspect a saved follow-up prompt and check for both the actual answer and the evidence the respondent saw.
