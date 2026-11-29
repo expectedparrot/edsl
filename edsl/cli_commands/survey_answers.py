@@ -22,6 +22,7 @@ _REPORT_COLUMNS = (
     "case_id",
     "question",
     "question_type",
+    "selection_count",
     "expected",
     "observed",
     "passed",
@@ -198,12 +199,13 @@ def _check_cases(survey, items):
                 exit_code=EXIT_USAGE,
             )
 
+        saved = questions[question]
         if question not in models:
-            models[question] = questions[question].response_model
+            models[question] = saved.response_model
         check = {
             "case_id": case_id,
             "question": question,
-            "question_type": questions[question].question_type,
+            "question_type": saved.question_type,
         }
         try:
             validated = models[question].model_validate({"answer": item["answer"]})
@@ -214,6 +216,18 @@ def _check_cases(survey, items):
                 observed="accept",
                 normalized_answer=validated.model_dump(mode="json")["answer"],
             )
+        if saved.question_type == "checkbox" and isinstance(item["answer"], list):
+            count = len(item["answer"])
+            check["selection_count"] = count
+            if check["observed"] == "accept" and saved.permissive:
+                outside_min = saved.min_selections is not None and count < saved.min_selections
+                outside_max = saved.max_selections is not None and count > saved.max_selections
+                if outside_min or outside_max:
+                    check["reason"] = (
+                        f"The saved checkbox accepts {count} selections because permissive is true "
+                        f"(min_selections={saved.min_selections}, max_selections={saved.max_selections}). "
+                        "Set permissive to false on this question to enforce its configured limits."
+                    )
         if "expected" in item:
             check.update(
                 expected=item["expected"],

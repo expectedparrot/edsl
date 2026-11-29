@@ -19,6 +19,12 @@ Rejected values, normalized answers and expectation mismatches appear in the JSO
 Use `--output audit.csv` to save all decisions, including mismatches. Repeat
 `--column` to choose the report fields and their order.
 
+For checkbox limits, test an empty selection, a valid boundary, and one over the
+maximum. Each check reports the submitted `selection_count`. If an out-of-range
+answer is accepted because `permissive` is true, the observation explains why.
+For a hard limit, change that question's `permissive` setting to false and
+repeat the checks against the saved survey.
+
 For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
 
 Choose the grid type by the answer you need for **each row**. For one rating per row,

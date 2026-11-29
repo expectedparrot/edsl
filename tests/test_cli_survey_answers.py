@@ -147,3 +147,31 @@ def test_response_schema_invalid_input_leaves_existing_report_intact(tmp_path):
     )
     assert result.exit_code and json.loads(result.output)["status"] == "error"
     assert target.read_text() == "prior"
+
+
+def test_checkbox_checks_explain_advisory_counts(tmp_path):
+    from edsl import QuestionCheckBox
+
+    survey = Survey([QuestionCheckBox(question_name="sessions", question_text="Select two.",
+                                      question_options=["A", "B", "C"], min_selections=2,
+                                      max_selections=2)])
+    data = survey.to_dict()
+    data["questions"][0]["permissive"] = True
+    path = tmp_path / "survey.json"
+    path.write_text(json.dumps(data))
+    cases = [
+        {"question": "sessions", "answer": [], "expected": "reject"},
+        {"question": "sessions", "answer": ["A", "B"]},
+        {"question": "sessions", "answer": ["A", "B", "C"]},
+        {"question": "sessions", "answer": ["Unknown"]},
+    ]
+    args = ["surveys", "check-answers", str(path), "--cases", "-"]
+    result = CliRunner().invoke(app, args, input=json.dumps(cases))
+    assert result.exit_code == 5, result.output
+    checks = json.loads(result.output)["error"]["details"]
+    assert [c["selection_count"] for c in checks] == [0, 2, 3, 1]
+    assert [c["observed"] for c in checks] == ["accept", "accept", "accept", "reject"]
+    for index in (0, 2):
+        assert "permissive is true" in checks[index]["reason"]
+    assert "reason" not in checks[1]
+    assert "permissive is true" not in checks[3]["reason"]
