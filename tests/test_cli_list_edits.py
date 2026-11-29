@@ -186,10 +186,24 @@ def test_agent_name_lookup_and_edit_match_printed_badges(tmp_path):
         invoke(command, ["--index", "1", "--name", "007", *flags], 2)
     invoke("edit-item", ["--name", "007", "--insert", '{"traits":{}}', "-o", str(target)], 2)
     assert not target.exists()
-    assert invoke("edit-item", ["--name", "007", *patch])["data"]["index"] == 3
+    receipt = invoke("edit-item", ["--name", "007", *patch])["data"]
+    assert receipt["index"] == 3
+    assert receipt["patch"] == {"before": {"traits": {"depot": "D"}}, "after": {"traits": {"depot": "E"}}}
     saved = AgentList.git.load(target, sync_coop=False)
     assert [a.traits["depot"] for a in saved] == ["A", "B", "C", "E"]
     assert saved[3].instruction == agents[3].instruction
     assert path.read_bytes() == original
     invoke("edit-item", ["--name", "007", "--remove", "-o", str(target)])
     assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == [7, "7", "07"]
+
+
+
+def test_agent_patch_receipt_distinguishes_absent_and_null(tmp_path):
+    path = tmp_path / "panel.ep"
+    AgentList([Agent(name="Noor", traits={"hours": None, "team": "Hills"})]).git.save(path, sync_coop=False)
+    patch = '{"traits":{"hours":0,"notes":null}}'
+    result = CliRunner().invoke(app, ["agents", "edit-item", str(path), "--name", "Noor", "--patch", patch])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["patch"] == {
+        "before": {"traits": {"hours": None}}, "after": {"traits": {"hours": 0, "notes": None}}
+    }

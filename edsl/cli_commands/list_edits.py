@@ -41,6 +41,7 @@ def register(group, object_type):
     if object_type == "AgentList":
         patch_help += (
             ' Put agent traits under "traits", e.g. {"traits":{"region":"North"}}.'
+            " Returns the previous and saved values for supplied fields."
         )
 
     @group.command("edit-item")
@@ -118,14 +119,18 @@ def register(group, object_type):
                     items[index] = item
             saved = save_edsl_object(items, destination or path, sync_coop=False)
             if not raw_output_written(saved):
-                output(
-                    {
-                        "object_type": object_type,
-                        "index": index,
-                        "item_count": len(items),
-                        "saved": saved,
+                receipt = {
+                    "object_type": object_type,
+                    "index": index,
+                    "item_count": len(items),
+                    "saved": saved,
+                }
+                if object_type == "AgentList" and patch is not None:
+                    receipt["patch"] = {
+                        "before": _requested_fields(original, fields),
+                        "after": _requested_fields(recorded, fields),
                     }
-                )
+                output(receipt)
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
@@ -153,6 +158,18 @@ def _explain_misplaced_traits(original, recorded, fields):
         suggestion=f"Use --patch {argument}",
         exit_code=EXIT_VALIDATION,
     )
+
+
+def _requested_fields(data, patch):
+    """Project the saved record onto the patch, preserving absent versus null."""
+    selected = {}
+    for key, requested in patch.items():
+        if key in data:
+            value = data[key]
+            if isinstance(value, dict) and isinstance(requested, dict):
+                value = _requested_fields(value, requested)
+            selected[key] = value
+    return selected
 
 
 def _merge_fields(original, patch):
