@@ -65,10 +65,15 @@ def _check_quoted_columns(database, statement):
         # An outer query may refer to an implicit header like [count("id")].
         # Requoting the inner expression changes that header in the probe.
         # Check each spelling in isolation against the original query scopes.
-        for spelling, name in identifiers.items():
+        # Two occurrences of the same name may belong to different query scopes.
+        for occurrence in _SQL_TOKENS.finditer(statement):
+            spelling = occurrence[0]
+            if spelling not in identifiers:
+                continue
+            name = identifiers[spelling]
             def check_one(match):
                 token = match[0]
-                return strict_identifier(match) if token == spelling or token.startswith(("--", "/*")) else token
+                return strict_identifier(match) if match.start() == occurrence.start() or token.startswith(("--", "/*")) else token
 
             try:
                 compile_only(_SQL_TOKENS.sub(check_one, statement))
@@ -93,7 +98,7 @@ def _read_only(action, arg1, arg2, database, source):
 def _add_results_table(database, name, path, selected=()):
     from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
 
-    dataset = load_results_object(str(path)).select(*selected)
+    dataset = load_results_object(str(path), sync_coop=False).select(*selected)
     columns, rows = dataset.make_tabular(remove_prefix=False)
     _add_sqlite_table(database, name, columns, rows)
     return columns
@@ -280,6 +285,10 @@ def results_sql(
                     columns_by_table[name] = _add_csv_table(database, name, path)
                 else:
                     columns_by_table[name] = _add_results_table(database, name, path)
+            # SQLite connects JSON virtual tables lazily and reads their schema.
+            # Initialize the available modules before making the connection read-only.
+            for module, in database.execute("SELECT name FROM pragma_module_list WHERE name IN ('json_each','json_tree')"):
+                database.execute(f"SELECT * FROM {module}('[]') LIMIT 0")
             database.set_authorizer(_read_only)
             _check_quoted_columns(database, statement)
             cursor = database.execute(statement)

@@ -42,6 +42,7 @@ def test_cli_preview_csv_and_failure_preserve_output(tmp_path):
         assert r.exit_code == code, r.output
         return json.loads(r.output)
 
+    assert invoke(["--query", "SELECT value FROM json_each('[2,3]')"])["data"]["rows"] == [{"value": 2}, {"value": 3}]
     qry = "SELECT [answer.how_feeling] AS feeling FROM self ORDER BY rowid"
     got = invoke(["--query", qry, "--limit", "2"])["data"]
     assert got["truncated"] and len(got["rows"]) == 2
@@ -200,6 +201,10 @@ def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
                 bad = 'SELECT COUNT("typo")'
                 _check_quoted_columns(conn, bad)
                 conn.execute(bad)
+            mixed_scopes = 'SELECT s.[count("id")], "id" FROM (SELECT count("id") FROM (SELECT 1 AS id)) AS s'
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                _check_quoted_columns(conn, mixed_scopes)
+                conn.execute(mixed_scopes)
             quoted_typo = 'SELECT "count(""id"")" FROM (SELECT 1 AS [count(`id`)])'
             with pytest.raises(sqlite3.OperationalError, match="no such column"):
                 _check_quoted_columns(conn, quoted_typo)
