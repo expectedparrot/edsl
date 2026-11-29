@@ -357,9 +357,11 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         5
         """
 
-        from ..utilities.verbatim import VerbatimFragments
+        from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
 
-        fragments = VerbatimFragments()
+        fragments = primary_replacement.get(CONTEXT_KEY)
+        if not isinstance(fragments, VerbatimFragments):
+            fragments = VerbatimFragments()
         template_vars = TemplateVars()
         new_text, captured_vars = self._render(
             str(self), primary_replacement, template_vars, fragments, **additional_replacements
