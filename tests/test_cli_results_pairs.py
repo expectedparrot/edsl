@@ -12,7 +12,7 @@ def save_rows(tmp_path, specs):
     survey = Survey(
         [QuestionFreeText(question_name="q", question_text="What is your choice?")]
     )
-    models = {"A": Model("test"), "B": Model("gpt-4o-mini")}
+    models = {"A": Model("test"), "B": Model("gpt-4o-mini", service_name="openai")}
     rows = [
         Result(
             agent=Agent(traits={"badge": badge}),
