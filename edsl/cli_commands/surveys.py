@@ -816,22 +816,39 @@ def register(surveys_group: click.Group) -> None:
     @surveys_group.command("questions")
     @click.argument("survey_path")
     @click.option("--ref", "--commit", help="Read the questions at a local package revision from ep log.")
-    def survey_questions(survey_path: str, ref: str | None):
+    @click.option("--question", "names", multiple=True, help="Show the full saved definition of this question. Repeat for several names.")
+    @click.option("--full", is_flag=True, help="Show the full saved definitions of all listed questions.")
+    def survey_questions(survey_path: str, ref: str | None, names: tuple[str, ...], full: bool):
         """List questions from a Survey or the instrument saved inside Jobs or Results.
 
         Example:
           ep surveys questions survey.ep
+          ep surveys questions survey.ep --question day_passes
+          ep surveys questions survey.ep --full
         """
         try:
             source, survey = _read_stored_survey(survey_path, ref=ref)
             mismatch = package_content_warning(source, survey_path, ref=ref)
+            requested = set(names)
+            unknown = requested.difference(survey.question_names)
+            if unknown:
+                error(
+                    "UNKNOWN_QUESTION",
+                    "Unknown survey question(s): " + ", ".join(sorted(unknown)),
+                    suggestion="Available questions: " + ", ".join(survey.question_names),
+                    exit_code=EXIT_VALIDATION,
+                )
+            questions = [q for q in survey.questions if not requested or q.question_name in requested]
             output(
                 {
                     "object_type": "Survey",
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
-                    "question_count": len(survey.questions),
-                    "questions": [_question_summary(q) for q in survey.questions],
+                    "question_count": len(questions),
+                    "questions": [
+                        q.to_dict(add_edsl_version=False) if full or names else _question_summary(q)
+                        for q in questions
+                    ],
                 },
                 warnings=[mismatch] if mismatch else None,
             )
@@ -1132,7 +1149,11 @@ def _question_summary(question) -> dict:
         data["model_override"] = model_override(question)
     if hasattr(question, "question_options"):
         data["question_options"] = getattr(question, "question_options")
-    for attr in ("option_labels", "min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections"):
+    for attr in (
+        "option_labels", "min_value", "max_value", "question_items",
+        "num_selections", "min_selections", "max_selections",
+        "budget_sum", "prices", "answer_keys", "value_types",
+    ):
         if hasattr(question, attr):
             data[attr] = getattr(question, attr)
     return data

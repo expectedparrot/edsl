@@ -135,3 +135,36 @@ def test_named_rule_effects_preserve_field_case():
     survey.add_stop_rule("first", "{{ first.answer }} == 'stop'")
     effects = {rule["when_true"] for rule in _survey_summary(survey)["rules"]}
     assert effects == {"Skip middle and continue at lastItem", "Continue at lastItem", "End the survey"}
+
+
+def test_list_design_settings_and_read_exact_saved_questions(tmp_path):
+    from edsl import QuestionBudget, QuestionDemand, QuestionDict
+
+    budget, demand, details = QuestionBudget.example(), QuestionDemand.example(), QuestionDict.example()
+    survey = Survey([budget, demand, details])
+    runner = CliRunner()
+    for source in (survey, survey.by(Model("test")), Results(survey=survey, data=[])):
+        package = tmp_path / f"{type(source).__name__}.ep"
+        source.git.save(package, sync_coop=False)
+        original = package.read_bytes()
+
+        def read(*args):
+            result = runner.invoke(app, ["surveys", "questions", str(package), *args])
+            assert result.exit_code == 0, result.output
+            return json.loads(result.stdout)["data"]
+
+        listed = read()["questions"]
+        assert listed[0]["budget_sum"] == budget.budget_sum
+        assert listed[1]["prices"] == demand.prices
+        assert listed[2]["answer_keys"] == details.answer_keys
+        assert listed[2]["value_types"] == details.value_types
+        expected = [q.to_dict(add_edsl_version=False) for q in survey.questions]
+        assert read("--full")["questions"] == expected
+        subset = read("--question", details.question_name, "--question", budget.question_name)
+        assert subset["question_count"] == 2
+        assert subset["questions"] == [expected[0], expected[2]]
+        unknown = runner.invoke(app, ["surveys", "questions", str(package),
+                                      "--question", budget.question_name, "--question", "missing"])
+        assert unknown.exit_code == 5
+        assert demand.question_name in json.loads(unknown.stdout)["error"]["suggestion"]
+        assert package.read_bytes() == original
