@@ -192,6 +192,9 @@ def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
             result = conn.execute(query)
             assert result.fetchone() == (3, 'it\'s "fine"', 1)
             assert [c[0] for c in result.description] == ['x"y', 'strange"name', 'count("odd`column")']
+            derived = 'SELECT s.[count("id")] FROM (SELECT count("id") FROM (SELECT 1 AS id)) AS s'
+            _check_quoted_columns(conn, derived)
+            assert conn.execute(derived).fetchone() == (1,)
             _check_quoted_columns(conn, '/* "skip" */ EXPLAIN SELECT 1 AS "step"')
             with pytest.raises(sqlite3.OperationalError, match="no such column"):
                 bad = 'SELECT COUNT("typo")'

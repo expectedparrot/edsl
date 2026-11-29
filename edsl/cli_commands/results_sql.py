@@ -40,19 +40,51 @@ def _check_quoted_columns(database, statement):
         token = match[0]
         if token.startswith(("--", "/*")):
             return " "
-        if not token.startswith('"'):
-            return token
-        name = token[1:-1].replace('""', '"')
-        return "`" + name.replace("`", "``") + "`"
+        if token.startswith('"'):
+            name = token[1:-1].replace('""', '"')
+            return "`" + name.replace("`", "``") + "`"
+        return token
 
     strict_sql = _SQL_TOKENS.sub(strict_identifier, statement)
-    if strict_sql != statement:
-        # Ask SQLite itself to resolve names, including aliases and CTEs. Only
-        # compile here. Execute the original SQL to preserve expression headers.
-        strict_sql = strict_sql.lstrip(" \t\r\n\f;\ufeff")
-        if not re.match(r"EXPLAIN\b", strict_sql, re.IGNORECASE):
-            strict_sql = "EXPLAIN " + strict_sql
-        database.execute(strict_sql)
+    if strict_sql == statement:
+        return
+
+    # EXPLAIN resolves aliases and CTEs without reading the rows. Execute the
+    # original SQL afterwards, including its original expression headers.
+    strict_sql = strict_sql.lstrip(" \t\r\n\f;\ufeff")
+    if not re.match(r"EXPLAIN\b", strict_sql, re.IGNORECASE):
+        strict_sql = "EXPLAIN " + strict_sql
+    while True:
+        try:
+            database.execute(strict_sql)
+            return
+        except sqlite3.OperationalError as exc:
+            # SQLite names an unaliased subquery expression after its SQL text.
+            # If the quote conversion changed that generated name, translate
+            # the outer reference as well, e.g. [count("id")] -> [count(`id`)].
+            if not str(exc).startswith("no such column: "):
+                raise
+            missing = str(exc).removeprefix("no such column: ")
+            if '"' not in missing:
+                raise
+
+            def fix_reference(match):
+                token = match[0]
+                if token.startswith("["):
+                    name = token[1:-1]
+                elif token.startswith("`"):
+                    name = token[1:-1].replace("``", "`")
+                else:
+                    return token
+                if name != missing and not missing.endswith("." + name):
+                    return token
+                fixed_name = _SQL_TOKENS.sub(strict_identifier, name)
+                return "`" + fixed_name.replace("`", "``") + "`" if fixed_name != name else token
+
+            revised = _SQL_TOKENS.sub(fix_reference, strict_sql)
+            if revised == strict_sql:
+                raise
+            strict_sql = revised
 
 
 
