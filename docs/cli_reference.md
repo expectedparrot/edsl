@@ -384,8 +384,17 @@ ep surveys add-question library.ep --question-type matrix --question-name rating
 
 Use repeated `--question-item` for fixed row labels. If a saved matrix wraps the
 checkbox answer in a one-element list, `ep validate --file library.ep` returns
-a `NESTED_MATRIX_ROWS` warning. Its `patch` can be passed as JSON to
-`ep surveys update-question library.ep ratings --patch`.
+a `NESTED_MATRIX_ROWS` warning. Pass the JSON object from the warning's `patch`
+field to `ep surveys update-question library.ep ratings --patch`.
+
+Rehearse two different ratings in a local test interview. The test checks the
+decoded answers and requires no provider calls.
+
+```bash
+ep jobs build --survey library.ep --output test-job.ep
+replies='{"used":["Printing","Story time"],"ratings":{"Printing":"Poor","Story time":"Excellent"}}'
+ep jobs test-case test-job.ep --responses "$replies" --expect "$replies"
+```
 
 ## Pagination
 
