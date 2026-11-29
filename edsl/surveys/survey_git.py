@@ -158,8 +158,31 @@ def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
     manifest = _load_manifest_at_ref(path, ref)
     return [
         gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
-        for question_id in manifest["question_order"]
+        for question_id in manifest.get("question_order", [])
     ]
+
+
+def _export_revision(path: Path, ref: str, worktree: Path, archive: Path) -> None:
+    """Copy committed survey records to an independent, single-commit package."""
+    manifest = _load_manifest_at_ref(path, ref)
+    for key in ("remotes", "remote", "primary_remote", "object_uuid", "remote_url"):
+        manifest.pop(key, None)
+    _init_package(worktree)
+    gitpkg.write_manifest_dict(worktree, manifest)
+    files = gitpkg.git(path, "ls-tree", "-r", "-z", "--name-only", ref,
+                       "--", "questions", "metadata", capture=True)
+    for name in filter(None, files.split("\0")):
+        folder, _, filename = name.partition("/")
+        if folder not in {"questions", "metadata"} or not filename.endswith(".json"):
+            continue
+        if Path(filename).name != filename or "\\" in filename:
+            raise ValueError(f"Unsupported survey record path {name!r}")
+        record = gitpkg.read_json_at_ref(path, name, ref, error_cls=SurveyGitError)
+        (worktree / folder / filename).write_text(
+            json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    gitpkg.commit_paths(worktree, ".", message=f"Recovered from {ref}")
+    gitpkg.pack_package_archive(worktree, archive, package_suffix=PACKAGE_SUFFIX)
 
 
 def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:

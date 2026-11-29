@@ -56,11 +56,10 @@ def find_revisions(survey_path, criteria, limit, destination):
     \b
     ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}'
     """
-    from edsl import Survey
     from edsl.surveys.survey_git import (
         SurveyGitPackage,
         _read_questions_at_ref,
-        _read_survey_dict_at_ref,
+        _export_revision,
     )
 
     try:
@@ -97,8 +96,8 @@ def find_revisions(survey_path, criteria, limit, destination):
 
     matches = []
     match_count = 0
-    try:
-        with ExitStack() as stack:
+    with ExitStack() as stack:
+        try:
             tree = _open_tree(survey_path.resolve(), stack)
             commits = SurveyGitPackage(tree).log()
             for entry in commits:
@@ -108,42 +107,45 @@ def find_revisions(survey_path, criteria, limit, destination):
                     match_count += 1
                     if len(matches) < limit:
                         matches.append(entry)
-            if destination and match_count == 1:
-                selected = _read_survey_dict_at_ref(tree, matches[0]["commit"])
-    except Exception as exc:
-        error(
-            "SURVEY_HISTORY_ERROR",
-            str(exc),
-            suggestion="Check the local Survey package with ep log.",
-            exit_code=EXIT_VALIDATION,
-        )
-
-    report = {
-        "path": str(survey_path),
-        "revision_count": len(commits),
-        "match_count": match_count,
-        "matches": matches,
-    }
-    if destination:
-        if match_count != 1:
+        except Exception as exc:
             error(
-                "REVISION_NOT_UNIQUE",
-                f"Found {match_count} matching revisions. Export requires exactly one.",
-                suggestion="Check the exact wording and option order, or add another --question clue.",
-                details=[report],
+                "SURVEY_HISTORY_ERROR",
+                str(exc),
+                suggestion="Check the local Survey package with ep log.",
                 exit_code=EXIT_VALIDATION,
             )
-        try:
-            source_commit = matches[0]["commit"]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=destination.parent) as staging:
-                snapshot = Path(staging) / destination.name
-                Survey.from_dict(selected).git.save(
-                    snapshot, message=f"Recovered from {source_commit}"
+
+        report = {
+            "path": str(survey_path),
+            "revision_count": len(commits),
+            "match_count": match_count,
+            "matches": matches,
+        }
+        if destination:
+            if match_count != 1:
+                error(
+                    "REVISION_NOT_UNIQUE",
+                    f"Found {match_count} matching revisions. Export requires exactly one.",
+                    suggestion="Check the exact wording and option order, or add another --question clue.",
+                    details=[report],
+                    exit_code=EXIT_VALIDATION,
                 )
-                # Publish the finished archive exclusively, including if another writer won the race.
-                os.link(snapshot, destination)
-            report["saved"] = {"path": str(destination), "source_commit": source_commit}
-        except Exception as exc:
-            error("SAVE_ERROR", str(exc), suggestion="Choose a new writable .ep path.")
+            try:
+                source_commit = matches[0]["commit"]
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with TemporaryDirectory(dir=destination.parent) as staging:
+                    snapshot = Path(staging) / destination.name
+                    _export_revision(
+                        tree, source_commit, Path(staging) / "worktree", snapshot
+                    )
+                    # Publish the finished archive exclusively, including if another writer won the race.
+                    os.link(snapshot, destination)
+                report["saved"] = {
+                    "path": str(destination),
+                    "source_commit": source_commit,
+                }
+            except Exception as exc:
+                error(
+                    "SAVE_ERROR", str(exc), suggestion="Choose a new writable .ep path."
+                )
     output(report)

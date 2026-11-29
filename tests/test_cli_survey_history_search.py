@@ -131,3 +131,43 @@ def test_match_nested_json_types_and_key_order():
     assert _matches({"settings": {"note": None, "pins": [0, True]}}, fields)
     assert not _matches({"settings": {"note": None, "pins": [False, 1]}}, fields)
     assert not _matches({}, {"settings": "null"})
+
+
+def test_export_preserves_saved_fields_and_strips_remote_identity(history, tmp_path):
+    import shutil
+    from zipfile import ZipFile
+
+    from edsl.base import git_package
+
+    path, _ = history
+    tree = git_package.unpack_package_archive(path, package_suffix=".ep")
+    try:
+        manifest = git_package.read_manifest_file(tree)
+        manifest.update(
+            object_uuid="source-only-id", remote_url="https://example.invalid/source"
+        )
+        git_package.write_manifest_dict(tree, manifest)
+        first = f"questions/{manifest['question_order'][1]}.json"
+        record = json.loads((tree / first).read_text())
+        record["permissive"] = True
+        (tree / first).write_text(json.dumps(record))
+        (tree / "metadata" / "field_notes.json").write_text('{"revision": 4}')
+        (tree / "coop_info.json").write_text('{"uuid": "source-only-id"}')
+        git_package.commit_paths(tree, ".", message="Enable permissive answers")
+        target = tmp_path / "copy.ep"
+        find(tree, [{"permissive": True}], "--output", target)
+        with ZipFile(target) as archive:
+            assert json.loads(archive.read(first)) == record
+            assert json.loads(archive.read("metadata/field_notes.json")) == {
+                "revision": 4
+            }
+            exported_manifest = json.loads(archive.read("manifest.json"))
+            assert exported_manifest["question_order"] == manifest["question_order"]
+            assert (
+                "object_uuid" not in exported_manifest
+                and "remote_url" not in exported_manifest
+            )
+            assert "coop_info.json" not in archive.namelist()
+        assert find(target, [{"permissive": True}])["data"]["revision_count"] == 1
+    finally:
+        shutil.rmtree(tree)
