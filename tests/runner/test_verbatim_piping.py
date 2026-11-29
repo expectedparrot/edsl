@@ -80,3 +80,15 @@ def test_unfiltered_author_templates_still_expand():
         {"subject": "Hi {{ shop }}", "shop": "Pine"}
     )
     assert str(result) == "Hi Pine"
+
+
+def test_invalid_nested_text_has_actionable_error_and_clean_stdout(capsys):
+    from jinja2 import TemplateSyntaxError
+
+    with pytest.raises(TemplateSyntaxError, match="prior.answer .*verbatim"):
+        Prompt("Quote: «{{ value }}».").render({"value": "Hi {{"})
+    assert capsys.readouterr().out == ""
+    # A syntax error already present in the author's template has a different cause.
+    with pytest.raises(TemplateSyntaxError) as error:
+        Prompt("Quote: {{").render({"value": "Hi"})
+    assert "verbatim" not in str(error.value)

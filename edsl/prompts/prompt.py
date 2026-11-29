@@ -6,7 +6,7 @@ import time
 import threading
 from functools import lru_cache
 
-from jinja2 import meta, Undefined
+from jinja2 import meta, TemplateSyntaxError, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from ..utilities.jinja import make_environment
@@ -357,24 +357,19 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         5
         """
 
-        try:
-            from ..utilities.verbatim import VerbatimFragments
+        from ..utilities.verbatim import VerbatimFragments
 
-            fragments = VerbatimFragments()
-            template_vars = TemplateVars()
-            new_text, captured_vars = self._render(
-                str(self), primary_replacement, template_vars, fragments, **additional_replacements
-            )
-            result = Prompt(text=fragments.restore(new_text))
-            if fragments:
-                # Lint only authored template syntax, even for an unfinished customer quote.
-                result._template_source = new_text
-            result.captured_variables = captured_vars
-            return result
-        except Exception as e:
-            print(f"Error rendering prompt: {e}")
-            raise e
-            return self
+        fragments = VerbatimFragments()
+        template_vars = TemplateVars()
+        new_text, captured_vars = self._render(
+            str(self), primary_replacement, template_vars, fragments, **additional_replacements
+        )
+        result = Prompt(text=fragments.restore(new_text))
+        if fragments:
+            # Lint only authored template syntax, even for an unfinished customer quote.
+            result._template_source = new_text
+        result.captured_variables = captured_vars
+        return result
 
     @staticmethod
     def _render(
@@ -440,7 +435,17 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
 
         for _ in range(MAX_NESTING):
             if "{{" in current_text or "{%" in current_text:
-                template = _get_compiled_template(current_text)
+                try:
+                    template = _get_compiled_template(current_text)
+                except TemplateSyntaxError as exc:
+                    if current_text == text:
+                        raise
+                    raise TemplateSyntaxError(
+                        f"{exc.message}. Substituted text contains invalid Jinja. "
+                        "To quote a value literally, apply the verbatim filter in "
+                        "the authored question, for example {{ prior.answer | verbatim }}.",
+                        exc.lineno, exc.name, exc.filename,
+                    ) from exc
 
                 _t_render = time.time()
                 rendered_text = template.render(**all_replacements)

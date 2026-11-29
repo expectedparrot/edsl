@@ -287,6 +287,9 @@ def scenarios(ctx):
 def surveys(ctx):
     """Create and inspect Survey objects.
 
+    In a simulated survey, quote a previous answer exactly with
+    {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
+
     \b
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
