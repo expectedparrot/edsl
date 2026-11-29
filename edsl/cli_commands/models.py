@@ -153,7 +153,7 @@ def saved_model_settings(model) -> dict:
     saved = model.to_dict(add_edsl_version=False)
     return {
         "model_name": saved["model"],
-        "service_name": saved["inference_service"],
+        "service_name": saved["inference_service"] if "inference_service" in saved else saved["service_name"],
         "parameters": _inspection_parameters(saved["parameters"]),
     }
 

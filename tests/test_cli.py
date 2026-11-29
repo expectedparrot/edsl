@@ -1928,6 +1928,22 @@ class TestValidate:
 # ---------------------------------------------------------------------------
 
 class TestModels:
+    def test_saved_judgment_model_settings(self, tmp_path):
+        from edsl import ModelList
+        from edsl.evaluations.model import JudgmentModel
+
+        source = tmp_path / "judges.ep"
+        ModelList([JudgmentModel()]).git.save(source, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["inspect", str(source)])
+        assert result.exit_code == 0, result.output
+        model, = json.loads(result.stdout)["data"]["models"]
+        assert model == {"model_name": "jev-latest", "service_name": "typesafe", "parameters": {}}
+        target = tmp_path / "judges.csv"
+        result = runner.invoke(cli_module.app, ["models", "export", str(source), "--output", str(target)])
+        assert result.exit_code == 0, result.output
+        assert "typesafe" in target.read_text()
+
     def test_inspect_saved_model_conditions(self, tmp_path):
         from edsl import Model, ModelList
 
