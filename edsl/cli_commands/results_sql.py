@@ -273,13 +273,25 @@ def results_sql(
             if missing.endswith(' - should this be a string literal in single-quotes?'):
                 missing = missing.split(' - should this be a string literal in single-quotes?')[0]
                 missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
-            matches = get_close_matches(missing, available, n=3, cutoff=0.65)
-            suggestion = (
-                f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
-                "Use single quotes for text literals."
-            )
-            if matches:
-                suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+            qualifier, _, suffix = missing.partition(".")
+            dotted_field = missing if missing in available else suffix
+            if "." in dotted_field and dotted_field in available:
+                identifier = '"' + dotted_field.replace('"', '""') + '"'
+                if dotted_field != missing:
+                    identifier = '"' + qualifier.replace('"', '""') + '".' + identifier
+                suggestion = (
+                    f"Use {identifier} for the loaded column {dotted_field!r}. "
+                    "Quote the entire field name, including its dot. When joining tables, "
+                    'put the table alias outside the quotes, as in t."answer.rating".'
+                )
+            else:
+                suggestion = (
+                    f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
+                    "Use single quotes for text literals."
+                )
+                matches = get_close_matches(missing, available, n=3, cutoff=0.65)
+                if matches:
+                    suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
         elif "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "

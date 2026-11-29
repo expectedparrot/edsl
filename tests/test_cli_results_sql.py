@@ -204,3 +204,19 @@ def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
             with pytest.raises(sqlite3.OperationalError, match="no such column"):
                 _check_quoted_columns(conn, quoted_typo)
                 conn.execute(quoted_typo)
+
+
+def test_dotted_column_error_supplies_executable_identifier(tmp_path):
+    src = tmp_path / "feedback.ep"
+    Results.example().git.save(src, sync_coop=False)
+    runner = CliRunner()
+    for unquoted, corrected in [
+        ("answer.how_feeling", '"answer.how_feeling"'),
+        ("s.answer.how_feeling", '"s"."answer.how_feeling"'),
+    ]:
+        args = ["results", "sql", str(src), "--query"]
+        bad = runner.invoke(app, [*args, f"SELECT {unquoted} FROM self AS s"])
+        assert bad.exit_code == 5
+        assert corrected in json.loads(bad.output)["error"]["suggestion"]
+        good = runner.invoke(app, [*args, f"SELECT {corrected} FROM self AS s"])
+        assert good.exit_code == 0, good.output

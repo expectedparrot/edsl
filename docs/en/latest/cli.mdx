@@ -435,7 +435,10 @@ ep results export results.ep \
 ### Calculate a report with SQL
 
 `ep results sql` loads a saved Results file into a local SQLite table named
-`self`, with one row per response. Put qualified column names in brackets.
+`self`, with one row per response. Quote each EDSL column name as a whole, for example
+`[scenario.branch_code]`. In a join, place the SQL table alias outside the
+identifier, as in `spring."answer.rating"`. The missing-column error shows this
+syntax when the named field is present in the loaded tables.
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 
