@@ -6,7 +6,7 @@ import json
 import shlex
 import time
 from pathlib import Path
-from uuid import UUID
+from .job_receipts import audit_receipts, same_receipt
 
 import click
 
@@ -46,11 +46,7 @@ def _verify_results_receipt(job_uuid, supplied, status):
             details=details,
             exit_code=EXIT_NOT_FOUND,
         )
-    try:
-        matches = UUID(str(issued)) == UUID(supplied)
-    except ValueError:
-        matches = issued == supplied
-    if not matches:
+    if not same_receipt(issued, supplied):
         error(
             "RESULTS_RECEIPT_MISMATCH",
             f"Job {job_uuid} published Results {issued}. The supplied receipt is {supplied}.",
@@ -61,6 +57,8 @@ def _verify_results_receipt(job_uuid, supplied, status):
 
 
 def register(jobs_group: click.Group) -> None:
+    jobs_group.add_command(audit_receipts)
+
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")
     @click.option("--agents", "agents_path", default=None, type=click.Path(exists=True), help="AgentList object package/file.")
