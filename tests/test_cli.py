@@ -6820,8 +6820,14 @@ class TestResults:
                 assert data["value"] == data["row"]["answer.q0"] == "hello"
 
     @pytest.mark.parametrize("command", ["first", "values"])
-    def test_single_column_rejects_multiple_fields(self, results_file, command):
-        result = CliRunner().invoke(cli_module.app, ["results", command, results_file, "--column", "*"])
+    @pytest.mark.parametrize("selector", ["*", "q"])
+    def test_single_column_rejects_multiple_fields(self, results_file, command, selector):
+        from pathlib import Path
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        saved["data"][0]["answer"]["q1"] = "second"
+        path.write_text(json.dumps(saved))
+        result = CliRunner().invoke(cli_module.app, ["results", command, results_file, "--column", selector])
         assert result.exit_code == 2
         err = json.loads(result.stdout)["error"]
         assert err["code"] == "USAGE_ERROR"

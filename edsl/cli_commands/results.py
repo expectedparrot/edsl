@@ -481,7 +481,16 @@ def _require_one_column(ctx, param, columns):
 
 
 def _column_values(results_obj, column, filter_expr):
-    dataset = _select_dataset(results_obj, (column,), filter_expr, None)
+    from edsl.results.exceptions import ResultsColumnNotFoundError
+
+    try:
+        dataset = _select_dataset(results_obj, (column,), filter_expr, None)
+    except ResultsColumnNotFoundError as exc:
+        error(
+            "USAGE_ERROR", str(exc),
+            "Choose one qualified column, or use ep results select for multiple columns.",
+            exit_code=EXIT_USAGE,
+        )
     keys = dataset.keys()
     if len(keys) != 1:
         error(
