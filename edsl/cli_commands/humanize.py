@@ -50,6 +50,53 @@ _ASSET_NOT_FOUND_SUGGESTION = (
 _PENDING_LOGO_ASSET_UUID = "00000000-0000-0000-0000-000000000000"
 
 
+def _load_costable_object(path: Path, *, local=False):
+    if path.is_dir() or path.suffix == ".ep":
+        return load_git_object(path, sync_coop=not local)
+    return load_openable_json(path)
+
+
+def _load_survey_object(path: str, *, local=False):
+    from edsl.surveys import Survey
+
+    obj = _load_costable_object(Path(path), local=local)
+    if not isinstance(obj, Survey):
+        error(
+            "UNSUPPORTED_OBJECT",
+            f"Expected a Survey object, got {type(obj).__name__}.",
+            exit_code=EXIT_VALIDATION,
+        )
+    return obj
+
+
+def _read_json_or_gzip(path: str) -> dict:
+    return read_serialized_object(Path(path))
+
+
+def _validate_humanize_schema(survey, schema: dict, survey_path: str) -> None:
+    from shlex import join
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema, HumanizeSchemaValidationError
+
+    try:
+        validate_humanize_schema(survey, schema)
+    except HumanizeSchemaValidationError:
+        entries = schema.get("questions") if isinstance(schema, dict) else None
+        for q in survey.questions:
+            entry = entries.get(q.question_name) if isinstance(entries, dict) else None
+            interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
+            if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
+                command = join(["ep", "surveys", "add-question", survey_path, "--replace",
+                                "--question-name", q.question_name, "--question-type", "interview",
+                                "--question-text", str(q.question_text), "--question-json",
+                                json.dumps({"interview_guide": "Ask about the participant's experience."})])
+                error("VALIDATION_ERROR",
+                      f"Interview settings on {q.question_name!r} require an interview question. "
+                      f"The saved question has type {q.question_type!r}.",
+                      suggestion=f"Replace the question in place, adapting the guide, then revalidate: {command}",
+                      exit_code=EXIT_VALIDATION)
+        raise
+
+
 def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page_count=None,
                           page_specs=(), wording_cases=None, wording_csv=None):
     """Check the local browser schema, layout, and optional approved copy."""
@@ -3115,11 +3162,6 @@ def register(humanize: click.Group) -> None:
             )
 
 
-    def _load_costable_object(path: Path, *, local=False):
-        if path.is_dir() or path.suffix == ".ep":
-            return load_git_object(path, sync_coop=not local)
-        return load_openable_json(path)
-
     def _build_humanize_schema_from_controls(
         *,
         survey,
@@ -3405,30 +3447,6 @@ def register(humanize: click.Group) -> None:
         return parsed
 
 
-    def _validate_humanize_schema(survey, schema: dict, survey_path: str) -> None:
-        from shlex import join
-        from edsl.coop.coop_humanize_schema import validate_humanize_schema, HumanizeSchemaValidationError
-
-        try:
-            validate_humanize_schema(survey, schema)
-        except HumanizeSchemaValidationError:
-            entries = schema.get("questions") if isinstance(schema, dict) else None
-            for q in survey.questions:
-                entry = entries.get(q.question_name) if isinstance(entries, dict) else None
-                interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
-                if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
-                    command = join(["ep", "surveys", "add-question", survey_path, "--replace",
-                                    "--question-name", q.question_name, "--question-type", "interview",
-                                    "--question-text", str(q.question_text), "--question-json",
-                                    json.dumps({"interview_guide": "Ask about the participant's experience."})])
-                    error("VALIDATION_ERROR",
-                          f"Interview settings on {q.question_name!r} require an interview question. "
-                          f"The saved question has type {q.question_type!r}.",
-                          suggestion=f"Replace the question in place, adapting the guide, then revalidate: {command}",
-                          exit_code=EXIT_VALIDATION)
-            raise
-
-
     def _write_json_schema(schema: dict, output_path: str) -> dict:
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -3442,19 +3460,6 @@ def register(humanize: click.Group) -> None:
             }
         path.write_text(json.dumps(schema, indent=2, default=str), encoding="utf-8")
         return {"path": str(path), "format": "json", "object_type": "HumanizeSchema"}
-
-
-    def _load_survey_object(path: str, *, local=False):
-        from edsl.surveys import Survey
-
-        obj = _load_costable_object(Path(path), local=local)
-        if not isinstance(obj, Survey):
-            error(
-                "UNSUPPORTED_OBJECT",
-                f"Expected a Survey object, got {type(obj).__name__}.",
-                exit_code=EXIT_VALIDATION,
-            )
-        return obj
 
 
     def _load_jobs_object(path: str):
@@ -3494,10 +3499,6 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_VALIDATION,
             )
         return obj
-
-
-    def _read_json_or_gzip(path: str) -> dict:
-        return read_serialized_object(Path(path))
 
 
     def _read_routes_json(path: Optional[str]):
