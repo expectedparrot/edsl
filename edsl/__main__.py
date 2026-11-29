@@ -207,7 +207,7 @@ def results(ctx):
       ep results select --file results.ep --filter "agent.age > 30" --csv
       ep results export results.ep --column answer.q0 --format csv --output answers.csv
       ep results cost results.ep
-      ep results review results.ep --column answer.rating --group-by agent.district
+      ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
     if ctx.invoked_subcommand is None:
         _output({

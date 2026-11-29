@@ -368,7 +368,7 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Summary failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("review", short_help="Count distinct answers and compare numeric means by group.")
+    @results_group.command("review", short_help="Compare group means by one or two fields and count distinct answers.")
     @click.argument("file_path", type=click.Path(exists=True))
     @click.option(
         "--column", "requested_columns", multiple=True,
