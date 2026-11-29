@@ -241,6 +241,14 @@ ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_
 ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
 ```
 
+To look up or correct a person in a saved panel, use the printed agent name.
+The edit receipt reports the previous and saved values for the requested fields.
+
+```bash
+ep agents show panel.ep --name 007
+ep agents edit-item panel.ep --name 007 --patch '{"traits":{"depot":"East Quay"}}' --output revised.ep
+```
+
 Transform existing agent lists:
 
 ```bash
