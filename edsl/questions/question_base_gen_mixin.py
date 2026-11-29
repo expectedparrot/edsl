@@ -563,7 +563,7 @@ class QuestionBaseGenMixin:
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
         for key, value in d.items():
-            if key in exclude_components:
+            if key in exclude_components or key == "permissive":
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():
