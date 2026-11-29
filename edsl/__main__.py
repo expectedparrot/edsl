@@ -203,7 +203,7 @@ def results(ctx):
     Examples:
       ep results summary results.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
-      ep results rate results.ep --column answer.activities --value Walking --group-by agent.age_band --weight agent.survey_weight
+      ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv

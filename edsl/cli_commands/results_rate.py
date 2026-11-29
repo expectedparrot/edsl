@@ -33,7 +33,7 @@ def _response_weight(raw, column, row_number):
     return weight
 
 
-def response_rates(results, column, group_by, value, filter_expr, weight=None):
+def _response_rates(results, column, group_by, values, filter_expr, weight=None):
     columns = list(dict.fromkeys([*group_by, column]))
     if weight is not None and weight not in columns:
         columns.append(weight)
@@ -46,12 +46,19 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
             f"Unknown Results columns: {unknown}. Use ep results columns --file to see qualified names."
         )
 
-    initial = {"total": 0, "answered": 0, "matched": 0}
-    if weight:
-        initial.update(answered_weight=0.0, matched_weight=0.0)
-    groups = {}
-    if not group_by:
-        groups[()] = initial.copy()
+    # JSON booleans and numbers are distinct categories (True == 1 in Python).
+    targets = {(isinstance(v, bool), v): i for i, v in enumerate(values)}
+
+    def new_group(labels):
+        return {
+            **dict(zip(group_by, labels)),
+            "total": 0,
+            "answered": 0,
+            "matched": [0] * len(values),
+            **({"answered_weight": 0.0, "matched_weight": [0.0] * len(values)} if weight else {}),
+        }
+
+    groups = {} if group_by else {(): new_group(())}
     selected = results.filter(filter_expr) if filter_expr else results
     parts = {name: name.split(".", 1) for name in columns}
     for row_number, record in enumerate(selected, start=1):
@@ -67,10 +74,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
         # Python treats True and 1 as the same key. Keep distinct JSON categories.
         key = tuple((isinstance(label, bool), label) for label in labels)
         if key not in groups:
-            groups[key] = {
-                **dict(zip(group_by, labels)),
-                **initial,
-            }
+            groups[key] = new_group(labels)
         counts = groups[key]
         counts["total"] += 1
         answer = row[column]
@@ -89,26 +93,31 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
             raise ValueError(
                 f"{column} contains structured answers. Choose a scalar answer or a flat list of choices."
             )
-        if any(
-            isinstance(choice, bool) == isinstance(value, bool) and choice == value
-            for choice in choices
-        ):
-            counts["matched"] += 1
-            if weight:
-                counts["matched_weight"] += amount
+        for choice_key in {(isinstance(choice, bool), choice) for choice in choices}:
+            index = targets.get(choice_key)
+            if index is not None:
+                counts["matched"][index] += 1
+                if weight:
+                    counts["matched_weight"][index] += amount
+
+    rows = []
     for counts in groups.values():
-        if weight:
-            base = counts["answered_weight"]
-            counts["percent"] = (
-                (counts["matched_weight"] / base) * 100 if base else None
-            )
-        else:
-            counts["percent"] = (
-                100 * counts["matched"] / counts["answered"]
-                if counts["answered"]
-                else None
-            )
-    return list(groups.values())
+        for i, value in enumerate(values):
+            row = {**counts, "matched": counts["matched"][i]}
+            if len(values) > 1:
+                row["value"] = value
+            if weight:
+                row["matched_weight"] = counts["matched_weight"][i]
+                matched, base = row["matched_weight"], row["answered_weight"]
+            else:
+                matched, base = row["matched"], row["answered"]
+            row["percent"] = (matched / base) * 100 if base else None
+            rows.append(row)
+    return rows
+
+
+def response_rates(results, column, group_by, value, filter_expr, weight=None):
+    return _response_rates(results, column, group_by, [value], filter_expr, weight)
 
 
 @click.command(
@@ -124,9 +133,9 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
 )
 @click.option(
     "--value",
-    help="Answer or checkbox label as literal text, preserving leading zeros.",
+    multiple=True, help="Match a literal answer or checkbox label. Repeat to report several options together.",
 )
-@click.option("--value-json", help="Match a typed scalar such as 0 or false.")
+@click.option("--value-json", multiple=True, help="Match a typed scalar such as 0 or false. Repeat for multiple values.")
 @click.option(
     "--group-by",
     multiple=True,
@@ -153,7 +162,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     multiple=True,
     nargs=2,
     metavar="FIELD HEADING",
-    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets), total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
 )
 def results_rate(
     file_path,
@@ -172,7 +181,7 @@ def results_rate(
     selected. An empty list is an answered row with no selections. With --weight,
     percent is the share of answering weight that matched. A zero base has no percent.
     """
-    if value is None and value_json is None:
+    if not value and not value_json:
         counts = shlex.join(["ep", "results", "review", file_path, "--column", column])
         # Review summarizes the whole file. Do not suggest it for a filtered subset.
         suggestion = "Use --value LABEL for a text answer or --value-json for a number or boolean."
@@ -186,10 +195,10 @@ def results_rate(
             suggestion,
             EXIT_USAGE,
         )
-    if value is not None and value_json is not None:
+    if value and value_json:
         error(
             "USAGE_ERROR",
-            "Supply exactly one of --value TEXT or --value-json JSON.",
+            "Use either --value TEXT or --value-json JSON throughout the command.",
             exit_code=EXIT_USAGE,
         )
     if not column.startswith("answer.") or len(set(group_by)) != len(group_by):
@@ -207,7 +216,21 @@ def results_rate(
             "Choose a separate .csv file for --output.",
             exit_code=EXIT_USAGE,
         )
-    fields = [*group_by, "total", "answered", "matched", "percent"]
+    values = list(value)
+    for literal in value_json:
+        try:
+            parsed = json.loads(literal)
+        except ValueError:
+            error("USAGE_ERROR", "Expected a JSON scalar for --value-json.", exit_code=EXIT_USAGE)
+        if parsed is None or isinstance(parsed, (list, dict)) or (isinstance(parsed, float) and not isfinite(parsed)):
+            error("USAGE_ERROR", "Choose a text, finite numeric or boolean answer value.", exit_code=EXIT_USAGE)
+        values.append(parsed)
+    if len({(isinstance(v, bool), v) for v in values}) != len(values):
+        error("USAGE_ERROR", "Each requested answer value must be distinct.", exit_code=EXIT_USAGE)
+    fields = list(group_by)
+    if len(values) > 1:
+        fields.append("value")
+    fields.extend(["total", "answered", "matched", "percent"])
     if weight:
         fields.extend(["answered_weight", "matched_weight"])
     requested = report_column or [(field, field) for field in fields]
@@ -229,34 +252,15 @@ def results_rate(
                 f"Choose fields from {fields} and give each output column a distinct nonblank heading.",
                 exit_code=EXIT_USAGE,
             )
-    if value_json is not None:
-        try:
-            value = json.loads(value_json)
-        except ValueError:
-            error(
-                "USAGE_ERROR",
-                "Expected a JSON scalar for --value-json.",
-                exit_code=EXIT_USAGE,
-            )
-        if (
-            value is None
-            or isinstance(value, (list, dict))
-            or (isinstance(value, float) and not isfinite(value))
-        ):
-            error(
-                "USAGE_ERROR",
-                "Choose a text, finite numeric or boolean answer value.",
-                exit_code=EXIT_USAGE,
-            )
     try:
-        rows = response_rates(
-            load_results_object(file_path), column, group_by, value, filter_expr, weight
+        rows = _response_rates(
+            load_results_object(file_path), column, group_by, values, filter_expr, weight
         )
         receipt = {
             "column": column,
-            "value": value,
+            **({"value": values[0]} if len(values) == 1 else {"values": values}),
             "group_by": list(group_by),
-            "group_count": len(rows),
+            "group_count": len(rows) // len(values),
         }
         if weight:
             receipt["weight"] = weight

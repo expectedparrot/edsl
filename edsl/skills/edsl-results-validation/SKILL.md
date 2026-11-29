@@ -38,6 +38,10 @@ for a handoff, with repeated `--report-column FIELD HEADING` to select and label
 For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
 weight column from the data). Report `answered` for the number of actual replies,
 `answered_weight` for the represented base, and `percent` for the weighted share.
+Repeat `--value` for several choices in the same table, for example `--value Walking --value Cycling`.
+Each group gets one row per requested choice, including choices selected by nobody.
+Use `--report-column value Choice` to label the option in a CSV. Each percentage
+uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
 A recorded reply with weight zero still counts toward the number of replies.
 A zero represented base yields a blank percentage in CSV.
 

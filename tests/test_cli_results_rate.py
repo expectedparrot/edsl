@@ -237,3 +237,28 @@ def test_missing_rate_target_links_to_exact_overall_counts(tmp_path):
             "results review"
             not in run(path, *flags, success=False)["error"]["suggestion"]
         )
+
+
+def test_repeated_rate_targets_share_the_base_and_keep_zero_cells(tmp_path):
+    path = saved(tmp_path, [("01", ["A", "A", "B"]), ("01", []), ("01", None),
+                            ("02", None)], weights=[3, 1, None, None])
+    args = ["--group-by", "scenario.site", "--value", "B", "--value", "A",
+            "--value", "C", "--weight", "scenario.w"]
+    data = run(path, *args)["data"]
+    assert data["group_count"] == 2 and data["values"] == ["B", "A", "C"]
+    assert [(r["scenario.site"], r["value"], r["answered"], r["matched"], r["percent"])
+            for r in data["rows"]] == [
+        ("01", "B", 2, 1, 75), ("01", "A", 2, 1, 75), ("01", "C", 2, 0, 0),
+        ("02", "B", 0, 0, None), ("02", "A", 0, 0, None), ("02", "C", 0, 0, None)]
+    dest = tmp_path / "options.csv"
+    run(path, *args, "-o", dest, "--report-column", "value", "Improvement",
+        "--report-column", "percent", "Percent")
+    assert dest.read_text().splitlines() == ["Improvement,Percent", "B,75.0", "A,75.0",
+                                            "C,0.0", "B,", "A,", "C,"]
+
+
+def test_repeated_typed_targets_distinguish_boolean_and_number(tmp_path):
+    path = saved(tmp_path, [("a", [1]), ("b", ["1"]), ("c", [True]), ("d", [True, True])])
+    rows = run(path, "--value-json", "1", "--value-json", "true", "--value-json", '"1"')["data"]["rows"]
+    assert [(r["value"], r["matched"]) for r in rows] == [(1, 1), (True, 2), ("1", 1)]
+    assert run(path, "--value-json", "1", "--value-json", "1.0", success=False)["error"]["code"] == "USAGE_ERROR"
