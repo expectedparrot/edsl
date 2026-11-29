@@ -221,3 +221,74 @@ def test_selective_memory_edit_roundtrip(tmp_path):
         plan = invoke("set-memory", output, *args)["memory_plan"]
         assert plan["pick"] == ["note", "other"]
         assert plan["other"] == ["code", "note"]
+
+
+def test_instruction_scope_survives_reopening_and_preserves_blind_questions(tmp_path):
+    from edsl.instructions import ChangeInstruction
+
+    qs = [choice(f"q{i}", f"Rating {i}?") for i in range(6)]
+    survey = Survey(
+        [
+            Instruction(name="general", text="Use your own experience."),
+            *qs[:2],
+            ChangeInstruction(drop=["general"]),
+            *qs[2:],
+        ]
+    )
+    survey.add_targeted_memory("q4", "q0")
+    source = tmp_path / "source.ep"
+    revised = tmp_path / "pilot.ep"
+    survey.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    result = invoke(
+        "add-instruction",
+        source,
+        "--name",
+        "budget",
+        "--text",
+        "Use a lunch budget.",
+        "--for-question",
+        "q5",
+        "--for-question",
+        "q1",
+        "--for-question",
+        "q4",
+        "--for-question",
+        "q1",
+        "--output",
+        revised,
+    )
+    assert result["instruction_questions"] == ["q1", "q4", "q5"]
+    saved = Survey.git.load(revised, sync_coop=False)
+    assert [q.to_dict() for q in saved.questions] == [q.to_dict() for q in qs]
+    assert saved.memory_plan.to_dict() == survey.memory_plan.to_dict()
+    assert [[i.name for i in saved._relevant_instructions(q)] for q in qs] == [
+        ["general"],
+        ["general", "budget"],
+        [],
+        [],
+        ["budget"],
+        ["budget"],
+    ]
+    saved.add_question(choice("later", "New question?"))
+    assert not list(saved._relevant_instructions("later"))
+    assert source.read_bytes() == original
+    before = revised.read_bytes()
+    for name, flags in (
+        ("cue", ["--for-question", "missing"]),
+        ("cue", ["--for-question", "q0", "--before", "q1"]),
+        ("change_instruction_0", ["--for-question", "q1"]),
+    ):
+        invoke(
+            "add-instruction",
+            source,
+            "--name",
+            name,
+            "--text",
+            "Cue",
+            *flags,
+            "--output",
+            revised,
+            ok=False,
+        )
+        assert revised.read_bytes() == before

@@ -362,11 +362,15 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--preamble", default="You were given the following instructions:", show_default=True, help="Instruction preamble.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     @click.option("--before", metavar="QUESTION", help="Insert immediately before this question. Defaults to appending the instruction.")
-    def add_instruction(survey_path: str, name: str, text: str, preamble: str, output_path: str | None, before: str | None):
+    @click.option("--for-question", "target_questions", multiple=True, metavar="QUESTION",
+                  help="Show the instruction only at these named questions. Repeat for more questions.")
+    def add_instruction(survey_path: str, name: str, text: str, preamble: str, output_path: str | None,
+                        before: str | None, target_questions: tuple[str, ...]):
         """Add an Instruction object to a Survey.
 
         Example:
           ep surveys add-instruction survey.ep --name intro --text instructions.txt
+          ep surveys add-instruction survey.ep --name cue --text cue.txt --for-question first --for-question revised
         """
         try:
             from edsl.instructions import Instruction
@@ -375,7 +379,11 @@ def register(surveys_group: click.Group) -> None:
             instruction = Instruction(name=name, text=_read_text_or_value(text), preamble=preamble)
             if name in survey.question_names or name in survey._instruction_names_to_instructions:
                 error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.", exit_code=EXIT_VALIDATION)
-            if before is None:
+            if target_questions:
+                if before is not None:
+                    error("USAGE_ERROR", "Choose --for-question or --before.", exit_code=EXIT_USAGE)
+                survey = _scoped_instruction(survey, instruction, target_questions)
+            elif before is None:
                 survey.add_instruction(instruction)
             else:
                 if before not in survey.question_names:
@@ -388,7 +396,13 @@ def register(surveys_group: click.Group) -> None:
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            summary = _survey_summary(survey, saved=saved)
+            if target_questions:
+                summary["instruction_questions"] = [
+                    q for q in survey.question_names
+                    if any(i.name == name for i in survey._relevant_instructions(q))
+                ]
+            output(summary)
         except SystemExit:
             raise
         except Exception as e:
@@ -1300,6 +1314,56 @@ def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
         key, value = item.split("=", 1)
         pairs.setdefault(key, []).append(value)
     return pairs
+
+
+def _scoped_instruction(survey, instruction, target_questions):
+    from edsl.instructions import ChangeInstruction
+
+    selected = set(target_questions)
+    unknown = selected.difference(survey.question_names)
+    if unknown:
+        error(
+            "VALIDATION_ERROR",
+            f"Unknown question(s): {', '.join(sorted(unknown))}.",
+            suggestion="Use the names from ep surveys questions.",
+            exit_code=EXIT_VALIDATION,
+        )
+
+    data = survey.to_dict()
+    items = []
+    introduced = False
+    active = False
+    for item in data["questions"]:
+        name = item.get("question_name")
+        if name is not None and (name in selected) != active:
+            active = name in selected
+            if not introduced:
+                marker = instruction
+                introduced = True
+            elif active:
+                marker = ChangeInstruction(keep=[instruction.name])
+            else:
+                marker = ChangeInstruction(drop=[instruction.name])
+            items.append(marker.to_dict())
+        items.append(item)
+    if active:
+        items.append(ChangeInstruction(drop=[instruction.name]).to_dict())
+    # ChangeInstruction names are assigned in sequence on deserialization.
+    # A new marker must not replace an existing named instruction or question.
+    marker_count = sum(
+        item.get("edsl_class_name") == "ChangeInstruction" for item in items
+    )
+    named_items = {item.get("question_name") or item.get("name") for item in items}
+    conflicts = {f"change_instruction_{i}" for i in range(marker_count)} & named_items
+    if conflicts:
+        error(
+            "VALIDATION_ERROR",
+            f"Instruction marker name already in use: {', '.join(sorted(conflicts))}.",
+            suggestion="Choose distinct names for questions and instructions.",
+            exit_code=EXIT_VALIDATION,
+        )
+    data["questions"] = items
+    return type(survey).from_dict(data)
 
 
 def _memory_plan_summary(survey) -> dict:
