@@ -11,7 +11,27 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-For a study design, search by research method first with `ep skills search "<method>"` (for example, `qualitative coding` or `expert elicitation`). For a promising match in `data.packages`, run its `guide_command` before drafting a plan. Choose between the package and core EDSL based on the requested design and outputs. Briefly explain your choice. For implementation details, search the specific EDSL operation and load its matching skill and reference. Before finishing, reopen the requested outputs from a clean directory using the public EDSL loader for their object type and check the behavior the user asked for.
+When designing a study or pilot, including a plan-only request, consult the
+researcher's chosen playbook collection. If none is specified, use the public
+research-design collection below. Check `ep auth status` first. If access is
+unavailable and the user only asked for a plan, continue with local guidance
+and mention that you could not consult the collection.
+
+To read the collection in a fresh workspace, run
+
+```sh
+ep clone johnjhorton/research-design-playbooks --path research-playbooks.ep
+ep collections metadata research-playbooks.ep
+```
+
+If you already cloned this collection, refresh it with `ep pull research-playbooks.ep`
+and read its metadata again. Choose a prompt whose description fits the decision. Read its current text
+with `ep playbooks show OWNER/ALIAS` using that member's owner and alias.
+For a member without an alias, use `ep inspect UUID --type prompt`. Adapt the
+method to the brief. If none fits, continue with the researcher's brief and
+the EDSL catalog. Skip this lookup for routine object edits.
+
+To choose software for a study design, search by research method with `ep skills search "<method>"` (for example, `qualitative coding` or `expert elicitation`). For a promising match in `data.packages`, run its `guide_command` before drafting a plan. Choose between the package and core EDSL based on the requested design and outputs. Briefly explain your choice. For implementation details, search the specific EDSL operation and load its matching skill and reference. Before finishing, reopen the requested outputs from a clean directory using the public EDSL loader for their object type and check the behavior the user asked for.
 
 Use a distinctive method or short phrase. Search recognizes related English word forms and can match words in a different order. If a search returns no matches, try another term for the method or inspect `ep skills list` for bundled guidance. Open the matching SKILL.md and its relevant reference.
 
