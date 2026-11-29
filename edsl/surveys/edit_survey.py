@@ -235,6 +235,39 @@ class EditSurvey:
 
         return self.survey
 
+    def _remove_randomization_target(self, name: str) -> None:
+        survey = self.survey
+        sampling = survey.question_sampling
+        if sampling and name in sampling["eligible_questions"]:
+            sampling["eligible_questions"].remove(name)
+            remaining = len(sampling["eligible_questions"])
+            size = sampling["sample_size"]
+            if remaining < size:
+                raise SurveyError(
+                    f"Removing {name!r} leaves an eligible pool of {remaining} for a "
+                    f"sample of {size}. Change the eligible pool or sample size first."
+                )
+            if name in sampling["required_questions"]:
+                sampling["required_questions"].remove(name)
+            survey._question_sampling = sampling
+
+        order = survey.question_order
+        for block in order["blocks"]:
+            if name in block["questions"]:
+                block["questions"].remove(name)
+        order["blocks"] = [block for block in order["blocks"] if len(block["questions"]) >= 2]
+        survey._question_order = order
+
+        if name in survey.questions_to_randomize:
+            survey.questions_to_randomize = [q for q in survey.questions_to_randomize if q != name]
+        if name in survey.options_to_pin:
+            survey.options_to_pin = {q: pins for q, pins in survey.options_to_pin.items() if q != name}
+
+        scale_policy = survey.scale_direction_randomization
+        if scale_policy and name in scale_policy["questions"]:
+            scale_policy["questions"].remove(name)
+            survey._scale_direction_randomization = scale_policy if scale_policy["questions"] else None
+
     def delete_question(self, identifier: Union[str, int]) -> "Survey":
         """
         Delete a question from the survey.
@@ -268,19 +301,11 @@ class EditSurvey:
                 "Identifier must be either a string (question name) or an integer (question index)."
             )
 
-        # Remove the question
-        deleted_question = self.survey._questions.pop(index)
+        deleted_question = self.survey._questions[index]
+        # Reject an impossible draw before mutating the survey or its policies.
+        self._remove_randomization_target(deleted_question.question_name)
+        self.survey._questions.pop(index)
         del self.survey._pseudo_indices[deleted_question.question_name]
-
-        scale_policy = self.survey.scale_direction_randomization
-        if (
-            scale_policy
-            and deleted_question.question_name in scale_policy["questions"]
-        ):
-            scale_policy["questions"].remove(deleted_question.question_name)
-            self.survey._scale_direction_randomization = (
-                scale_policy if scale_policy["questions"] else None
-            )
 
         # Invalidate cached question name lookups
         for attr in (

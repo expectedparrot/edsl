@@ -284,3 +284,52 @@ def test_question_sampling_runs_with_local_test_model_and_marks_omissions():
                 "answered": False,
                 "answered_at": None,
             }
+
+
+def test_drop_required_item_preserves_feasible_draw_and_order_on_disk(tmp_path):
+    survey = make_survey().sample_questions(["q1", "q2", "q3", "q4"], 2, ["q1", "q2"])
+    survey.randomize_question_order("first_pair", ["q1", "q2"])
+    survey.randomize_question_order("second_pair", ["q3", "q4"])
+    survey.delete_question("q1")
+    path = tmp_path / "short.ep"
+    survey.git.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    assert saved.question_sampling["sample_size"] == 2
+    assert saved.question_sampling["eligible_questions"] == ["q2", "q3", "q4"]
+    assert saved.question_sampling["required_questions"] == ["q2"]
+    assert [b["name"] for b in saved.question_order["blocks"]] == ["second_pair"]
+
+
+def test_drop_that_would_break_draw_preserves_survey_and_destination(tmp_path):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    survey = make_survey().sample_questions(["q1", "q2"], 2)
+    survey.randomize_question_order("pair", ["q1", "q2"])
+    original = survey.to_dict()
+    with pytest.raises(SurveyError, match="eligible pool of 1 for a sample of 2"):
+        survey.delete_question(1)
+    assert survey.to_dict() == original
+    path, output = tmp_path / "pilot.ep", tmp_path / "published.ep"
+    survey.git.save(path, sync_coop=False)
+    source = path.read_bytes()
+    output.write_bytes(b"published")
+    result = CliRunner().invoke(app, ["surveys", "drop-question", str(path), "--question", "q1", "-o", str(output)])
+    assert result.exit_code != 0
+    assert "Change the eligible pool or sample size" in json.loads(result.output)["error"]["message"]
+    assert path.read_bytes() == source and output.read_bytes() == b"published"
+
+
+def test_drop_cleans_option_shuffle_and_pins_for_only_the_retired_item():
+    from edsl import QuestionMultipleChoice
+
+    questions = [QuestionMultipleChoice(question_name=n, question_text=n, question_options=["A", "B", "Other"])
+                 for n in ["first", "retire", "last"]]
+    survey = Survey(questions, questions_to_randomize=["retire", "last"],
+                    options_to_pin={"retire": ["Other"], "last": ["B"]})
+    survey.randomize_question_order("choices", survey.question_names)
+    survey.delete_question("retire")
+    saved = Survey.from_dict(survey.to_dict())
+    assert saved.questions_to_randomize == ["last"]
+    assert saved.options_to_pin == {"last": ["B"]}
+    assert saved.question_order["blocks"][0]["questions"] == ["first", "last"]
