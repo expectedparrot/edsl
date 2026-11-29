@@ -65,6 +65,28 @@ def test_assignment_counts_and_material_are_independent(tmp_path):
     }
 
 
+def test_offloaded_attachment_compares_by_content(tmp_path):
+    from edsl import FileStore
+
+    job = study()
+    material = tmp_path / "instructions.txt"
+    material.write_text("Read this.")
+    file = FileStore(str(material))
+    job.scenarios[0]["material"] = file
+    rows = [saved_row(job, a, s, 0) for a in range(2) for s in range(2)]
+    offloaded = file.to_dict()
+    digest = FileStore._compute_content_hash(offloaded["base64_string"])
+    offloaded.update(base64_string="offloaded", external_locations={"gcs": {
+        "file_uuid": "example-upload", "uploaded": True, "offloaded": True, "content_hash": digest,
+    }})
+    for index in (0, 2):
+        rows[index].scenario = Scenario({"material": FileStore.from_dict(offloaded)})
+    assert audit(tmp_path, job, rows, expected_code=0)["matches"]
+    material.write_text("Revised instructions.")
+    job.scenarios[0]["material"] = FileStore(str(material))
+    assert audit(tmp_path, job, rows, expected_code=5)["details"][0]["counts"]["changed_rows"] == 2
+
+
 def test_legacy_rows_and_scripted_substitution(tmp_path):
     job = study().zip_assign()
     rows = [saved_row(job, 0, 0, 0), saved_row(job, 1, 1, 0)]

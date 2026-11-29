@@ -45,10 +45,30 @@ def _expected(job, iterations):
     return counts, iterations
 
 
+def _definition(obj, component):
+    record = obj.to_dict(add_edsl_version=False)
+    if component == "scenario":
+        from edsl.scenarios import FileStore
+
+        for key, attachment in obj.items():
+            if not isinstance(attachment, FileStore):
+                continue
+            saved = record[key]
+            encoded = saved["base64_string"]
+            gcs = (saved.get("external_locations") or {}).get("gcs") or {}
+            digest = (gcs.get("content_hash") if encoded == "offloaded"
+                      else FileStore._compute_content_hash(encoded))
+            if digest:
+                # Preserve the filename and other study metadata in the comparison.
+                record[key] = {k: v for k, v in saved.items() if k not in ("base64_string", "external_locations")}
+                record[key]["content_hash"] = digest
+    return record
+
+
 def _audit(results, job, iterations, allow_test_model, limit):
     expected, iterations = _expected(job, iterations)
     definitions = {
-        name: [obj.to_dict(add_edsl_version=False) for obj in getattr(job, name + "s")]
+        name: [_definition(obj, name) for obj in getattr(job, name + "s")]
         for name in _COMPONENTS
     }
     by_content = {}
@@ -91,7 +111,7 @@ def _audit(results, job, iterations, allow_test_model, limit):
         positions = []
         changes = {}
         for name in _COMPONENTS:
-            actual = getattr(row, name).to_dict(add_edsl_version=False)
+            actual = _definition(getattr(row, name), name)
             signature = _signature(actual)
             substituted = (
                 name == "model"

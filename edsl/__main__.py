@@ -211,7 +211,7 @@ def results(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state"],
+            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state", "check-assignments"],
             "help": "Use 'ep results <command> --help' for details.",
         })
 
