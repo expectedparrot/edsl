@@ -25,6 +25,15 @@ def test_permissive_constructor_setting_roundtrips(kind):
     assert permissive != strict
 
 
+def test_apply_text_function_preserves_permissive_setting():
+    q = Question("multiple_choice", question_name="color", question_text="Color?",
+                 question_options=["red", "blue"], permissive=True)
+    transformed = q.apply_function(str.upper)
+    assert transformed.question_text == "COLOR?"
+    assert transformed.question_options == ["RED", "BLUE"]
+    assert transformed.permissive is True
+
+
 def test_saving_survey_edit_preserves_advisory_and_enforced_limits(tmp_path):
     def checkbox(name):
         return QuestionCheckBox(question_name=name, question_text="Pick two.",
