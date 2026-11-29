@@ -50,6 +50,42 @@ _ASSET_NOT_FOUND_SUGGESTION = (
 _PENDING_LOGO_ASSET_UUID = "00000000-0000-0000-0000-000000000000"
 
 
+def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page_count=None,
+                          page_specs=(), wording_cases=None, wording_csv=None):
+    """Check the local browser schema, layout, and optional approved copy."""
+    try:
+        from edsl.coop.coop_humanize_schema import describe_humanize_layout
+        from .humanize_interviews import describe_survey_context
+
+        survey = _load_survey_object(survey_path, local=True)
+        humanize_schema_data = _read_json_or_gzip(schema_path)
+        _validate_humanize_schema(survey, humanize_schema_data, survey_path)
+        if wording_cases is not None and answers is not None:
+            error("USAGE_ERROR", "Choose --answers for one preview or --wording-cases for a suite.", exit_code=EXIT_USAGE)
+        if wording_csv is not None and wording_cases is None:
+            error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
+        samples = load_json_object(answers) if answers is not None else None
+        context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
+        layout = describe_humanize_layout(survey, humanize_schema_data)
+        _check_expected_pages(layout, expect_page_count, page_specs)
+        if wording_cases is not None:
+            from .humanize_wording import check_wording
+
+            context["wording"] = check_wording(
+                survey, humanize_schema_data, wording_cases, wording_csv, [survey_path, schema_path]
+            )
+        output({"valid": True, **context, "layout": layout}, warnings=warnings)
+    except SystemExit:
+        raise
+    except Exception as e:
+        error(
+            "VALIDATION_ERROR",
+            str(e),
+            suggestion="Check that the schema matches the survey questions and supported humanize options.",
+            exit_code=EXIT_VALIDATION,
+        )
+
+
 def _check_expected_pages(layout, page_count, page_specs):
     """Compare page boundaries after schema validation and before emitting success."""
     if page_count is None and not page_specs:
@@ -742,37 +778,10 @@ def register(humanize: click.Group) -> None:
     def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs,
                                  wording_cases, wording_csv):
         """Validate the schema and report its layout, assistant, and interview context."""
-        try:
-            from edsl.coop.coop_humanize_schema import describe_humanize_layout
-            from .humanize_interviews import describe_survey_context
-
-            survey = _load_survey_object(survey_path, local=True)
-            humanize_schema_data = _read_json_or_gzip(schema_path)
-            _validate_humanize_schema(survey, humanize_schema_data, survey_path)
-            if wording_cases is not None and answers is not None:
-                error("USAGE_ERROR", "Choose --answers for one preview or --wording-cases for a suite.", exit_code=EXIT_USAGE)
-            if wording_csv is not None and wording_cases is None:
-                error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
-            samples = load_json_object(answers) if answers is not None else None
-            context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
-            layout = describe_humanize_layout(survey, humanize_schema_data)
-            _check_expected_pages(layout, expect_page_count, page_specs)
-            if wording_cases is not None:
-                from .humanize_wording import check_wording
-
-                context["wording"] = check_wording(
-                    survey, humanize_schema_data, wording_cases, wording_csv, [survey_path, schema_path]
-                )
-            output({"valid": True, **context, "layout": layout}, warnings=warnings)
-        except SystemExit:
-            raise
-        except Exception as e:
-            error(
-                "VALIDATION_ERROR",
-                str(e),
-                suggestion="Check that the schema matches the survey questions and supported humanize options.",
-                exit_code=EXIT_VALIDATION,
-            )
+        validate_local_schema(
+            survey_path, schema_path, answers=answers, expect_page_count=expect_page_count,
+            page_specs=page_specs, wording_cases=wording_cases, wording_csv=wording_csv,
+        )
 
 
     @humanize_schema.command("create")

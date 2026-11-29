@@ -159,10 +159,12 @@ def register(group):
 
     from .survey_question_model import register as register_question_model
 
+    from .humanize_wording import check_web_wording
     from .survey_prompt_checks import check_prompts
 
     register_question_model(group, edit)
     group.add_command(check_prompts)
+    group.add_command(check_web_wording)
 
     @group.command("update-question", cls=SurveyEditCommand)
     @interview_options

@@ -35,6 +35,10 @@ def test_batch_wording_check_and_failure_report(tmp_path):
     assert err["code"] == "WORDING_MISMATCH"
     info, = err["details"]
     assert (info["checked"], info["mismatches"]) == (2, 1)
+    direct = runner.invoke(app, ["surveys", "check-wording", str(src), "--schema", str(schema),
+                                 "--cases", str(cases), "--output", str(report)])
+    assert direct.exit_code == 5
+    assert json.loads(direct.stdout)["error"] == err
     failure, = info["examples"]
     assert failure == {"case": "named", "question": "later", "expected": "Jo, ready!",
                        "actual": "Jo, ready?", "matches": False}

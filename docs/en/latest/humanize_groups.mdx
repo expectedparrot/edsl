@@ -96,10 +96,11 @@ the exact question text the researcher approved for that example.
 ```
 
 ```bash
-ep humanize schema validate --survey pickup.ep --schema web.json --wording-cases approved.json --wording-csv wording-check.csv
+ep surveys check-wording pickup.ep --schema web.json --cases approved.json --output wording-check.csv
 ```
 
-The command renders locally with the same renderer as `--answers`. It compares
+The same check is also available during schema validation with `--wording-cases` and
+`--wording-csv`. It uses the local renderer behind `ep humanize schema validate --answers`. It compares
 punctuation and whitespace exactly. A wording mismatch returns exit code 5 with
 the case, question, expected text, and actual text for the first ten mismatches.
 The optional CSV includes every comparison. Use `ep surveys check-paths` for

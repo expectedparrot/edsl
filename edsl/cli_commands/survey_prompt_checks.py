@@ -155,7 +155,7 @@ def _write_report(report, records, columns):
 
 @click.command(
     "check-prompts",
-    short_help="Test question wording, memory and piping across sample respondents.",
+    short_help="Check simulated model prompts, memory and answer piping.",
 )
 @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False))
 @click.option(
@@ -185,6 +185,8 @@ def _write_report(report, records, columns):
 )
 def check_prompts(survey_path, cases, rows, report, column_specs):
     """Render selected questions locally and check literal text, without inference.
+
+    For exact question text shown in a web survey, use ep surveys check-wording.
 
     Each case supplies a name, optional answers, traits and scenario, and one
     or more checks. Put prior responses in answers under saved question names
