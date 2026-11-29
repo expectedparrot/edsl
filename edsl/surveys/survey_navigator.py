@@ -272,6 +272,15 @@ class SurveyNavigator:
         )
         return group_items
 
+    def _index_after_page(self, entry, end, answers):
+        visible, outbound = self._questions_in_range(entry, end, answers)
+        if visible:
+            next_item = self.next_question(visible[-1], answers)
+            if next_item is EndOfSurvey:
+                return EndOfSurvey
+            return self.survey.question_name_to_index[next_item.question_name]
+        return self._next_renderable_question_index(outbound, answers)
+
     def next_group(
         self,
         current_group: Optional[str] = None,
@@ -316,20 +325,19 @@ class SurveyNavigator:
                 raise SurveyError(f"Group name {current_group!r} not found in survey.")
 
             _, start_idx, end_idx = current_group_tuple
-            current_questions, outbound = self._questions_in_range(
-                start_idx, end_idx, answer_dict
-            )
-            if current_questions:
-                last_question = current_questions[-1]
-                next_question = self.next_question(last_question, answer_dict)
-                if next_question == EndOfSurvey:
-                    target_idx = EndOfSurvey
+            # Recover where the previous pages landed. A jump may have skipped
+            # a before-rule at the beginning of the current page.
+            entry = self._next_renderable_question_index(0, answer_dict)
+            while entry is not EndOfSurvey and entry < start_idx:
+                previous = self._group_containing_question_index(entry)
+                if previous is None:
+                    entry = self._next_renderable_question_index(entry + 1, answer_dict)
                 else:
-                    target_idx = self.survey.question_name_to_index[
-                        next_question.question_name
-                    ]
-            else:
-                target_idx = self._next_renderable_question_index(outbound, answer_dict)
+                    entry = self._index_after_page(entry, previous[2], answer_dict)
+            if entry is EndOfSurvey or entry > end_idx:
+                # Preserve explicit navigation from a group outside the recorded route.
+                entry = start_idx
+            target_idx = self._index_after_page(entry, end_idx, answer_dict)
 
         while target_idx != EndOfSurvey:
             assert isinstance(target_idx, int)

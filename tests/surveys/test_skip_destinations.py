@@ -73,6 +73,15 @@ def test_group_skip_lands_in_middle_of_destination_page():
         assert [q.name for q in questions] == ["closing"]
 
 
+def test_resume_page_after_jump_ignores_unreachable_before_rule():
+    survey = Survey([question(n) for n in ("q0", "q1", "q2", "q3")])
+    survey.question_groups = {"first": (0, 0), "middle": (1, 2), "last": (3, 3)}
+    survey.add_rule("q0", "True", "q2", before_rule=True)
+    survey.add_rule("q1", "True", EndOfSurvey, before_rule=True)
+    assert survey.next_group()["question_names"] == ["q2"]
+    assert survey.next_group("middle", {"q2.answer": "ok"})["question_names"] == ["q3"]
+
+
 def test_navigator_matches_answered_questions_from_local_job():
     survey = Survey(
         [question(n) for n in ("eligibility", "detail", "followup", "closing")]
