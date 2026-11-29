@@ -374,6 +374,19 @@ EDSL_RUN_LIVE_CLI_TESTS=1 EDSL_LIVE_HUMAN_SURVEY_UUID=<uuid> pytest -q tests/tes
 
 Live tests are read-only by default and use an existing human survey. The API does not currently support deleting human surveys through the client, so cleanup is not exposed as a CLI command.
 
+## Rate the items a respondent selected
+
+Given a checkbox named `used`, add a matrix with a row for every selection.
+
+```bash
+ep surveys add-question library.ep --question-type matrix --question-name ratings --question-text 'How was each service?' --param 'question_items={{ used.answer }}' --option Poor --option Fair --option Good --option Excellent
+```
+
+Use repeated `--question-item` for fixed row labels. If a saved matrix wraps the
+checkbox answer in a one-element list, `ep validate --file library.ep` returns
+a `NESTED_MATRIX_ROWS` warning. Its `patch` can be passed as JSON to
+`ep surveys update-question library.ep ratings --patch`.
+
 ## Pagination
 
 `edsl search`, `edsl jobs list`, and `edsl humanize list` are paginated.

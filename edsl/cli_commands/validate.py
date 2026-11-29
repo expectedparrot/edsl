@@ -8,6 +8,8 @@ from typing import Optional
 
 import click
 
+from .matrix_rows import matrix_row_warnings
+
 from edsl.cli_shared import (
     EXIT_NOT_FOUND,
     EXIT_USAGE,
@@ -138,14 +140,16 @@ def register(app: click.Group) -> None:
                 output({"valid": True, "object_type": "question", "normalized": normalized}, warnings=warnings_list)
             elif obj_type == "job":
                 from edsl.jobs import Jobs
-                Jobs.from_dict(raw)
+                job = Jobs.from_dict(raw)
+                warnings_list.extend(matrix_row_warnings(job.survey))
                 output({"valid": True, "object_type": "job", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "job_lightweight":
                 _validate_lightweight_job(raw, warnings_list)
                 output({"valid": True, "object_type": "job_lightweight", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "survey":
                 from edsl.surveys import Survey
-                Survey.from_dict(raw)
+                survey = Survey.from_dict(raw)
+                warnings_list.extend(matrix_row_warnings(survey))
                 output({"valid": True, "object_type": "survey", "normalized": raw}, warnings=warnings_list)
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList

@@ -145,9 +145,11 @@ def register(group, edit):
             ]
             from .job_prompt_preview import check_prompt_text
 
+            from .matrix_rows import matrix_row_warnings
+
             data = preview(survey, name, *args)
             check_prompt_text(data, expect_text, forbid_text)
-            output(data)
+            output(data, warnings=matrix_row_warnings(survey, name))
         except Exception as exc:
             error(
                 "VALIDATION_ERROR",

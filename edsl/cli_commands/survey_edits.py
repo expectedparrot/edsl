@@ -143,7 +143,7 @@ def register(group):
         interview_options,
         _load_survey,
         _save_survey_edit,
-        _survey_output,
+        _output_saved_survey,
     )
 
     local_file = click.Path(exists=True, dir_okay=False)
@@ -153,7 +153,7 @@ def register(group):
             survey = operation(_load_survey(path, preview=True))
             saved = _save_survey_edit(survey, destination or path)
             if not raw_output_written(saved):
-                output(_survey_output(survey, saved))
+                _output_saved_survey(survey, saved)
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
@@ -299,7 +299,7 @@ def register(group):
             )
             saved = _save_survey_edit(survey, destination)
             if not raw_output_written(saved):
-                output(_survey_output(survey, saved))
+                _output_saved_survey(survey, saved)
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import click
 
+from .matrix_rows import matrix_row_warnings
+
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -109,7 +111,7 @@ def register(surveys_group: click.Group) -> None:
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -168,7 +170,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
     @click.option("--option-json", "json_options", multiple=True, help="Typed question option as JSON, e.g. 1, 1.5, or '{\"id\":1}'.")
-    @click.option("--question-item", "question_items", multiple=True, help="Matrix row/item. Repeat for matrix questions.")
+    @click.option("--question-item", "question_items", multiple=True, help="One matrix row. Repeat for fixed rows. For one row per selected item, use --param 'question_items={{ used.answer }}'.")
     @click.option("--answer-key", "answer_keys", multiple=True, help="Answer key. Repeat for dict questions.")
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
@@ -239,7 +241,7 @@ def register(surveys_group: click.Group) -> None:
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -258,7 +260,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
     @click.option("--option-json", "json_options", multiple=True, help="Typed question option as JSON, e.g. 1, 1.5, or '{\"id\":1}'.")
-    @click.option("--question-item", "question_items", multiple=True, help="Matrix row/item. Repeat for matrix questions.")
+    @click.option("--question-item", "question_items", multiple=True, help="One matrix row. Repeat for fixed rows. For one row per selected item, use --param 'question_items={{ used.answer }}'.")
     @click.option("--answer-key", "answer_keys", multiple=True, help="Answer key. Repeat for dict questions.")
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
@@ -342,7 +344,7 @@ def register(surveys_group: click.Group) -> None:
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -1056,8 +1058,8 @@ def _save_survey_edit(survey, path: str) -> dict:
     return save_edsl_object(survey, path, object_type="Survey", sync_coop=False)
 
 
-def _survey_output(survey, saved: dict) -> dict:
-    return {
+def _output_saved_survey(survey, saved: dict) -> None:
+    data = {
         "object_type": "Survey",
         "question_count": len(survey.questions),
         "questions": [
@@ -1069,6 +1071,7 @@ def _survey_output(survey, saved: dict) -> dict:
         ],
         "saved": saved,
     }
+    output(data, warnings=matrix_row_warnings(survey))
 
 
 def _read_stored_survey(path: str, *, ref=None):
