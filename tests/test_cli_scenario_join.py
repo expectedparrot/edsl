@@ -105,7 +105,7 @@ def test_required_lookup_values_distinguish_matches_and_populated_fields(tmp_pat
     save_list(left, [{"site": site, "visit": f"{i:03}"} for i, site in enumerate(codes, 1)])
     rates = [
         {"site": "A", "fee": 0, "active": False, "note": None},
-        {"site": "B", "fee": None, "active": True},
+        {"site": "B", "fee": float("nan"), "active": True},
         {"site": "C", "active": True},
         {"site": "D", "fee": "  ", "active": True},
         {"site": "unused", "fee": None},

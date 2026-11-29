@@ -1,6 +1,7 @@
 """Local many-to-one ScenarioList joins and coverage diagnostics."""
 
 from collections import Counter
+from math import isnan
 
 import click
 
@@ -91,7 +92,7 @@ def _missing_values(row, fields):
     for field in fields:
         if field not in row:
             gaps[field] = "absent"
-        elif row[field] is None:
+        elif row[field] is None or (isinstance(row[field], float) and isnan(row[field])):
             gaps[field] = "null"
         elif isinstance(row[field], str) and not row[field].strip():
             gaps[field] = "blank"
