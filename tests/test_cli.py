@@ -709,6 +709,10 @@ class TestObjectTransformCli:
                 sheet.append([name, "Day"])
         south.append([None, "Night"])
         south.append(["007", "Night"])
+        numeric_text = workbook.create_sheet("Numeric text")
+        numeric_text.append(["Staff ID", "Rotation"])
+        for value in ("0019", "019", "19"):
+            numeric_text.append([value, "Day"])
         source = tmp_path / "clinic.xlsx"
         workbook.save(source)
         runner = CliRunner()
@@ -720,11 +724,15 @@ class TestObjectTransformCli:
         summary = json.loads(checked.stdout)["data"]
         assert summary["agent_count"] == 4 and summary["trait_keys"] == ["rotation"]
         assert summary["check_only"] is True and "saved" not in summary
+        distinct = runner.invoke(cli_module.app, [*args, "--sheet", "Numeric text", "--check-only"])
+        assert distinct.exit_code == 0, distinct.output
+        assert json.loads(distinct.stdout)["data"]["agent_count"] == 3
         invalid = runner.invoke(cli_module.app, [*args, "--sheet", "South", "--check-only"])
         assert invalid.exit_code == 5, invalid.output
         detail, = json.loads(invalid.stdout)["error"]["details"]
         assert detail["agent_count"] == 6 and detail["blank_records"] == [5]
-        assert detail["duplicate_names"] == [{"name": "007", "records": [1, 6]}]
+        assert detail["blank_excel_rows"] == [6]
+        assert detail["duplicate_names"] == [{"name": "007", "records": [1, 6], "excel_rows": [2, 7]}]
         target = tmp_path / "north.ep"
         for flags in ([], ["--check-only", "--output", str(target)]):
             usage = runner.invoke(cli_module.app, [*args, "--sheet", "North", *flags])

@@ -17,7 +17,7 @@ def register(agents_group: click.Group) -> None:
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
-    @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports one-based source record numbers.")
+    @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports data record numbers and, for Excel, worksheet rows.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
     @click.option("--check-only", is_flag=True, help="Check the import and report the panel size and traits without creating a file.")
@@ -34,7 +34,7 @@ def register(agents_group: click.Group) -> None:
         output_path: str | None,
         check_only: bool,
     ):
-        """Create an AgentList from a tabular data source.
+        """Import or check a respondent panel from CSV or Excel.
 
         \b
         Examples:
@@ -93,7 +93,7 @@ def register(agents_group: click.Group) -> None:
                 source = xlsx_path
 
             if require_unique_names:
-                _check_respondent_names(agents, name_field or "name")
+                _check_respondent_names(agents, name_field or "name", excel=bool(xlsx_path))
 
             summary = {
                 "object_type": "AgentList",
@@ -214,7 +214,7 @@ def register(agents_group: click.Group) -> None:
             )
 
 
-def _check_respondent_names(agents, field):
+def _check_respondent_names(agents, field, *, excel=False):
     """Validate the identities on the AgentList that will actually be saved."""
     records_by_name = {}
     missing = []
@@ -230,13 +230,24 @@ def _check_respondent_names(agents, field):
         for name, records in records_by_name.items() if len(records) > 1
     ]
     if missing or duplicates:
+        detail = {
+            "field": field,
+            "agent_count": len(agents),
+            "record_numbering": "one-based data records, excluding headers",
+            "blank_records": missing,
+            "duplicate_names": duplicates,
+        }
+        if excel:
+            # The CLI imports row 1 as the header and skips no data rows.
+            detail["blank_excel_rows"] = [record + 1 for record in missing]
+            for duplicate in duplicates:
+                duplicate["excel_rows"] = [record + 1 for record in duplicate["records"]]
         error(
             "VALIDATION_ERROR",
             f"Respondent names from {field!r} include {len(missing)} blank record(s) "
             f"and {len(duplicates)} duplicated name(s).",
             suggestion="Correct the listed source records or choose a different --name-field, then retry.",
-            details=[{"field": field, "agent_count": len(agents), "record_numbering": "one-based data records, excluding headers",
-                      "blank_records": missing, "duplicate_names": duplicates}],
+            details=[detail],
             exit_code=EXIT_VALIDATION,
         )
 

@@ -241,7 +241,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Create and inspect AgentList objects.
+    """Import or check respondent panels (AgentLists).
 
     \b
     Examples:
