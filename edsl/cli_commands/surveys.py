@@ -1209,7 +1209,7 @@ def _wording_rows(survey, warnings):
         if isinstance(labels, str):
             warnings.append(f"{name}.option_labels is dynamic. Its template is included; runtime labels are unavailable.")
             yield name, "", labels
-        else:
+        elif labels:
             # Saved matrix keys may be strings even when their option codes are numbers.
             options = getattr(item, "question_options", None)
             codes = options if isinstance(options, (list, tuple)) else labels
