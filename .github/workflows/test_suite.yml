@@ -49,6 +49,10 @@ jobs:
         env:
           EXPECTED_PARROT_API_KEY: ${{ secrets.INTEGRATION_TEST_EXPECTED_PARROT_API_KEY_CHICK }}
           EXPECTED_PARROT_URL: "https://chick.expectedparrot.com"
+      - name: Install Chromium for the survey preview tests
+        if: matrix.python-version == '3.12'
+        run: poetry run python -m playwright install --with-deps chromium
+
       - name: Run edsl tests
         shell: bash
         run: poetry run make test
