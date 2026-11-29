@@ -1,5 +1,17 @@
 import json
 
+
+def test_legacy_failure_and_human_presentation_evidence():
+    from edsl.cli_commands.results_outcomes import _outcome
+
+    row = {"comments_dict": {"q_comment": "Task failed with exception: timeout"},
+           "validated_dict": {"q_validated": False}}
+    assert _outcome(row, "q")["status"] == "failed"
+    human = {"raw_model_response": {"q_question_presented": False}}
+    assert _outcome(human, "q")["status"] == "skipped"
+    human["answer"] = {"q": 0}
+    assert _outcome(human, "q")["status"] == "answered"
+
 import pytest
 from click.testing import CliRunner
 

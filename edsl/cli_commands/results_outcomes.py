@@ -25,6 +25,7 @@ def _outcome(row, question):
     failure_details = failure if isinstance(failure, dict) else {}
     task = metadata.get("task_status")
     validated = (row.get("validated_dict") or {}).get(f"{question}_validated")
+    comment = (row.get("comments_dict") or {}).get(f"{question}_comment")
     if task == "blocked":
         status = "blocked"
     elif failure or task == "failed":
@@ -39,6 +40,15 @@ def _outcome(row, question):
         and metadata.get("provider_calls_attempted") in (0, None)
         and (row.get("comments_dict") or {}).get(f"{question}_comment")
         in ("Question skipped.", "Task was skipped.")
+    ):
+        status = "skipped"
+    elif task is None and answer is None and isinstance(comment, str) and comment.startswith("Task failed with exception:"):
+        status = "failed"
+    elif (
+        task is None and answer is None and validated is not True
+        and raw.get(f"{question}_question_presented") is False
+        and raw.get(f"{question}_raw_model_response") is None
+        and metadata.get("provider_calls_attempted") in (0, None)
     ):
         status = "skipped"
     elif validated is False:
@@ -123,6 +133,8 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
                 if key.endswith("_validated"):
                     available_questions[key.removesuffix("_validated")] = None
             for key in row.get("raw_model_response") or {}:
+                if key.endswith("_question_presented"):
+                    available_questions[key.removesuffix("_question_presented")] = None
                 if key.endswith("_response_metadata"):
                     available_questions[key.removesuffix("_response_metadata")] = None
         selected = list(dict.fromkeys(questions)) or list(available_questions)
