@@ -56,7 +56,7 @@ def register(group, object_type):
         help=patch_help,
     )
     @click.option("--insert", help="Insert an item from a JSON object or file.")
-    @click.option("--remove", is_flag=True, help="Remove the item at --index.")
+    @click.option("--remove", is_flag=True, help="Remove the selected item.")
     @click.option(
         "--output",
         "-o",

@@ -163,7 +163,7 @@ def test_agent_name_lookup_and_edit_match_printed_badges(tmp_path):
         Agent(name=name, traits={"depot": depot}, instruction="Use the spring roster.")
         for name, depot in [(7, "A"), ("7", "B"), ("07", "C"), ("007", "D")]
     ])
-    path = tmp_path / "spring.ep"
+    path = tmp_path / "spring wave.ep"
     target = tmp_path / "new.ep"
     agents.git.save(path, sync_coop=False)
     original = path.read_bytes()
@@ -174,6 +174,15 @@ def test_agent_name_lookup_and_edit_match_printed_badges(tmp_path):
         assert result.exit_code == status, result.output
         return json.loads(result.stdout)
 
+    inspection = runner.invoke(app, ["inspect", str(path), "--sample", "0"])
+    assert inspection.exit_code == 0, inspection.output
+    commands = json.loads(inspection.stdout)["data"]["commands"]
+    assert shlex.split(commands["show_by_name"]) == ["ep", "agents", "show", str(path), "--name", "NAME"]
+    assert shlex.split(commands["edit_by_name"]) == [
+        "ep", "agents", "edit-item", str(path), "--name", "NAME", "--patch", "PATCH_JSON", "--output", "OUTPUT.ep"
+    ]
+    snapshot = runner.invoke(app, ["inspect", str(path), "--ref", "HEAD"])
+    assert "edit_by_name" not in json.loads(snapshot.stdout)["data"].get("commands", {})
     shown = invoke("show", ["--name", "007"])["data"]
     assert shown == {"index": 3, "agent": agents[3].to_dict(add_edsl_version=False)}
     assert invoke("show", ["--index", "1"])["data"]["agent"]["name"] == "7"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from shlex import quote
 
 import click
 
@@ -109,6 +110,15 @@ def register(app: click.Group) -> None:
             obj = load_any_object(target, expected_object_type=object_type, ref=ref)
             sample_count = 3 if sample is None else max(0, sample)
             data = _summary(obj, sample=sample_count)
+            if data["object_type"] == "AgentList" and ref is None and Path(target).is_file():
+                source = quote(target)
+                data = {
+                    "commands": {
+                        "show_by_name": f"ep agents show {source} --name NAME",
+                        "edit_by_name": f"ep agents edit-item {source} --name NAME --patch PATCH_JSON --output OUTPUT.ep",
+                    },
+                    **data,
+                }
             if ref is not None:
                 data["commit"] = obj.git.commit
                 if data["object_type"] == "Survey":
@@ -118,7 +128,6 @@ def register(app: click.Group) -> None:
                         _question_summary(q) for q in obj.questions[:sample_count]
                     ]
             if ref is None and isinstance(data.get("stored_survey"), dict) and data["object_type"] == "Results" and Path(target).exists():
-                from shlex import quote
 
                 data["stored_survey"]["compare_command"] = (
                     f"ep results check-survey {quote(target)} --against JOB_OR_SURVEY"
