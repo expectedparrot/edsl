@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import re
+import sys
 import webbrowser
 from pathlib import Path
 
@@ -39,7 +41,9 @@ def register(app: click.Group) -> None:
         try:
             from edsl.config import CONFIG
 
-            obj = load_git_object(path)
+            from edsl.coop.coop import noninteractive_requests
+
+            obj = load_git_object(path, sync_coop=False)
             if type(obj).__name__ != "Survey":
                 error(
                     "UNSUPPORTED_OBJECT",
@@ -49,10 +53,11 @@ def register(app: click.Group) -> None:
                 )
 
             had_coop_info = obj.git._read_coop_info() is not None
-            pushed = obj.git.coop_push(
-                expected_parrot_url=CONFIG.EXPECTED_PARROT_URL,
-                message=f"Push {path.name} before collaborative editing",
-            )
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                pushed = obj.git.coop_push(
+                    expected_parrot_url=CONFIG.EXPECTED_PARROT_URL,
+                    message=f"Push {path.name} before collaborative editing",
+                )
             coop_info = pushed.get("coop_info") or {}
             survey_uuid = coop_info.get("uuid")
             if not survey_uuid:

@@ -2538,6 +2538,38 @@ class TestBalanceAlert:
         assert out["error"]["code"] == "AUTH_REQUIRED"
 
 
+def test_edit_pushes_local_content_without_prompting(tmp_path, monkeypatch):
+    from edsl import Survey
+    from edsl.cli_commands import edit
+    from edsl.coop import Coop
+    from requests import Response
+
+    path = tmp_path / "local.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    load = edit.load_git_object
+    def load_local(path, *, sync_coop):
+        assert sync_coop is False
+        return load(path, sync_coop=sync_coop)
+
+    def push(accessor, **kwargs):
+        print("Server diagnostic")
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"
+        response._content = b'{"detail":"The API key you provided is invalid"}'
+        Coop()._resolve_server_response(response)
+
+    monkeypatch.setattr(edit, "load_git_object", load_local)
+    monkeypatch.setattr(type(survey.git), "coop_push", push)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unexpected update prompt"))
+    monkeypatch.setattr(Coop, "_poll_for_api_key", lambda *args: pytest.fail("Unexpected browser login"))
+    response = CliRunner().invoke(cli_module.app, ["edit", str(path), "--no-browser"])
+    assert response.exit_code == 6, response.output
+    assert "API key" in json.loads(response.stdout)["error"]["message"]
+    assert "Server diagnostic" in response.stderr
+
+
 class TestCredits:
     def test_credits_returns_url_without_browser(self):
         result = CliRunner().invoke(cli_module.app, ["credits", "--no-browser"])
