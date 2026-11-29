@@ -190,3 +190,36 @@ def test_export_expands_schedule_in_order_with_models_and_repeated_rows(tmp_path
         == "USAGE_ERROR"
     )
     assert source.read_bytes() == original
+
+
+def test_inspect_suggests_runnable_schedule_for_saved_job(tmp_path, monkeypatch):
+    import csv
+    import shlex
+
+    monkeypatch.chdir(tmp_path)
+    job = (
+        Survey([QuestionFreeText(question_name="review", question_text="Review {{ scenario.case_id }}.")])
+        .by(Agent(name="Rae"))
+        .by(Scenario(case_id="007", extra_id=None), Scenario(case_id="07", extra_id="B"))
+        .by(Model("test"))
+    )
+    job.assign([(0, 1, 0), (0, 0, 0), (0, 1, 0)])
+    source = "-reviewer's pilot.ep"
+    job.git.save(source, sync_coop=False)
+    runner = CliRunner()
+    response = runner.invoke(app, ["inspect", "--", source])
+    assert response.exit_code == 0, response.output
+    commands = json.loads(response.output)["data"]["commands"]
+    for command in commands.values():
+        args = shlex.split(command)
+        assert args[0] == "ep"
+        result = runner.invoke(app, args[1:])
+        assert result.exit_code == 0, result.output
+    with open("schedule.csv", newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["scenario.case_id", "agent.name", "model.model"],
+            ["07", "Rae", "test"], ["007", "Rae", "test"], ["07", "Rae", "test"],
+        ]
+    previous = runner.invoke(app, ["inspect", "--ref", "HEAD", "--", source])
+    assert previous.exit_code == 0, previous.output
+    assert "export_schedule_csv" not in json.loads(previous.output)["data"].get("commands", {})

@@ -429,6 +429,8 @@ identify the scenario rows, available ID fields and competing agent names.
 
 ### Export the planned interview schedule
 
+For a saved local job, `ep inspect pilot.ep` returns two ready-to-run commands. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff.
+
 Use `ep jobs variants assigned.ep` to list the fields available across the saved
 schedule. To hand off a run sheet, select one column per piece of information
 the coordinator needs:

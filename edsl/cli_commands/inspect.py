@@ -110,6 +110,8 @@ def register(app: click.Group) -> None:
             obj = load_any_object(target, expected_object_type=object_type, ref=ref)
             sample_count = 3 if sample is None else max(0, sample)
             data = _summary(obj, sample=sample_count)
+            if data["object_type"] == "Jobs" and ref is None and Path(target).exists():
+                data["commands"] = _schedule_commands(obj, target, data["assignment_mode"])
             if data["object_type"] == "AgentList" and ref is None and Path(target).is_file():
                 source = quote(target)
                 data = {
@@ -299,6 +301,26 @@ def _agent_summary(agent) -> dict:
     return {
         "name": getattr(agent, "name", None),
         "traits": jsonable(getattr(agent, "traits", {}) or {}),
+    }
+
+
+def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
+    """Suggest an ordered schedule export using identifiers present across the roster."""
+    columns = []
+    if assignment_mode != "stored_interviews":
+        if job.scenarios:
+            for key in sorted(k for k in job.scenarios[0] if isinstance(k, str)):
+                if (key == "id" or key.endswith("_id")) and all(
+                    scenario.get(key) is not None for scenario in job.scenarios
+                ):
+                    columns.append(f"scenario.{key}")
+        if job.agents and all(agent.name is not None for agent in job.agents):
+            columns.append("agent.name")
+    columns.append("model.model")
+    flags = " ".join(f"--column {quote(field)}" for field in columns)
+    return {
+        "list_schedule_fields": f"ep jobs variants -- {quote(path)}",
+        "export_schedule_csv": f"ep jobs variants --csv schedule.csv {flags} -- {quote(path)}",
     }
 
 
