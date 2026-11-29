@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import json
+from pathlib import Path
 import webbrowser
 
 import click
@@ -15,6 +17,7 @@ from edsl.cli_shared import (
     load_any_object,
     markdown_page,
     output,
+    private_output,
     raw_output_written,
     save_edsl_object,
 )
@@ -39,6 +42,44 @@ def register(surveys_group: click.Group) -> None:
                 suggestion="Check that the input is a Survey and python-docx is installed.",
                 exit_code=EXIT_ERROR,
             )
+
+    @surveys_group.command("export-wording")
+    @click.argument("survey_path", type=click.Path(exists=True))
+    @click.option("--output", "-o", "destination", required=True,
+                  type=click.Path(dir_okay=False, path_type=Path), help="Translation worksheet (.csv).")
+    @click.option("--source-heading", default="Source", show_default=True, help="Heading for the original wording.")
+    @click.option("--translation-heading", default="Translation", show_default=True, help="Heading for the empty translation column.")
+    def export_wording(survey_path, destination, source_heading, translation_heading):
+        """Export survey wording to a blank translation worksheet in authored order.
+
+        Includes named instructions, stems, matrix items, text choices and
+        scale-point labels. Templates are copied as authored.
+        """
+        headers = ["ID", "Code", source_heading, translation_heading]
+        if not all(h.strip() for h in headers) or len({h.strip().casefold() for h in headers}) != len(headers):
+            error("USAGE_ERROR", "Choose distinct, nonblank headings including ID and Code.", exit_code=EXIT_USAGE)
+        source = Path(survey_path).resolve()
+        if destination.suffix.lower() != ".csv" or source == destination.resolve() or source in destination.resolve().parents:
+            error("USAGE_ERROR", "Choose a separate .csv outside the source survey.", exit_code=EXIT_USAGE)
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            warnings = []
+            count = 0
+            with private_output(destination) as path, path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                for name, code, text in _wording_rows(survey, warnings):
+                    writer.writerow([name, code, text, ""])
+                    count += 1
+            output({"path": str(destination), "row_count": count}, warnings=warnings)
+        except OSError as exc:
+            error("SURVEYS_WORDING_EXPORT_ERROR", str(exc), suggestion="Check the source and destination paths.",
+                  exit_code=EXIT_ERROR)
+        except (TypeError, ValueError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        except Exception as exc:
+            error("SURVEYS_WORDING_EXPORT_ERROR", str(exc), suggestion="Check that the input is a saved Survey.",
+                  exit_code=EXIT_ERROR)
 
     @surveys_group.command("import-docx")
     @click.argument("docx_path", type=click.Path(exists=True))
@@ -1130,6 +1171,36 @@ def _memory_plan_summary(survey) -> dict:
         }
     except Exception:
         return str(memory_plan)
+
+
+def _wording_rows(survey, warnings):
+    from edsl.instructions import ChangeInstruction, Instruction
+
+    for item in survey.recombined_questions_and_instructions():
+        if isinstance(item, ChangeInstruction):
+            continue
+        if isinstance(item, Instruction):
+            yield item.name, "", item.text
+            continue
+
+        name = item.question_name
+        yield name, "", item.question_text
+        for field in ("question_items", "question_options"):
+            values = getattr(item, field, None)
+            if isinstance(values, str):
+                warnings.append(f"{name}.{field} is dynamic. Its template is included; runtime choices are unavailable.")
+                yield name, "", values
+            elif isinstance(values, (list, tuple)):
+                for value in values:
+                    if isinstance(value, str):
+                        yield name, "", value
+            elif values is not None:
+                warnings.append(f"{name}.{field} has structured values. Review the question separately.")
+        other = getattr(item, "other_option_text", None)
+        if other and other not in (getattr(item, "question_options", None) or []):
+            yield name, "", other
+        for code, label in (getattr(item, "option_labels", None) or {}).items():
+            yield name, code, label
 
 
 def _instruction_summary(survey) -> list[dict]:

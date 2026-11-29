@@ -26,3 +26,52 @@ def test_saved_survey_summary_keeps_anchor_codes_and_instruction_order(tmp_path)
             assert data["item_order"] == ["intro", "rating", change.name, "note"]
             assert data["instructions"] == [{"name": "intro", "text": intro.text},
                                             {"name": change.name, "keep": [], "drop": ["intro"]}]
+
+
+def test_translation_export_quotes_text_and_preserves_source(tmp_path):
+    import csv
+    from edsl import QuestionMultipleChoice, QuestionMatrix
+
+    first = Instruction("before", "Read, then answer.\nA second line.")
+    matrix = QuestionMatrix(question_name="visit", question_text="How was {{ place }}?",
+                            question_items=["Desk", "Exit"], question_options=[0, 1],
+                            option_labels={0: "Hard", 1: "Easy"})
+    last = QuestionMultipleChoice(question_name="next", question_text="Return?",
+                                  question_options=['Yes, "soon"', "Later"])
+    path = tmp_path / "survey.ep"
+    Survey([first, matrix, ChangeInstruction(drop=["before"]), last]).git.save(path, sync_coop=False)
+    original = path.read_bytes()
+    csv_path = tmp_path / "handoff" / "copy.csv"
+    args = ["surveys", "export-wording", str(path), "-o", str(csv_path),
+            "--source-heading", "English", "--translation-heading", "Spanish"]
+    runner = CliRunner()
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["row_count"] == 9
+    with csv_path.open(newline="") as f:
+        assert list(csv.reader(f)) == [
+            ["ID", "Code", "English", "Spanish"],
+            ["before", "", first.text, ""], ["visit", "", matrix.question_text, ""],
+            ["visit", "", "Desk", ""], ["visit", "", "Exit", ""],
+            ["visit", "0", "Hard", ""], ["visit", "1", "Easy", ""],
+            ["next", "", last.question_text, ""], ["next", "", 'Yes, "soon"', ""], ["next", "", "Later", ""]]
+    previous = csv_path.read_bytes()
+    assert runner.invoke(app, [*args, "--source-heading", "ID"]).exit_code == 2
+    assert csv_path.read_bytes() == previous and path.read_bytes() == original
+
+
+def test_dynamic_option_source_is_preserved_and_reported(tmp_path):
+    import csv
+    from edsl import QuestionMultipleChoice
+
+    question = QuestionMultipleChoice(question_name="route", question_text="Which route?",
+                                      question_options="{{ routes }}")
+    source = tmp_path / "routes.json"
+    source.write_text(json.dumps(Survey([question]).to_dict()))
+    path = tmp_path / "routes.csv"
+    reply = CliRunner().invoke(app, ["surveys", "export-wording", str(source), "-o", str(path)])
+    assert reply.exit_code == 0, reply.output
+    envelope = json.loads(reply.stdout)
+    assert "route.question_options" in envelope["warnings"][0]
+    with path.open(newline="") as f:
+        assert list(csv.reader(f))[-1] == ["route", "", "{{ routes }}", ""]

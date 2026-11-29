@@ -12,6 +12,8 @@ EDSL questions are stateless by default. When a later question depends on an ear
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary. Its `item_order` interleaves named instructions and questions in authored order. Read scale-point text from each question’s `option_labels` and matrix rows from `question_items`.
 
+For a translation or copy-editing worksheet, run `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv`. The CSV preserves authored text, placeholders and line breaks. Its Code column identifies scale anchors. Check the response warnings for dynamic choices. This exports the survey definition; deployment-specific messages and runtime substitutions are separate.
+
 For detailed API behavior, use [survey reference](references/survey-reference.md), [full reference](references/full-reference.md), [composition contracts](references/composition-contracts.md), and [probabilistic responses](references/probabilistic-responses.md).
 
 Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
