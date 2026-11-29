@@ -6686,6 +6686,7 @@ class TestResults:
 
         results = Results.example()
         field = "how_feeling"
+        assert len(results) >= 3
         target = "included"
         for index, row in enumerate(results):
             row.answer[field] = target if index in (1, 2) else "other"
