@@ -169,7 +169,7 @@ GIT_OBJECT_MODULES = {
 }
 
 
-def load_git_object(path: Path, *, sync_coop: bool = True):
+def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     import importlib
 
     manifest = read_package_manifest(path)
@@ -177,7 +177,7 @@ def load_git_object(path: Path, *, sync_coop: bool = True):
     module_name = GIT_OBJECT_MODULES.get(class_name)
     if module_name:
         object_class = getattr(importlib.import_module(module_name), class_name)
-        return object_class.git.load(path, sync_coop=sync_coop)
+        return object_class.git.load(path, ref=ref, sync_coop=sync_coop)
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",

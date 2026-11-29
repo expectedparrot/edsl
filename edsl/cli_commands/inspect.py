@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import shlex
+from tempfile import TemporaryDirectory
 
 import click
 
@@ -12,6 +15,7 @@ from edsl.cli_shared import (
     error,
     jsonable,
     load_any_object,
+    load_git_object,
     markdown_page,
     output,
     raw_output_written,
@@ -22,6 +26,10 @@ from edsl.cli_shared import (
 def register(app: click.Group) -> None:
     @app.command("inspect")
     @click.argument("target")
+    @click.option(
+        "--ref",
+        help="Inspect a saved revision of a local .ep file (commit, tag or HEAD~1). Use ep log to list commits. With --save, write a fresh copy.",
+    )
     @click.option(
         "--type",
         "object_type",
@@ -52,6 +60,7 @@ def register(app: click.Group) -> None:
     )
     def inspect_object(
         target: str,
+        ref: str | None,
         object_type: str | None,
         sample: int | None,
         markdown: bool,
@@ -64,6 +73,7 @@ def register(app: click.Group) -> None:
         \b
         Examples:
           ep inspect survey.ep
+          ep inspect survey.ep --ref HEAD~1 --save pilot.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
           ep inspect <uuid> --type Survey
@@ -72,34 +82,57 @@ def register(app: click.Group) -> None:
           ep inspect prompt.json
         """
         try:
-            if markdown:
-                if sample is not None or save_path == "-":
-                    error(
-                        "USAGE_ERROR",
-                        "Use --page-size for Markdown and a file path for --save.",
-                        exit_code=EXIT_USAGE,
-                    )
-                obj = load_any_object(
-                    target, expected_object_type=object_type, preview=True
+            if markdown and (sample is not None or save_path == "-"):
+                error(
+                    "USAGE_ERROR",
+                    "Use --page-size for Markdown and a file path for --save.",
+                    exit_code=EXIT_USAGE,
                 )
-                rendered = markdown_page(obj, page, page_size)
-                if save_path:
-                    save_edsl_object(obj, save_path)
-                click.echo(rendered)
-                return
-            if page is not None or page_size is not None:
+            if not markdown and (page is not None or page_size is not None):
                 error(
                     "USAGE_ERROR",
                     "Pagination requires --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            obj = load_any_object(target, expected_object_type=object_type)
+            if ref is None:
+                obj = load_any_object(
+                    target, expected_object_type=object_type, preview=markdown
+                )
+            else:
+                source = Path(target)
+                if not source.is_file() or source.suffix != ".ep":
+                    error(
+                        "USAGE_ERROR",
+                        "--ref requires a local .ep file.",
+                        exit_code=EXIT_USAGE,
+                    )
+                if not ref.strip() or ref.startswith("-"):
+                    error(
+                        "USAGE_ERROR",
+                        "Choose a revision from ep log.",
+                        exit_code=EXIT_USAGE,
+                    )
+                obj = load_git_object(source, ref=ref, sync_coop=False)
+            if markdown:
+                rendered = markdown_page(obj, page, page_size)
+                if save_path:
+                    _save_inspected(obj, save_path, ref)
+                click.echo(rendered)
+                return
             data = _summary(obj, sample=3 if sample is None else max(0, sample))
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
+            if ref is not None:
+                data["revision"] = {
+                    "ref": ref,
+                    "commit": obj.git.commit,
+                    "preview_command": shlex.join(
+                        ["ep", "inspect", target, "--ref", obj.git.commit, "--markdown"]
+                    ),
+                }
             if save_path:
-                data["saved"] = save_edsl_object(obj, save_path)
+                data["saved"] = _save_inspected(obj, save_path, ref)
                 if raw_output_written(data["saved"]):
                     return
             output(
@@ -115,9 +148,48 @@ def register(app: click.Group) -> None:
             error(
                 "INSPECT_ERROR",
                 f"Failed to inspect object: {e}",
-                suggestion="Check the path, UUID, URL, or --type value.",
+                suggestion=(
+                    "Use ep log to list the package revisions."
+                    if ref is not None
+                    else "Check the path, UUID, URL, or --type value."
+                ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _save_inspected(obj, save_path: str, ref: str | None):
+    if ref is None or save_path == "-":
+        return save_edsl_object(obj, save_path)
+
+    # The normal .ep writer appends history when the destination exists.
+    # A historical export must instead start an independent package.
+    destination = Path(save_path)
+    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
+        ".json.gz"
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a .ep, .json, or .json.gz filename for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    if destination.exists() or destination.is_symlink():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        saved = save_edsl_object(obj, str(Path(directory) / destination.name))
+        try:
+            os.link(saved["path"], destination)
+        except FileExistsError:
+            error(
+                "USAGE_ERROR",
+                "Choose a new output path for the revision.",
+                exit_code=EXIT_USAGE,
+            )
+    return {**saved, "path": str(destination)}
 
 
 def _summary(obj, sample: int) -> dict:
