@@ -57,6 +57,19 @@ def test_skills_show_fetches_an_example_source_through_the_cli():
     assert data["content"] == expected.read_text(encoding="utf-8")
 
 
+def test_search_accepts_unquoted_terms_with_options():
+    runner = CliRunner()
+    quoted = runner.invoke(skills_command, ["search", "survey questions", "--snippets", "--limit", "2"])
+    separate = runner.invoke(skills_command, ["search", "survey", "--snippets", "questions", "--limit", "2"])
+    assert quoted.exit_code == separate.exit_code == 0
+    assert json.loads(quoted.stdout) == json.loads(separate.stdout)
+    data = json.loads(separate.stdout)["data"]
+    assert data["query"] == "survey questions" and data["results"]
+
+    for args in ([], [" "], ["survey", "--unknown-option"]):
+        assert runner.invoke(skills_command, ["search", *args]).exit_code == 2
+
+
 def test_skills_search_indexes_example_source():
     result = CliRunner().invoke(skills_command, ["search", "fold", "--snippets"])
 

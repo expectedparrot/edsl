@@ -428,13 +428,16 @@ def _section_match(skill: dict, query: _SearchQuery) -> dict | None:
 
 
 @skills.command("search")
-@click.argument("query")
+@click.argument("terms", nargs=-1, required=True, metavar="QUERY...")
 @click.option("--limit", type=click.IntRange(1, 50), default=10, show_default=True,
               help="Maximum matches in each of the skill and package lists.")
 @click.option("--human", is_flag=True, help="Print readable text instead of JSON.")
 @click.option("--snippets", is_flag=True, help="Include a matching passage with source file and line number.")
-def search_skills(query: str, limit: int, human: bool, snippets: bool):
+def search_skills(terms: tuple[str, ...], limit: int, human: bool, snippets: bool):
     """Search bundled skills and public research packages by name or method."""
+    query = " ".join(terms)
+    if not query.strip():
+        error("USAGE_ERROR", "Enter a search term.", "For example: ep skills search survey piping", EXIT_USAGE)
     search = _SearchQuery(query)
     q = search.text
     ranked = []
