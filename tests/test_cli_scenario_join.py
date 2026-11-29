@@ -110,7 +110,8 @@ def test_required_lookup_values_distinguish_matches_and_populated_fields(tmp_pat
         {"site": "D", "fee": "  ", "active": True},
         {"site": "unused", "fee": None},
     ]
-    save_list(right, rates)
+    # Scenario.to_dict normalizes NaN. Exercise a source file written by json.dump directly.
+    right.write_text(json.dumps({"scenarios": rates, "edsl_class_name": "ScenarioList"}))
     cmd = ["scenarios", "join", str(left), str(right), "--on", "site", "--id-field", "visit"]
     check = ["--require-value", "fee", "--require-value", "active"]
     ordinary = runner.invoke(app, cmd + ["--check-only"])
