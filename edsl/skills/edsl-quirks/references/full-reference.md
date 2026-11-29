@@ -60,6 +60,7 @@ ep results head data/results.ep \
 ep results values data/results.ep --column answer.q1
 ep results export data/results.ep --format csv --output data/results.csv
 ep results export data/results.ep --column scenario.topic --column answer.q0 --output data/responses.xlsx
+ep results export data/results.ep --sheet-by scenario.branch --column answer.q0 --header answer.q0 Feedback --output data/branches.xlsx
 ```
 
 If a later analysis genuinely needs a `Results` object, load it at the start of

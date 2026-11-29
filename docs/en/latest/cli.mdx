@@ -426,6 +426,19 @@ ep results export results.ep --filter "scenario.wave == 'spring'" \
   --sheet-name "Spring survey" --output spring.xlsx
 ```
 
+Use `--sheet-by COLUMN` to give each branch, cohort, or model its own tab.
+The grouping field can be omitted from the displayed columns. Filters apply
+before grouping. Tabs follow first appearance and rows retain source order
+within each tab. The JSON response gives the row count for each worksheet.
+
+```bash
+ep results export returns.ep --sheet-by scenario.branch --column scenario.slip_code --column answer.days_late --header scenario.slip_code Slip --header answer.days_late "Days late" --output branches.xlsx
+```
+
+Group values must give distinct, valid Excel tab names. A blank, invalid, or
+ambiguous name raises an error before the destination is replaced. An empty
+selection produces one header-only worksheet named `Results`.
+
 For randomized surveys, inspect assignment and exposure provenance as structured columns:
 
 ```bash

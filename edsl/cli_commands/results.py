@@ -10,19 +10,47 @@ import click
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, output, private_output
 
 
+def _validate_sheet_name(name):
+    if (not name.strip() or len(name) > 31 or any(c in name for c in "[]:*?/\\")
+            or name.startswith("'") or name.endswith("'") or name.casefold() == "history"
+            or any(ord(c) < 32 for c in name)):
+        error(
+            "USAGE_ERROR", f"Invalid Excel worksheet name {name!r}.",
+            "Use a nonblank name up to 31 characters with no control characters, "
+            "brackets, colons, asterisks, question marks, slashes, or leading or trailing "
+            "apostrophe. Excel reserves the name History.", exit_code=EXIT_USAGE,
+        )
+
+
+def _sheet_titles(results, filtered, field):
+    if field not in results.columns:
+        error("USAGE_ERROR", f"Unknown worksheet grouping column: {field}.",
+              "Use a fully qualified column from ep results columns.", exit_code=EXIT_USAGE)
+    values = filtered.select(field).to_list() if filtered else []
+    titles = []
+    seen = {}
+    for row, value in enumerate(values, 1):
+        if not isinstance(value, (str, int, float)):
+            error("USAGE_ERROR", f"Row {row} has no scalar worksheet name in {field}.",
+                  "Choose a text or numeric grouping field, or filter the affected rows.",
+                  exit_code=EXIT_USAGE)
+        name = str(value)
+        key = name.lower()
+        identity = (type(value), name)
+        if key not in seen:
+            _validate_sheet_name(name)
+            seen[key] = identity
+        elif seen[key] != identity:
+            error("USAGE_ERROR", f"Distinct values in {field} give the same Excel tab name: {name!r}.",
+                  "Use a grouping column with distinct names, ignoring case.", exit_code=EXIT_USAGE)
+        titles.append(name)
+    return titles
+
+
 def _excel_labels(columns, headers, sheet_name):
     """Validate presentation flags before writing a workbook."""
-    if sheet_name is not None and (
-        not sheet_name.strip()
-        or len(sheet_name) > 31
-        or any(c in sheet_name for c in "[]:*?/\\")
-    ):
-        error(
-            "USAGE_ERROR",
-            "Invalid Excel worksheet name.",
-            "Choose a nonblank name of up to 31 characters without brackets, colons, asterisks, question marks or slashes.",
-            exit_code=EXIT_USAGE,
-        )
+    if sheet_name is not None:
+        _validate_sheet_name(sheet_name)
     labels = {}
     for column, label in headers:
         if column not in columns:
@@ -279,9 +307,10 @@ def register(results_group: click.Group) -> None:
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "xlsx"]), help="Defaults to the output extension for .csv, .json and .xlsx, or CSV otherwise.")
     @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
                   help="Excel display header for a selected, fully qualified column. Repeat per label.")
+    @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON or Excel workbook.")
-    def results_export(file_path, column, filter_expr, export_format, headers, sheet_name, output_path):
+    def results_export(file_path, column, filter_expr, export_format, headers, sheet_name, sheet_by, output_path):
         """Export selected Results rows to CSV, JSON or an Excel workbook.
 
         \b
@@ -297,9 +326,11 @@ def register(results_group: click.Group) -> None:
             if export_format is None:
                 suffix = path.suffix.lower().lstrip(".")
                 export_format = suffix if suffix in {"csv", "json", "xlsx"} else "csv"
-            if (headers or sheet_name is not None) and export_format != "xlsx":
-                error("USAGE_ERROR", "--header and --sheet-name apply to Excel workbooks.",
+            if (headers or sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
+                error("USAGE_ERROR", "--header, --sheet-name and --sheet-by apply to Excel workbooks.",
                       "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
+            if sheet_name is not None and sheet_by is not None:
+                error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
             if not filtered and results_obj:
                 dataset = results_obj.select(*column).head(0)
@@ -310,8 +341,9 @@ def register(results_group: click.Group) -> None:
                 from edsl.dataset.file_exports import ExcelExport
 
                 labels = _excel_labels(dataset.keys(), headers, sheet_name)
+                titles = _sheet_titles(results_obj, filtered, sheet_by) if sheet_by is not None else None
                 try:
-                    workbook = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name).format_data(literal_strings=True)
+                    workbook = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name).format_data(literal_strings=True, sheet_titles=titles)
                 except ModuleNotFoundError as exc:
                     if exc.name != "openpyxl":
                         raise
@@ -334,7 +366,11 @@ def register(results_group: click.Group) -> None:
 
                 rows = dataset.to_dicts(remove_prefix=False)
                 path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
-            output({"path": str(path), "format": export_format, "row_count": len(dataset)})
+            report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
+            if sheet_by is not None:
+                from collections import Counter
+                report["sheet_rows"] = dict(Counter(titles)) or {"Results": 0}
+            output(report)
         except SystemExit:
             raise
         except Exception as e:

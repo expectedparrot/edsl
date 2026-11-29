@@ -6784,6 +6784,58 @@ class TestResults:
         finally:
             book.close()
 
+    def test_excel_branch_tabs_follow_filtered_order_and_preserve_text(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        template, = saved["data"]
+        saved["data"] = []
+        for index, branch in enumerate(("West", "Omitted", "East", "West")):
+            row = deepcopy(template)
+            row["scenario"].update(branch=branch, code=f"00{index}")
+            row["answer"]["q0"] = "=2+2" if index == 3 else "#N/A"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "branches.xlsx"
+        args = ["results", "export", str(source), "--sheet-by", "scenario.branch",
+                "--column", "scenario.code", "--header", "scenario.code", "Slip",
+                "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--filter", "scenario.branch != 'Omitted'"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["sheet_rows"] == {"West": 2, "East": 1}
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["West", "East"]
+            assert list(book["West"].values) == [("Slip", "answer.q0"), ("000", "#N/A"), ("003", "=2+2")]
+            assert list(book["East"].values) == [("Slip", "answer.q0"), ("002", "#N/A")]
+            assert all(cell.data_type == "s" for row in book["West"].rows for cell in row)
+        finally:
+            book.close()
+
+        empty = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert empty.exit_code == 0, empty.output
+        assert json.loads(empty.stdout)["data"]["sheet_rows"] == {"Results": 0}
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Results"]
+            assert list(book.active.values) == [("Slip", "answer.q0")]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for extra in (["--sheet-name", "Both"], ["--format", "csv"], ["--sheet-by", "scenario.typo"]):
+            failed = runner.invoke(cli_module.app, args + extra)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+        for invalid in ("west", "Bad/Name", None, ["West"]):
+            saved["data"][1]["scenario"]["branch"] = invalid
+            source.write_text(json.dumps(saved))
+            failed = runner.invoke(cli_module.app, args)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+
     def test_excel_handoff_labels_preserve_rows_and_reject_typos(self, tmp_path, results_file):
         load_workbook = pytest.importorskip("openpyxl").load_workbook
         dest = tmp_path / "manager.xlsx"
