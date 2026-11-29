@@ -1,6 +1,6 @@
 # Trace qualitative claims back to passages
 
-Analyze interviews, field notes, or documents where context and contradictory cases matter.
+Interpret full interviews, field notes, or documents in context. Trace each claim to a locatable passage and examine cases that challenge the interpretation.
 
 Keep a source ID and locator for every passage. Decide whether the unit is a speaker turn, episode, or whole document. Record who produced the text and how it was selected. Use the Bewley package when the researcher needs to browse a corpus and follow claims back to excerpts.
 

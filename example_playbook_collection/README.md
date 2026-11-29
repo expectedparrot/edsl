@@ -53,7 +53,9 @@ Each Markdown file is a complete playbook that can be read directly or published
 
 ## Edit or contribute a method
 
-Use the opening to say which research decision the method serves. Give the agent a concrete example, the evidence to collect, and a rule for interpreting it. A standalone playbook should still make sense to a researcher who asks for a plan and stops there. Put EDSL flag syntax in the relevant EDSL skill and package-specific commands in the package guide.
+A playbook supplies research judgment the agent can use after choosing a method. The harness handles clarification, authentication, package discovery, and the user's requested scope. For example, a request to find out why customers left might call for thematic coding. A request to export the existing exit survey to CSV goes directly to the Results CLI.
+
+Use the opening to say which research decision the method serves and what evidence it requires. Give the agent a concrete example, the evidence to collect, and a rule for interpreting it. A standalone playbook should still make sense to a researcher who asks for a plan and stops there. Put EDSL flag syntax in the relevant EDSL skill and package-specific commands in the package guide.
 
 Add the Markdown file under `playbooks/`, add its entry to `collection.json`, and link it above. Write the catalog description using the distinctions that help someone choose. For example, the individual-twins playbook requires answers linked to particular people, while the population-from-marginals playbook starts from aggregate tables.
 

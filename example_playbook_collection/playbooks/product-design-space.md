@@ -1,6 +1,6 @@
 # Generate viable product configurations
 
-Explore possible designs when the product can be assembled in different ways and a shortlist does not yet exist.
+Generate feasible combinations of product design choices when there is no fixed shortlist yet. Surface constraints, competing objectives, and which prototypes to test.
 
 Break the design into meaningful decisions with mutually exclusive choices within each dimension. Distinguish genuinely infeasible combinations from ones stakeholders simply dislike. Keep the constraint and its reason together. Zwicky can enumerate configurations and preserve a reproducible sample when the space is large.
 

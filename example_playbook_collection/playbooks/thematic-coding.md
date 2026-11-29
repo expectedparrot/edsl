@@ -1,9 +1,9 @@
 # Code themes in short survey answers
 
-Develop a codebook for open-ended survey answers and estimate how often each theme occurs.
+Discover recurring reasons in a column of short answers, develop the categories, then count respondents mentioning each theme. Useful when the labels are still open.
 
-Sample answers across relevant groups, including very short responses and dissent. Draft codes with inclusion and exclusion rules and examples. Decide if several codes can apply to one answer, how to handle “other,” and how blanks enter the denominator.
+For a handful of comments, read them all. For a larger corpus, sample across relevant groups, including very short responses and dissent. During discovery, give coders the response ID and text and hold any existing labels back for comparison. Draft codes with inclusion and exclusion rules and examples. Decide if several codes can apply to one answer, how to handle “other,” and how blanks enter the denominator.
 
-For “Why did you stop visiting the market?”, “My shift ends after closing” could receive scheduling conflict. “It takes two buses” might receive access. Have two raters code an overlap sample independently, inspect disagreements, revise the codebook, then apply the same version to the remaining material.
+For “Why did you stop visiting the market?”, “My shift ends after closing” could receive scheduling conflict. “It takes two buses” might receive access. If the researcher needs a reliability check, have two raters code an overlap sample independently and inspect disagreements. Use the final codebook for every answer in the reported counts. Revisit discovery and pilot answers if their original labels will enter the counts.
 
-Return counts with explicit denominators, representative quotes tied to response IDs, and a disagreement summary. A theme mentioned twice in one answer counts once for respondent prevalence. Explain when multiple coding means percentages can exceed 100%.
+Return counts with explicit denominators and representative quotes tied to response IDs. Summarize disagreements if multiple raters coded the material. A theme mentioned twice in one answer counts once for respondent prevalence. Explain when multiple coding means percentages can exceed 100%.
