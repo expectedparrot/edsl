@@ -11,3 +11,5 @@ Use `ep jobs cost jobs.ep` to estimate a saved job and `ep results cost results.
 For a failed or partially failed remote job, run `ep jobs status JOB_UUID` and read `commands.results` and `commands.errors` when provided. Download published answers from that job before reconciling costs. If finance supplied only the Results UUID, `ep jobs status --results RESULTS_UUID` locates the job. A difference between the reported total and costs in the returned rows needs itemized evidence to attribute it to a particular interview.
 
 Use `ep balance` to inspect the configured account balance and `ep balance alert` to manage low-balance notifications. Cost estimates and alerts are EDSL features; study budget approval and whether to run a job are separate workflow decisions.
+
+When filing a delivery with both a job ID and a Results receipt, use `ep jobs results JOB_UUID --results RESULTS_UUID --output delivery.ep`. For a read-only check, use `ep jobs status JOB_UUID --results RESULTS_UUID`. A mismatch returns the supplied and published IDs in `error.details`. Preserve any existing delivery and report the discrepancy.

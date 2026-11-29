@@ -360,6 +360,15 @@ ep jobs results JOB_UUID --output results.ep
 ep jobs errors JOB_UUID --output error.md
 ```
 
+If a transfer sheet gives you both IDs, pass them together to check that the answers belong to that run.
+
+```bash
+ep jobs status JOB_UUID --results RESULTS_UUID
+ep jobs results JOB_UUID --results RESULTS_UUID --output confirmed.ep
+```
+
+Both commands look up the job first. If the receipt differs, the command exits with code 5 and `RESULTS_RECEIPT_MISMATCH`. Its details include the supplied receipt and the job’s published Results ID. An unpublished result returns `RESULTS_NOT_AVAILABLE`. In either case, the CLI stops before downloading or writing. If you have only a Results ID, `ep jobs results --results RESULTS_UUID --output answers.ep` still fetches that object directly.
+
 Fetch results after the job completes; fetch the error report when investigating failures. To submit, wait, and save in one command:
 
 ```bash

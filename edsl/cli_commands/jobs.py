@@ -6,6 +6,7 @@ import json
 import shlex
 import time
 from pathlib import Path
+from uuid import UUID
 
 import click
 
@@ -24,6 +25,39 @@ from edsl.cli_shared import (
     save_edsl_object,
     save_results,
 )
+
+
+def _verify_results_receipt(job_uuid, supplied, status):
+    """Check a supplied receipt against the job record before returning or saving data."""
+    issued = status.get("results_uuid")
+    details = [
+        {
+            "job_uuid": job_uuid,
+            "supplied_results_uuid": supplied,
+            "published_results_uuid": issued,
+            "status": status.get("status"),
+        }
+    ]
+    if not issued:
+        error(
+            "RESULTS_NOT_AVAILABLE",
+            f"Job {job_uuid} has no published Results receipt.",
+            suggestion=f"Check its status with ep jobs status {shlex.quote(job_uuid)}.",
+            details=details,
+            exit_code=EXIT_NOT_FOUND,
+        )
+    try:
+        matches = UUID(str(issued)) == UUID(supplied)
+    except ValueError:
+        matches = issued == supplied
+    if not matches:
+        error(
+            "RESULTS_RECEIPT_MISMATCH",
+            f"Job {job_uuid} published Results {issued}. The supplied receipt is {supplied}.",
+            suggestion="Check the job and Results IDs on the handoff before filing these answers.",
+            details=details,
+            exit_code=EXIT_VALIDATION,
+        )
 
 
 def register(jobs_group: click.Group) -> None:
@@ -210,12 +244,12 @@ def register(jobs_group: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
-    @jobs_group.command("status")
+    @jobs_group.command("status", short_help="Check job status or verify a job and Results receipt.")
     @click.argument("job_uuid", required=False)
-    @click.option("--results", "results_uuid", default=None, help="Results UUID associated with the job.")
+    @click.option("--results", "results_uuid", default=None, help="Look up a job by Results UUID. With JOB_UUID, verify the pair.")
     @click.option("--include_json", is_flag=True, default=False, help="Include serialized job JSON when available.")
     def jobs_status(job_uuid, results_uuid, include_json):
-        """Get remote job status."""
+        """Get remote job status. Supply both IDs to verify that the job published that Results receipt."""
         if not job_uuid and not results_uuid:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
@@ -223,9 +257,11 @@ def register(jobs_group: click.Group) -> None:
 
             result = Coop().new_remote_inference_get(
                 job_uuid=job_uuid,
-                results_uuid=results_uuid,
+                results_uuid=None if job_uuid else results_uuid,
                 include_json_string=include_json,
             )
+            if job_uuid and results_uuid:
+                _verify_results_receipt(job_uuid, results_uuid, result)
             data = jsonable(result)
             commands = _failed_job_commands(job_uuid or result.get("job_uuid"), result)
             if commands:
@@ -241,12 +277,16 @@ def register(jobs_group: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
-    @jobs_group.command("results")
+    @jobs_group.command("results", short_help="Fetch answers by ID or verify a job and receipt before saving.")
     @click.argument("job_uuid", required=False)
-    @click.option("--results", "results_uuid", default=None, help="Results UUID to fetch directly.")
+    @click.option("--results", "results_uuid", default=None, help="Fetch this receipt directly, or verify it against JOB_UUID before saving.")
     @click.option("--output", "-o", "output_path", default=None, help="Save Results to a JSON file or .ep package.")
     def jobs_results(job_uuid, results_uuid, output_path):
-        """Fetch published Results for a remote job, including a partially failed job."""
+        """Fetch published Results, including available rows from a partially failed job.
+
+        With JOB_UUID and --results together, verify the receipt before downloading
+        or saving. A mismatched receipt returns RESULTS_RECEIPT_MISMATCH.
+        """
         if not job_uuid and not results_uuid:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
@@ -254,8 +294,10 @@ def register(jobs_group: click.Group) -> None:
 
             coop = Coop()
             status = None
-            if not results_uuid:
+            if job_uuid:
                 status = coop.new_remote_inference_get(job_uuid=job_uuid)
+                if results_uuid:
+                    _verify_results_receipt(job_uuid, results_uuid, status)
                 results_uuid = status.get("results_uuid")
                 if not results_uuid:
                     job_status = str(status.get("status") or "unknown").lower()
