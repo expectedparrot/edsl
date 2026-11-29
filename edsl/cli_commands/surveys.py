@@ -1193,6 +1193,10 @@ def _wording_rows(survey, warnings):
         yield name, "", item.question_text
         for field in ("question_items", "question_options"):
             values = getattr(item, field, None)
+            if isinstance(values, dict) and isinstance(values.get("from"), str):
+                warnings.append(f"{name}.{field} is dynamic. Its template and saved additions are included; runtime choices are unavailable.")
+                yield name, "", values["from"]
+                values = values.get("add", [])
             if isinstance(values, str):
                 warnings.append(f"{name}.{field} is dynamic. Its template is included; runtime choices are unavailable.")
                 yield name, "", values
@@ -1203,7 +1207,10 @@ def _wording_rows(survey, warnings):
             elif values is not None:
                 warnings.append(f"{name}.{field} has structured values. Review the question separately.")
         other = getattr(item, "other_option_text", None)
-        if other and other not in (getattr(item, "question_options", None) or []):
+        saved_options = getattr(item, "question_options", None) or []
+        if isinstance(saved_options, dict):
+            saved_options = saved_options.get("add", [])
+        if other and other not in saved_options:
             yield name, "", other
         labels = getattr(item, "option_labels", None) or {}
         if isinstance(labels, str):

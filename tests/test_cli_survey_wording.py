@@ -81,3 +81,34 @@ def test_dynamic_option_source_is_preserved_and_reported(tmp_path):
         assert ["route", "", "{{ routes }}", ""] in rows
         assert ["matrix", "", "{{ labels }}", ""] in rows
     assert "matrix.option_labels" in envelope["warnings"][1]
+
+
+def test_export_piped_options_and_items_with_saved_additions(tmp_path):
+    import csv
+    from edsl import QuestionList, QuestionMatrix, QuestionMultipleChoice
+
+    pool = QuestionList(question_name="pool", question_text="Which places?")
+    choice = QuestionMultipleChoice(
+        question_name="place", question_text="Choose a place.",
+        question_options={"from": "{{ pool.answer }}", "add": ["Other", "Neither"]},
+    )
+    matrix = QuestionMatrix(
+        question_name="ratings", question_text="Rate each place.",
+        question_items={"from": "{{ pool.answer }}", "add": ["Town hall"]},
+        question_options=[1, 2],
+    )
+    source, dest = tmp_path / "places.ep", tmp_path / "places.csv"
+    Survey([pool, choice, matrix]).git.save(source, sync_coop=False)
+    reply = CliRunner().invoke(app, ["surveys", "export-wording", str(source), "-o", str(dest)])
+    assert reply.exit_code == 0, reply.output
+    warnings = json.loads(reply.stdout)["warnings"]
+    assert any("place.question_options" in message for message in warnings)
+    assert any("ratings.question_items" in message for message in warnings)
+    with dest.open(newline="") as stream:
+        rows = list(csv.reader(stream))
+    assert [row[2] for row in rows if row[0] == "place"] == [
+        "Choose a place.", "{{ pool.answer }}", "Other", "Neither"
+    ]
+    assert [row[2] for row in rows if row[0] == "ratings"] == [
+        "Rate each place.", "{{ pool.answer }}", "Town hall"
+    ]
