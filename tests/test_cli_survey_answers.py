@@ -55,6 +55,24 @@ def test_mixed_batch_returns_every_actual_observation_and_preserves_source(tmp_p
     assert source.read_bytes() == original
 
 
+def test_rank_rejections_preserve_batch_and_file_errors_return_json(tmp_path):
+    from edsl import QuestionRank
+
+    q = QuestionRank.example(use_code=True)
+    path = tmp_path / "rank.ep"
+    Survey([q]).git.save(path, sync_coop=False)
+    args = ["surveys", "check-answers", str(path)]
+    runner = CliRunner()
+    cases = [{"question": q.question_name, "answer": v} for v in ([[], []], [0, 1])]
+    report = tmp_path / "report.csv"
+    result = runner.invoke(app, [*args, "--cases", "-", "--output", str(report)], input=json.dumps(cases))
+    assert result.exit_code == 0, result.output
+    assert [r["observed"] for r in json.loads(result.stdout)["data"]["checks"]] == ["reject", "accept"]
+    assert report.is_file()
+    bad_file = runner.invoke(app, [*args, "--cases", str(tmp_path)])
+    assert json.loads(bad_file.stdout)["error"]["code"] == "IO_ERROR"
+
+
 def test_export_mismatches_but_keep_report_on_invalid_input(tmp_path):
     import csv
 

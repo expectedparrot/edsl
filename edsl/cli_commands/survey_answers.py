@@ -119,6 +119,8 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
             if cases
             else [json.loads(raw) for raw in inline_cases]
         )
+    except (OSError, UnicodeError) as exc:
+        error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     except json.JSONDecodeError as exc:
         error("INVALID_JSON", str(exc), exit_code=EXIT_USAGE)
     if not isinstance(items, list) or not items:
