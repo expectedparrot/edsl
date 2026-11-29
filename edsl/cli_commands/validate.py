@@ -24,6 +24,16 @@ from edsl.cli_shared import (
 from .option_order import review_option_order
 
 
+def _warning_csv_cell(value):
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, str) and (
+        value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))
+    ):
+        return "'" + value
+    return value
+
+
 def _write_warnings_csv(path, warnings, selected_columns):
     rows = [warning if isinstance(warning, dict) else {"message": warning} for warning in warnings]
     columns = dict.fromkeys(["code", "message"])
@@ -36,13 +46,10 @@ def _write_warnings_csv(path, warnings, selected_columns):
                   f"Available columns: {', '.join(columns)}.", exit_code=EXIT_USAGE)
     fields = list(dict.fromkeys(selected_columns)) if selected_columns else list(columns)
     with private_output(path) as temporary, temporary.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
-        writer.writeheader()
+        writer = csv.writer(stream)
+        writer.writerow([_warning_csv_cell(key) for key in fields])
         for row in rows:
-            writer.writerow({
-                key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
-                for key, value in row.items() if key in fields
-            })
+            writer.writerow([_warning_csv_cell(row.get(key)) for key in fields])
 
 
 def register(app: click.Group) -> None:

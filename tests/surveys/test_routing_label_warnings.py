@@ -211,3 +211,18 @@ def test_show_links_to_a_working_report_for_a_clean_survey(tmp_path, monkeypatch
     export = runner.invoke(app, args)
     assert export.exit_code == 0, export.output
     assert (tmp_path / "review.csv").read_text().splitlines() == ["rule_question,label"]
+
+
+@pytest.mark.parametrize("columns", [[], ["--warning-column", "label"]])
+def test_warning_report_displays_formula_labels_as_text(tmp_path, columns):
+    import csv
+
+    survey = survey_with_rules()
+    survey.add_skip_rule("follow", "{{ mode.answer }} == '=1+1'")
+    source, report = tmp_path / "survey.ep", tmp_path / "warnings.csv"
+    survey.git.save(source, sync_coop=False)
+    result = CliRunner().invoke(app, ["validate", "--file", str(source), "--warnings-csv", str(report), *columns])
+    assert result.exit_code == 0, result.output
+    assert "=1+1" in {w["label"] for w in json.loads(result.output)["warnings"]}
+    with report.open(newline="") as stream:
+        assert "'=1+1" in {row["label"] for row in csv.DictReader(stream)}
