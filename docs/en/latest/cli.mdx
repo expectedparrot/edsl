@@ -421,6 +421,8 @@ For a compact summary of answer frequencies and numerical means by district, run
 ep results review results.ep --column answer.remedy --column answer.rating --group-by agent.district
 ```
 
+When inspecting a local Results file, the JSON from `ep inspect` includes a runnable review command and templates for comparing groups. Substitute qualified fields from the same receipt for the uppercase placeholders.
+
 To see how each visit type changed over time, request both grouping fields in one review.
 
 ```bash

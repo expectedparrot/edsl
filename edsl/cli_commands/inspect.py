@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from shlex import quote
 
 import click
 
@@ -95,6 +96,18 @@ def register(app: click.Group) -> None:
                 )
             obj = load_any_object(target, expected_object_type=object_type)
             data = _summary(obj, sample=3 if sample is None else max(0, sample))
+            if data["object_type"] == "Results" and target != "-" and Path(target).exists():
+                local_target = f"./{target}" if target.startswith("-") else target
+                review = f"ep results review {quote(local_target)}"
+                by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
+                data = {
+                    "commands": {"review": review},
+                    "command_templates": {
+                        "counts_and_means_by_group": by_group,
+                        "counts_and_means_by_two_groups": f"{by_group} --group-by SECOND_GROUP_COLUMN",
+                    },
+                    **data,
+                }
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))

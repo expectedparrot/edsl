@@ -156,3 +156,27 @@ def test_unknown_and_excessive_grouping_fields_are_actionable(tmp_path):
         assert response.exit_code == 2
         diagnostic = json.loads(response.output)["error"]
         assert diagnostic["code"] == "USAGE_ERROR" and diagnostic["suggestion"]
+
+
+def test_inspect_local_results_gives_runnable_review_and_group_templates(tmp_path, monkeypatch):
+    import shlex
+
+    monkeypatch.chdir(tmp_path)
+    source = saved(tmp_path, [("North", {"wait": 0, "phase": "before"})])
+    target = "-clinic's pilot.ep"
+    source.rename(target)
+    runner = CliRunner()
+    result = runner.invoke(app, ["inspect", "--", target])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.stdout)["data"]
+    review = shlex.split(receipt["commands"]["review"])
+    assert review == ["ep", "results", "review", f"./{target}"]
+    assert runner.invoke(app, review[1:]).exit_code == 0
+
+    fields = {"ANSWER_COLUMN": "answer.wait", "GROUP_COLUMN": "scenario.district",
+              "SECOND_GROUP_COLUMN": "answer.phase"}
+    for template in receipt["command_templates"].values():
+        args = [fields.get(arg, arg) for arg in shlex.split(template)[1:]]
+        run = runner.invoke(app, args)
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["segment_summaries"][0]["groups"][0]["means"] == {"answer.wait": 0}
