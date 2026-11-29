@@ -4,7 +4,6 @@ EDSL CLI — agent-friendly interface. Default output is JSON on stdout.
 Entry point: ep = "edsl.__main__:main" (pyproject.toml)
 """
 
-import sys
 
 import click
 
@@ -450,11 +449,18 @@ def main():
     try:
         app(standalone_mode=False)
     except click.exceptions.MissingParameter as e:
-        # Use the flag name (e.g. --type) not the Python variable name
-        flag = e.param.opts[0] if e.param and e.param.opts else f"--{e.param.name}"
-        _error("USAGE_ERROR", f"Missing required option: {flag}",
-               suggestion=f"Run 'ep {' '.join(sys.argv[1:])} --help' for usage.",
-               exit_code=EXIT_USAGE)
+        ctx = e.ctx
+        command = "ep"
+        if ctx is not None:
+            command += ctx.command_path.removeprefix(ctx.find_root().command_path)
+        hint = f"Run '{command} --help' for usage."
+        if isinstance(e.param, click.Option):
+            message = f"Missing required option: {e.param.opts[0]}"
+            if e.param.help:
+                hint = f"{e.param.help} {hint}"
+        else:
+            message = e.format_message()
+        _error("USAGE_ERROR", message, suggestion=hint, exit_code=EXIT_USAGE)
     except click.exceptions.BadParameter as e:
         _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
     except click.exceptions.UsageError as e:
