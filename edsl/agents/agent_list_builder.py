@@ -98,10 +98,19 @@ class AgentListBuilder:
         from .exceptions import AgentImportFieldError
 
         # Create ScenarioList from the source (it handles auto-detection)
-        scenario_list = ScenarioList.from_source(source_type_or_data, *args, **kwargs)
+        from ..scenarios.scenario_snakifier import ScenarioSnakifier
+
+        snakify = kwargs.pop("snakify", True)
+        scenario_list = ScenarioList.from_source(source_type_or_data, *args, snakify=False, **kwargs)
+        field_names = {}
+        if snakify:
+            field_names = ScenarioSnakifier(scenario_list).create_key_mapping()
+            scenario_list = scenario_list.rename(field_names)
+            name_field = field_names.get(name_field, name_field)
 
         if select_fields is not None:
             fields = [select_fields] if isinstance(select_fields, str) else list(select_fields)
+            fields = [field_names.get(field, field) for field in fields]
             if name_field and name_field not in fields:
                 fields.append(name_field)
             projected = []

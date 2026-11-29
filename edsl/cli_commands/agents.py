@@ -83,6 +83,8 @@ def register(agents_group: click.Group) -> None:
 
             warnings = []
             destination = Path(output_path)
+            if not destination.suffix and output_path != "-":
+                destination = destination.with_suffix(".ep")
             if select_fields and destination.suffix == ".ep" and destination.exists():
                 warnings.append(
                     "This package keeps its existing history. To share only the selected "

@@ -658,18 +658,18 @@ class TestObjectTransformCli:
         from edsl import AgentList
 
         source = tmp_path / "roster.csv"
-        source.write_text("name,badge_id,district,shift,note\nRobin,007,North,Day,private\nEllis,07,South,Night,staff\n")
+        source.write_text("name,Badge ID,District,Shift Time,note\nRobin,007,North,Day,private\nEllis,07,South,Night,staff\n")
         path = tmp_path / "panel.ep"
         create = CliRunner().invoke(cli_module.app, [
-            "agents", "create", "--from-csv", str(source), "--name-field", "badge_id",
-            "--select", "district", "--select", "shift", "--output", str(path),
+            "agents", "create", "--from-csv", str(source), "--name-field", "Badge ID",
+            "--select", "District", "--select", "Shift Time", "--output", str(path),
         ])
         assert create.exit_code == 0, create.output
-        assert json.loads(create.stdout)["data"]["trait_keys"] == ["district", "shift"]
+        assert json.loads(create.stdout)["data"]["trait_keys"] == ["district", "shift_time"]
         agents = AgentList.git.load(path, sync_coop=False)
         assert [(a.name, a.traits) for a in agents] == [
-            ("007", {"district": "North", "shift": "Day"}),
-            ("07", {"district": "South", "shift": "Night"}),
+            ("007", {"district": "North", "shift_time": "Day"}),
+            ("07", {"district": "South", "shift_time": "Night"}),
         ]
 
     def test_projected_import_reports_existing_package_history(self, tmp_path):
@@ -680,7 +680,7 @@ class TestObjectTransformCli:
         args = ["agents", "create", "--from-csv", str(source), "--output", str(path)]
         first = runner.invoke(cli_module.app, args)
         assert first.exit_code == 0 and json.loads(first.stdout)["warnings"] == []
-        update = runner.invoke(cli_module.app, [*args, "--select", "shift"])
+        update = runner.invoke(cli_module.app, [*args[:-1], str(path.with_suffix("")), "--select", "shift"])
         assert update.exit_code == 0, update.output
         assert "existing history" in json.loads(update.stdout)["warnings"][0]
 
