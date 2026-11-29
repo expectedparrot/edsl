@@ -664,7 +664,9 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            output(_survey_summary(survey))
+            summary = _survey_summary(survey)
+            summary["commands"] = {"translation_worksheet": "ep surveys export-wording --help"}
+            output(summary)
         except SystemExit:
             raise
         except Exception as e:

@@ -23,6 +23,7 @@ def test_saved_survey_summary_keeps_anchor_codes_and_instruction_order(tmp_path)
         assert data["questions"][0]["option_labels"] == {"1": "Cold", "3": "Warm"}
         assert "option_labels" not in data["questions"][1]
         if command == "show":
+            assert data["commands"]["translation_worksheet"] == "ep surveys export-wording --help"
             assert data["item_order"] == ["intro", "rating", change.name, "note"]
             assert data["instructions"] == [{"name": "intro", "text": intro.text},
                                             {"name": change.name, "keep": [], "drop": ["intro"]}]
