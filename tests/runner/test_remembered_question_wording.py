@@ -50,6 +50,33 @@ def test_recall_with_dependency_outside_targeted_memory():
         assert "Question: What happened" not in prompt
 
 
+def test_same_inputs_keep_each_interviews_answer_in_batch():
+    from edsl.runner.render import RenderWorker
+    from edsl.runner.service import JobService
+    from edsl.runner.storage import InMemoryStorage
+
+    survey = Survey([
+        QuestionFreeText(question_name="trip", question_text="What happened?"),
+        QuestionFreeText(question_name="reason", question_text="Why?"),
+    ])
+    survey.add_targeted_memory("reason", "trip")
+    job = survey.by(Agent(name="Ari")).by(Model("test")).assign([(0, 0, 0), (0, 0, 0)])
+    storage = InMemoryStorage()
+    service = JobService(storage, distributed=True)
+    job_id, _, _ = service.submit_job(job)
+    interviews = service.jobs.get_definition(job_id).interview_ids
+    assert len(interviews) == 2
+    answers = dict(zip(interviews, ["missed the train", "caught the bus"]))
+    worker = RenderWorker(storage, job_service=service)
+    for first in worker.render_ready_tasks(job_id):
+        service.on_task_completed(job_id, first.interview_id, first.task_id,
+                                  answers[first.interview_id], validated=True)
+    followups = worker.render_ready_tasks(job_id)
+    assert len(followups) == 2
+    for followup in followups:
+        assert "Answer: " + answers[followup.interview_id] in str(followup.user_prompt)
+
+
 def test_recall_without_stored_presentation():
     survey = transit_survey()
     invigilator = Agent(name="Ari").create_invigilator(
