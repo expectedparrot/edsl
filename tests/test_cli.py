@@ -6756,6 +6756,34 @@ class TestResults:
         assert json.loads(result.stdout)["error"]["code"] == "MISSING_DEPENDENCY"
         assert dest.read_bytes() == previous
 
+    def test_excel_export_retains_filtered_records_in_order(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        original, = saved["data"]
+        saved["data"] = []
+        for index, keep in enumerate((False, True, False, True)):
+            row = deepcopy(original)
+            row["answer"].update(q0=f"response {index}", keep=keep)
+            row["scenario"]["code"] = f"00{index}"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        target = tmp_path / "filtered.xlsx"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", str(source), "--output", str(target), "--filter", "answer.keep == True",
+            "--column", "scenario.code", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(target, read_only=True)
+        try:
+            assert list(book.active.values) == [
+                ("scenario.code", "answer.q0"), ("001", "response 1"), ("003", "response 3"),
+            ]
+        finally:
+            book.close()
+
     def test_excel_handoff_labels_preserve_rows_and_reject_typos(self, tmp_path, results_file):
         load_workbook = pytest.importorskip("openpyxl").load_workbook
         dest = tmp_path / "manager.xlsx"
