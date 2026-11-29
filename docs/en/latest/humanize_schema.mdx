@@ -32,6 +32,16 @@ preview_url
 
 Previewing requires [Expected Parrot access](/en/latest/api_keys). Pass the same `humanize_schema` to `survey.humanize(...)` when you publish. The rating and optional feedback remain answer columns; the accompanying explanation is recorded as `comment.rating_comment`. Use the field reference below for additional settings, or [Custom CSS](/en/latest/custom_css) for colors and spacing.
 
+## Revise a local settings file
+
+Use the saved survey to validate changes to an existing Humanize schema. For example, to make the final comment optional while keeping the survey's approved styling, login requirement, and other question settings:
+
+```bash
+ep humanize schema create --survey survey.ep --base-schema approved.json --optional final_comment --output revised.json
+```
+
+Use the question name from `ep surveys questions survey.ep`. Both schema paths accept `.json` and `.json.gz`. Omit `--output` to inspect the validated schema in the command's JSON response. These operations run locally.
+
 ## Fields
 
 <ParamField path="questions" type="dict" required={false}>
