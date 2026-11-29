@@ -783,10 +783,14 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--question", "question_name", required=True, help="Question name to remove.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     def drop_question(survey_path: str, question_name: str, output_path: str | None):
-        """Remove one question from a Survey, keeping the other questions in their groups.
+        """Remove one question and update its group and randomization settings.
+
+        Keeps the draw size and removes the question from sampling, order blocks,
+        option shuffles and pins. If the remaining pool is too small, the command
+        returns a validation error before writing. Use --output to keep the source.
 
         Example:
-          ep surveys drop-question survey.ep --question q1
+          ep surveys drop-question survey.ep --question q1 --output revised.ep
         """
         from edsl.surveys.exceptions import SurveySamplingCapacityError
 
