@@ -20,7 +20,8 @@ def register(agents_group: click.Group) -> None:
     @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports one-based source record numbers.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
-    @click.option("--output", "-o", "output_path", required=True, help="Output .ep package or serialized file.")
+    @click.option("--check-only", is_flag=True, help="Check the import and report the panel size and traits without creating a file.")
+    @click.option("--output", "-o", "output_path", help="Output .ep package or serialized file. Omit with --check-only.")
     def create_agents(
         csv_path: str | None,
         xlsx_path: str | None,
@@ -30,7 +31,8 @@ def register(agents_group: click.Group) -> None:
         select_fields: tuple[str, ...],
         instructions: str | None,
         codebook: str | None,
-        output_path: str,
+        output_path: str | None,
+        check_only: bool,
     ):
         """Create an AgentList from a tabular data source.
 
@@ -43,6 +45,7 @@ def register(agents_group: click.Group) -> None:
           ep agents create --from-csv people.csv --instructions "Answer as this respondent." --output agents.ep
           ep agents create --from-csv people.csv --codebook '{"age":"Age in years","role":"Current role"}' --output agents.ep
           ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
+          ep agents create --from-xlsx people.xlsx --sheet Staff --name-field Badge --require-unique-names --check-only
           ep agents create --from-csv people.csv --output agents.json
           ep agents create --from-csv people.csv --output - > agents.json
 
@@ -58,6 +61,9 @@ def register(agents_group: click.Group) -> None:
                 "Provide exactly one source: --from-csv or --from-xlsx.",
                 exit_code=EXIT_USAGE,
             )
+
+        if check_only == (output_path is not None):
+            error("USAGE_ERROR", "Choose either --check-only or --output PATH.", exit_code=EXIT_USAGE)
 
         from edsl.agents.exceptions import AgentImportFieldError
 
@@ -78,6 +84,9 @@ def register(agents_group: click.Group) -> None:
                 agents = AgentList.from_source("csv", csv_path, **kwargs)
                 source = csv_path
             else:
+                if name_field or require_unique_names:
+                    # Preserve text identifiers such as "007" and "NA"; an empty cell is missing.
+                    kwargs.update(dtype=object, keep_default_na=False, na_values=[""])
                 if sheet:
                     kwargs["sheet_name"] = sheet
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
@@ -85,6 +94,16 @@ def register(agents_group: click.Group) -> None:
 
             if require_unique_names:
                 _check_respondent_names(agents, name_field or "name")
+
+            summary = {
+                "object_type": "AgentList",
+                "source": source,
+                "agent_count": len(agents),
+                "trait_keys": sorted(_trait_keys(agents)),
+            }
+            if check_only:
+                output({**summary, "check_only": True})
+                return
 
             warnings = []
             destination = Path(output_path)
@@ -98,16 +117,7 @@ def register(agents_group: click.Group) -> None:
             saved = save_edsl_object(agents, output_path, object_type="AgentList")
             if raw_output_written(saved):
                 return
-            output(
-                {
-                    "object_type": "AgentList",
-                    "source": source,
-                    "agent_count": len(agents),
-                    "trait_keys": sorted(_trait_keys(agents)),
-                    "saved": saved,
-                },
-                warnings=warnings,
-            )
+            output({**summary, "saved": saved}, warnings=warnings)
         except AgentImportFieldError as exc:
             error(
                 "VALIDATION_ERROR", exc.args[0],
@@ -225,7 +235,7 @@ def _check_respondent_names(agents, field):
             f"Respondent names from {field!r} include {len(missing)} blank record(s) "
             f"and {len(duplicates)} duplicated name(s).",
             suggestion="Correct the listed source records or choose a different --name-field, then retry.",
-            details=[{"field": field, "record_numbering": "one-based data records, excluding headers",
+            details=[{"field": field, "agent_count": len(agents), "record_numbering": "one-based data records, excluding headers",
                       "blank_records": missing, "duplicate_names": duplicates}],
             exit_code=EXIT_VALIDATION,
         )

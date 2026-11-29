@@ -15,6 +15,7 @@ Key features include:
 
 from __future__ import annotations
 import warnings
+from math import isnan
 from typing import Optional, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -121,6 +122,13 @@ class AgentListBuilder:
                     missing = next(field for field in fields if field not in scenario)
                     raise AgentImportFieldError(missing, index, scenario.keys()) from exc
             scenario_list = ScenarioList(projected)
+
+        # A missing numeric cell must not become the literal respondent name "nan".
+        identity_field = name_field or "name"
+        for scenario in scenario_list:
+            value = scenario.get(identity_field)
+            if isinstance(value, float) and isnan(value):
+                scenario[identity_field] = None
 
         agent_list = AgentList.from_scenario_list(scenario_list)
         if name_field:

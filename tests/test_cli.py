@@ -696,6 +696,45 @@ class TestObjectTransformCli:
         assert target.read_bytes() == original
         assert runner.invoke(cli_module.app, args).exit_code == 0
 
+    def test_agent_preflight_validates_workbook_without_saving(self, tmp_path):
+        from edsl import AgentList
+        xlsx = pytest.importorskip("openpyxl")
+        workbook = xlsx.Workbook()
+        north = workbook.active
+        north.title = "North"
+        south = workbook.create_sheet("South")
+        for sheet in (north, south):
+            sheet.append(["Staff ID", "Rotation"])
+            for name in ("007", "07", "nan", "NA"):
+                sheet.append([name, "Day"])
+        south.append([None, "Night"])
+        south.append(["007", "Night"])
+        source = tmp_path / "clinic.xlsx"
+        workbook.save(source)
+        runner = CliRunner()
+        args = ["agents", "create", "--from-xlsx", str(source), "--name-field",
+                "Staff ID", "--select", "Rotation", "--require-unique-names"]
+        before = source.read_bytes()
+        checked = runner.invoke(cli_module.app, [*args, "--sheet", "North", "--check-only"])
+        assert checked.exit_code == 0, checked.output
+        summary = json.loads(checked.stdout)["data"]
+        assert summary["agent_count"] == 4 and summary["trait_keys"] == ["rotation"]
+        assert summary["check_only"] is True and "saved" not in summary
+        invalid = runner.invoke(cli_module.app, [*args, "--sheet", "South", "--check-only"])
+        assert invalid.exit_code == 5, invalid.output
+        detail, = json.loads(invalid.stdout)["error"]["details"]
+        assert detail["agent_count"] == 6 and detail["blank_records"] == [5]
+        assert detail["duplicate_names"] == [{"name": "007", "records": [1, 6]}]
+        target = tmp_path / "north.ep"
+        for flags in ([], ["--check-only", "--output", str(target)]):
+            usage = runner.invoke(cli_module.app, [*args, "--sheet", "North", *flags])
+            assert usage.exit_code == 2 and json.loads(usage.stdout)["error"]["code"] == "USAGE_ERROR"
+        assert list(tmp_path.iterdir()) == [source]
+        assert source.read_bytes() == before
+        saved = runner.invoke(cli_module.app, [*args, "--sheet", "North", "--output", str(target)])
+        assert saved.exit_code == 0, saved.output
+        assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == ["007", "07", "nan", "NA"]
+
     def test_projected_import_reports_existing_package_history(self, tmp_path):
         source = tmp_path / "roster.csv"
         source.write_text("name,shift,note\nRobin,Day,private\n")
