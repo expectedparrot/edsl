@@ -223,3 +223,45 @@ def test_inspect_suggests_runnable_schedule_for_saved_job(tmp_path, monkeypatch)
     previous = runner.invoke(app, ["inspect", "--ref", "HEAD", "--", source])
     assert previous.exit_code == 0, previous.output
     assert "export_schedule_csv" not in json.loads(previous.output)["data"].get("commands", {})
+
+
+def test_audit_blinded_crossover_from_realized_assignments(tmp_path):
+    import csv
+    import shlex
+
+    job = (
+        Survey([QuestionFreeText(question_name="taste", question_text="Taste {{ cup }}.")])
+        .by(Agent(name="Ari"))
+        .by(Scenario(cup="07"), Scenario(cup="007"))
+        .by(Model("test"))
+    )
+    source = tmp_path / "blinded.ep"
+    job.git.save(source, sync_coop=False)
+    assert "treatment.condition" not in invoke("variants", source)["available_fields"]
+    err = invoke("variants", source, "--group-by", "treatment.condition", code=5)
+    assert "no assigned treatment condition" in err["message"]
+    job.set_treatment_assignment({
+        "version": 1, "conditions": {"red": 0, "blue": 1}, "unit": "agent_iteration",
+        "planned_iterations": 3,
+        "schedule": {f"agent:0|iteration:{i}": arm for i, arm in enumerate(["blue", "red", "blue"])},
+    })
+    source = tmp_path / "scheduled.ep"
+    job.git.save(source, sync_coop=False)
+    fields = invoke("variants", source)["available_fields"]
+    assert {"iteration", "treatment.condition", "scenario.cup"} <= set(fields)
+    report = tmp_path / "rounds.csv"
+    invoke("variants", source, "--csv", report, "--column", "iteration",
+           "--column", "treatment.condition", "--column", "scenario.cup")
+    with report.open(newline="") as stream:
+        assert list(csv.reader(stream))[1:] == [
+            ["1", "red", "07"], ["0", "blue", "007"], ["2", "blue", "007"]
+        ]
+    audit = invoke("variants", source, "--unique-by", "agent.name",
+                   "--unique-by", "treatment.condition", code=5)["details"][0]
+    assert audit["duplicate_examples"] == [
+        {"values": {"agent.name": "Ari", "treatment.condition": "blue"}, "interviews": 2}
+    ]
+    result = CliRunner().invoke(app, ["inspect", str(source)])
+    assert result.exit_code == 0, result.output
+    flags = shlex.split(json.loads(result.output)["data"]["commands"]["export_schedule_csv"])
+    assert {"iteration", "treatment.condition"} <= set(flags)

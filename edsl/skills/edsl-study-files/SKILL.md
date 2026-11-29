@@ -10,6 +10,14 @@ Keep object construction in readable source files, export named EDSL objects, an
 
 For balanced A/B studies, save one assignment per respondent. Build with `ep jobs build --expect-interviews N` using the intended count per iteration. If scenarios have a designated agent identified by a field, build with `--match-agents-scenarios AGENT_FIELD SCENARIO_FIELD` (use `agent.name` for a saved agent name). If any scenario has no unique owner, the command lists the affected rows and competing agents before it writes a job. If separate agent and scenario files have one matching row per respondent in the same order, add `--pair-agents-scenarios`. If a group should shape simulated judgments, include it in the persona or question. Use `ep jobs preview-prompt jobs.ep QUESTION --interview-index N` to check the actual prompts from each group and arm. For a saved job, run `ep jobs variants study.ep --group-by scenario.arm --unique-by agent.name --expect-interviews 16` with your own assignment fields and intended count. Use each returned interview index to rehearse its version, including a boundary reply that must be rejected. See [one assigned stimulus per respondent](references/assigned-stimuli.md) for both a joined scenario and a Jinja conditional.
 
+When auditing a saved treatment schedule, export `iteration` (zero-based round)
+and `treatment.condition` alongside the relevant scenario field with
+`ep jobs variants`. These fields come from the realized assignment, so a blind
+stimulus code can remain separate from its condition name. If a crossover
+requires each condition once per participant and model, check the combination
+with `--unique-by agent.name --unique-by model.model --unique-by treatment.condition`;
+also check the expected interview count and conditions.
+
 For a coordinator’s interview run sheet, start with `ep inspect study.ep`. Run the command in `data.commands.list_schedule_fields` to discover available columns, or use `data.commands.export_schedule_csv` to write the assigned rows in order. Change the CSV filename and columns for the handoff. Repeated assignments each get a row.
 
 Use `ep inspect agents.ep --markdown --page 1 --page-size 5` to present a page of agents with stacked traits and instructions. The same command previews saved scenarios, models, jobs, results, surveys, collections, and prompts. Check the exit code before presenting the Markdown.

@@ -21,7 +21,17 @@ from .job_prompt_preview import assigned_interviews
 
 def field_value(interview, field):
     source, _, name = field.partition(".")
-    if source == "scenario" and name in interview.scenario:
+    if field == "iteration":
+        value = interview.iteration
+    elif field == "treatment.condition":
+        assignment = getattr(interview, "treatment_assignment", None)
+        if not assignment or assignment.get("condition") is None:
+            raise ValueError(
+                "This interview has no assigned treatment condition. For an arm "
+                "stored in a scenario, use its scenario.FIELD instead."
+            )
+        value = assignment["condition"]
+    elif source == "scenario" and name in interview.scenario:
         value = interview.scenario[name]
     elif source == "agent" and name == "name":
         value = interview.agent.name
@@ -37,7 +47,7 @@ def field_value(interview, field):
         value = interview.model.parameters[name]
     else:
         raise ValueError(
-            f"Missing assignment field {field!r}. Use scenario.FIELD, agent.TRAIT, agent.name, model.model, model.inference_service or model.PARAMETER."
+            f"Missing assignment field {field!r}. Run ep jobs variants JOBS_FILE without options to list the available fields."
         )
     if value is None:
         raise ValueError(f"Assignment field {field!r} is null.")
@@ -61,7 +71,9 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
                 for k, v in interview.agent.traits.items()
                 if v is not None and k != "name"
             )
-            names.update(("model.model", "model.inference_service"))
+            names.update(("model.model", "model.inference_service", "iteration"))
+            if (getattr(interview, "treatment_assignment", None) or {}).get("condition") is not None:
+                names.add("treatment.condition")
             names.update(f"model.{k}" for k, v in interview.model.parameters.items() if v is not None)
             if interview.agent.name is not None:
                 names.update(("agent.name", "agent.agent_name"))
@@ -106,10 +118,16 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
         )
     wrong_count = expect_interviews is not None and count != expect_interviews
     if wrong_count or data.get("duplicate_keys"):
+        hint = (
+            "Review the repeated keys in duplicate_examples and compare the saved "
+            "rounds and conditions with the study protocol."
+            if "treatment.condition" in unique_by and data.get("duplicate_keys")
+            else "Check how agents and scenarios were combined. For aligned rows use ep jobs build --pair-agents-scenarios."
+        )
         error(
             "ASSIGNMENT_MISMATCH",
             "The saved interview schedule failed the requested checks.",
-            suggestion="Check how agents and scenarios were combined. For aligned rows use ep jobs build --pair-agents-scenarios.",
+            suggestion=hint,
             details=[{**data, "expected_interviews": expect_interviews}],
             exit_code=EXIT_VALIDATION,
         )
@@ -125,7 +143,7 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
     "--group-by",
     multiple=True,
     metavar="FIELD",
-    help="Group by a scenario, agent or model field. Repeat for joint groups.",
+    help="Group by a listed assignment field. Repeat for joint groups.",
 )
 @click.option(
     "--unique-by",
@@ -158,7 +176,9 @@ def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, column
     Use the returned interview indices with preview-prompt and test-case.
     Run without options to list available fields. To export a run sheet, use
     --csv schedule.csv --column agent.name --column model.model and add
-    --column scenario.FIELD for the item ID in your job.
+    --column scenario.FIELD for the item ID in your job. For saved treatment
+    schedules, iteration is the zero-based round and treatment.condition is the
+    assigned condition name.
     """
     if bool(csv_path) != bool(columns):
         error(

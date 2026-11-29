@@ -317,6 +317,8 @@ def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
         if job.agents and all(agent.name is not None for agent in job.agents):
             columns.append("agent.name")
     columns.append("model.model")
+    if assignment_mode == "treatment_schedule":
+        columns.extend(("iteration", "treatment.condition"))
     flags = " ".join(f"--column {quote(field)}" for field in columns)
     return {
         "list_schedule_fields": f"ep jobs variants -- {quote(path)}",

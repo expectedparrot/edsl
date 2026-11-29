@@ -163,7 +163,12 @@ def test_inspect_reveals_default_cross_and_surfaces_plan_on_wrong_command(tmp_pa
             f"**Assigned interviews per iteration**  \n{expected_count}"
             in markdown.output
         )
-        redirect = runner.invoke(app, ["surveys", "show", path])
+        preview = runner.invoke(app, ["surveys", "show", path])
+        assert preview.exit_code == 0, preview.output
+        assert json.loads(preview.output)["data"]["question_names"] == ["clarity"]
+        redirect = runner.invoke(
+            app, ["surveys", "move-question", path, "--question", "clarity", "--index", "0"]
+        )
         assert redirect.exit_code == 2
         issue = json.loads(redirect.output)["error"]
         assert issue["code"] == "UNSUPPORTED_OBJECT"

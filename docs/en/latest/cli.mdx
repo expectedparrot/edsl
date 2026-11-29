@@ -445,6 +445,17 @@ available through multiple providers. Use the same fields with `--group-by`
 to count combinations or `--unique-by` to reject duplicates. If a requested
 check fails, the command preserves any previous export. It runs locally.
 
+For a crossover study, include `iteration` (zero-based) and `treatment.condition`
+(the assigned name from the saved treatment policy). A blinded scenario may only
+contain a code. Read the round from the exported column because schedule order
+can group rows by scenario. To check a protocol that requires each participant
+to see each condition once on each model, run:
+
+```bash
+ep jobs variants tasting.ep --csv schedule.csv --column agent.name --column model.model --column iteration --column treatment.condition --column scenario.cup_code
+ep jobs variants tasting.ep --unique-by agent.name --unique-by model.model --unique-by treatment.condition
+```
+
 ### Assign treatment conditions
 
 
