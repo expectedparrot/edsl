@@ -73,6 +73,8 @@ class EditSurvey:
                     )
         proposed.memory_plan.data = survey.memory_plan.data.copy()
         self._restore_moved_rules(proposed)
+        for name, (start, end) in proposed.question_groups.items():
+            proposed._validate_group_dependencies(start, end, name)
 
         # Instructions stay at their boundaries between numbered questions.
         proposed._pseudo_indices.update(

@@ -37,6 +37,16 @@ def test_moved_skip_and_memory_roundtrip():
     assert saved.next_question("rating", {"mode.answer": "online"}).name == "closing"
 
 
+def test_move_cannot_bury_conditional_jump_inside_page():
+    survey = Survey(questions("a", "b", "c", "d"))
+    survey.add_rule("c", "{{ c.answer }} == 'yes'", "d")
+    survey.add_question_group("b", "c", "middle")
+    original = copy.deepcopy(survey.to_dict())
+    with pytest.raises(SurveyError, match="internal dependencies"):
+        survey.move_question("c", 1)
+    assert survey.to_dict() == original
+
+
 def test_destination_and_instruction_slots():
     q = questions("start", "ratings", "detail", "last")
     survey = Survey(
