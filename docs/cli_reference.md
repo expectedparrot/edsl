@@ -356,6 +356,8 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 
 ## Results
 
+Use `ep results check-survey pilot.ep web.ep --against approved.ep` to compare archived instruments in one call. The reference can be a Survey, Jobs, or Results file. If any definitions differ, the command returns exit 5 and identifies every comparison by its source path in `error.details`, including files that match. Check the scenario or recorded prompt separately when a question uses templated wording.
+
 ```bash
 edsl results columns --file results.ep
 edsl results select --file results.ep --column "answer.*"

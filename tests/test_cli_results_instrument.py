@@ -185,3 +185,29 @@ def test_read_one_stored_definition_before_and_after_price_edit(tmp_path):
         result = runner.invoke(app, read + flags)
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["data"]["questions"][0]["prices"] == prices
+
+
+def test_check_survey_names_every_wave_against_a_results_reference(tmp_path):
+    runner = CliRunner()
+    waves = []
+    for name, text in [("pilot", "Ride last week?"), ("field", "Ride last month?"), ("replica", "Ride last month?")]:
+        path = tmp_path / f"{name}.ep"
+        Results(survey=Survey([QuestionFreeText(question_name="ride", question_text=text)]),
+                data=[]).git.save(path, sync_coop=False)
+        waves.append(str(path))
+    pilot, field, replica = waves
+    for paths in [(pilot, field), (field, pilot)]:
+        result = runner.invoke(app, ["results", "check-survey", *paths, "--against", replica])
+        assert result.exit_code == 5
+        error = json.loads(result.stdout)["error"]
+        assert error["code"] == "SURVEY_MISMATCH"
+        assert [(item["results_path"], item["survey_matches"]) for item in error["details"]] == [
+            (path, path == field) for path in paths
+        ]
+        diff = next(item for item in error["details"] if not item["survey_matches"])
+        assert diff["changed_questions"][0]["differences"]["question_text"] == {
+            "expected": "Ride last month?", "recorded": "Ride last week?",
+        }
+    result = runner.invoke(app, ["results", "check-survey", field, replica, "--against", field])
+    assert result.exit_code == 0
+    assert [item["results_path"] for item in json.loads(result.stdout)["data"]["comparisons"]] == [field, replica]

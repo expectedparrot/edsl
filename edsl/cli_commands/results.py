@@ -200,37 +200,57 @@ def register(results_group: click.Group) -> None:
     results_group.add_command(check_assignments)
 
     @results_group.command("check-survey")
-    @click.argument("results_path", type=click.Path(exists=True))
-    @click.option("--against", required=True, type=click.Path(exists=True), help="Expected local Jobs or Survey file.")
-    def check_survey(results_path, against):
-        """Check the survey saved in Results against the intended instrument.
+    @click.argument("results_paths", metavar="RESULTS_FILE...", required=True, nargs=-1,
+                    type=click.Path(exists=True))
+    @click.option("--against", required=True, type=click.Path(exists=True),
+                  help="Expected instrument in a local Survey, Jobs, or Results file.")
+    def check_survey(results_paths, against):
+        """Compare the recorded survey in each Results file with one reference.
 
-        Compares the full stored definition, including questions, instructions, rules,
-        and memory. Use results check-assignments for scheduled respondent coverage.
+        ep results check-survey pilot.ep web.ep --against approved.ep
+
+        Compare stored definitions, including questions, instructions, rules and
+        memory. For templated questions, inspect the accompanying scenario values
+        or recorded prompts to establish the actual offer in each study.
         """
         from edsl import Jobs, Results, Survey
 
         try:
-            results = load_any_object(results_path, preview=True)
             reference = load_any_object(against, preview=True)
-            expected = reference.survey if isinstance(reference, Jobs) else reference
-            if not isinstance(results, Results) or not isinstance(expected, Survey):
-                error("UNSUPPORTED_OBJECT", "Supply Results and an expected Jobs or Survey file.", exit_code=EXIT_USAGE)
-            actual = results.survey
-            if actual is None:
-                error("MISSING_SURVEY", "The Results have no stored survey definition.",
-                      suggestion="Inspect saved question_text columns or prompts for individual records.", exit_code=EXIT_VALIDATION)
-            files = {"results_path": results_path, "expected_path": against}
-            differences = _survey_differences(expected, actual)
-            if differences:
-                error(
-                    "SURVEY_MISMATCH",
-                    f"The survey in {results_path} differs from the instrument in {against}.",
-                    suggestion="Review the differences before reusing these responses.",
-                    details=[{**files, "survey_matches": False, **differences}],
-                    exit_code=EXIT_VALIDATION,
-                )
-            output({**files, "survey_matches": True, "question_count": len(actual.questions)})
+            expected = reference.survey if isinstance(reference, (Jobs, Results)) else reference
+            if expected is None and isinstance(reference, (Jobs, Results)):
+                error("MISSING_SURVEY", f"{against} has no stored survey definition.",
+                      suggestion="Choose a reference file with a saved questionnaire.", exit_code=EXIT_VALIDATION)
+            if not isinstance(expected, Survey):
+                error("UNSUPPORTED_OBJECT", f"Expected a Survey, Jobs, or Results reference in {against}.",
+                      exit_code=EXIT_USAGE)
+
+            comparisons = []
+            for path in results_paths:
+                recorded = load_any_object(path, preview=True)
+                if not isinstance(recorded, Results):
+                    error("UNSUPPORTED_OBJECT", f"Expected Results in {path}.", exit_code=EXIT_USAGE)
+                if recorded.survey is None:
+                    error("MISSING_SURVEY", f"{path} has no stored survey definition.",
+                          suggestion="Inspect saved question_text columns or prompts for individual records.",
+                          exit_code=EXIT_VALIDATION)
+                differences = _survey_differences(expected, recorded.survey)
+                comparisons.append({
+                    "results_path": path, "expected_path": against, "survey_matches": not differences,
+                    **(differences or {"question_count": len(recorded.survey.questions)}),
+                })
+
+            mismatches = sum(not comparison["survey_matches"] for comparison in comparisons)
+            if mismatches:
+                message = (f"The survey in {results_paths[0]} differs from the instrument in {against}."
+                           if len(comparisons) == 1 else
+                           f"{mismatches} of {len(comparisons)} recorded surveys differ from {against}.")
+                error("SURVEY_MISMATCH", message, details=comparisons, exit_code=EXIT_VALIDATION,
+                      suggestion="Use each results_path and survey_matches value to identify the matching files. Review changed questions before comparing responses.")
+            if len(comparisons) == 1:
+                output(comparisons[0])
+            else:
+                output({"expected_path": against, "survey_matches": True, "comparisons": comparisons})
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
