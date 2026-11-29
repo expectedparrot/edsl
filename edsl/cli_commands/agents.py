@@ -17,6 +17,7 @@ def register(agents_group: click.Group) -> None:
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
+    @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports one-based source record numbers.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
     @click.option("--output", "-o", "output_path", required=True, help="Output .ep package or serialized file.")
@@ -25,6 +26,7 @@ def register(agents_group: click.Group) -> None:
         xlsx_path: str | None,
         sheet: str | None,
         name_field: str | None,
+        require_unique_names: bool,
         select_fields: tuple[str, ...],
         instructions: str | None,
         codebook: str | None,
@@ -80,6 +82,9 @@ def register(agents_group: click.Group) -> None:
                     kwargs["sheet_name"] = sheet
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
                 source = xlsx_path
+
+            if require_unique_names:
+                _check_respondent_names(agents, name_field or "name")
 
             warnings = []
             destination = Path(output_path)
@@ -197,6 +202,33 @@ def register(agents_group: click.Group) -> None:
                 suggestion="Check the AgentList path, trait names, filter expression, and output path.",
                 exit_code=EXIT_ERROR,
             )
+
+
+def _check_respondent_names(agents, field):
+    """Validate the identities on the AgentList that will actually be saved."""
+    records_by_name = {}
+    missing = []
+    for record, agent in enumerate(agents, 1):
+        name = agent.name
+        if name is None or (isinstance(name, str) and not name.strip()):
+            missing.append(record)
+        else:
+            records_by_name.setdefault(name, []).append(record)
+
+    duplicates = [
+        {"name": name, "records": records}
+        for name, records in records_by_name.items() if len(records) > 1
+    ]
+    if missing or duplicates:
+        error(
+            "VALIDATION_ERROR",
+            f"Respondent names from {field!r} include {len(missing)} blank record(s) "
+            f"and {len(duplicates)} duplicated name(s).",
+            suggestion="Correct the listed source records or choose a different --name-field, then retry.",
+            details=[{"field": field, "record_numbering": "one-based data records, excluding headers",
+                      "blank_records": missing, "duplicate_names": duplicates}],
+            exit_code=EXIT_VALIDATION,
+        )
 
 
 def _read_text_or_value(value: str) -> str:

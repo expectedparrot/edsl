@@ -672,6 +672,30 @@ class TestObjectTransformCli:
             ("07", {"district": "South", "shift_time": "Night"}),
         ]
 
+    def test_agent_import_validates_all_names_before_writing(self, tmp_path):
+        from edsl import AgentList
+
+        source = tmp_path / "team.csv"
+        target = tmp_path / "team.ep"
+        args = ["agents", "create", "--from-csv", str(source), "--name-field", "Badge",
+                "--output", str(target)]
+        runner = CliRunner()
+        source.write_text("Badge,Shift\n007,Night\n07,Night\n")
+        good = runner.invoke(cli_module.app, [*args, "--require-unique-names"])
+        assert good.exit_code == 0, good.output
+        assert [a.name for a in AgentList.git.load(target, sync_coop=False)] == ["007", "07"]
+        original = target.read_bytes()
+        source.write_text("Badge,Shift\nH1,Night\nH2,Day\n,Day\nH1,Day\nH2,Night\n")
+        held = runner.invoke(cli_module.app, [*args, "--require-unique-names"])
+        assert held.exit_code == 5, held.output
+        detail, = json.loads(held.stdout)["error"]["details"]
+        assert detail["field"] == "Badge" and detail["blank_records"] == [3]
+        assert detail["duplicate_names"] == [
+            {"name": "H1", "records": [1, 4]}, {"name": "H2", "records": [2, 5]},
+        ]
+        assert target.read_bytes() == original
+        assert runner.invoke(cli_module.app, args).exit_code == 0
+
     def test_projected_import_reports_existing_package_history(self, tmp_path):
         source = tmp_path / "roster.csv"
         source.write_text("name,shift,note\nRobin,Day,private\n")
