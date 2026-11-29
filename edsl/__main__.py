@@ -199,6 +199,10 @@ def profiles(ctx):
 def results(ctx):
     """Query and extract data from Results files.
 
+    For model agreement or a model switch, results sql --pair answer.FIELD matches answers
+    by participant, scenario and iteration. It reports excluded pairs and can
+    export disagreements to CSV. Run ep results sql --help for the syntax.
+
     \b
     Examples:
       ep results summary results.ep
@@ -207,6 +211,7 @@ def results(ctx):
       ep results select --file results.ep --filter "agent.age > 30" --csv
       ep results export results.ep --column answer.q0 --format csv --output answers.csv
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
+      ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
     """

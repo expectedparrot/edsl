@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from .results_pairs import add_pairs
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -195,6 +196,10 @@ def _column_hint(missing, columns_by_table, file_path):
     metavar="NAME FILE",
     help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
 )
+@click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
+@click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
+@click.option("--levels", nargs=2, metavar="LEFT RIGHT", help="Choose the two levels explicitly. By default use the two stored levels in lexical order.")
+@click.option("--on", "pair_keys", multiple=True, help="Pairing field such as agent.id, scenario.id or iteration.iteration. Repeat for composite keys.")
 @click.option("--query", help="A SQLite SELECT or WITH query on the loaded tables.")
 @click.option(
     "--query-file",
@@ -219,7 +224,8 @@ def _column_hint(missing, columns_by_table, file_path):
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
 def results_sql(
-    file_path, primary_name, tables, query, query_file, column, output_path, limit
+    file_path, primary_name, tables, query, query_file, column, output_path, limit,
+    pair, pair_keys, across, levels,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
@@ -235,7 +241,20 @@ def results_sql(
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
     key is the zero-based position and its value is the choice.
+
+    Compare answers for matched participants, conditions and simulation tries:
+
+    \b
+    ep results sql pilot.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration --query 'SELECT * FROM pairs WHERE left_value <> right_value' -o changes.csv
+
+    The pairs table contains the --on fields, left_rows, right_rows, left_value
+    and right_value. Include subgroup fields among the keys when needed. Check
+    the pairing summary for excluded pairs. The default query previews pairs.
     """
+    if pair and not query_file and query is None:
+        query = "SELECT * FROM pairs"
+    if (pair_keys or levels or across) and not pair:
+        error("USAGE_ERROR", "Supply --pair ANSWER when using pairing options.", exit_code=EXIT_USAGE)
     if (query is None) == (query_file is None):
         error(
             "USAGE_ERROR",
@@ -250,6 +269,8 @@ def results_sql(
         )
     names = set()
     for name in [primary_name, *(alias for alias, _ in tables)]:
+        if pair and name.casefold() == "pairs":
+            error("USAGE_ERROR", "The name 'pairs' is reserved when using --pair.", exit_code=EXIT_USAGE)
         if (
             not name.isidentifier()
             or name.casefold() in names
@@ -285,6 +306,11 @@ def results_sql(
                     columns_by_table[name] = _add_csv_table(database, name, path)
                 else:
                     columns_by_table[name] = _add_results_table(database, name, path)
+            if pair:
+                columns_by_table["pairs"], pairing = add_pairs(
+                    database, primary_name, columns_by_table[primary_name],
+                    across or "model.model", levels, pair, pair_keys,
+                )
             # SQLite connects JSON virtual tables lazily and reads their schema.
             # Initialize the available modules before making the connection read-only.
             for module, in database.execute("SELECT name FROM pragma_module_list WHERE name IN ('json_each','json_tree')"):
@@ -316,6 +342,8 @@ def results_sql(
                     "rows": [dict(zip(names, row)) for row in rows[:limit]],
                     "truncated": len(rows) > limit,
                 }
+        if pair:
+            data["pairing"] = pairing
         output(data)
     except sqlite3.Error as exc:
         suggestion = "Use one read-only query on the primary Results table and any named --table inputs. Check the available fields with ep results columns --file."
