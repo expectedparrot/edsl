@@ -13,7 +13,7 @@ EDSL questions are stateless by default. When a later question depends on an ear
 For a checkbox with hard selection limits, set `min_selections` and
 `max_selections` and keep `permissive` false. Set `permissive` true for
 advisory counts. The checkbox still requires choices from its option list.
-Verify the saved survey with empty, in-range, and over-limit examples.
+Read each question’s `permissive` flag alongside its bounds in `ep surveys questions survey.ep`. Verify the saved survey with empty, in-range, and over-limit examples.
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.
 

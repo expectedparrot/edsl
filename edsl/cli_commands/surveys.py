@@ -961,7 +961,7 @@ def _question_summary(question) -> dict:
     }
     if hasattr(question, "question_options"):
         data["question_options"] = getattr(question, "question_options")
-    for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections"):
+    for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections", "permissive"):
         if hasattr(question, attr):
             data[attr] = getattr(question, attr)
     return data

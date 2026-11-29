@@ -40,6 +40,15 @@ def test_saving_survey_edit_preserves_advisory_and_enforced_limits(tmp_path):
     edited = tmp_path / "revised.ep"
     survey.git.save(edited, sync_coop=False)
     revised = Survey.git.load(edited, sync_coop=False)
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    import json
+
+    for command in ("questions", "show"):
+        result = CliRunner().invoke(app, ["surveys", command, str(edited)])
+        assert result.exit_code == 0, result.output
+        summary = json.loads(result.output)["data"]["questions"]
+        assert [(q["min_selections"], q["permissive"]) for q in summary] == [(2, False), (2, True)]
     assert "permissive" not in revised["sessions"].to_dict()
     assert revised["sessions"].response_model.model_validate({"answer": ["A", "B"]}).answer == ["A", "B"]
     for answer in ([], ["A", "B", "C"]):
