@@ -187,7 +187,7 @@ class Coop(CoopFunctionsMixin):
     _class_api_key: Optional[str] = None
 
     def __init__(
-        self, api_key: Optional[str] = None, url: Optional[str] = None
+        self, api_key: Optional[str] = None, url: Optional[str] = None, *, interactive: bool = True
     ) -> None:
         """
         Initialize the Expected Parrot API client.
@@ -204,6 +204,7 @@ class Coop(CoopFunctionsMixin):
                 environment, or stored location.
             url (str, optional): Base URL for the Expected Parrot service.
                 If not provided, uses the default from configuration.
+            interactive (bool): Allow browser login on an invalid API key. Disable for automation.
 
         Notes:
             - The API key is stored in the EXPECTED_PARROT_API_KEY environment variable
@@ -218,6 +219,7 @@ class Coop(CoopFunctionsMixin):
             >>> Coop._class_api_key = "my-key"  # Set class-level default
             >>> coop = Coop()  # Will use "my-key"
         """
+        self.interactive = interactive
         self.ep_key_handler = ExpectedParrotKeyHandler()
         # Priority: instance parameter > class-level setting > environment/stored
         self.api_key = (
@@ -548,7 +550,7 @@ class Coop(CoopFunctionsMixin):
                 )
                 raise CoopServerResponseError(decode_error)
             # print(response.text)
-            if "The API key you provided is invalid" in message and check_api_key:
+            if "The API key you provided is invalid" in message and check_api_key and self.interactive:
                 import secrets
 
                 self._logger.info("Invalid API key detected, starting login flow")

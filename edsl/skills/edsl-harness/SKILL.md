@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, read the matching playbook in the chosen collection and run ep skills search for the method. Read a promising package’s guide_command even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
@@ -11,40 +11,25 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-Consult `johnjhorton/research-agent` when the task calls for a research
-method, including study design, instrument review, or analysis of existing
-responses. Use a different collection if the researcher names one. For a
-specified operation such as renaming a question, exporting responses, or
-counting an existing label, go straight to the relevant CLI or skill.
+For study design, instrument review, or analysis of existing responses, start with
+`ep search "<decision or method>"`. Search before previewing rows if the method
+requires blind judgments. For a routine count, export, or question rename,
+go directly to the relevant CLI or skill.
 
-Compare member descriptions against the decision and the evidence available.
-For example, discovering themes in comments and applying a supplied codebook
-to those comments are different tasks. If the researcher supplies a local
-catalog, read the descriptions across the full catalog and open the matching
-Markdown file relative to it.
+Read the descriptions in `data.results` and follow the relevant `next_command`.
+A playbook can guide the design and a package can implement it. If both
+contribute to the decision, read both.
+Read a promising guide before recommending the approach, even for a plan alone.
+Open the material needed for the requested deliverable. Distinguish a plan
+from an executed study and base analysis on the evidence the researcher supplied.
 
-For a hosted collection, check `ep auth status` first. If access is
-unavailable and the request can be answered locally, continue and mention
-that you could not consult the collection. Read a hosted collection in a
-temporary directory, substituting the selected owner and alias if needed.
-
-```sh
-playbook_dir=$(mktemp -d)
-ep clone johnjhorton/research-agent --path "$playbook_dir/collection.ep"
-ep collections metadata "$playbook_dir/collection.ep"
-```
-
-Read the selected member with `ep playbooks show OWNER/ALIAS`. For a member
-without an alias, use `ep inspect UUID --type prompt`. For a plan, describe
-what would be measured. For analysis, start with the supplied evidence.
-If the method needs blind judgments, inspect column names and select the
-permitted inputs before showing any rows to the person or model judging them.
-Undertake new collection or simulation when the brief calls for it. If no
-playbook fits, continue with the researcher's brief and the EDSL catalog.
-
-To choose software for a research method, search by research method with `ep skills search "<method>"` (for example, `qualitative coding` or `expert elicitation`). For a promising match in `data.packages`, run its `guide_command` before drafting a plan. Choose between the package and core EDSL based on the requested design and outputs. Briefly explain your choice. For implementation details, search the specific EDSL operation and load its matching skill and reference. Before finishing, reopen the requested outputs from a clean directory using the public EDSL loader for their object type and check the behavior the user asked for.
-
-Use a distinctive method or short phrase. Search recognizes related English word forms and can match words in a different order. If a search returns no matches, try another term for the method or inspect `ep skills list` for bundled guidance. Open the matching SKILL.md and its relevant reference.
+Search uses the researcher's configured sources (`ep search-sources`). If
+they name a hosted collection for this task, pass `--collection OWNER/ALIAS`
+for this search. If they supply a local catalog, read its descriptions and
+open the selected Markdown file relative to it. When remote discovery is
+unavailable, inspect the warnings and use the available local guidance.
+For implementation details, use `ep skills search "<operation>" --snippets`.
+Validate requested EDSL artifacts by reopening them and checking the requested behavior.
 
 For local edits to existing .ep files, start with the object's CLI commands (for surveys, `ep surveys --help`). Use their local edit and verification commands, and inspect the help for any companion browser settings.
 

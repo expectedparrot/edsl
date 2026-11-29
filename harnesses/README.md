@@ -130,12 +130,12 @@ and points to the more specific `edsl-study-files` skill. For a larger research
 workflow, use the relevant package's scaffold and conventions instead. Start
 by inspecting the workspace and preserve its existing organization.
 
-## Package discovery
+## Research discovery
 
-When the task calls for a method-specific tool, search by method with `ep skills search "<method>"`. The
-`data.packages` matches come from the [Expected Parrot package directory](https://github.com/expectedparrot/directory). Then read the chosen package's own README and bundled agent
-guidance. Use its documented installation and commands; the directory itself
-is a catalog.
+Run `ep search "<research question or method>"`. Each result identifies a skill,
+package, playbook, or saved object and gives a `next_command`. The default
+playbook collection is `johnjhorton/research-agent`. Inspect or replace your
+collections and individual playbooks with `ep search-sources --help`.
 
 ## Testing the published installers
 

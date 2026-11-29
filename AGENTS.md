@@ -110,7 +110,8 @@ Top-level commands available in the CLI:
 | `run` | Run jobs/questions. |
 | `scenarios` | Create or transform `ScenarioList` objects. |
 | `schema` | Introspect object and question schemas. |
-| `search` | Search shared Expected Parrot objects. |
+| `search` | Discover skills, packages, playbooks and objects with positional search terms. Use `--query` for object-only search. |
+| `search-sources` | Inspect or replace the collections and playbooks used for discovery. |
 | `settings` | Show remote EDSL settings and rate-limit diagnostics. |
 | `share` | Share an object with a user. |
 | `shared` | List users an object is shared with. |
@@ -140,7 +141,7 @@ ep workflow status
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,
 and clearing an earlier gate invalidates passed downstream gates.
 
-Many remote object commands are available both at top level and under `ep objects`, for example `ep search` and `ep objects search`.
+For research discovery, run `ep search "<research decision>"` and follow the relevant `data.results[].next_command`. Use `ep search-sources` to inspect the default sources and `ep search-sources --help` to configure them. For object-only search, `ep search --query TEXT` and `ep objects search --query TEXT` return the same paginated envelope.
 
 ## Schemas And Validation
 

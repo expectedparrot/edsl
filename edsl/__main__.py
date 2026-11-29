@@ -13,6 +13,7 @@ from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
+from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
 from edsl.cli_commands import humanize as humanize_commands
 from edsl.cli_commands import inspect as inspect_commands
@@ -75,6 +76,7 @@ def app(ctx):
                 "unzip",
                 "clone",
                 "search",
+                "search-sources",
                 "push",
                 "pull",
                 "log",
@@ -419,6 +421,7 @@ for command_name in [
     "delete",
 ]:
     objects.add_command(app.commands[command_name], command_name)
+discovery.register(app, objects.commands["search"])
 open_commands.register(app)
 package_commands.register(app)
 profiles_commands.register(app, profiles)

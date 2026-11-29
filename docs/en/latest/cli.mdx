@@ -57,6 +57,11 @@ files to an output directory; configured LLM executors can make model calls.
 Use `--responses` to replay supplied answers without model calls, and `--resume`
 to continue an existing run. See [Workflow CLI commands](/en/latest/workflows#cli-commands).
 
+For broad discovery, run `ep search "<research decision>"` and follow a result’s
+`next_command`. Use `ep search-sources` to see the active collections and playbooks.
+See [search across EDSL resources](/en/latest/agent_skills#search-across-edsl-resources) for
+configuration examples and object-only search.
+
 ## Try a local example
 
 Run these commands in a working directory where you want to save the example files. They create a survey and execute it with EDSL's test model, which returns a fixed answer. This example requires no model credentials and makes no paid model calls; its output is test data.
