@@ -356,7 +356,7 @@ def _docx_logic_to_expression(condition, by_id):
     if condition.strip() in {"True", "False"}:
         return condition.strip()
     pattern = re.compile(
-        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)(?=\s|\)|$)'
+        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)(?=[\s)*/%+-]|$)'
     )
     def replace(match):
         qid, operator, token = match.groups()
@@ -368,6 +368,10 @@ def _docx_logic_to_expression(condition, by_id):
             value = _parse_docx_scalar(token)
             answer = repr(value)
         elif options is not None:
+            # Arithmetic is meaningful for numerical thresholds. A response
+            # code must stand on its own before we translate it to a label.
+            if condition[match.end():].lstrip().startswith(("*", "/", "%", "+", "-")):
+                return match.group(0)
             from decimal import Decimal
 
             number = Decimal(token)

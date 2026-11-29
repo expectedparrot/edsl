@@ -155,6 +155,25 @@ def test_empty_export_and_instruction_only_survey_remain_readable(tmp_path):
     assert restored._instruction_names_to_instructions["intro"].text == "Question type: pick any."
 
 
+@pytest.mark.parametrize("threshold", ["24*7", "48/2", "1+2", "25-1", "25%2"])
+def test_word_numerical_routing_arithmetic_roundtrips(tmp_path, threshold):
+    import json
+    from click.testing import CliRunner
+    from edsl import QuestionNumerical
+    from edsl.__main__ import app
+
+    hours = QuestionNumerical(question_name="hours", question_text="How many hours?")
+    note = QuestionFreeText(question_name="note", question_text="Why?")
+    expression = "{{ hours.answer }} > " + threshold
+    survey = Survey([hours, note])
+    survey.add_skip_rule("note", expression)
+    restored, path = _roundtrip(survey, tmp_path)
+    assert [rule.expression for rule in restored.rule_collection.non_default_rules] == [expression]
+    result = CliRunner().invoke(app, ["validate", "--file", str(path)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+
+
 def test_word_routing_codes_are_exact_and_numerical_thresholds_still_work(tmp_path):
     import json
     from click.testing import CliRunner
@@ -209,6 +228,7 @@ def test_malformed_question_heading_and_partial_code_fail_instead_of_dropping_co
     q = QuestionMultipleChoice(question_name="channel", question_text="Channel?", question_options=["Mail", "Phone"])
     by_id = {"Q_channel": ({"option_codes": {1: "Mail", 2: "Phone"}}, q)}
     assert _docx_logic_to_expression("Q_channel == 1,5", by_id) is None
+    assert _docx_logic_to_expression("Q_channel == 1*2", by_id) is None
     _, path = _roundtrip(Survey([q]), tmp_path)
     doc = Document(path)
     heading = next(p for p in doc.paragraphs if p.text.startswith("Q_channel"))
