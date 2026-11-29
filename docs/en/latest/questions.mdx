@@ -149,6 +149,11 @@ Most types share `question_name` and `question_text`. The table lists additional
 
 For option-based types that support `use_code`, setting it to `True` asks for option indices; setting it to `False` asks for option values. The examples below use values explicitly where needed.
 
+On a `checkbox`, `min_selections` and `max_selections` enforce how many
+options a respondent may choose. With `permissive=True`, the respondent may
+choose fewer or more from the listed options. Saving and reopening a survey
+retains this setting for each question.
+
 Use `checkbox_matrix` when respondents may select multiple options independently in each row:
 
 ```python
