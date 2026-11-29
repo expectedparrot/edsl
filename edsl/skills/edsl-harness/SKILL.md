@@ -11,21 +11,22 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-When designing a study or pilot, including a plan-only request, consult the
-researcher's chosen playbook collection. If none is specified, use the public
-research-design collection below. Check `ep auth status` first. If access is
-unavailable and the user only asked for a plan, continue with local guidance
-and mention that you could not consult the collection.
+When designing a study or pilot, including a plan-only request, consult
+`johnjhorton/research-agent` unless the researcher names another collection.
+Check `ep auth status` first. If access is unavailable and the user only
+asked for a plan, continue with local guidance and mention that you could
+not consult the collection.
 
-To read the collection in a fresh workspace, run
+Read the collection in a temporary directory. Substitute the researcher's
+collection alias if they supplied one.
 
 ```sh
-ep clone johnjhorton/research-design-playbooks --path research-playbooks.ep
-ep collections metadata research-playbooks.ep
+playbook_dir=$(mktemp -d)
+ep clone johnjhorton/research-agent --path "$playbook_dir/collection.ep"
+ep collections metadata "$playbook_dir/collection.ep"
 ```
 
-If you already cloned this collection, refresh it with `ep pull research-playbooks.ep`
-and read its metadata again. Choose a prompt whose description fits the decision. Read its current text
+Choose a prompt whose description fits the decision. Read its current text
 with `ep playbooks show OWNER/ALIAS` using that member's owner and alias.
 For a member without an alias, use `ep inspect UUID --type prompt`. Adapt the
 method to the brief. If none fits, continue with the researcher's brief and
