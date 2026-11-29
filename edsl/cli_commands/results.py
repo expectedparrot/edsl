@@ -474,7 +474,7 @@ def register(results_group: click.Group) -> None:
                 warnings.append(
                     "Incomplete response cost evidence. The legacy cost field assumes missing "
                     "cache flags are fresh and sums numeric prices. Use by_cache_status for "
-                    "amounts supported by the saved records."
+                    "amounts supported by the saved records. A missing price is unknown, including for a cache hit."
                 )
             output({"cost": cost if math.isfinite(cost) else None, **evidence}, warnings=warnings)
         except SystemExit:
