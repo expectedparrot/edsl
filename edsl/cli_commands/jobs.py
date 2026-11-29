@@ -261,7 +261,7 @@ def register(jobs_group: click.Group) -> None:
             if job_uuid and results_uuid:
                 _verify_results_receipt(job_uuid, results_uuid, result)
             data = jsonable(result)
-            commands = _failed_job_commands(job_uuid or result.get("job_uuid"), result)
+            commands = _job_recovery_commands(job_uuid or result.get("job_uuid"), result)
             if commands:
                 data["commands"] = commands
             output(data)
@@ -280,7 +280,7 @@ def register(jobs_group: click.Group) -> None:
     @click.option("--results", "results_uuid", default=None, help="Fetch this receipt directly, or verify it against JOB_UUID before saving.")
     @click.option("--output", "-o", "output_path", default=None, help="Save Results to a JSON file or .ep package.")
     def jobs_results(job_uuid, results_uuid, output_path):
-        """Fetch published Results, including available rows from a partially failed job.
+        """Fetch saved answers from a published Results object or the finished job runner.
 
         With JOB_UUID and --results together, verify the receipt before downloading
         or saving. A mismatched receipt returns RESULTS_RECEIPT_MISMATCH.
@@ -297,7 +297,7 @@ def register(jobs_group: click.Group) -> None:
                 if results_uuid:
                     _verify_results_receipt(job_uuid, results_uuid, status)
                 results_uuid = status.get("results_uuid")
-                if not results_uuid:
+                if not results_uuid and not _runner_ready(status):
                     job_status = str(status.get("status") or "unknown").lower()
                     if job_status in {"failed", "partial_failed", "partially_failed"}:
                         suggestion = f"Read the error report with ep jobs errors {shlex.quote(job_uuid)} --output error.md."
@@ -310,8 +310,12 @@ def register(jobs_group: click.Group) -> None:
                         exit_code=EXIT_NOT_FOUND,
                     )
 
-            results_obj = coop.pull(results_uuid, expected_object_type="results")
+            if results_uuid:
+                results_obj = coop.pull(results_uuid, expected_object_type="results")
+            else:
+                results_obj, results_uuid = _recover_runner_results(coop, job_uuid)
             data = {
+                "result_source": "published" if results_uuid else "runner",
                 "job_uuid": job_uuid,
                 "results_uuid": results_uuid,
                 "status": status.get("status") if status else None,
@@ -587,13 +591,76 @@ def _load_json_object_or_file(value: str) -> dict:
     return data
 
 
-def _failed_job_commands(job_uuid, status, output_path=None):
-    if not job_uuid or str(status.get("status")).lower() not in {"failed", "partial_failed", "partially_failed"}:
+def _runner_ready(status):
+    return (
+        str(status.get("status")).lower()
+        in {"completed", "partial_failed", "partially_failed"}
+        and (status.get("latest_job_run_details") or {}).get("results_available")
+        is True
+    )
+
+
+def _recover_runner_results(coop, job_uuid):
+    from edsl.jobs.runner_results import fetch_runner_results
+    from edsl.surveys import Survey
+
+    # The submitted questionnaire is needed even for questions skipped by every interview.
+    record = coop.new_remote_inference_get(job_uuid=job_uuid, include_json_string=True)
+    if record.get("results_uuid"):
+        # Publication may have finished between the two requests.
+        receipt = record["results_uuid"]
+        return coop.pull(receipt, expected_object_type="results"), receipt
+    job_data = record.get("job_json_string")
+    try:
+        job = json.loads(job_data) if isinstance(job_data, str) else job_data
+        survey = Survey.from_dict(job["survey"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(
+            "Could not recover the submitted questionnaire for these runner results. "
+            "Retry the job lookup when the saved job or published Results is available."
+        ) from exc
+    results = fetch_runner_results(coop, job_uuid, survey)
+    results.job_uuid = job_uuid
+    return results, None
+
+
+def _job_recovery_commands(job_uuid, status, output_path=None):
+    if not job_uuid:
+        return {}
+    if (
+        str(status.get("status")).lower() == "completed"
+        and not status.get("results_uuid")
+        and _runner_ready(status)
+    ):
+        return {
+            "results": shlex.join(
+                [
+                    "ep",
+                    "jobs",
+                    "results",
+                    job_uuid,
+                    "--output",
+                    output_path or "results.ep",
+                ]
+            )
+        }
+    if str(status.get("status")).lower() not in {
+        "failed",
+        "partial_failed",
+        "partially_failed",
+    }:
         return {}
     commands = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
-    if status.get("results_uuid"):
+    if status.get("results_uuid") or _runner_ready(status):
         commands["results"] = shlex.join(
-            ["ep", "jobs", "results", job_uuid, "--output", output_path or "partial-results.ep"]
+            [
+                "ep",
+                "jobs",
+                "results",
+                job_uuid,
+                "--output",
+                output_path or "partial-results.ep",
+            ]
         )
     return commands
 
@@ -657,7 +724,17 @@ def _wait_for_remote_job(
             data["saved"] = save_results(results_obj, output_path)
             if raw_output_written(data["saved"]):
                 return data
-    elif commands := _failed_job_commands(job_uuid, status_data, output_path):
+    elif (
+        normalized_status == "completed" and output_path and _runner_ready(status_data)
+    ):
+        obj, receipt = _recover_runner_results(coop, job_uuid)
+        data.update(
+            result_source="published" if receipt else "runner",
+            results_uuid=receipt,
+            result_count=len(obj),
+            saved=save_results(obj, output_path),
+        )
+    elif commands := _job_recovery_commands(job_uuid, status_data, output_path):
         data["commands"] = commands
         if results_uuid:
             data["results_uuid"] = results_uuid

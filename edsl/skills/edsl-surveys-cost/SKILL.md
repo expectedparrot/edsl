@@ -15,3 +15,5 @@ Use `ep balance` to inspect the configured account balance and `ep balance alert
 When filing a delivery with both a job ID and a Results receipt, use `ep jobs results JOB_UUID --results RESULTS_UUID --output delivery.ep`. For a read-only check, use `ep jobs status JOB_UUID --results RESULTS_UUID`. A mismatch returns the supplied and published IDs in `error.details`. Preserve any existing delivery and report the discrepancy.
 
 For a spreadsheet of job IDs and Results receipts, run `ep jobs audit-receipts register.csv --job-column run_id --receipt-column receipt --output reviewed.csv`. Use `--exceptions-only` for a chase list. It preserves original rows and labels, reads one metadata record per distinct job, and distinguishes unpublished receipts from inaccessible records.
+
+When a finished job has no Results receipt yet, check `latest_job_run_details.results_available` in `ep jobs status JOB_UUID`. If true, `ep jobs results JOB_UUID --output results.ep` recovers the available rows and original survey from that run. A partial failure also has an error-report command.
