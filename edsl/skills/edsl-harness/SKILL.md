@@ -37,6 +37,8 @@ ep collections metadata "$playbook_dir/collection.ep"
 Read the selected member with `ep playbooks show OWNER/ALIAS`. For a member
 without an alias, use `ep inspect UUID --type prompt`. For a plan, describe
 what would be measured. For analysis, start with the supplied evidence.
+If the method needs blind judgments, inspect column names and select the
+permitted inputs before showing any rows to the person or model judging them.
 Undertake new collection or simulation when the brief calls for it. If no
 playbook fits, continue with the researcher's brief and the EDSL catalog.
 
