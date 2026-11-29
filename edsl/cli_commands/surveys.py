@@ -23,6 +23,9 @@ from edsl.cli_shared import (
 )
 
 
+_WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
+
+
 def register(surveys_group: click.Group) -> None:
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
@@ -665,7 +668,7 @@ def register(surveys_group: click.Group) -> None:
                 click.echo(rendered)
                 return
             summary = _survey_summary(survey)
-            summary["commands"] = {"translation_worksheet": "ep surveys export-wording --help"}
+            summary["commands"] = _WORDING_COMMANDS
             output(summary)
         except SystemExit:
             raise
@@ -742,6 +745,7 @@ def register(surveys_group: click.Group) -> None:
             output(
                 {
                     "object_type": "Survey",
+                    "commands": _WORDING_COMMANDS,
                     "question_count": len(survey.questions),
                     "questions": [_question_summary(q) for q in survey.questions],
                 }
@@ -1201,8 +1205,18 @@ def _wording_rows(survey, warnings):
         other = getattr(item, "other_option_text", None)
         if other and other not in (getattr(item, "question_options", None) or []):
             yield name, "", other
-        for code, label in (getattr(item, "option_labels", None) or {}).items():
-            yield name, code, label
+        labels = getattr(item, "option_labels", None) or {}
+        if isinstance(labels, str):
+            warnings.append(f"{name}.option_labels is dynamic. Its template is included; runtime labels are unavailable.")
+            yield name, "", labels
+        else:
+            # Saved matrix keys may be strings even when their option codes are numbers.
+            options = getattr(item, "question_options", None)
+            codes = options if isinstance(options, (list, tuple)) else labels
+            for code in codes:
+                label = labels.get(code, labels.get(str(code)))
+                if label is not None:
+                    yield name, code, label
 
 
 def _instruction_summary(survey) -> list[dict]:

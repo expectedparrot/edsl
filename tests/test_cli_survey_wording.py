@@ -22,8 +22,8 @@ def test_saved_survey_summary_keeps_anchor_codes_and_instruction_order(tmp_path)
         data = json.loads(reply.stdout)["data"]
         assert data["questions"][0]["option_labels"] == {"1": "Cold", "3": "Warm"}
         assert "option_labels" not in data["questions"][1]
+        assert data["commands"]["translation_worksheet"] == "ep surveys export-wording --help"
         if command == "show":
-            assert data["commands"]["translation_worksheet"] == "ep surveys export-wording --help"
             assert data["item_order"] == ["intro", "rating", change.name, "note"]
             assert data["instructions"] == [{"name": "intro", "text": intro.text},
                                             {"name": change.name, "keep": [], "drop": ["intro"]}]
@@ -36,7 +36,7 @@ def test_translation_export_quotes_text_and_preserves_source(tmp_path):
     first = Instruction("before", "Read, then answer.\nA second line.")
     matrix = QuestionMatrix(question_name="visit", question_text="How was {{ place }}?",
                             question_items=["Desk", "Exit"], question_options=[0, 1],
-                            option_labels={0: "Hard", 1: "Easy"})
+                            option_labels={1: "Easy", 0: "Hard"})
     last = QuestionMultipleChoice(question_name="next", question_text="Return?",
                                   question_options=['Yes, "soon"', "Later"])
     path = tmp_path / "survey.ep"
@@ -63,16 +63,21 @@ def test_translation_export_quotes_text_and_preserves_source(tmp_path):
 
 def test_dynamic_option_source_is_preserved_and_reported(tmp_path):
     import csv
-    from edsl import QuestionMultipleChoice
+    from edsl import QuestionMultipleChoice, QuestionMatrix
 
     question = QuestionMultipleChoice(question_name="route", question_text="Which route?",
                                       question_options="{{ routes }}")
     source = tmp_path / "routes.json"
-    source.write_text(json.dumps(Survey([question]).to_dict()))
+    matrix = QuestionMatrix(question_name="matrix", question_text="What rating?", question_items=["Platform"],
+                            question_options=[1, 2], option_labels="{{ labels }}")
+    source.write_text(json.dumps(Survey([question, matrix]).to_dict()))
     path = tmp_path / "routes.csv"
     reply = CliRunner().invoke(app, ["surveys", "export-wording", str(source), "-o", str(path)])
     assert reply.exit_code == 0, reply.output
     envelope = json.loads(reply.stdout)
     assert "route.question_options" in envelope["warnings"][0]
     with path.open(newline="") as f:
-        assert list(csv.reader(f))[-1] == ["route", "", "{{ routes }}", ""]
+        rows = list(csv.reader(f))
+        assert ["route", "", "{{ routes }}", ""] in rows
+        assert ["matrix", "", "{{ labels }}", ""] in rows
+    assert "matrix.option_labels" in envelope["warnings"][1]
