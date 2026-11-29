@@ -1,6 +1,5 @@
 import csv
 import json
-from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -133,3 +132,43 @@ def test_empty_roster_is_not_ready(tmp_path, mapping):
     source.write_text(json.dumps(AgentList([]).to_dict()))
     code, envelope = invoke(source, mapping)
     assert code == 5 and envelope["error"]["details"][0]["respondents"] == 0
+
+
+def test_bounded_sample_and_corrected_roster(tmp_path, mapping):
+    source = tmp_path / "agents.json"
+    path = tmp_path / "issues.csv"
+    source.write_text(json.dumps(panel(*(["shared@example.org"] * 12)).to_dict()))
+    args = (source, mapping, "--unique-email", "--output", path)
+    code, envelope = invoke(*args)
+    summary = envelope["error"]["details"][0]
+    assert code == 5 and len(summary["issue_sample"]) == 10
+    with path.open(newline="") as stream:
+        assert len(list(csv.DictReader(stream))) == 12
+    source.write_text(json.dumps(panel("unique@example.org").to_dict()))
+    code, envelope = invoke(*args)
+    assert code == 0 and envelope["data"]["clear"] == 1
+    with path.open(newline="") as stream:
+        assert list(csv.DictReader(stream)) == []
+
+
+def test_private_report_avoids_alias_of_source(tmp_path, mapping):
+    source = tmp_path / "agents.json"
+    source.write_text(json.dumps(panel(None).to_dict()))
+    path = tmp_path / "alias.csv"
+    path.hardlink_to(source)
+    assert (
+        invoke(source, mapping, "--output", path)[1]["error"]["code"] == "USAGE_ERROR"
+    )
+    assert json.loads(source.read_text())["edsl_class_name"] == "AgentList"
+
+
+def test_agents_entry_point_reads_the_same_roster(tmp_path, mapping):
+    source = tmp_path / "agents.json"
+    source.write_text(json.dumps(panel(None).to_dict()))
+    result = CliRunner().invoke(
+        app, ["agents", "check-contacts", str(source), "--delivery-map", str(mapping)]
+    )
+    assert (result.exit_code, json.loads(result.output)) == invoke(source, mapping)
+    for group in ("agents", "humanize"):
+        menu = CliRunner().invoke(app, [group])
+        assert "check-contacts" in json.loads(menu.output)["data"]["commands"]

@@ -70,6 +70,8 @@ def register(app: click.Group) -> None:
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
           ep inspect prompt.json
+
+        For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
         try:
             if markdown:
