@@ -114,3 +114,19 @@ def test_validate_entire_input_before_a_lookup_or_write(tmp_path, monkeypatch, t
     assert not dest.exists()
     assert audit(source, source)[0] == 2
     assert source.read_text() == text
+
+
+def test_alternate_spellings_of_one_job_share_a_lookup(tmp_path, monkeypatch):
+    job = "a78afaae-92d4-4c77-a101-a79f39961961"
+    source, dest = tmp_path / "register.csv", tmp_path / "review.csv"
+    source.write_text(f"job_uuid,results_uuid\n{job},x\n{job.upper()},x\n")
+    calls = []
+
+    def get(self, job_uuid):
+        calls.append(job_uuid)
+        return {"job_uuid": job_uuid, "results_uuid": "x", "status": "completed"}
+
+    monkeypatch.setattr(Coop, "new_remote_inference_get", get)
+    code, body = audit(source, dest)
+    assert code == 0 and calls == [job]
+    assert body["data"]["findings"] == {"matched": 2}

@@ -18,11 +18,15 @@ from edsl.cli_shared import (
 )
 
 
-def same_receipt(issued, supplied):
+def _id_key(value):
     try:
-        return UUID(str(issued)) == UUID(supplied)
+        return UUID(str(value))
     except ValueError:
-        return issued == supplied
+        return value
+
+
+def same_receipt(issued, supplied):
+    return _id_key(issued) == _id_key(supplied)
 
 
 def _read_register(source, job_column, receipt_column):
@@ -135,9 +139,10 @@ def audit_receipts(source, job_column, receipt_column, exceptions_only, output_p
         coop = Coop()
         for row in rows:
             job = row[job_column].strip()
-            if job not in publications:
-                publications[job] = _job_publication(coop, job)
-            visible, issued = publications[job]
+            key = _id_key(job)
+            if key not in publications:
+                publications[key] = _job_publication(coop, job)
+            visible, issued = publications[key]
             finding = _finding(visible, issued, row[receipt_column].strip())
             row.update(published_receipt=issued, finding=finding)
             counts[finding] += 1
