@@ -141,3 +141,5 @@ cannot establish.
 
 Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
+
+For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps.

@@ -4,6 +4,7 @@ This module provides the JobCostCalculator class which handles cost computation
 for EDSL jobs, including analysis of model response costs and cache usage.
 """
 
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -111,6 +112,66 @@ class JobCostCalculator:
         except (KeyError, AttributeError, TypeError):
             pass
         return False
+
+    def recorded_cost_evidence(self, issue_limit: int = 10) -> dict:
+        """Attribute recorded model-response prices using explicit cache flags."""
+        if issue_limit < 0:
+            raise ValueError("issue_limit must be nonnegative")
+        groups = {
+            kind: {"recorded_usd": 0.0, "priced": 0, "unpriced": 0}
+            for kind in ("fresh", "cached", "unknown")
+        }
+        issues = []
+        issue_count = 0
+        rows_without_evidence = 0
+        suffixes = ("_cost", "_raw_model_response", "_response_metadata")
+        for index, row in enumerate(self.results):
+            raw = row.get("raw_model_response") or {}
+            flags = row.get("cache_used_dict") or {}
+            questions = set(flags)
+            for key in raw:
+                for suffix in suffixes:
+                    if key.endswith(suffix):
+                        questions.add(key.removesuffix(suffix))
+                        break
+            if not questions:
+                rows_without_evidence += 1
+            for question in sorted(questions):
+                flag = flags.get(question)
+                status = (
+                    "cached"
+                    if flag is True
+                    else "fresh" if flag is False else "unknown"
+                )
+                group = groups[status]
+                value = raw.get(f"{question}_cost")
+                priced = (
+                    type(value) in (int, float) and math.isfinite(value) and value >= 0
+                )
+                if priced:
+                    group["recorded_usd"] += value
+                    group["priced"] += 1
+                else:
+                    group["unpriced"] += 1
+                if not priced or status == "unknown":
+                    issue_count += 1
+                    if len(issues) < issue_limit:
+                        issues.append(
+                            {
+                                "result_index": index,
+                                "agent_name": getattr(row.get("agent"), "name", None),
+                                "iteration": row.get("iteration"),
+                                "question": question,
+                                "cache_status": status,
+                                "recorded_usd": value if priced else None,
+                            }
+                        )
+        return {
+            "by_cache_status": groups,
+            "issue_count": issue_count,
+            "issues": issues,
+            "rows_without_evidence": rows_without_evidence,
+        }
 
     def get_cost_breakdown(
         self, include_cached_responses_in_cost: bool = False

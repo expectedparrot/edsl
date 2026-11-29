@@ -451,19 +451,32 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("cost")
     @click.argument("file_path", type=click.Path(exists=True))
-    def results_cost(file_path):
-        """Compute actual job cost from a Results file.
+    @click.option("--issue-limit", type=click.IntRange(min=0), default=10, show_default=True,
+                  help="Maximum number of responses with missing prices or unknown cache status to list.")
+    def results_cost(file_path, issue_limit):
+        """Show recorded model costs for fresh, cached, and unclassified responses.
 
         \b
         Examples:
-          ep results cost results.ep
+          ep inspect source-results.json --save results.ep
+          ep results cost results.ep --issue-limit 20
           ep costs log --output costs.jsonl --actual-from results.ep
         """
         try:
-            from edsl.cli_shared import jsonable
+            import math
+            from edsl.results.job_cost_calculator import JobCostCalculator
 
-            results_obj = load_results_object(file_path)
-            output({"cost": jsonable(results_obj.compute_job_cost())})
+            results_obj = load_results_object(file_path, sync_coop=False)
+            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(issue_limit)
+            cost = results_obj.compute_job_cost()
+            warnings = []
+            if evidence["issue_count"] or evidence["rows_without_evidence"]:
+                warnings.append(
+                    "Incomplete response cost evidence. The legacy cost field assumes missing "
+                    "cache flags are fresh and sums numeric prices. Use by_cache_status for "
+                    "amounts supported by the saved records."
+                )
+            output({"cost": cost if math.isfinite(cost) else None, **evidence}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:

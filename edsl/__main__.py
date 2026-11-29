@@ -201,6 +201,7 @@ def results(ctx):
 
     \b
     Examples:
+      ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
