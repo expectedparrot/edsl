@@ -18,4 +18,8 @@ Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
 
 Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They describe research workflows or platform processes and are not part of the EDSL API.
 
-For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. Check the assignment settings as well as the changed questions before describing what a participant would experience.
+For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`.
+In each comparison, `before` is the master and `after` is the named copy.
+A field with only a `before` value was removed from the copy. An empty change
+list means the copy also lacks any *required* revision that was absent in the master.
+Check the assignment settings as well as the changed questions before describing what a participant would experience.

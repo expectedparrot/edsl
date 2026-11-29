@@ -133,3 +133,23 @@ def test_missing_mirrored_wording_is_still_a_definition_change():
         change["name"] == "memory_plan" and "survey_question_texts" in change["before"]
     )
     assert "survey_question_texts" not in change["after"]
+
+
+def test_many_candidates_compare_against_same_master(tmp_path):
+    paths = [tmp_path / (name + ".ep") for name in ("master", "first", "second", "same")]
+    for path, word in zip(paths, ["Original", "First", "Second", "Original"]):
+        Survey([QuestionFreeText(question_name="topic", question_text=word)]).git.save(
+            path, sync_coop=False
+        )
+    batch = invoke(*paths)["data"]
+    assert batch["before"]["path"] == str(paths[0]) and batch["changed"]
+    assert [c["after"]["path"] for c in batch["comparisons"]] == list(map(str, paths[1:]))
+    for path, comparison in zip(paths[1:], batch["comparisons"]):
+        pair = invoke(paths[0], path)["data"]
+        assert pair == {"before": batch["before"], **comparison}
+    assert batch["comparisons"][-1]["changes"] == []
+    assert not invoke(paths[0], paths[0], paths[-1])["data"]["changed"]
+    bad = tmp_path / "unreadable.ep"
+    bad.write_bytes(b"invalid archive")
+    failure = invoke(paths[0], paths[1], bad, code=5)
+    assert str(bad) in failure["error"]["message"] and "data" not in failure
