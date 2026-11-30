@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 import sys
+import shlex
 
 import click
 
@@ -410,7 +411,10 @@ objects that have no package format, such as prompts. Other regular files
     @click.option("-n", "--max-count", type=int, default=None, help="Show at most this many commits.")
     @click.option("--oneline", is_flag=True, default=False, help="One '<short commit> <message>' line per commit.")
     def log_object(object_path, max_count, oneline):
-        """Show the commit history in a git-backed .ep package, newest first."""
+        """Show the commit history in a git-backed .ep package, newest first.
+
+        Use ep inspect FILE --ref COMMIT --save COPY.ep to export one revision.
+        """
         import shutil
 
         from edsl.base import git_package as gitpkg
@@ -433,7 +437,13 @@ objects that have no package format, such as prompts. Other regular files
             commits = commits[:max_count] if max_count is not None else commits
             if oneline:
                 commits = [f"{entry['commit'][:7]} {entry['message']}" for entry in commits]
-            output({"path": str(source_path), "commits": commits})
+            data = {"path": str(source_path), "commits": commits}
+            if source_path.is_file():
+                data["revision_help"] = (
+                    f"Use ep inspect {shlex.quote(str(source_path))} --ref COMMIT --markdown to read "
+                    "a listed revision, or replace --markdown with --save COPY.ep to export it."
+                )
+            output(data)
         except SystemExit:
             raise
         except Exception as e:
