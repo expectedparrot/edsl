@@ -540,6 +540,10 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"First-value extraction failed: {e}", exit_code=EXIT_ERROR)
 
+    from .results_exposure import exposure
+
+    results_group.add_command(exposure)
+
     @results_group.command("cost")
     @_results_input()
     @click.option("--issue-limit", type=click.IntRange(min=0), default=10, show_default=True,
