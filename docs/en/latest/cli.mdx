@@ -244,6 +244,44 @@ ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
+### Review saved survey revisions
+
+To recover the questionnaire actually fielded, supply the wording and choices from
+your notes. Every clue must match in the same revision. Options are order-sensitive.
+
+```bash
+ep surveys find-revisions pilot.ep --question '{"question_text":"Which entrance?","question_options":["North","South"]}' --question '{"question_text":"Why?"}' --output appendix.ep
+```
+
+The report counts all committed revisions reachable from the current HEAD and returns
+the matching source hashes. `--limit` bounds the displayed list. Omit `--output` to inspect
+ambiguous matches. A unique match can be saved as a new independent Survey package,
+including its instructions, routing and memory. The original package keeps its history.
+
+```bash
+ep surveys diff platform.ep
+ep surveys diff platform.ep --from-ref HEAD~2 --to-ref HEAD
+ep surveys diff approved.ep revised.ep
+ep surveys diff approved.ep north.ep east.ep west.ep
+```
+
+With multiple candidate packages, `data.comparisons` contains an entry for each
+path, including unchanged copies. All entries use the same master and are returned
+in argument order. A field with only a `before` value was present in the master
+and removed from the named copy. Edits to questions and instructions list their
+`added_fields` and `removed_fields` when present. Reversing the inputs reverses
+these directions.
+
+For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
+closing question_text` checks that the closing question’s wording changed and
+all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`
+for each required field. Added or removed questions, order changes, instruction
+edits and survey settings count as unexpected changes. A mismatch exits 5
+with the complete comparison in `error.details[0]`, including matching copies
+when several were checked. Review the new wording itself before approving it.
+
+One package compares the selected commit with its first parent. Two packages compare their saved definitions, even if they have independent history. The receipt identifies both commits and lists changes to questions, instructions, order and survey settings, including sampling, scale direction, recall and routing. For question sampling, the receipt gives the total, the required questions within it, any additional slots and the questions the sampler cannot select. Routing can still skip an assigned question. A wording edit that is also mirrored in the recall metadata is reported once. An empty change list means the stored survey definitions agree. Use `ep log platform.ep` to find older commit IDs. Both the CLI and the version history in `ep open` use the same comparison.
+
 ### Import selected roster fields
 
 To prepare a panel from a larger staff roster, choose its fields at import time. This example uses each badge as the agent name and keeps district and shift as traits.

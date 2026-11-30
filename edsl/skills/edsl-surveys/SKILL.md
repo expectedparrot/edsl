@@ -60,6 +60,21 @@ Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
 
 Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They describe research workflows or platform processes and are not part of the EDSL API.
 
+When field notes identify an older draft by wording or ordered choices, use `ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}' --output appendix.ep`. Include all known fields for one question in the same JSON object. Repeat `--question` for another question. Check `match_count` and cite the original commit. Only a unique match can be exported.
+
+For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`.
+In each comparison, `before` is the master and `after` is the named copy.
+Read `removed_fields` as fields the named copy has already removed. To undo
+an unauthorized removal, restore the value in `fields.FIELD.before`. An empty change
+list means the copy also lacks any *required* revision that was absent in the master.
+For a release that requires changing *only* specified question fields, add
+`--expect-field QUESTION FIELD` for each required edit. For example,
+`ep surveys diff master.ep canal.ep ridge.ep --expect-field sessions permissive`
+checks both releases. A mismatch exits 5 and returns every comparison in
+`error.details[0]`. Read each `field_check` for missing or unexpected changes,
+then inspect the values to confirm that the edit did what the researcher authorized.
+Check the assignment settings as well as the changed questions before describing what a participant would experience.
+
 After editing response choices, check `warnings` in `ep surveys show SURVEY.ep` or `ep validate --file SURVEY.ep`. Read `data.routing_label_check` to see how many fixed-choice labels were checked and which comparisons use a free-text answer. A routing label warning identifies a comparison against a choice the respondent can no longer select. To hand off the findings as a CSV, use `ep validate --file SURVEY.ep --warnings-csv review.csv` and check the returned count and path. Select just the requested fields with repeated `--warning-column`. Check the affected paths after changing the rule.
 
 Before fielding a survey with shuffled options, run `ep validate --file SURVEY.ep`. Check its warnings for stale pins and shuffles that cannot vary. For each question in `data.option_order_check.requires_interview_data`, verify the expected option order with representative inputs.

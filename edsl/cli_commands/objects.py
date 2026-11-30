@@ -413,11 +413,14 @@ objects that have no package format, such as prompts. Other regular files
     def log_object(object_path, max_count, oneline):
         """Show the commit history in a git-backed .ep package, newest first.
 
+        Compare two survey saves with ep surveys diff. To recover a draft by its
+        question wording or choices, use ep surveys find-revisions.
         Use ep inspect FILE --ref COMMIT --save COPY.ep to export one revision.
         """
         import shutil
 
         from edsl.base import git_package as gitpkg
+        from edsl.surveys.survey_git import FORMAT_NAME as survey_format
 
         source_path = Path(object_path)
         try:
@@ -431,6 +434,7 @@ objects that have no package format, such as prompts. Other regular files
                 commits = gitpkg.GitPackage(
                     worktree_path, package_suffix=".ep", object_type="object"
                 ).log()
+                is_survey_history = len(commits) > 1 and gitpkg.read_manifest_file(worktree_path).get("format") == survey_format
             finally:
                 if unpacked:
                     shutil.rmtree(worktree_path, ignore_errors=True)
@@ -438,6 +442,9 @@ objects that have no package format, such as prompts. Other regular files
             if oneline:
                 commits = [f"{entry['commit'][:7]} {entry['message']}" for entry in commits]
             data = {"path": str(source_path), "commits": commits}
+            if is_survey_history:
+                data["find_by_question"] = shlex.join(["ep", "surveys", "find-revisions", str(source_path), "--help"])
+                data["compare_latest"] = shlex.join(["ep", "surveys", "diff", str(source_path)])
             if source_path.is_file():
                 data["revision_help"] = (
                     f"Use ep inspect {shlex.quote(str(source_path))} --ref COMMIT --markdown to read "

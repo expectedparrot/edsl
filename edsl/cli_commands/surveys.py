@@ -31,6 +31,12 @@ _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"
 
 
 def register(surveys_group: click.Group) -> None:
+    from .survey_diff import survey_diff
+    from .survey_history_search import find_revisions
+
+    surveys_group.add_command(survey_diff)
+    surveys_group.add_command(find_revisions)
+
     from .survey_answers import check_answers, response_schema
 
     surveys_group.add_command(check_answers)
@@ -999,6 +1005,8 @@ def _load_survey(path: str, *, preview=False):
 
 
 def _survey_summary(survey, saved: dict | None = None) -> dict:
+    from edsl.surveys.revision_diff import sampling_assignment
+
     rules = _non_default_rules(survey)
     data = {
         "object_type": "Survey",
@@ -1019,6 +1027,8 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if survey.question_sampling:
+        data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
         data["saved"] = saved
     return data
