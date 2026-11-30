@@ -88,6 +88,11 @@ class TemplateRenderer:
             # Render at least once if there's any Jinja2 syntax, then continue while there are unrendered variables
             should_render = self.has_jinja_syntax(result)
 
+            if not should_render:
+                return result
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            fragments = VerbatimFragments()
             while should_render:
                 if nesting_count >= self.max_nesting:
                     raise exception_class(
@@ -96,7 +101,7 @@ class TemplateRenderer:
                     )
 
                 template = self.jinja_env.from_string(result)
-                new_result = template.render(replacement_dict)
+                new_result = template.render(replacement_dict, **{CONTEXT_KEY: fragments})
                 if new_result == result:  # Break if no changes made
                     break
                 result = new_result
@@ -105,7 +110,7 @@ class TemplateRenderer:
                 # After first render, only continue if there are unrendered variables
                 should_render = self.has_unrendered_variables(result)
 
-            return result
+            return fragments.restore(result)
         except SecurityError:
             raise
         except exception_class:  # type: ignore[misc]
@@ -563,7 +568,7 @@ class QuestionBaseGenMixin:
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
         for key, value in d.items():
-            if key in exclude_components:
+            if key in exclude_components or key == "permissive":
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():

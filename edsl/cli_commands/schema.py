@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
@@ -44,18 +46,22 @@ def register(schema: click.Group) -> None:
         # Add question types
         type_map = RegisterQuestionsMeta.question_types_to_classes()
         for qtype, cls in sorted(type_map.items()):
-            classes[qtype] = (cls, f"Question type '{qtype}'.")
+            doc = inspect.cleandoc(cls.__doc__ or "")
+            summary = " ".join(doc.partition("\n\n")[0].split())
+            classes[qtype] = (cls, summary or f"Question type '{qtype}'.")
 
         return classes
 
 
     @schema.command("list")
-    def schema_list():
+    @click.option("--search", help="Match each word in the type name or description (case-insensitive).")
+    def schema_list(search):
         """List all types available for schema introspection.
 
         \b
         Examples:
           ep schema list
+          ep schema list --search prices
           ep schema show --class Survey
           ep schema show --question_type free_text
         """
@@ -63,7 +69,11 @@ def register(schema: click.Group) -> None:
 
         object_types = []
         question_types = []
+        terms = (search or "").casefold().replace("_", " ").split()
         for name, (cls, desc) in classes.items():
+            searchable = f"{name} {desc}".casefold().replace("_", " ")
+            if not all(term in searchable for term in terms):
+                continue
             entry = {"name": name, "description": desc}
             if name[0].isupper():
                 object_types.append(entry)
@@ -75,7 +85,7 @@ def register(schema: click.Group) -> None:
 
     @schema.command("show")
     @click.option("--class", "class_name", default=None, help="EDSL class to inspect (e.g. Agent, ScenarioList, Survey, Jobs).")
-    @click.option("--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
+    @click.option("--question-type", "--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
     def schema_show(class_name, question_type):
         """Show the serialized schema of an EDSL type via its .example().to_dict().
 
@@ -117,11 +127,17 @@ def register(schema: click.Group) -> None:
             error("RUN_ERROR", f"Failed to generate example for '{schema_type}': {e}",
                    exit_code=EXIT_ERROR)
 
-        output({
-            "type": schema_type,
-            "description": desc,
-            "example": serialized,
-        })
+        data = {"type": schema_type, "description": desc, "example": serialized}
+        if question_type:
+            related = [
+                {"name": name, "description": description}
+                for name, (_, description) in classes.items()
+                if (name.startswith(question_type + "_") or name.endswith("_" + question_type)
+                    or question_type.startswith(name + "_") or question_type.endswith("_" + name))
+            ]
+            if related:
+                data["related_question_types"] = related
+        output(data)
 
 
     @schema.command("error")

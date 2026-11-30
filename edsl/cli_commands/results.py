@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from functools import wraps
 from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, jsonable, load_results_object, output
 
 
 def _bounded(value, text_chars: int):
     """Return a compact JSON-safe scalar suitable for agent context."""
-    from edsl.cli_shared import jsonable
-
     value = jsonable(value)
     if isinstance(value, str) and len(value) > text_chars:
         return value[: text_chars - 1] + "…"
@@ -24,17 +23,88 @@ def _bounded(value, text_chars: int):
     return value
 
 
+_JSON_TYPES = {
+    str: "string", int: "number", float: "number", bool: "boolean",
+    dict: "object", list: "array", type(None): "null",
+}
+
+
+def _category_key(value):
+    """Keep full JSON values distinct, independent of display limits and object key order."""
+    return json.dumps(jsonable(value), sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _category_preview(key, text_chars):
+    value = json.loads(key)
+    label = str(value)
+    preview = {"value_type": _JSON_TYPES[type(value)]}
+    if len(label) > text_chars:
+        # Labels such as policy options often share a long preamble.
+        left = text_chars // 2
+        right = text_chars - left - 1
+        label = label[:left] + "…" + label[-right:]
+        preview["value_truncated"] = True
+    return {**preview, "value": label}
+
+
+def _segment_summary(rows, fields, numeric_columns, max_values, text_chars):
+    groups = {}
+    for row in rows:
+        key = tuple(_category_key(row[field]) for field in fields)
+        if key not in groups:
+            groups[key] = {"count": 0, "values": {column: [] for column in numeric_columns}}
+        bucket = groups[key]
+        bucket["count"] += 1
+        for column in numeric_columns:
+            value = row[column]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                bucket["values"][column].append(float(value))
+
+    summaries = []
+    for key, bucket in sorted(groups.items())[:max_values]:
+        labels = {field: _category_preview(value, text_chars) for field, value in zip(fields, key)}
+        label = labels[fields[0]] if len(fields) == 1 else {"dimensions": labels}
+        summaries.append({
+            **label,
+            "count": bucket["count"],
+            "numeric_counts": {column: len(values) for column, values in bucket["values"].items()},
+            "means": {
+                column: round(sum(values) / len(values), 4)
+                for column, values in bucket["values"].items() if values
+            },
+        })
+    return {
+        "group_by": fields[0] if len(fields) == 1 else list(fields),
+        "groups": summaries,
+        "groups_truncated": len(groups) - len(summaries),
+    }
+
+
 def _review(
     results_obj, *, max_rows: int, max_columns: int, max_values: int,
     text_chars: int, requested_columns=(), group_by=(),
 ):
     columns = sorted(results_obj.columns)
-    preferred = list(requested_columns) or [
-        column for prefix in ("answer.", "agent.", "scenario.", "model.")
-        for column in columns if column.startswith(prefix)
-    ]
-    selected = preferred[:max_columns]
-    rows = results_obj.select(*selected).to_dicts(remove_prefix=False) if selected else []
+    group_by = tuple(dict.fromkeys(group_by))
+    if len(group_by) > 2:
+        error("USAGE_ERROR", "Review supports at most two grouping columns.",
+              "Use one or two distinct --group-by fields.", exit_code=EXIT_USAGE)
+    unknown = [field for field in group_by if field not in columns]
+    if unknown:
+        error("USAGE_ERROR", f"Unknown grouping columns: {', '.join(unknown)}.",
+              "Run ep results columns --file FILE to see the qualified names.", exit_code=EXIT_USAGE)
+    if requested_columns:
+        dataset = results_obj.select(*requested_columns)
+        preferred = list(dict.fromkeys(dataset.keys()))
+        selected = preferred[:max_columns]
+        rows = dataset.select(*selected).to_dicts(remove_prefix=False)
+    else:
+        preferred = [
+            column for prefix in ("answer.", "agent.", "scenario.", "model.")
+            for column in columns if column.startswith(prefix)
+        ]
+        selected = preferred[:max_columns]
+        rows = results_obj.select(*selected).to_dicts(remove_prefix=False) if selected else []
     missingness = []
     for column in selected:
         missing = sum(row.get(column) is None for row in rows)
@@ -56,7 +126,7 @@ def _review(
                 numeric.append(float(value))
             elif isinstance(value, str):
                 text_values.append(_bounded(value, text_chars))
-            key = str(_bounded(value, text_chars))
+            key = _category_key(value)
             counts[key] = counts.get(key, 0) + 1
         ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         distributions.append(
@@ -64,7 +134,8 @@ def _review(
                 "column": column,
                 "unique": len(counts),
                 "top_values": [
-                    {"value": value, "count": count} for value, count in ranked[:max_values]
+                    {**_category_preview(key, text_chars), "count": count}
+                    for key, count in ranked[:max_values]
                 ],
                 "values_truncated": max(0, len(ranked) - max_values),
             }
@@ -85,33 +156,19 @@ def _review(
             })
 
     segment_summaries = []
-    numeric_columns = [item["column"] for item in numeric_summaries]
-    for group_column in group_by[:2]:
-        if group_column not in columns:
-            continue
-        groups = {}
-        for row in results_obj.select(group_column, *numeric_columns).to_dicts(remove_prefix=False):
-            group = str(_bounded(row.get(group_column), text_chars))
-            bucket = groups.setdefault(group, {column: [] for column in numeric_columns})
-            for column in numeric_columns:
-                value = row.get(column)
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    bucket[column].append(float(value))
-        segment_summaries.append({
-            "group_by": group_column,
-            "groups": [
-                {
-                    "value": group,
-                    "count": max((len(values) for values in bucket.values()), default=0),
-                    "means": {
-                        column: round(sum(values) / len(values), 4)
-                        for column, values in bucket.items() if values
-                    },
-                }
-                for group, bucket in sorted(groups.items())[:max_values]
-            ],
-            "groups_truncated": max(0, len(groups) - max_values),
-        })
+    joint_segment = {}
+    if group_by:
+        numeric_columns = [item["column"] for item in numeric_summaries]
+        fields = list(dict.fromkeys([*group_by, *numeric_columns]))
+        segment_rows = results_obj.select(*fields).to_dicts(remove_prefix=False)
+        for column in group_by:
+            segment_summaries.append(_segment_summary(
+                segment_rows, (column,), numeric_columns, max_values, text_chars
+            ))
+        if len(group_by) == 2:
+            joint_segment["joint_segment_summary"] = _segment_summary(
+                segment_rows, group_by, numeric_columns, max_values, text_chars
+            )
 
     sample = [
         {column: _bounded(row.get(column), text_chars) for column in selected}
@@ -130,6 +187,7 @@ def _review(
         "numeric_summaries": numeric_summaries,
         "text_samples": text_samples,
         "segment_summaries": segment_summaries,
+        **joint_segment,
         "representative_rows": sample,
         "cost": cost,
         "bounds": {
@@ -150,10 +208,20 @@ def _results_input(*, check_exists=True):
         @wraps(command)
         def with_input(file_path, file_options, **kwargs):
             paths = (*file_options, file_path) if file_path is not None else file_options
-            if len(paths) != 1:
+            if not paths:
+                # Match the CLI's standard missing-argument error and usage hint.
+                ctx = click.get_current_context()
+                command_path = "ep" + ctx.command_path.removeprefix(ctx.find_root().command_path)
                 error(
                     "USAGE_ERROR",
-                    "Expected one Results input file." if not paths else "Received multiple Results input files.",
+                    "Missing argument 'FILE_PATH'. Pass one Results file as an argument or with --file.",
+                    f"Run '{command_path} --help' for usage.",
+                    exit_code=EXIT_USAGE,
+                )
+            if len(paths) > 1:
+                error(
+                    "USAGE_ERROR",
+                    "Received multiple Results input files.",
                     "Pass one file as a positional argument or with --file.",
                     exit_code=EXIT_USAGE,
                 )
@@ -165,6 +233,10 @@ def _results_input(*, check_exists=True):
 
 
 def register(results_group: click.Group) -> None:
+    from .results_sql import results_sql
+
+    results_group.add_command(results_sql)
+
     @results_group.command("columns")
     @_results_input(check_exists=False)
     def results_columns(file_path):
@@ -204,19 +276,7 @@ def register(results_group: click.Group) -> None:
             error("VALIDATION_ERROR", f"Failed to load Results: {e}", exit_code=EXIT_ERROR)
 
         try:
-            r = results_obj
-
-            if filter_expr:
-                r = r.filter(filter_expr)
-
-            if order_by:
-                r = r.order_by(order_by)
-
-            if column:
-                dataset = r.select(*column)
-            else:
-                dataset = r.select()
-
+            dataset = _select_dataset(results_obj, column, filter_expr, order_by)
             rows = dataset.to_dicts(remove_prefix=False)
 
             if limit and limit > 0:
@@ -226,12 +286,11 @@ def register(results_group: click.Group) -> None:
                 import csv as csv_mod
                 import io
 
-                if rows:
-                    buffer = io.StringIO()
-                    writer = csv_mod.DictWriter(buffer, fieldnames=rows[0].keys())
-                    writer.writeheader()
-                    writer.writerows(rows)
-                    sys.stdout.write(buffer.getvalue())
+                buffer = io.StringIO()
+                writer = csv_mod.DictWriter(buffer, fieldnames=list(dict.fromkeys(dataset.keys())))
+                writer.writeheader()
+                writer.writerows(rows)
+                sys.stdout.write(buffer.getvalue())
                 return
 
             output({"data": rows})
@@ -339,7 +398,7 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Summary failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("review")
+    @results_group.command("review", short_help="Compare group means by one or two fields and count distinct answers.")
     @_results_input()
     @click.option(
         "--column", "requested_columns", multiple=True,
@@ -354,7 +413,7 @@ def register(results_group: click.Group) -> None:
     @click.option("--text-chars", default=240, type=click.IntRange(40, 500), show_default=True)
     @click.option(
         "--group-by", multiple=True,
-        help="Return numeric answer means by this column. Repeat at most twice.",
+        help="Group counts and numeric means by a field. Supply two fields for separate and joint breakdowns.",
     )
     def results_review(
         file_path, requested_columns, max_rows, max_columns, max_values, text_chars,
@@ -364,12 +423,15 @@ def register(results_group: click.Group) -> None:
 
         \b
         Includes compact schema, missingness, answer distributions, representative
-        rows, and actual cost. Output limits are enforced to protect agent context.
+        rows, and actual cost. Counts use full values before display limits apply.
+        A segment's count includes every row. numeric_counts gives the number
+        of numeric replies included in each mean.
 
         \b
         Examples:
           ep results review results.ep
           ep results review results.ep --column answer.q0 --column agent.age
+          ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
         """
         try:
             results_obj = load_results_object(file_path)
@@ -423,7 +485,8 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("values")
     @_results_input()
-    @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
+    @click.option("--column", required=True, multiple=True, callback=_require_one_column,
+                  help="One column to extract, e.g. answer.q0. For multiple columns use ep results select.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", default=None, type=int, help="Max values.")
     def results_values(file_path, column, filter_expr, limit):
@@ -437,12 +500,10 @@ def register(results_group: click.Group) -> None:
         """
         try:
             results_obj = load_results_object(file_path)
-            dataset = _select_dataset(results_obj, (column,), filter_expr, None)
-            rows = dataset.to_dicts(remove_prefix=False)
+            resolved, values = _column_values(results_obj, column, filter_expr)
             if limit and limit > 0:
-                rows = rows[:limit]
-            values = [row.get(column) for row in rows]
-            output({"column": column, "values": values, "count": len(values)})
+                values = values[:limit]
+            output({"column": column, "resolved_column": resolved, "values": values, "count": len(values)})
         except SystemExit:
             raise
         except Exception as e:
@@ -450,7 +511,8 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("first")
     @_results_input()
-    @click.option("--column", required=True, help="Column to extract, e.g. answer.q0.")
+    @click.option("--column", required=True, multiple=True, callback=_require_one_column,
+                  help="One column to extract, e.g. answer.q0. For multiple columns use ep results select.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     def results_first(file_path, column, filter_expr):
         """Return the first value from one Results column.
@@ -462,15 +524,15 @@ def register(results_group: click.Group) -> None:
         """
         try:
             results_obj = load_results_object(file_path)
-            dataset = _select_dataset(results_obj, (column,), filter_expr, None)
-            rows = dataset.to_dicts(remove_prefix=False)
-            row = rows[0] if rows else None
+            resolved, values = _column_values(results_obj, column, filter_expr)
+            value = values[0] if values else None
             output(
                 {
                     "column": column,
-                    "value": row.get(column) if row else None,
-                    "row": row,
-                    "found": row is not None,
+                    "resolved_column": resolved,
+                    "value": value,
+                    "row": {resolved: value} if values else None,
+                    "found": bool(values),
                 }
             )
         except SystemExit:
@@ -480,19 +542,32 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("cost")
     @_results_input()
-    def results_cost(file_path):
-        """Compute actual job cost from a Results file.
+    @click.option("--issue-limit", type=click.IntRange(min=0), default=10, show_default=True,
+                  help="Maximum number of responses with missing prices or unknown cache status to list.")
+    def results_cost(file_path, issue_limit):
+        """Show recorded model costs for fresh, cached, and unclassified responses.
 
         \b
         Examples:
-          ep results cost results.ep
+          ep inspect source-results.json --save results.ep
+          ep results cost results.ep --issue-limit 20
           ep costs log --output costs.jsonl --actual-from results.ep
         """
         try:
-            from edsl.cli_shared import jsonable
+            import math
+            from edsl.results.job_cost_calculator import JobCostCalculator
 
-            results_obj = load_results_object(file_path)
-            output({"cost": jsonable(results_obj.compute_job_cost())})
+            results_obj = load_results_object(file_path, sync_coop=False)
+            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(issue_limit)
+            cost = results_obj.compute_job_cost()
+            warnings = []
+            if evidence["issue_count"] or evidence["rows_without_evidence"]:
+                warnings.append(
+                    "Incomplete response cost evidence. The legacy cost field assumes missing "
+                    "cache flags are fresh and sums numeric prices. Use by_cache_status for "
+                    "amounts supported by the saved records. A missing price is unknown, including for a cache hit."
+                )
+            output({"cost": cost if math.isfinite(cost) else None, **evidence}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -500,11 +575,45 @@ def register(results_group: click.Group) -> None:
 
 
 def _select_dataset(results_obj, columns, filter_expr, order_by):
-    r = results_obj
-    if filter_expr:
-        r = r.filter(filter_expr)
+    selected = results_obj.filter(filter_expr) if filter_expr else results_obj
+    if not selected and results_obj:
+        # A filtered Results has no column metadata when no rows match.
+        if order_by:
+            results_obj.select(order_by)
+        return results_obj.select(*columns).head(0)
     if order_by:
-        r = r.order_by(order_by)
-    if columns:
-        return r.select(*columns)
-    return r.select()
+        selected = selected.order_by(order_by)
+    return selected.select(*columns)
+
+
+def _require_one_column(ctx, param, columns):
+    if len(columns) > 1:
+        error(
+            "USAGE_ERROR",
+            f"Expected a single --column, received {len(columns)}.",
+            "For multiple fields use ep results select --file FILE and repeat --column.",
+            exit_code=EXIT_USAGE,
+        )
+    return columns[0]
+
+
+def _column_values(results_obj, column, filter_expr):
+    from edsl.results.exceptions import ResultsColumnNotFoundError
+
+    try:
+        dataset = _select_dataset(results_obj, (column,), filter_expr, None)
+    except ResultsColumnNotFoundError as exc:
+        error(
+            "USAGE_ERROR", str(exc),
+            "Choose one qualified column, or use ep results select for multiple columns.",
+            exit_code=EXIT_USAGE,
+        )
+    keys = dataset.keys()
+    if len(keys) != 1:
+        error(
+            "USAGE_ERROR",
+            f"Column selector {column!r} matched {len(keys)} columns.",
+            "Choose one qualified column, or use ep results select for multiple columns.",
+            exit_code=EXIT_USAGE,
+        )
+    return keys[0], dataset.to_list()

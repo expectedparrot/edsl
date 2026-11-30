@@ -156,6 +156,13 @@ If stdout cannot be parsed as JSON, treat it as a command failure and inspect st
 
 ## Create and validate study objects
 
+Use `ep surveys check-answers signup.ep --cases checks.json` to try concrete
+answers on a saved survey. Each checkbox observation includes the submitted
+selection count. If a checkbox accepts more or fewer selections than its saved
+limits because it is permissive, the observation records the reason. Include
+`--output audit.csv --column question --column selection_count --column observed --column reason`
+to save a report.
+
 Prefer `.ep` packages for objects you want to save, inspect, reuse, or share. The CLI also accepts serialized JSON for many commands. A `Jobs` object combines the survey with its agents, scenarios, and models.
 
 Inspect schemas before constructing serialized objects by hand:
@@ -165,6 +172,10 @@ ep schema show --class Survey
 ep schema show --class Jobs
 ep schema show --question_type multiple_choice
 ```
+
+For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
+the related `matrix` type. Choose `matrix` for one choice per row and
+`checkbox_matrix` for multiple choices per fixed row.
 
 You can also use object-creation commands directly. For example, add a question to the survey from the local example:
 
@@ -219,6 +230,8 @@ ep surveys show survey.ep
 ep validate --file survey.ep
 ```
 
+Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pins, pins that match no current fixed choice, and shuffles with fewer than two different movable values. For example, pinning both Email and Text in a three-choice list leaves App as the only movable option. Every draw then produces the same order. For a verified fixed shuffle, the receipt lists the pinned values and their one-based slots along with the number of movable options. The `data.option_order_check.requires_interview_data` list identifies questions with templated choices. Check those with representative scenario values or prior answers. Setting a new pin that matches no fixed choice returns a validation error before saving the edit.
+
 Use `--clear` to remove the survey's option-randomization settings. See [Surveys](/en/latest/surveys#randomize-answer-option-order) for execution behavior and Python examples.
 
 For model-run studies, configure forward/reverse presentation of linear scales
@@ -230,6 +243,38 @@ ep surveys set-scale-direction-randomization survey.ep --question satisfaction
 ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
+
+### Import selected roster fields
+
+To prepare a panel from a larger staff roster, choose its fields at import time. This example uses each badge as the agent name and keeps district and shift as traits.
+
+```bash
+ep agents create --from-csv outreach.csv --name-field badge_id --select district --select shift --output vendor-panel.ep
+```
+
+For an Excel workbook, use `--from-xlsx` and `--sheet`. Use a new output path when the recipient should receive only the selected fields. Saving over an existing `.ep` preserves its earlier versions.
+
+### Check routing after an option changes
+
+Run `ep surveys show survey.ep` or `ep validate --file survey.ep` and read the
+JSON `warnings`. For example, if a pickup follow-up still tests whether the
+previous answer equals `Counter service`, but the choice was renamed to
+`Collect at a branch`, the warning identifies the follow-up, the answer
+field, the old label, and the current choices. Validating a saved Jobs object
+checks its embedded survey as well. `data.routing_label_check` counts the fixed labels
+checked and lists up to ten comparisons against free-text answers. A visitor can
+type a former ticket label in a referral box even after the ticket option changes.
+
+To hand off the findings, run `ep validate --file survey.ep --warnings-csv review.csv`.
+The CSV includes one row per validation warning. Repeat `--warning-code` to select the kinds of warning to export. The JSON envelope retains all findings. A clean instrument produces
+a header-only report. For saved surveys with authored rules, `data.routing_label_check.export_example` gives the command to write a two-column report. Change the output path as needed. Repeat `--warning-column` to select the fields and their order,
+for example `--warning-column rule_question --warning-column label` for a short
+review sheet. The JSON receipt contains the report path and warning count.
+
+This check covers direct equality or membership comparisons with fixed text
+choices on multiple-choice, yes/no, and checkbox questions. A structurally
+valid survey can have a routing warning. Verify the paths you intend to field,
+especially when choices depend on a scenario or a rule computes its value.
 
 ### Assign treatment conditions
 
@@ -283,6 +328,28 @@ Required questions count toward `--sample-size`; questions outside the eligible 
 Question-order blocks contain at least two contiguous, independent questions in declared order. Custom branching, internal piping or memory dependencies, and instructions inside a block are not supported. `questions_to_randomize` continues to randomize answer options. Humanize currently reports a capability error for surveys with question-order blocks or question sampling.
 
 If validation fails, correct the reported problem before running the object.
+
+### Check a Word programming proof
+
+Send a vendor an editable programming specification, check the returned proof
+locally, then save the survey it describes.
+
+```bash
+ep surveys export-docx survey.ep --output proof.docx
+ep validate --file revised.docx
+ep surveys import-docx revised.docx --output revised.ep
+```
+
+Validation reads the visible EDSL question headings, choice codes and routing
+instructions. A successful response includes the reconstructed survey. A rule
+comparing a coded answer to `2.5` in a three-option question returns a validation
+error naming that question and listing up to 20 response codes with their labels. A numerical question can
+still have a fractional threshold.
+
+For an ordinary Word questionnaire, the CLI reports the unrecognized format
+and previews up to 20 body paragraphs. Read the original for any tables or
+remaining text. Use the recovered wording and field notes with
+`ep surveys create`, `ep surveys add-question`, and the appropriate survey rules.
 
 ## Preview saved objects in Markdown
 
@@ -341,6 +408,9 @@ ep run jobs.ep --output results.ep
 ```
 
 Blocking runs require an output file. Use `.ep` for a Results package or `.json` for serialized data.
+
+An `ok` response can include a `PARTIAL_RESULTS` warning. For example, “Found answers in 0/50 result rows. 50/50 interviews failed.”
+Check `data.meta.completion.answered_interviews` for the number of rows with at least one answer and `data.meta.failed_interview_count` for the number of unsuccessful interviews. An interview that answers one question and fails on another counts toward both.
 
 To disable remote inference, add `--local`. This runs execution on your machine but can still call a model provider over the network and incur charges. Provider credentials or a configured local model server are required for real model calls. See [Connect to your own model server](/en/latest/language_models#connect-to-your-own-model-server) for endpoint configuration.
 
@@ -417,6 +487,33 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+For a compact summary of answer frequencies and numerical means by district, run:
+
+```bash
+ep results review results.ep --column answer.remedy --column answer.rating --group-by agent.district
+```
+
+When inspecting a local Results file, the JSON from `ep inspect` includes a runnable review command and templates for comparing groups. Substitute qualified fields from the same receipt for the uppercase placeholders.
+
+To see how each visit type changed over time, request both grouping fields in one review.
+
+```bash
+ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
+```
+
+`segment_summaries` contains the separate period and visit-type totals.
+`joint_segment_summary` includes each observed period and visit-type combination.
+Its groups report the number of rows, the number with numeric answers, and the mean.
+Check `groups_truncated` before reporting a complete breakdown.
+
+`answer_distributions` counts distinct full answer values. `--text-chars` controls
+how much of each label is displayed. Long labels retain their beginning and end
+and carry `value_truncated: true`. `value_type` distinguishes text codes from
+numbers with the same printed label. Within each segment, `count` gives the total
+number of result rows. `numeric_counts` gives the number of numeric replies to
+each summarized question, including zero ratings. A question with no numeric
+replies in that group has no entry in `means`.
+
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
 For randomized surveys, inspect assignment and exposure provenance as structured columns:
@@ -433,6 +530,43 @@ ep results export results.ep \
   --column randomization.exposure_events \
   --output randomization.csv
 ```
+
+### Calculate a report with SQL
+
+`ep results sql` loads a saved Results file into a local SQLite table named
+`self`, with one row per response. Quote each EDSL column name as a whole, for example
+`[scenario.branch_code]`. In a join, place the SQL table alias outside the
+identifier, as in `spring."answer.rating"`. CSV tables use their original headers. For example, load
+`--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
+when the CSV header is `branch`. Missing-column errors identify fields on the named
+input. For a query alias, the hint lists which loaded inputs have the dotted field.
+SQL can calculate several measures with the same denominator, group records,
+or compute a pooled total in the same report.
+
+```sh
+ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
+```
+
+Use `--query-file analysis.sql` to rerun a calculation on a new file.
+Brackets and double quotes both identify columns. Use single quotes for text
+values. A misspelled column such as `COUNT("answer.ratng")` returns a validation
+error with similar loaded fields when available. An existing output CSV is preserved.
+The JSON preview shows up to 20 rows by default. A CSV includes every row the
+query returns. Use `--column` repeatedly to load just the inputs to a large
+analysis. Text identifiers retain leading zeros, numeric ratings remain
+numeric, and missing answers are SQL NULL. List and dictionary answers are
+JSON text. For ranked or checkbox answers, `json_each` produces one row per
+selection with its original position. For example, this counts first preferences:
+
+```sql
+SELECT choice.value AS option, COUNT(*) AS ballots
+FROM self JOIN json_each([answer.preference]) AS choice
+WHERE choice.key = 0
+GROUP BY choice.value
+ORDER BY ballots DESC
+```
+
+Use `ORDER BY` when the report requires a particular order.
 
 ## Automation conventions
 
