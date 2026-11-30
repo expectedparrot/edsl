@@ -780,9 +780,14 @@ class QuestionMultipleChoice(QuestionBase):
         """
         if replacements_dict is None:
             replacements_dict = {}
-        translated_options = self._translate_question_options(
-            self.question_options, replacements_dict
-        )
+        if getattr(self, "_options_already_rendered", False):
+            # Use the labels displayed to this respondent. Rendering them again
+            # could interpret a quoted respondent answer as a new template.
+            translated_options = [str(option) for option in self.question_options]
+        else:
+            translated_options = self._translate_question_options(
+                self.question_options, replacements_dict
+            )
 
         if self._enumeration.is_enumerated:
             try:

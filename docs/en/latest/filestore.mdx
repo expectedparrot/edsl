@@ -7,6 +7,39 @@ import FilesExample from '/snippets/examples/files.mdx';
 
 `FileStore` represents a file and its contents for use in EDSL or storage on Expected Parrot. A scenario can contain a FileStore attachment, or rows extracted from a file can become separate scenarios. For complete examples of asking questions about PDFs, images, video, and audio, see [Files and media as scenarios](/en/latest/scenarios#data-and-files).
 
+## Portable document inputs from the CLI
+
+Give each interview one original document by putting one file in each scenario.
+
+```bash
+ep scenarios create --from-file blue/proof.pdf --from-file amber/proof.pdf --file-key artwork --output proofs.ep
+```
+
+Reference `{{ scenario.artwork }}` in the question that needs the attachment. The resulting ScenarioList contains the file contents and the source filename for each row.
+
+When a CSV or Excel sheet already assigns the documents, import the named column. For example, a sheet in `handoff/placements.csv` can contain these records.
+
+```csv
+placement,venue,artwork
+Z-12,West terminal,amber/proof.pdf
+B-57,River terminal,blue/proof.pdf
+A-09,Park terminal,amber/proof.pdf
+```
+
+```bash
+ep scenarios create --from-csv handoff/placements.csv --file-column artwork --output placements.ep
+```
+
+EDSL resolves each path inside the sheet's directory and replaces that cell with a FileStore. Row order, repeated assignments and the other fields are preserved. Repeat `--file-column` for another attachment field. Use the imported field names after any header normalization. The import embeds original bytes without running a document parser. To extract text later, use the FileStore's `extract_text()` with the appropriate file-format extras installed.
+
+Add `--id-field placement` during import to include placement IDs in the error report. Missing or out-of-directory paths are reported together, before EDSL writes the output. To verify the delivered package, list its attachment digests.
+
+```bash
+ep scenarios files placements.ep --id-field placement --limit 0
+```
+
+The receipt contains the row, field, filename, MIME type, byte count and SHA-256 of each top-level attachment.
+
 ## Rows from a CSV and a whole-file attachment
 
 This self-contained example writes a two-row CSV using Python's CSV writer, constructs a FileStore, and loads the rows as scenarios. It makes no model calls or uploads.

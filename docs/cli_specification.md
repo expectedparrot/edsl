@@ -511,7 +511,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Description |
 |------|-------------|
-| `--file` | Path to serialized Results `.ep`, JSON, or JSON.gz |
+| `FILE` or `--file FILE` | One serialized Results `.ep`, JSON, or JSON.gz input |
 
 ```json
 {
@@ -532,7 +532,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--file` | | Path to serialized Results `.ep`, JSON, or JSON.gz (required) |
+| `FILE` or `--file FILE` | | One serialized Results `.ep`, JSON, or JSON.gz input |
 | `--column` | | Column to select; repeat for multiple columns. Supports wildcards like `"answer.*"` |
 | `--filter` | `-f` | Filter expression using EDSL's existing expression syntax |
 | `--order_by` | | Sort by column |
@@ -575,14 +575,14 @@ edsl results select --file results.ep --column answer.q0 --column agent.age --fi
 
 ### `edsl search` — Search shared objects
 
-Search for shared EDSL objects.
+Search object descriptions with positional words or `--query`. By default the search covers objects you own or that were shared with you. Use `ep search onboarding --type survey --community` to find public surveys from other users.
 
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--query` | `-q` | Search by description |
 | `--type` | | Filter by object type (survey, agent_list, scenario_list, results, etc.) |
 | `--visibility` | | public, private, unlisted |
-| `--community` | | Search community objects (not just your own) |
+| `--community` | | Search public objects from other users |
 | `--page` | | Page number (default: 1) |
 | `--page_size` | | Results per page (default: 10, max: 100) |
 
