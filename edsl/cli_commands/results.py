@@ -139,6 +139,10 @@ def _review(
 
 
 def register(results_group: click.Group) -> None:
+    from .results_sql import results_sql
+
+    results_group.add_command(results_sql)
+
     @results_group.command("columns")
     @click.option("--file", "file_path", required=True, help="Path to serialized Results .ep, JSON, or JSON.gz.")
     def results_columns(file_path):

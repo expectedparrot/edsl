@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import shlex
 from pathlib import Path
 from typing import Optional
 
@@ -57,6 +58,7 @@ def register(humanize: click.Group) -> None:
         \b
         Examples:
           ep humanize schema create --survey survey.ep --optional feedback --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema approved.json --optional feedback -o revised.json
           ep humanize schema validate --survey survey.ep --schema humanize.json
           ep humanize schema get <uuid> --out humanize.json
           ep humanize schema set <uuid> --format rating=dropdown --comment rating="Why?"
@@ -676,14 +678,13 @@ def register(humanize: click.Group) -> None:
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
     def humanize_schema_validate(survey_path, schema_path):
-        """Validate a humanize schema against a survey."""
+        """Validate local web settings and warn about slider values the survey rejects."""
         try:
-            from edsl.coop.coop_humanize_schema import validate_humanize_schema
-
             survey = _load_survey_object(survey_path)
             humanize_schema_data = _read_json_or_gzip(schema_path)
-            validate_humanize_schema(survey, humanize_schema_data)
-            output({"valid": True})
+            warnings = []
+            _validate_humanize_schema(survey, humanize_schema_data, warnings=warnings)
+            output({"valid": True}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -697,6 +698,7 @@ def register(humanize: click.Group) -> None:
 
     @humanize_schema.command("create")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
+    @click.option("--base-schema", "base_path", type=click.Path(exists=True, dir_okay=False), help="Start with this local Humanize JSON or JSON.gz and apply the requested changes.")
     @click.option("--output", "-o", "output_path", default=None, help="Write schema JSON to this path. Use a .json.gz suffix for gzip. Omit to return it in the JSON envelope.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
@@ -721,9 +723,10 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-decorative", "logo_decorative", is_flag=True, default=False, help="Mark the logo decorative, rendering it with an empty alt.")
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
-    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question that acts as a Back navigation boundary.")
+    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
     def humanize_schema_create(
         survey_path,
+        base_path,
         output_path,
         optional_questions,
         required_questions,
@@ -750,11 +753,12 @@ def register(humanize: click.Group) -> None:
         back_button,
         no_back_past_questions,
     ):
-        """Create a humanize schema from CLI controls.
+        """Create or revise a local Humanize schema and validate it against the survey.
 
         \b
         Examples:
           ep humanize schema create --survey survey.ep --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema current.json --back-button --no-back-past reveal --output revised.json
           ep humanize schema create --survey survey.ep --optional feedback --format rating=dropdown --comment rating="Why?"
           ep humanize schema create --survey survey.ep --slider age:18:99:1 --output humanize.json
           ep humanize schema create --survey survey.ep --interview-mode interview=both --voice-language interview=spanish
@@ -772,9 +776,12 @@ def register(humanize: click.Group) -> None:
         )
         try:
             survey = _load_survey_object(survey_path)
+            base_schema = _read_json_or_gzip(base_path) if base_path else None
+            if base_path and not isinstance(base_schema, dict):
+                raise ValueError("--base-schema must contain a JSON object.")
             schema = _build_humanize_schema_from_controls(
                 survey=survey,
-                base_schema=None,
+                base_schema=base_schema,
                 optional_questions=optional_questions,
                 required_questions=required_questions,
                 format_specs=format_specs,
@@ -800,18 +807,19 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
-            _validate_humanize_schema(survey, schema)
+            warnings = []
+            _validate_humanize_schema(survey, schema, warnings=warnings)
             data = {"schema": schema, "valid": True}
             if output_path:
                 data["saved"] = _write_json_schema(schema, output_path)
-            output(data)
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
             error(
                 "VALIDATION_ERROR",
                 str(e),
-                suggestion="Check the survey path and humanize schema controls.",
+                suggestion=f"Check the schema controls and use ep surveys questions {shlex.quote(survey_path)} to see question names and wording.",
                 exit_code=EXIT_VALIDATION,
             )
 
@@ -1740,7 +1748,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to leave it unchanged.")
     @click.option("--clear-logo", "clear_logo", is_flag=True, default=False, help="Remove the survey's logo.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
-    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question that acts as a Back navigation boundary.")
+    @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
     def humanize_schema_set(
         human_survey_uuid,
         schema_path,
@@ -3043,8 +3051,8 @@ def register(humanize: click.Group) -> None:
         no_back_past_questions=(),
     ) -> dict:
         schema = json.loads(json.dumps(base_schema or {}))
-        questions = schema.setdefault("questions", {})
-        if survey is not None and not questions and not _has_humanize_schema_controls(
+        questions = schema.get("questions", {})
+        if base_schema is None and survey is not None and not questions and not _has_humanize_schema_controls(
             optional_questions,
             required_questions,
             format_specs,
@@ -3107,28 +3115,25 @@ def register(humanize: click.Group) -> None:
 
         for question_name, language in _parse_key_value_specs(voice_language_specs, "--voice-language"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("voice_interview_config", {})["language"] = language
+            _schema_section(entry, "voice_interview_config")["language"] = language
 
         for question_name, interviewer_name in _parse_key_value_specs(interviewer_name_specs, "--interviewer-name"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["interviewer_name"] = interviewer_name
+            _schema_section(entry, "text_interview_config")["interviewer_name"] = interviewer_name
 
         for question_name, message in _parse_key_value_specs(end_message_specs, "--end-interview-message"):
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["end_interview_message"] = message
+            _schema_section(entry, "text_interview_config")["end_interview_message"] = message
 
         for question_name, control in _parse_key_value_specs(end_policy_specs, "--end-policy"):
             if control not in {"respondent", "interviewer_gated"}:
                 _humanize_usage_error("--end-policy values must be respondent or interviewer_gated.")
             entry = _question_entry(questions, question_name)
-            entry.setdefault("text_interview_config", {})["end_policy"] = {"control": control}
+            _schema_section(entry, "text_interview_config")["end_policy"] = {"control": control}
 
         for question_name, message in _parse_key_value_specs(complete_message_specs, "--interview-complete-message"):
             entry = _question_entry(questions, question_name)
-            end_policy = entry.setdefault("text_interview_config", {}).setdefault(
-                "end_policy",
-                {"control": "interviewer_gated"},
-            )
+            end_policy = _schema_section(entry, "text_interview_config", "end_policy")
             end_policy["control"] = "interviewer_gated"
             end_policy["interview_marked_complete_message"] = {
                 "message": message,
@@ -3137,10 +3142,7 @@ def register(humanize: click.Group) -> None:
 
         for question_name, item_id, label, instructions in _parse_checklist_item_specs(checklist_item_specs):
             entry = _question_entry(questions, question_name)
-            checklist = entry.setdefault("text_interview_config", {}).setdefault(
-                "checklist",
-                {"initial": {"type": "manual", "items": []}},
-            )
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
             checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["initial"].setdefault("type", "manual")
             checklist["initial"].setdefault("items", []).append(
@@ -3152,18 +3154,18 @@ def register(humanize: click.Group) -> None:
             )
 
         for question_name in _expand_question_names(hidden_checklist_questions, survey):
-            checklist = _question_entry(questions, question_name).setdefault(
-                "text_interview_config", {}
-            ).setdefault("checklist", {"initial": {"type": "manual", "items": []}})
+            entry = _question_entry(questions, question_name)
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
+            checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["participant_visibility"] = "hidden"
         for question_name in _expand_question_names(visible_checklist_questions, survey):
-            checklist = _question_entry(questions, question_name).setdefault(
-                "text_interview_config", {}
-            ).setdefault("checklist", {"initial": {"type": "manual", "items": []}})
+            entry = _question_entry(questions, question_name)
+            checklist = _schema_section(entry, "text_interview_config", "checklist")
+            checklist.setdefault("initial", {"type": "manual", "items": []})
             checklist["participant_visibility"] = "visible"
 
         if custom_css_path:
-            schema.setdefault("survey", {})["custom_css"] = Path(custom_css_path).read_text(encoding="utf-8")
+            _schema_section(schema, "survey")["custom_css"] = Path(custom_css_path).read_text(encoding="utf-8")
 
         scripted = set()
         for question_name, hook, script_path in _parse_javascript_specs(javascript_specs):
@@ -3193,19 +3195,30 @@ def register(humanize: click.Group) -> None:
             clear_logo=clear_logo,
         )
         if back_button:
-            schema.setdefault("survey", {}).setdefault("navigation", {})[
+            _schema_section(schema, "survey", "navigation")[
                 "back_button"
             ] = True
         for question_name in _expand_question_names(no_back_past_questions, survey):
-            _question_entry(questions, question_name).setdefault("navigation", {})[
+            _schema_section(questions, question_name, "navigation")[
                 "allow_back_past"
             ] = False
 
+        if questions or base_schema is None:
+            schema["questions"] = questions
         return schema
 
 
     def _has_humanize_schema_controls(*values) -> bool:
         return any(bool(value) for value in values)
+
+
+    def _schema_section(mapping: dict, *keys: str) -> dict:
+        """Open a section being edited; an optional section may be explicitly null."""
+        for key in keys:
+            if mapping.get(key) is None:
+                mapping[key] = {}
+            mapping = mapping[key]
+        return mapping
 
 
     def _question_entry(questions: dict, question_name: str) -> dict:
@@ -3266,25 +3279,23 @@ def register(humanize: click.Group) -> None:
         return parsed
 
 
-    def _validate_humanize_schema(survey, schema: dict) -> None:
+    def _validate_humanize_schema(survey, schema: dict, *, warnings=None) -> None:
         from edsl.coop.coop_humanize_schema import validate_humanize_schema
 
-        validate_humanize_schema(survey, schema)
+        validate_humanize_schema(survey, schema, warnings=warnings)
 
 
     def _write_json_schema(schema: dict, output_path: str) -> dict:
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.name.endswith(".json.gz"):
-            with gzip.open(path, "wt", encoding="utf-8") as f:
-                json.dump(schema, f, indent=2, default=str)
-            return {
-                "path": str(path),
-                "format": "json.gz",
-                "object_type": "HumanizeSchema",
-            }
-        path.write_text(json.dumps(schema, indent=2, default=str), encoding="utf-8")
-        return {"path": str(path), "format": "json", "object_type": "HumanizeSchema"}
+        compressed = path.name.endswith(".json.gz")
+        with private_output(path) as temporary:
+            if compressed:
+                with gzip.open(temporary, "wt", encoding="utf-8") as stream:
+                    json.dump(schema, stream, indent=2, default=str)
+            else:
+                temporary.write_text(json.dumps(schema, indent=2, default=str), encoding="utf-8")
+        return {"path": str(path), "format": "json.gz" if compressed else "json", "object_type": "HumanizeSchema"}
 
 
     def _load_survey_object(path: str):
@@ -3580,14 +3591,14 @@ def register(humanize: click.Group) -> None:
         Clearing the logo writes an explicit null.
         """
         if clear_logo:
-            schema.setdefault("survey", {})["branding"] = {"logo": None}
+            _schema_section(schema, "survey")["branding"] = {"logo": None}
             return
         if not any(
             [logo_asset, logo_alt is not None, logo_decorative, logo_position]
         ):
             return
 
-        survey = schema.setdefault("survey", {})
+        survey = _schema_section(schema, "survey")
         branding = survey.get("branding") or {}
         logo = branding.get("logo") or {}
 
