@@ -335,14 +335,18 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 ## Results
 
 ```bash
-edsl results columns --file results.ep
-edsl results select --file results.ep --column "answer.*"
+ep results columns results.ep
+ep results select results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
 
 To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. Omit `--question` to see each question alongside its interview row. Repeat `--column` to include other answers or identifiers. The JSON reports the recorded answer, validation flag, task status, failure stage and code, and known provider-call count. Use `--limit` and `--offset` for additional records. Counts cover the full selection.
 
 Blocked outcomes include failures recorded elsewhere in the same interview. When several tasks failed, this list alone cannot identify the blocking dependency. A null provider-call count means the count is unknown. A skipped task has a saved skip status or a recognized historical EDSL skip marker without conflicting response evidence. A blank with insufficient evidence is unknown. A false validation flag alone is reported as unvalidated because older Results can also record that flag on skipped questions.
+
+Use `ep results exposure pilot.ep --question shade --question lights --column scenario.session` to check which question appeared first in each interview. The report compares recorded presentation start times. It groups simultaneous starts, lists explicit skips and unknown flags separately, and leaves the first question unknown if any selected question lacks presentation evidence or the earliest start is tied. Model answer completion and planned order appear in separately labeled fields when recorded. This command works on previously saved Results by reading their underlying events.
+
+Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`. To save the first two matching rows, use `ep results export results.ep --limit 2 --output preview.csv`. A limit of zero writes just the CSV header or an empty JSON array.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 

@@ -50,7 +50,7 @@ class AgentSerialization:
         """
         d = {}
         d["traits"] = copy.deepcopy(dict(agent._traits))
-        if agent.name:
+        if agent.name is not None:
             d["name"] = agent.name
         if agent.set_instructions or full_dict:
             d["instruction"] = agent.instruction

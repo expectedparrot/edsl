@@ -1,7 +1,8 @@
 import re
 from typing import Any, Set, TYPE_CHECKING
 
-from jinja2 import Environment, meta, TemplateSyntaxError
+from jinja2 import meta, TemplateSyntaxError
+from ..utilities.jinja import make_environment
 
 # Module-level cache for compiled templates and scenario file keys
 _template_variables_cache = {}
@@ -9,7 +10,7 @@ _scenario_file_keys_cache = {}
 _file_keys_extraction_cache = {}
 
 # Module-level cached environment for template variable extraction
-_JINJA_ENV = Environment()
+_JINJA_ENV = make_environment()
 
 if TYPE_CHECKING:
     from .prompt_constructor import PromptConstructor

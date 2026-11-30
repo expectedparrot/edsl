@@ -47,16 +47,16 @@ ANSWERED = {
     "name": {
         "answer": "Ada",
         "comment": "first",
-        "started_at": "t1",
-        "answered_at": "t2",
+        "started_at": "2026-01-01T12:00:01Z",
+        "answered_at": "2026-01-01T12:00:02Z",
         "question_presented": True,
         "question_options": None,
     },
     "color": {
         "answer": "blue",
         "comment": None,
-        "started_at": "t3",
-        "answered_at": "t4",
+        "started_at": "2026-01-01T12:00:03Z",
+        "answered_at": "2026-01-01T12:00:04Z",
         "question_presented": True,
         "question_options": ["green", "blue", "red"],
     },
@@ -89,10 +89,10 @@ def test_answers_comments_and_agent_come_from_the_row():
 def test_per_question_fields_land_in_raw_model_response():
     results = Results.from_human_responses(make_survey(), [make_row(entries=ANSWERED)])
     rmr = results[0]["raw_model_response"]
-    assert rmr["name_started_at"] == "t1"
-    assert rmr["name_answered_at"] == "t2"
+    assert rmr["name_started_at"] == "2026-01-01T12:00:01Z"
+    assert rmr["name_answered_at"] == "2026-01-01T12:00:02Z"
     assert rmr["name_question_presented"] is True
-    assert rmr["color_answered_at"] == "t4"
+    assert rmr["color_answered_at"] == "2026-01-01T12:00:04Z"
 
 
 def test_randomization_provenance_is_queryable_and_round_trips(tmp_path):
@@ -232,8 +232,8 @@ def test_by_question_data_keeps_human_fields():
         make_interview_survey(), [make_row(entries=entries)]
     )
     question_data = results[0].by_question_data()["question_data"]
-    assert question_data["name"]["started_at"] == "t1"
-    assert question_data["name"]["answered_at"] == "t2"
+    assert question_data["name"]["started_at"] == "2026-01-01T12:00:01Z"
+    assert question_data["name"]["answered_at"] == "2026-01-01T12:00:02Z"
     assert question_data["name"]["question_presented"] is True
     assert "voice_recordings" not in question_data["name"]
     assert question_data["chat"]["voice_recordings"] == RECORDINGS
@@ -359,7 +359,7 @@ def test_round_trips_through_to_dict():
     restored = Results.from_dict(results.to_dict())
     assert restored.select("answer.color").to_list() == ["blue"]
     assert restored.select("agent.agent_index").to_list() == [3]
-    assert restored[0]["raw_model_response"]["name_answered_at"] == "t2"
+    assert restored[0]["raw_model_response"]["name_answered_at"] == "2026-01-01T12:00:02Z"
     assert restored[0]["question_to_attributes"]["color"]["question_options"] == [
         "green",
         "blue",

@@ -12,7 +12,7 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import PythonLexer
 
-from edsl.examples.shared_state.dsl.shared_review_screening import SPEC
+from tests.fixtures.shared_state.dsl.shared_review_screening import SPEC
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,10 +84,10 @@ def build(*, css: str) -> Path:
         ("final_decision", "final_reason"),
     )
     machine_source = (
-        ROOT / "edsl" / "examples" / "shared_state" / "dsl" / "shared_review_screening.py"
+        ROOT / "tests" / "fixtures" / "shared_state" / "dsl" / "shared_review_screening.py"
     ).read_text()
     workflow_source = (
-        ROOT / "edsl" / "examples" / "shared_state" / "shared_state_systematic_review.py"
+        ROOT / "tests" / "fixtures" / "shared_state" / "shared_state_systematic_review.py"
     ).read_text()
     body = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Atomic systematic-review screening with EDSL shared state"><title>Systematic-review screening</title><style>{css}</style></head><body>
 <header><div class="wrap"><p class="eyebrow">Stress test · atomic work allocation</p><h1>Systematic-review screening</h1><p>Six reviewers concurrently claim blinded abstract-screening assignments. A separate Results run then adjudicates the accumulated reviews using the same shared state.</p><div class="stats"><div class="stat"><b>6</b><span>screeners</span></div><div class="stat"><b>3</b><span>adjudicators</span></div><div class="stat"><b>18</b><span>captured prompts</span></div></div></div></header>

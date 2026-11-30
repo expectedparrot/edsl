@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 from collections import UserDict, defaultdict
-from typing import Optional
+from typing import Callable, Optional
 
 if TYPE_CHECKING:
     from ...surveys import Survey
@@ -62,12 +62,17 @@ class MemoryPlan(UserDict):
             )
 
     def get_memory_prompt_fragment(
-        self, focal_question: str, answers: dict
+        self,
+        focal_question: str,
+        answers: dict,
+        *,
+        resolve_text: Optional[Callable[[str, str], str]] = None,
     ) -> "Prompt":
-        """Generate the prompt fragment descripting that past question and answer.
+        """Generate the prompt fragment describing the past questions and answers.
 
         :param focal_question: The current question being answered.
         :param answers: A dictionary of question names to answers.
+        :param resolve_text: Optional resolver for authored question text. Answers are copied verbatim.
 
         """
         from ...prompts import Prompt
@@ -81,11 +86,14 @@ class MemoryPlan(UserDict):
         if focal_question not in self:
             return Prompt("")
 
-        q_and_a_pairs = [
-            (self.name_to_text[question_name], answers[question_name])
-            for question_name in self[focal_question]
-            if question_name in answers
-        ]
+        question_texts = self.name_to_text
+        q_and_a_pairs = []
+        for name in self[focal_question]:
+            if name in answers:
+                text = question_texts[name]
+                if resolve_text:
+                    text = resolve_text(name, text)
+                q_and_a_pairs.append((text, answers[name]))
 
         base_prompt_text = """
         Before the question you are now answering, you already answered the following question(s):

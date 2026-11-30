@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Union, cast
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from .exceptions import ResultsError
+from .exposure_order import presentation_order
 
 if TYPE_CHECKING:
     from ..language_models import LanguageModel
@@ -168,14 +169,7 @@ class HumanResponsesBuilder:
                     "answered_at": entry.answered_at,
                 }
 
-            observed_order = [
-                qn
-                for qn, entry in sorted(
-                    ((qn, entries.get(qn, no_entry)) for qn in question_names),
-                    key=lambda pair: pair[1].started_at or "\uffff",
-                )
-                if entry.question_presented is True and entry.started_at is not None
-            ]
+            start_groups = presentation_order(exposure_events, question_names)["start_time_groups"]
 
             data.append(
                 Result(
@@ -200,7 +194,9 @@ class HumanResponsesBuilder:
                         "assignment_id": row.response_uuid,
                         "assignment_unit": "human_response",
                         "presented_options": presented_options,
-                        "exposure_order": observed_order,
+                        "exposure_order": [name for group in start_groups for name in group],
+                        "exposure_order_basis": "question_start_time",
+                        "exposure_order_ties": [group for group in start_groups if len(group) > 1],
                         "exposure_events": exposure_events,
                         "not_presented_questions": [
                             qn
