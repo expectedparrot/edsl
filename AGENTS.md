@@ -252,6 +252,7 @@ Create `ScenarioList` objects from CSV, Excel, or image inputs.
 ```bash
 ep scenarios create --from-csv topics.csv --output scenarios.ep
 ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
+ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
 ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
 ```
 

@@ -14,6 +14,18 @@ The survey must have an agent list with an email delivery channel configured bef
 
 The examples below operate on an existing hosted survey. Send and schedule calls contact the service and can deliver real messages to its respondents. Replace placeholder identifiers with values returned by your own survey workflow.
 
+## Check the invitation roster before sending
+
+For a saved Jobs or AgentList, use the same delivery map you plan to supply to Humanize. For example, `{"email":{"col_name":"survey_inbox"}}` selects the `survey_inbox` trait even if another trait is named `email`.
+
+```bash
+ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email --output contact-issues.csv
+```
+
+The same check is available as `ep agents check-contacts`. The command reads the roster locally. Missing, blank, and non-text contacts block readiness. Shared inboxes are advisory by default. With `--unique-email`, every respondent in a shared group needs attention. Comparison ignores capitalization and surrounding spaces and preserves plus-addresses. Mailbox reachability is outside the scope of this check.
+
+The JSON returns the counts and up to ten affected respondents. The optional CSV lists every affected respondent with their zero-based roster index, saved name, reason, and shared group. Names containing an `@` are omitted to keep addresses out of the report. If the roster fails, the command writes the CSV, returns the counts in `error.details[0]`, and exits 5. Rerun it after correcting the roster.
+
 ## Getting a handler
 
 ```python

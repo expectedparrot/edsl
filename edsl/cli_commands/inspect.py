@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from pathlib import Path
-from shlex import quote
+import os
+import shlex
+from tempfile import TemporaryDirectory
 
 import click
 
@@ -13,6 +16,7 @@ from edsl.cli_shared import (
     error,
     jsonable,
     load_any_object,
+    load_git_object,
     markdown_page,
     output,
     raw_output_written,
@@ -24,16 +28,20 @@ def register(app: click.Group) -> None:
     @app.command("inspect")
     @click.argument("target")
     @click.option(
+        "--ref",
+        help="Inspect a saved revision of a local .ep file (commit, tag or HEAD~1). Use ep log to list commits. With --save, write a fresh copy.",
+    )
+    @click.option(
         "--type",
         "object_type",
         default=None,
-        help="Expected remote object type when inspecting a UUID or URL.",
+        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
     @click.option(
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON summary samples (default 3).",
+        help="Number of JSON samples, including survey questions with wording and choices (default 3).",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -53,6 +61,7 @@ def register(app: click.Group) -> None:
     )
     def inspect_object(
         target: str,
+        ref: str | None,
         object_type: str | None,
         sample: int | None,
         markdown: bool,
@@ -60,45 +69,65 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect a local object, UUID, URL, or shared owner/alias.
 
         \b
         Examples:
           ep inspect survey.ep
+          ep inspect survey.ep --ref HEAD~1 --save pilot.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
+          ep inspect owner/alias --type Survey --sample 5
+          ep inspect owner/alias --type Survey --markdown
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
           ep inspect prompt.json
+
+        For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
         try:
-            if markdown:
-                if sample is not None or save_path == "-":
-                    error(
-                        "USAGE_ERROR",
-                        "Use --page-size for Markdown and a file path for --save.",
-                        exit_code=EXIT_USAGE,
-                    )
-                obj = load_any_object(
-                    target, expected_object_type=object_type, preview=True
+            if markdown and (sample is not None or save_path == "-"):
+                error(
+                    "USAGE_ERROR",
+                    "Use --page-size for Markdown and a file path for --save.",
+                    exit_code=EXIT_USAGE,
                 )
-                rendered = markdown_page(obj, page, page_size)
-                if save_path:
-                    save_edsl_object(obj, save_path)
-                click.echo(rendered)
-                return
-            if page is not None or page_size is not None:
+            if not markdown and (page is not None or page_size is not None):
                 error(
                     "USAGE_ERROR",
                     "Pagination requires --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            obj = load_any_object(target, expected_object_type=object_type)
+            if ref is None:
+                obj = load_any_object(
+                    target, expected_object_type=object_type, preview=markdown
+                )
+            else:
+                source = Path(target)
+                if not source.is_file() or source.suffix != ".ep":
+                    error(
+                        "USAGE_ERROR",
+                        "--ref requires a local .ep file.",
+                        exit_code=EXIT_USAGE,
+                    )
+                if not ref.strip() or ref.startswith("-"):
+                    error(
+                        "USAGE_ERROR",
+                        "Choose a revision from ep log.",
+                        exit_code=EXIT_USAGE,
+                    )
+                obj = load_git_object(source, ref=ref, sync_coop=False)
+            if markdown:
+                rendered = markdown_page(obj, page, page_size)
+                if save_path:
+                    _save_inspected(obj, save_path, ref)
+                click.echo(rendered)
+                return
             data = _summary(obj, sample=3 if sample is None else max(0, sample))
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
-                review = f"ep results review {quote(local_target)}"
+                review = f"ep results review {shlex.quote(local_target)}"
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
                     "commands": {"review": review},
@@ -111,8 +140,16 @@ def register(app: click.Group) -> None:
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
+            if ref is not None:
+                data["revision"] = {
+                    "ref": ref,
+                    "commit": obj.git.commit,
+                    "preview_command": shlex.join(
+                        ["ep", "inspect", target, "--ref", obj.git.commit, "--markdown"]
+                    ),
+                }
             if save_path:
-                data["saved"] = save_edsl_object(obj, save_path)
+                data["saved"] = _save_inspected(obj, save_path, ref)
                 if raw_output_written(data["saved"]):
                     return
             output(
@@ -128,9 +165,48 @@ def register(app: click.Group) -> None:
             error(
                 "INSPECT_ERROR",
                 f"Failed to inspect object: {e}",
-                suggestion="Check the path, UUID, URL, or --type value.",
+                suggestion=(
+                    "Use ep log to list the package revisions."
+                    if ref is not None
+                    else "Check the path, UUID, URL, or --type value."
+                ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _save_inspected(obj, save_path: str, ref: str | None):
+    if ref is None or save_path == "-":
+        return save_edsl_object(obj, save_path)
+
+    # The normal .ep writer appends history when the destination exists.
+    # A historical export must instead start an independent package.
+    destination = Path(save_path)
+    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
+        ".json.gz"
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a .ep, .json, or .json.gz filename for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    if destination.exists() or destination.is_symlink():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        saved = save_edsl_object(obj, str(Path(directory) / destination.name))
+        try:
+            os.link(saved["path"], destination)
+        except FileExistsError:
+            error(
+                "USAGE_ERROR",
+                "Choose a new output path for the revision.",
+                exit_code=EXIT_USAGE,
+            )
+    return {**saved, "path": str(destination)}
 
 
 def _summary(obj, sample: int) -> dict:
@@ -141,10 +217,14 @@ def _summary(obj, sample: int) -> dict:
     }
 
     if class_name == "Survey":
+        from .surveys import _non_default_rules, _question_summary
+
         questions = getattr(obj, "questions", [])
         data.update(
             {
                 "question_count": len(questions),
+                "rule_count": len(_non_default_rules(obj)),
+                "sample_questions": [_question_summary(q) for q in questions[:sample]],
                 "question_names": list(getattr(obj, "question_names", [])),
                 "question_types": [
                     getattr(q, "question_type", type(q).__name__) for q in questions
@@ -152,13 +232,25 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "AgentList":
+        records = [_agent_summary(agent) for agent in islice(obj, sample)]
         data.update(
             {
                 "agent_count": len(obj),
                 "trait_keys": _agent_trait_keys(obj),
-                "sample": [_agent_summary(agent) for agent in list(obj)[:sample]],
+                "sample": records,
+                "sample_count": len(records),
+                "agents_not_shown": len(obj) - len(records),
             }
         )
+        if 0 < len(records) < len(obj):
+            data["panel_variation"] = {
+                "varying_fields": [
+                    field for field in ("instruction", "codebook")
+                    if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
+                ],
+                "scope": "all agents",
+                "inspect_all": f"--sample {len(obj)}",
+            }
     elif class_name == "ScenarioList":
         data.update(
             {
@@ -168,18 +260,15 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "ModelList":
-        data.update(
-            {
-                "model_count": len(obj),
-                "models": [
-                    {
-                        "model_name": getattr(model, "model", None),
-                        "service_name": getattr(model, "_inference_service_", None),
-                    }
-                    for model in list(obj)[:sample or len(obj)]
-                ],
-            }
-        )
+        from edsl.cli_commands.models import saved_model_settings
+
+        models = [saved_model_settings(model) for model in obj[:sample]]
+        data.update({
+            "model_count": len(obj),
+            "models": models,
+            "sample_count": len(models),
+            "models_not_shown": len(obj) - len(models),
+        })
     elif class_name == "Jobs":
         from edsl.language_models.output_token_policy import model_token_policy
 
@@ -248,14 +337,18 @@ def _safe_len(value) -> int | None:
 def _agent_trait_keys(agent_list) -> list[str]:
     keys = set()
     for agent in agent_list:
-        keys.update((getattr(agent, "traits", None) or {}).keys())
+        keys.update(agent._traits)
     return sorted(keys)
 
 
 def _agent_summary(agent) -> dict:
     return {
-        "name": getattr(agent, "name", None),
-        "traits": jsonable(getattr(agent, "traits", {}) or {}),
+        "name": agent.name,
+        "traits": jsonable(agent._traits),
+        "has_dynamic_traits": agent.has_dynamic_traits_function,
+        "instruction": agent.instruction,
+        "instruction_source": "explicit" if agent.set_instructions else "default",
+        "codebook": jsonable(agent.codebook or {}),
     }
 
 
