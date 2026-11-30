@@ -154,6 +154,13 @@ If stdout cannot be parsed as JSON, treat it as a command failure and inspect st
 
 ## Create and validate study objects
 
+Use `ep surveys check-answers signup.ep --cases checks.json` to try concrete
+answers on a saved survey. Each checkbox observation includes the submitted
+selection count. If a checkbox accepts more or fewer selections than its saved
+limits because it is permissive, the observation records the reason. Include
+`--output audit.csv --column question --column selection_count --column observed --column reason`
+to save a report.
+
 Prefer `.ep` packages for objects you want to save, inspect, reuse, or share. The CLI also accepts serialized JSON for many commands. A `Jobs` object combines the survey with its agents, scenarios, and models.
 
 Inspect schemas before constructing serialized objects by hand:
@@ -163,6 +170,10 @@ ep schema show --class Survey
 ep schema show --class Jobs
 ep schema show --question_type multiple_choice
 ```
+
+For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
+the related `matrix` type. Choose `matrix` for one choice per row and
+`checkbox_matrix` for multiple choices per fixed row.
 
 You can also use object-creation commands directly. For example, add a question to the survey from the local example:
 
