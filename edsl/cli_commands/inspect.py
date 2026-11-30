@@ -27,13 +27,13 @@ def register(app: click.Group) -> None:
         "--type",
         "object_type",
         default=None,
-        help="Expected remote object type when inspecting a UUID or URL.",
+        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
     @click.option(
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON summary samples (default 3).",
+        help="Number of JSON samples, including survey questions with wording and choices (default 3).",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -60,13 +60,15 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect a local object, UUID, URL, or shared owner/alias.
 
         \b
         Examples:
           ep inspect survey.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
+          ep inspect owner/alias --type Survey --sample 5
+          ep inspect owner/alias --type Survey --markdown
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
@@ -129,10 +131,14 @@ def _summary(obj, sample: int) -> dict:
     }
 
     if class_name == "Survey":
+        from .surveys import _non_default_rules, _question_summary
+
         questions = getattr(obj, "questions", [])
         data.update(
             {
                 "question_count": len(questions),
+                "rule_count": len(_non_default_rules(obj)),
+                "sample_questions": [_question_summary(q) for q in questions[:sample]],
                 "question_names": list(getattr(obj, "question_names", [])),
                 "question_types": [
                     getattr(q, "question_type", type(q).__name__) for q in questions
