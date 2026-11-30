@@ -49,6 +49,26 @@ def run_cli(*args, stdin_data=None, expect_exit=0):
 # Envelope structure
 # ---------------------------------------------------------------------------
 
+def test_missing_export_output_reports_command_help_and_output_format(tmp_path):
+    source = tmp_path / "meeting draft.ep"
+    source.touch()
+    response = run_cli("results", "export", str(source), "--column", "agent.badge", expect_exit=2)
+    assert response["status"] == "error"
+    err = response["error"]
+    assert err["code"] == "USAGE_ERROR"
+    assert "--output" in err["message"]
+    assert "CSV or JSON" in err["suggestion"]
+    assert "'ep results export --help'" in err["suggestion"]
+    assert str(source) not in err["suggestion"]
+    assert "agent.badge" not in err["suggestion"]
+
+
+def test_missing_export_argument_is_identified_as_an_argument():
+    err = run_cli("results", "export", "--output", "answers.csv", expect_exit=2)["error"]
+    assert "argument" in err["message"].lower()
+    assert err["suggestion"] == "Run 'ep results export --help' for usage."
+
+
 class TestEnvelope:
     """All commands should return the standard envelope."""
 
