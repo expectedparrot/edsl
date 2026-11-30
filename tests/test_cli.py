@@ -751,6 +751,54 @@ class TestObjectTransformCli:
         assert "--from-xlsx people.xlsx --sheet Sheet1" in create_help.output
         assert "ep inspect agents.ep" in create_help.output
 
+    def test_inspect_agent_protocol_and_sample_coverage(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        panel = AgentList([
+            Agent(name="A", traits={"delay": 4}, instruction="Report observed waits.",
+                  codebook={"delay": "Minutes elapsed"}),
+            Agent(name="B", traits={"delay": 5}, codebook={"delay": "Seconds elapsed"}),
+        ])
+        path = tmp_path / "dispatch.ep"
+        panel.git.save(path)
+        for count in (0, 1, 2, 10):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), "--sample", str(count)])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["sample_count"] == min(count, 2)
+            assert data["agents_not_shown"] == 2 - min(count, 2)
+            if count == 1:
+                assert data["panel_variation"] == {
+                    "varying_fields": ["instruction", "codebook"],
+                    "scope": "all agents",
+                    "inspect_all": "--sample 2",
+                }
+            else:
+                assert "panel_variation" not in data
+            assert data["trait_keys"] == ["delay"]
+            for row, agent in zip(data["sample"], panel):
+                assert row["name"] == agent.name and row["traits"] == agent.traits
+                assert row["instruction"] == agent.instruction
+                assert row["instruction_source"] == ("explicit" if agent.set_instructions else "default")
+                assert row["codebook"] == agent.codebook
+
+    def test_inspect_dynamic_agent_reads_static_traits(self):
+        from edsl import Agent, AgentList
+        from edsl.cli_commands.inspect import _summary
+
+        calls = []
+
+        def runtime_traits():
+            calls.append(True)
+            return {"computed": "runtime value"}
+
+        agent = Agent(dynamic_traits_function=runtime_traits)
+        summary = _summary(AgentList([agent]), sample=1)
+        assert summary["trait_keys"] == []
+        assert summary["sample"][0]["traits"] == {}
+        assert summary["sample"][0]["has_dynamic_traits"] is True
+        assert calls == []
+
     def test_agents_create_from_csv_saves_expected_agent_list(self, tmp_path):
         from edsl import AgentList
 

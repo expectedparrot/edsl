@@ -54,6 +54,8 @@ Inspect prompts for every affected question and preserve the function with the s
 | `agents.select("role", "experience")` | Return an AgentList containing only the named traits. |
 | `agents.filter("experience == 'new user'")` | Return an AgentList with profiles matching the expression. |
 
+To check the directions and trait descriptions that accompany a saved panel, run `ep inspect panel.ep --sample 5`. Each sampled agent includes its name, stored traits, effective instruction, instruction source, and codebook. The response gives the number of agents outside the sample. For a partial, nonempty sample, `panel_variation.varying_fields` lists which of `instruction` and `codebook` differ across the entire panel. Add the arguments in `inspect_all` to inspect every record. Dynamic traits are identified and are evaluated when the agent runs.
+
 Using the profiles above, select new users before adding them to a job:
 
 ```python
