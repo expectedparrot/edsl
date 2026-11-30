@@ -13,6 +13,11 @@ from .csv_inspection import CSVRecordError, report_csv_error
 
 
 def register(agents_group: click.Group) -> None:
+    from .agent_quotas import check_quotas, sample_quotas
+
+    agents_group.add_command(check_quotas)
+    agents_group.add_command(sample_quotas)
+
     from .humanize_contacts import check_contacts
 
     agents_group.add_command(check_contacts)

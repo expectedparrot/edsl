@@ -253,6 +253,8 @@ def agents(ctx):
 
     \b
     Examples:
+      ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
+      ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
@@ -266,7 +268,7 @@ def agents(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["create", "transform", "check-contacts"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep agents <command> --help' for details.",
         })
 
