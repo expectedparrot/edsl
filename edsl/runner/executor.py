@@ -604,6 +604,9 @@ class ExecutionWorker:
             )
 
         question = _question_from_data_with_presentation_order(question_data)
+        question._options_already_rendered = task.resolved_question is not None and isinstance(
+            question_data.get("question_options"), list
+        )
         from ..questions.probabilistic_response import ProbabilisticResponse
 
         task_definition = self._job_service._tasks.get_definition(

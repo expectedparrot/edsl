@@ -367,6 +367,16 @@ renamed.codebook()
 
 For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
 
+## Prepare a translation worksheet
+
+To give a translator a blank worksheet from a saved survey, run the following command.
+
+```bash
+ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
+```
+
+Each row carries the saved question or instruction ID, an optional scale-point code, the original wording and an empty translation cell. The worksheet follows the authored question and instruction order and includes stems, text choices, matrix rows and scale anchors. It preserves line breaks and template expressions such as `{{ city }}`. The command reports dynamic choice templates that need review with actual study data. Messages configured separately on a human survey deployment live in the deployment settings.
+
 ## Import, save, and reuse
 
 Use the [Importing data](/en/latest/guides/importing_data) guide to load data for questions and respondent profiles. Review imported questionnaire text, answer types, and branching before fielding it. See the [Builder guide](/en/latest/survey_builder) for visual questionnaire import; use the installed CLI's `ep surveys --help` for available survey operations.
