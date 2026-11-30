@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from pathlib import Path
 
 import click
@@ -185,13 +186,25 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "AgentList":
+        records = [_agent_summary(agent) for agent in islice(obj, sample)]
         data.update(
             {
                 "agent_count": len(obj),
                 "trait_keys": _agent_trait_keys(obj),
-                "sample": [_agent_summary(agent) for agent in list(obj)[:sample]],
+                "sample": records,
+                "sample_count": len(records),
+                "agents_not_shown": len(obj) - len(records),
             }
         )
+        if 0 < len(records) < len(obj):
+            data["panel_variation"] = {
+                "varying_fields": [
+                    field for field in ("instruction", "codebook")
+                    if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
+                ],
+                "scope": "all agents",
+                "inspect_all": f"--sample {len(obj)}",
+            }
     elif class_name == "ScenarioList":
         data.update(
             {
@@ -201,18 +214,15 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "ModelList":
-        data.update(
-            {
-                "model_count": len(obj),
-                "models": [
-                    {
-                        "model_name": getattr(model, "model", None),
-                        "service_name": getattr(model, "_inference_service_", None),
-                    }
-                    for model in list(obj)[:sample or len(obj)]
-                ],
-            }
-        )
+        from edsl.cli_commands.models import saved_model_settings
+
+        models = [saved_model_settings(model) for model in obj[:sample]]
+        data.update({
+            "model_count": len(obj),
+            "models": models,
+            "sample_count": len(models),
+            "models_not_shown": len(obj) - len(models),
+        })
     elif class_name == "Jobs":
         from edsl.language_models.output_token_policy import model_token_policy
 
@@ -281,14 +291,18 @@ def _safe_len(value) -> int | None:
 def _agent_trait_keys(agent_list) -> list[str]:
     keys = set()
     for agent in agent_list:
-        keys.update((getattr(agent, "traits", None) or {}).keys())
+        keys.update(agent._traits)
     return sorted(keys)
 
 
 def _agent_summary(agent) -> dict:
     return {
-        "name": getattr(agent, "name", None),
-        "traits": jsonable(getattr(agent, "traits", {}) or {}),
+        "name": agent.name,
+        "traits": jsonable(agent._traits),
+        "has_dynamic_traits": agent.has_dynamic_traits_function,
+        "instruction": agent.instruction,
+        "instruction_source": "explicit" if agent.set_instructions else "default",
+        "codebook": jsonable(agent.codebook or {}),
     }
 
 

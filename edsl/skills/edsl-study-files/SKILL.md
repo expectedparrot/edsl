@@ -12,6 +12,8 @@ Use `ep inspect agents.ep --markdown --page 1 --page-size 5` to present a page o
 
 For an Excel source, start with `ep inspect source.xlsx` to see sheet names, headers and typed sample rows. Use `ep scenarios create --from-xlsx` or `ep agents create --from-xlsx` with `--sheet` to import the selected worksheet directly.
 
+For a model replication table, use `ep inspect models.ep --sample 4` to inspect the saved generation settings. Export every entry in its original order with `ep models export models.ep --column model_name --column service_name --column temperature --output lineup.csv`. Repeated model names can represent different settings. An empty parameter cell can mean absent or null.
+
 Common files include `study_survey.py`, `study_scenario_list.py`, `study_agent_list.py`, and optionally `study_model_list.py`. Use `ep models create` for ordinary model selections when it covers the needed configuration.
 
 Use the installed CLI help and `edsl:edsl-surveys` for current APIs. A scenario field must be consumed by the survey where required by the installed EDSL validation rules. `Agent.name` is a distinct constructor field, not a trait.

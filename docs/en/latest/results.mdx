@@ -77,6 +77,21 @@ Filter a Results object before selecting columns when you need to preserve its s
 
 Use [Dataset](/en/latest/dataset) for tabular transformations. Put record identifiers and treatment labels in scenarios before execution; they remain available in results even if they are not inserted into question text. [Human validation](/en/latest/research/human_validation#match-predictions-to-reviewed-labels) demonstrates matching external labels by record identifier and checking for duplicate matches.
 
+### Compare two models on the same decisions
+
+Two models can choose pickup equally often and still disagree about which shoppers would choose it. To check agreement in a saved simulation, match answers from the same participant, offer and iteration. Replace the field names below with identifiers from your study.
+
+```bash
+ep results sql pilot.ep --pair answer.choice \
+  --on agent.badge --on scenario.offer --on iteration.iteration \
+  --query 'SELECT [agent.badge] AS shopper, [scenario.offer] AS offer, [iteration.iteration] AS attempt, left_value, right_value FROM pairs WHERE left_value <> right_value' \
+  --output disagreements.csv
+```
+
+The JSON response identifies the models assigned to `left_value` and `right_value`. It counts all distinct keys observed on either side, how many have two answers, how many lack a model record, and how many have two records with a missing answer. A combination absent from both models requires a separate study roster to detect. For agreement rates, use only pairs where both values are non-NULL. Text identifiers keep their leading zeros. If multiple observations share the same key and side, the CLI returns the key and counts so you can check your matching fields.
+
+With exactly two stored model names, the CLI uses their lexical order. To specify the order or compare two of several models, add `--levels FIRST_MODEL SECOND_MODEL`. Use `--across scenario.condition` to compare two text conditions instead. Include subgroup fields among the keys if you want to group the matched results by them.
+
 ## Human responses and saved work
 
 Human responses can be retrieved through [Humanize](/en/latest/humanize). Keep collection source and study identifiers when comparing human and simulated data. Save full Results objects as well as analysis tables when you need prompts, settings, and cache information later; see [Saving objects](/en/latest/guides/saving_objects).

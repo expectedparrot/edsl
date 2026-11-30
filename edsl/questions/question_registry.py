@@ -123,51 +123,29 @@ class Question(metaclass=Meta):
         """Return a list of available question types.
 
         >>> from edsl import Question
-        >>> Question.list_question_types()
-        ['checkbox', 'checkbox_matrix', 'checkbox_with_other', 'compute', 'date', 'date_time', 'demand', 'detect_ai', 'diagram', 'dict', 'distribution', 'dropdown', 'edit', 'edsl_object', 'email', 'extract', 'file_upload', 'free_text', 'functional', 'group_discussion', 'image_generation', 'interview', 'likert_five', 'linear_scale', 'list', 'markdown', 'matrix', 'matrix_with_text', 'multiple_choice', 'multiple_choice_with_other', 'numerical', 'numerical_range', 'pydantic', 'random', 'rank', 'survey_message', 'thinking', 'top_k', 'url', 'yes_no']
+        >>> "budget" in Question.list_question_types()
+        True
         """
-        return [
-            q
-            for q in sorted(
-                list(RegisterQuestionsMeta.question_types_to_classes().keys())
-            )
-            if q not in ["budget"]
-        ]
+        return sorted(RegisterQuestionsMeta.question_types_to_classes())
 
     @classmethod
     def available(cls, show_class_names: bool = False):
-        """Return a list of available question types.
-
-        :param show_class_names: If True, return a dictionary of question types to class names. If False, return a set of question types.
-
-        Example usage:
-
-        """
+        """Return an example dataset, or a mapping of type names to classes."""
         from ..dataset import Dataset
 
-        exclude = ["budget"]
+        types = RegisterQuestionsMeta.question_types_to_classes()
         if show_class_names:
-            return RegisterQuestionsMeta.question_types_to_classes()
-        else:
-            question_list = [
-                q
-                for q in sorted(
-                    set(RegisterQuestionsMeta.question_types_to_classes().keys())
-                )
-                if q not in exclude
-            ]
-            d = RegisterQuestionsMeta.question_types_to_classes()
-            question_classes = [d[q] for q in question_list]
-            example_questions = [q.example()._eval_repr_() for q in question_classes]
+            return types
 
-            return Dataset(
-                [
-                    {"question_type": [q for q in question_list]},
-                    {"question_class": [q.__name__ for q in question_classes]},
-                    {"example_question": example_questions},
-                ],
-                print_parameters={"containerHeight": "auto"},
-            )
+        names = sorted(types)
+        return Dataset(
+            [
+                {"question_type": names},
+                {"question_class": [types[name].__name__ for name in names]},
+                {"example_question": [types[name].example()._eval_repr_() for name in names]},
+            ],
+            print_parameters={"containerHeight": "auto"},
+        )
 
 
 def get_question_class(question_type):

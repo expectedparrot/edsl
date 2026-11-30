@@ -1,0 +1,251 @@
+import csv
+import json
+
+from click.testing import CliRunner
+
+from edsl import Dataset, Results
+from edsl.__main__ import app
+
+
+def test_sql_keeps_native_text_numbers_null_and_nested_values():
+    ds = Dataset(
+        [
+            {"scenario.site": ["07", "007", "", None]},
+            {'answer."rating"': [0, 7, 10, None]},
+            {"answer.tags": [["A", "C"], [], {}, None]},
+        ]
+    )
+    rows = ds.sql(
+        'SELECT [scenario.site] AS site, typeof([answer."rating"]) AS t, [answer.tags] AS tags FROM self ORDER BY rowid',
+        remove_prefix=False,
+    ).to_dicts()
+    assert [(r["site"], r["t"]) for r in rows] == [
+        ("07", "integer"),
+        ("007", "integer"),
+        ("", "integer"),
+        (None, "null"),
+    ]
+    assert json.loads(rows[0]["tags"]) == ["A", "C"]
+    assert rows[-1]["tags"] is None
+
+
+def test_cli_preview_csv_and_failure_preserve_output(tmp_path):
+    results = Results.example()
+    src = tmp_path / "input.ep"
+    results.git.save(src, sync_coop=False)
+    original = src.read_bytes()
+    runner = CliRunner()
+    args = ["results", "sql", str(src)]
+
+    def invoke(flags, code=0):
+        r = runner.invoke(app, args + flags)
+        assert r.exit_code == code, r.output
+        return json.loads(r.output)
+
+    assert invoke(["--query", "SELECT value FROM json_each('[2,3]')"])["data"]["rows"] == [{"value": 2}, {"value": 3}]
+    qry = "SELECT [answer.how_feeling] AS feeling FROM self ORDER BY rowid"
+    got = invoke(["--query", qry, "--limit", "2"])["data"]
+    assert got["truncated"] and len(got["rows"]) == 2
+    saved = tmp_path / "new/report.csv"
+    query_file = tmp_path / "report.sql"
+    query_file.write_text(qry)
+    receipt = invoke(
+        [
+            "--query-file",
+            str(query_file),
+            "--output",
+            str(saved),
+            "--column",
+            "answer.how_feeling",
+        ]
+    )["data"]
+    with saved.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["feeling"],
+            ["OK"],
+            ["Great"],
+            ["Terrible"],
+            ["OK"],
+        ]
+    assert receipt["row_count"] == 4
+    previous = saved.read_bytes()
+    for bad in (
+        "DELETE FROM self",
+        "SELECT [answer.missing] FROM self",
+        "SELECT 1 AS a,2 AS a",
+    ):
+        assert invoke(["--query", bad, "-o", str(saved)], 5)["status"] == "error"
+        assert saved.read_bytes() == previous
+    assert (
+        invoke(["--query", "SELECT 1", "--query-file", str(query_file)], 2)["status"]
+        == "error"
+    )
+    combined = "SELECT 'ZZ' AS label UNION ALL SELECT 'Total'"
+    custom_order = " ORDER BY label = 'Total', label"
+    failure = invoke(["--query", combined + custom_order, "-o", str(saved)], 5)
+    assert "SELECT * FROM (" in failure["error"]["suggestion"]
+    assert saved.read_bytes() == previous
+    fixed = invoke(["--query", "SELECT * FROM (" + combined + ")" + custom_order])
+    assert fixed["data"]["rows"] == [{"label": "ZZ"}, {"label": "Total"}]
+    assert src.read_bytes() == original
+
+
+def test_join_multiple_inputs_preserves_types_and_input_files(tmp_path):
+    src = tmp_path / "wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    csv_path = tmp_path / "roster.csv"
+    csv_path.write_text('code,"Display name"\n007,"Depot, north"\n07,Annex\n7,Other\n')
+    args = [
+        "results",
+        "sql",
+        str(src),
+        "--table",
+        "roster",
+        str(csv_path),
+        "--table",
+        "followup",
+        str(src),
+    ]
+    qry = """SELECT r.code, r.[Display name] AS name, COUNT(*) AS n FROM self AS s
+        JOIN followup AS f ON f.rowid = s.rowid
+        JOIN roster AS r ON r.code = '007' GROUP BY r.code, name"""
+    runner = CliRunner()
+    result = runner.invoke(app, [*args, "--query", qry])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["rows"] == [
+        {"code": "007", "name": "Depot, north", "n": 4}
+    ]
+    original = csv_path.read_bytes()
+    for extra in (
+        ["--table", "SELF", str(src)],
+        ["--table", "ROSTER", str(src)],
+        ["--table", "sqlite_test", str(src)],
+        ["--output", str(csv_path)],
+    ):
+        bad = runner.invoke(app, [*args, "--query", qry, *extra])
+        assert bad.exit_code == 2
+        assert csv_path.read_bytes() == original
+    target = tmp_path / "report.csv"
+    target.write_text("previous report\n")
+    for contents in [
+        "a,A\n1,2\n",
+        "a,\n1,2\n",
+        'a,b\n"line\nbreak",ok\nshort\n',
+        'a,b\n"unclosed,field\n',
+    ]:
+        csv_path.write_text(contents)
+        error = runner.invoke(app, [*args, "--query", qry, "--output", str(target)])
+        assert (
+            error.exit_code == 5
+            and "roster" in json.loads(error.output)["error"]["message"]
+        )
+        assert target.read_text() == "previous report\n"
+
+
+def test_primary_name_matches_an_existing_query_without_reloading(tmp_path):
+    src = tmp_path / "spring.ep"
+    Results.example().git.save(src, sync_coop=False)
+    runner = CliRunner()
+    args = ["results", "sql", str(src), "--as", "spring"]
+    query = "SELECT COUNT(*) AS n FROM spring WHERE [answer.how_feeling] IS NOT NULL"
+    result = runner.invoke(
+        app, [*args, "--query", query, "--column", "answer.how_feeling"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["rows"] == [{"n": 4}]
+    clash = runner.invoke(app, [*args, "--table", "Spring", str(src), "--query", query])
+    assert clash.exit_code == 2
+
+
+def test_stale_quoted_field_cannot_count_every_row_or_replace_report(tmp_path):
+    src = tmp_path / "saved wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    dest = tmp_path / "published.csv"
+    dest.write_text("previous report\n")
+    query = tmp_path / "monthly.sql"
+    query.write_text('SELECT count("answer.how_feelin") AS recorded FROM self')
+    result = CliRunner().invoke(
+        app, ["results", "sql", str(src), "--query-file", str(query), "--output", str(dest)]
+    )
+    assert result.exit_code == 5, result.output
+    err = json.loads(result.output)["error"]
+    assert "no such column" in err["message"]
+    assert "answer.how_feeling" in err["suggestion"]
+    assert dest.read_text() == "previous report\n"
+
+
+def test_strict_names_preserve_sql_literals_comments_and_aliases(monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    from edsl.cli_commands.results_sql import _check_quoted_columns
+
+    for legacy in (False, True):
+        if legacy:
+            monkeypatch.delattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML", raising=False)
+        with sqlite3.connect(":memory:") as conn:
+            query = """/* "absent" */ ; -- "absent"
+            WITH sample("odd`column", [strange"name]) AS (VALUES (3, 'it''s "fine"'))
+            SELECT "odd`column" AS "x""y", [strange"name], count("odd`column")
+            FROM sample GROUP BY "x""y" """
+            _check_quoted_columns(conn, query)
+            result = conn.execute(query)
+            assert result.fetchone() == (3, 'it\'s "fine"', 1)
+            assert [c[0] for c in result.description] == ['x"y', 'strange"name', 'count("odd`column")']
+            derived = 'SELECT s.[count("id")] FROM (SELECT count("id") FROM (SELECT 1 AS id)) AS s'
+            _check_quoted_columns(conn, derived)
+            assert conn.execute(derived).fetchone() == (1,)
+            _check_quoted_columns(conn, '/* "skip" */ EXPLAIN SELECT 1 AS "step"')
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                bad = 'SELECT COUNT("typo")'
+                _check_quoted_columns(conn, bad)
+                conn.execute(bad)
+            mixed_scopes = 'SELECT s.[count("id")], "id" FROM (SELECT count("id") FROM (SELECT 1 AS id)) AS s'
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                _check_quoted_columns(conn, mixed_scopes)
+                conn.execute(mixed_scopes)
+            quoted_typo = 'SELECT "count(""id"")" FROM (SELECT 1 AS [count(`id`)])'
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                _check_quoted_columns(conn, quoted_typo)
+                conn.execute(quoted_typo)
+
+
+def test_dotted_column_error_supplies_executable_identifier(tmp_path):
+    src = tmp_path / "feedback.ep"
+    Results.example().git.save(src, sync_coop=False)
+    runner = CliRunner()
+    for unquoted, corrected in [
+        ("answer.how_feeling", '"answer.how_feeling"'),
+        ("s.answer.how_feeling", '"s"."answer.how_feeling"'),
+    ]:
+        args = ["results", "sql", str(src), "--query"]
+        bad = runner.invoke(app, [*args, f"SELECT {unquoted} FROM self AS s"])
+        assert bad.exit_code == 5
+        assert corrected in json.loads(bad.output)["error"]["suggestion"]
+        good = runner.invoke(app, [*args, f"SELECT {corrected} FROM self AS s"])
+        assert good.exit_code == 0, good.output
+
+
+def test_column_hint_respects_named_input(tmp_path):
+    src = tmp_path / "wave.ep"
+    Results.example().git.save(src, sync_coop=False)
+    roster = tmp_path / "roster.csv"
+    roster.write_text("how_feeling,id\nOK,1\n")
+    runner = CliRunner()
+    args = ["results", "sql", str(src), "--table", "roster", str(roster), "--query"]
+    query = "SELECT ROSTER.answer.how_feeling AS feeling FROM roster JOIN self AS s ON s.rowid = roster.id"
+    result = runner.invoke(app, [*args, query])
+    assert result.exit_code == 5
+    hint = json.loads(result.output)["error"]["suggestion"]
+    corrected = '"roster"."how_feeling"'
+    assert corrected in hint
+    assert '"roster"."answer.how_feeling"' not in hint
+    result = runner.invoke(app, [*args, query.replace("ROSTER.answer.how_feeling", corrected)])
+    assert result.exit_code == 0
+    assert json.loads(result.output)["data"]["rows"] == [{"feeling": "OK"}]
+
+    result = runner.invoke(app, [*args, "SELECT roster.scenario.absent FROM roster"])
+    assert result.exit_code == 5
+    hint = json.loads(result.output)["error"]["suggestion"]
+    assert '"id"' in hint and "scenario.absent" not in hint

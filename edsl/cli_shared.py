@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import json
 import os
@@ -20,6 +21,18 @@ EXIT_NOT_FOUND = 3
 EXIT_AUTH = 4
 EXIT_VALIDATION = 5
 EXIT_REMOTE = 6
+
+
+def read_text_or_value(value: str) -> str:
+    """Read an existing regular file, or keep an inline CLI argument verbatim."""
+    path = Path(value)
+    try:
+        is_file = path.is_file()
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return value
+        raise
+    return path.read_text(encoding="utf-8") if is_file else value
 
 
 def output(data: dict, warnings: Optional[list] = None) -> None:
@@ -147,6 +160,32 @@ def read_package_manifest(path: Path) -> dict:
     with zipfile.ZipFile(path) as archive:
         with archive.open("manifest.json") as manifest_file:
             return json.loads(manifest_file.read().decode("utf-8"))
+
+
+def load_survey_docx(path):
+    """Read the visible Word questionnaire fields for import and validation."""
+    from edsl.surveys import Survey
+    from edsl.surveys.survey_export import InvalidDocxResponseCode, UnrecognizedSurveyDocx
+
+    if not Path(path).is_file():
+        error("FILE_NOT_FOUND", f"Word document not found: {path}", exit_code=EXIT_NOT_FOUND)
+    try:
+        return Survey.from_docx(path)
+    except InvalidDocxResponseCode as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Match the intended answer to its coding in the proof and correct the visible routing instruction.",
+              exit_code=EXIT_VALIDATION, details=[exc.details])
+    except UnrecognizedSurveyDocx as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Read the questionnaire wording and field notes, then use 'ep surveys create' and "
+              "'ep surveys add-question' to build a Survey. The preview contains body paragraphs only.",
+              exit_code=EXIT_VALIDATION, details=[exc.preview])
+    except ImportError as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Install the edsl[file-formats] extra.", EXIT_ERROR)
+    except ValueError as exc:
+        error("VALIDATION_ERROR", str(exc), "Check the question IDs, response codes and visible routing instructions in the Word proof.", EXIT_VALIDATION)
+    except Exception as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Check that the file is a readable .docx document.", EXIT_ERROR)
 
 
 def read_serialized_object(path: Path) -> dict:
@@ -392,7 +431,7 @@ def _write_raw_object_json(obj) -> None:
     sys.stdout.write("\n")
 
 
-def load_results_object(file_path: str):
+def load_results_object(file_path: str, *, sync_coop: bool = True):
     from edsl.results import Results
 
     if file_path == "-":
@@ -400,7 +439,7 @@ def load_results_object(file_path: str):
         return Results.from_dict(data)
     path = Path(file_path)
     if path.is_dir() or path.suffix == ".ep":
-        return Results.git.load(path)
+        return Results.git.load(path, sync_coop=sync_coop)
     if path.name.endswith(".json.gz"):
         data = read_serialized_object(path)
     else:
