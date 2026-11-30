@@ -632,6 +632,32 @@ class TestPinnedOptions(unittest.TestCase):
         assert s2.options_to_pin == {"q1": ["C"]}
 
 
+@pytest.mark.parametrize("removed", ["a", "b", "c", "d", "e", "f", "g"])
+def test_delete_preserves_surviving_group_members(removed):
+    from edsl import QuestionFreeText
+
+    names = list("abcdefg")
+    survey = Survey(
+        [QuestionFreeText(question_name=n, question_text=n) for n in names],
+        question_groups={"first": (0, 0), "middle": (2, 4), "last": (6, 6)},
+    )
+    original_groups = {
+        group: names[start:end + 1] for group, (start, end) in survey.question_groups.items()
+    }
+    survey.delete_question(removed)
+    restored = Survey.from_dict(survey.to_dict())
+    expected = {
+        group: [name for name in members if name != removed]
+        for group, members in original_groups.items() if members != [removed]
+    }
+    assert all(0 <= start <= end < len(restored.questions)
+               for start, end in restored.question_groups.values())
+    assert {
+        group: restored.question_names[start:end + 1]
+        for group, (start, end) in restored.question_groups.items()
+    } == expected
+
+
 if __name__ == "__main__":
     unittest.main()
     # s = TestSurvey().gen_survey()
