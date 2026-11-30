@@ -12,6 +12,8 @@ Keep object construction in readable source files, export named EDSL objects, an
 
 Use `ep inspect agents.ep --markdown --page 1 --page-size 5` to present a page of agents with stacked traits and instructions. The same command previews saved scenarios, models, jobs, results, surveys, collections, and prompts. Check the exit code before presenting the Markdown.
 
+For an Excel source, start with `ep inspect source.xlsx` to see sheet names, headers and typed sample rows. Use `ep scenarios create --from-xlsx` or `ep agents create --from-xlsx` with `--sheet` to import the selected worksheet directly.
+
 For completed Results, `ep inspect pilot.ep --sample 3` returns the first three answer rows. To check what a model actually saw, follow `commands.inspect_recorded_prompts` in the JSON summary. Compare the saved user prompt with the answer from the same interview. A missing recorded prompt leaves that comparison unknown.
 
 For a model replication table, use `ep inspect models.ep --sample 4` to inspect the saved generation settings. Export every entry in its original order with `ep models export models.ep --column model_name --column service_name --column temperature --output lineup.csv`. Repeated model names can represent different settings. An empty parameter cell can mean absent or null.

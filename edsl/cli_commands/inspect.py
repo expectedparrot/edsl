@@ -39,6 +39,7 @@ def register(app: click.Group) -> None:
         default=None,
         help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
+    @click.option("--sheet", help="Preview one worksheet in a local .xlsx workbook.")
     @click.option(
         "--sample",
         default=None,
@@ -65,13 +66,14 @@ def register(app: click.Group) -> None:
         target: str,
         ref: str | None,
         object_type: str | None,
+        sheet: str | None,
         sample: int | None,
         markdown: bool,
         page: int | None,
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local object, UUID, URL, or shared owner/alias, or check the records in a local CSV.
+        """Inspect a local object, UUID, URL, or shared owner/alias, check the records in a local CSV, or preview sheets in an Excel workbook.
 
         \b
         Examples:
@@ -85,12 +87,22 @@ def register(app: click.Group) -> None:
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
           ep inspect roster.csv --sample 3
+          ep inspect dispatch.xlsx
+          ep inspect dispatch.xlsx --sheet Dispatchers --sample 5
           ep inspect prompt.json
 
         For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
         try:
             path = Path(target)
+            if path.suffix.lower() == ".xlsx" and path.is_file():
+                if markdown or page is not None or page_size is not None or save_path or object_type or ref is not None:
+                    error("USAGE_ERROR", "Use --sheet and --sample to inspect an Excel workbook.",
+                          "Use ep scenarios create or ep agents create to import it.", EXIT_USAGE)
+                output(_workbook_summary(path, sheet, 3 if sample is None else max(0, sample)))
+                return
+            if sheet is not None:
+                error("USAGE_ERROR", "--sheet requires a local .xlsx workbook.", exit_code=EXIT_USAGE)
             if path.suffix.lower() == ".csv" and path.is_file():
                 if markdown or page is not None or page_size is not None or save_path or object_type or ref is not None:
                     error("USAGE_ERROR", "Use --sample N to preview a CSV file.", exit_code=EXIT_USAGE)
@@ -194,6 +206,39 @@ def register(app: click.Group) -> None:
                 ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _workbook_summary(path: Path, sheet: str | None, sample: int) -> dict:
+    from itertools import islice
+
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        error("INSPECT_ERROR", "Excel inspection requires openpyxl.",
+              "Install the edsl[file-formats] extra.", EXIT_ERROR)
+
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        # Chartsheets have titles but cannot be imported as tabular data.
+        sheets = {ws.title: ws for ws in workbook.worksheets}
+        if sheet is None:
+            selected = list(sheets.values())[:10]
+        else:
+            names = {name.lower(): name for name in sheets}
+            if sheet.lower() not in names:
+                error("USAGE_ERROR", f"Worksheet {sheet!r} was not found.",
+                      "Choose an available worksheet with --sheet.", EXIT_USAGE,
+                      details=[{"sheet_names": list(sheets)}])
+            selected = [sheets[names[sheet.lower()]]]
+        previews = []
+        for ws in selected:
+            rows = ws.values
+            headers = next(rows, ())
+            previews.append({"name": ws.title, "headers": list(headers),
+                             "sample": list(islice(rows, sample))})
+        return {"format": "xlsx", "sheet_names": list(sheets), "sheets": previews}
+    finally:
+        workbook.close()
 
 
 def _remote_results_uuid(target):

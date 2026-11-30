@@ -18,9 +18,9 @@ def register(agents_group: click.Group) -> None:
     agents_group.add_command(check_contacts)
 
     @agents_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records. Use ep inspect FILE.csv to check the layout.")
-    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
-    @click.option("--sheet", default=None, help="Excel sheet name.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records, reading fields as text. Use ep inspect FILE.csv to check the layout. For an Excel source use --from-xlsx to retain numeric cell types.")
+    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Read Excel cells directly, preserving text IDs, literal codes like NA, and numeric measurements.")
+    @click.option("--sheet", default=None, help="Excel sheet name. Use ep inspect FILE.xlsx to see sheets and sample rows.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
     @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports data record numbers and, for Excel, worksheet rows.")
