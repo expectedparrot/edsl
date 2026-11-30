@@ -249,7 +249,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Build respondent rosters and check invitation contacts.
+    """Import or check respondent panels (AgentLists) and their invitation contacts.
 
     \b
     Examples:

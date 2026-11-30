@@ -242,6 +242,16 @@ ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
+### Import selected roster fields
+
+To prepare a panel from a larger staff roster, choose its fields at import time. This example uses each badge as the agent name and keeps district and shift as traits.
+
+```bash
+ep agents create --from-csv outreach.csv --name-field badge_id --select district --select shift --output vendor-panel.ep
+```
+
+For an Excel workbook, use `--from-xlsx` and `--sheet`. Use a new output path when the recipient should receive only the selected fields. Saving over an existing `.ep` preserves its earlier versions.
+
 ### Check routing after an option changes
 
 Run `ep surveys show survey.ep` or `ep validate --file survey.ep` and read the
