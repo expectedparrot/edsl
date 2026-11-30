@@ -18,7 +18,22 @@ def reconcile_cost(results, remote_status: dict, *, notify: bool = True) -> dict
     diagnostic = {"status": "not_comparable", "reason": None}
     details = remote_status.get("latest_job_run_details") or {}
     counts = details.get("interview_details") or {}
-    if remote_status.get("status") != "completed":
+    state = str(remote_status.get("status") or "").lower()
+    remote_cost = details.get("cost_usd")
+    known_cost = (
+        type(remote_cost) in (int, float) and math.isfinite(remote_cost) and remote_cost >= 0
+    )
+    if state in {"partial_failed", "partially_failed", "failed", "cancelled", "canceled"}:
+        diagnostic["reason"] = "incomplete_or_unknown_result_scope"
+        diagnostic["message"] = (
+            "The job ended before all interviews succeeded. Costs on returned rows "
+            "may cover only part of the job. A difference alone cannot identify "
+            "the cost of an individual failed interview."
+        )
+        if known_cost:
+            diagnostic["remote_cost_usd"] = remote_cost
+        return diagnostic
+    if state != "completed":
         return {**diagnostic, "reason": "accounting_not_final"}
     total = counts.get("total_interviews")
     if (
@@ -29,13 +44,7 @@ def reconcile_cost(results, remote_status: dict, *, notify: bool = True) -> dict
         return {**diagnostic, "reason": "incomplete_or_unknown_result_scope"}
     if counts.get("interviews_with_exceptions") not in (0, None):
         return {**diagnostic, "reason": "failed_interviews_may_have_separate_charges"}
-    remote_cost = details.get("cost_usd")
-    if (
-        not isinstance(remote_cost, (int, float))
-        or isinstance(remote_cost, bool)
-        or not math.isfinite(remote_cost)
-        or remote_cost < 0
-    ):
+    if not known_cost:
         return {**diagnostic, "reason": "missing_remote_cost"}
     total_cost = 0.0
     for row in results:

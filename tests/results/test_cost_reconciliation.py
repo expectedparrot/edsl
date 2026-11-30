@@ -55,6 +55,19 @@ def test_partial_pending_and_unknown_costs_are_not_comparable():
     )
 
 
+def test_failed_terminal_jobs_report_known_cost_without_attributing_a_difference():
+    for state in ("partial_failed", "partially_failed", "failed", "cancelled", "canceled"):
+        for cost in (0, 0.18, None, True, -0.3, float("nan")):
+            report = reconcile_cost([row(0.05), row(0.07)], status(cost, total=3, state=state))
+            assert report["status"] == "not_comparable"
+            assert report["reason"] == "incomplete_or_unknown_result_scope"
+            if type(cost) in (int, float) and cost in (0, 0.18):
+                assert report["remote_cost_usd"] == cost
+            else:
+                assert "remote_cost_usd" not in report
+            assert "difference_usd" not in report
+
+
 def test_retry_costs_have_different_scope():
     result = row(0.1)
     result["raw_model_response"]["q_response_metadata"] = {

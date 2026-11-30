@@ -20,6 +20,16 @@ class AgentListError(BaseException):
     relevant_doc = "https://docs.expectedparrot.com/en/latest/agents#revise-profiles-and-choose-a-subset"
 
 
+class AgentImportFieldError(AgentListError):
+    """An explicitly requested input column is absent from an agent record."""
+
+    def __init__(self, field, record, columns):
+        self.field = field
+        self.record = record
+        self.columns = list(columns)
+        super().__init__(f"Column {field!r} is missing from record {record}.")
+
+
 class AgentErrors(BaseException):
     """
     Base exception class for all agent-related errors.
