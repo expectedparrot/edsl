@@ -17,6 +17,7 @@ from edsl.cli_shared import (
     error,
     is_serialized_prompt,
     load_any_object,
+    load_survey_docx,
     output,
     private_output,
     read_serialized_object,
@@ -58,7 +59,7 @@ def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
 
     @app.command()
-    @click.option("--file", "file_path", default=None, help="Path to JSON file to validate.")
+    @click.option("--file", "file_path", default=None, help="Path to JSON, an .ep package, or an EDSL programming .docx.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON string.")
     @click.option("--type", "force_type", default=None, help="Force validation as type.")
     @click.option("--warnings-csv", type=click.Path(dir_okay=False, path_type=Path), help="Save one CSV row per warning, including a header when there are none.")
@@ -74,7 +75,11 @@ def register(app: click.Group) -> None:
         loaded_type = None
         if file_path:
             path = Path(file_path)
-            if path.is_dir() or path.suffix == ".ep":
+            if path.suffix.lower() == ".docx" and not path.is_dir():
+                loaded = load_survey_docx(path)
+                loaded_type = "Survey"
+                raw = loaded.to_dict()
+            elif path.is_dir() or path.suffix == ".ep":
                 loaded = load_any_object(file_path)
                 loaded_type = loaded.__class__.__name__
                 raw = loaded.to_dict()

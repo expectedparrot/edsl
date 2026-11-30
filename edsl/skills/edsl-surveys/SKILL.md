@@ -19,6 +19,12 @@ Read each question’s `permissive` flag alongside its bounds in `ep surveys que
 
 To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.
 
+For a vendor's Word proof, use `ep validate --file proof.docx` to check the
+visible programming specification before saving it with `ep surveys import-docx`.
+Check the reconstructed routes against the researcher's intended paths. If the
+source is an ordinary Word questionnaire, use the paragraph preview and original
+document to build questions and rules with `ep surveys`.
+
 For detailed API behavior, use [survey reference](references/survey-reference.md), [full reference](references/full-reference.md), [composition contracts](references/composition-contracts.md), and [probabilistic responses](references/probabilistic-responses.md).
 
 Related EDSL guidance: `edsl:edsl-quirks` and `edsl:edsl-study-files`.
