@@ -554,6 +554,14 @@ class QuestionBase(
             k.replace("_", "", 1): v for k, v in self.__dict__.items() if ok(k, v)
         }
 
+        # This constructor setting is stored publicly. Preserve the legacy shape
+        # for strict questions and avoid sending it to fixed-policy subclasses.
+        if getattr(self, "permissive", False):
+            from inspect import signature
+
+            if "permissive" in signature(type(self).__init__).parameters:
+                candidate_data["permissive"] = self.permissive
+
         if "func" in candidate_data:
             func = candidate_data.pop("func")
             import inspect

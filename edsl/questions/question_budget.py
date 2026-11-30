@@ -471,7 +471,7 @@ class BudgetResponseValidator(ResponseValidatorABC):
 
 class QuestionBudget(QuestionBase):
     """
-    A question that prompts the agent to allocate a budget among options.
+    Allocate a fixed budget (such as points, money, or hours) among options.
 
     QuestionBudget is designed for scenarios where a fixed amount needs to be
     distributed across multiple categories or options. It's useful for allocation

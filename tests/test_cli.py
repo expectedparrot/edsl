@@ -49,6 +49,26 @@ def run_cli(*args, stdin_data=None, expect_exit=0):
 # Envelope structure
 # ---------------------------------------------------------------------------
 
+def test_missing_export_output_reports_command_help_and_output_format(tmp_path):
+    source = tmp_path / "meeting draft.ep"
+    source.touch()
+    response = run_cli("results", "export", str(source), "--column", "agent.badge", expect_exit=2)
+    assert response["status"] == "error"
+    err = response["error"]
+    assert err["code"] == "USAGE_ERROR"
+    assert "--output" in err["message"]
+    assert "CSV or JSON" in err["suggestion"]
+    assert "'ep results export --help'" in err["suggestion"]
+    assert str(source) not in err["suggestion"]
+    assert "agent.badge" not in err["suggestion"]
+
+
+def test_missing_export_argument_is_identified_as_an_argument():
+    err = run_cli("results", "export", "--output", "answers.csv", expect_exit=2)["error"]
+    assert "argument" in err["message"].lower()
+    assert err["suggestion"] == "Run 'ep results export --help' for usage."
+
+
 class TestEnvelope:
     """All commands should return the standard envelope."""
 
@@ -631,6 +651,83 @@ class TestProfilesCli:
 
 
 class TestObjectTransformCli:
+    def test_scenarios_import_event_jsonl(self, tmp_path):
+        from edsl import ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        fixture = tmp_path / "events.jsonl"
+        target = tmp_path / "events.ep"
+        rows = [{"id": "007", "payload": {"path": "test", "picks": [False, None]}}, {"id": "7"}]
+        original = "\n\n".join(json.dumps(row) for row in rows)
+        fixture.write_text(original)
+        args = ["scenarios", "create", "--from-jsonl", str(fixture), "-o", str(target)]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["scenario_count"] == 2
+        scenarios = ScenarioList.git.load(target)
+        assert [dict(row) for row in scenarios] == rows
+        assert [dict(row) for row in ScenarioListSerializer.iter_scenarios_from_jsonl(fixture)] == rows
+
+        collision = CliRunner().invoke(cli_module.app, args[:-1] + [str(fixture)])
+        assert collision.exit_code == 2
+        assert fixture.read_text() == original
+        wrong_format = CliRunner().invoke(cli_module.app, [*args[:2], "--from-json", *args[3:]])
+        assert "--from-jsonl" in json.loads(wrong_format.stdout)["error"]["suggestion"]
+
+        before = target.read_bytes()
+        for invalid in ("[]", '{"bad": }'):
+            fixture.write_text(original + "\n" + invalid)
+            result = CliRunner().invoke(cli_module.app, args)
+            assert result.exit_code == 2
+            err = json.loads(result.stdout)["error"]
+            assert err["code"] == "INVALID_JSONL" and "line 4" in err["message"]
+            assert target.read_bytes() == before
+
+    def test_scenario_filter_during_import(self, tmp_path):
+        from edsl import ScenarioList
+
+        path = tmp_path / "records.jsonl"
+        target = tmp_path / "real.ep"
+        path.write_text('{"n":0,"preview":false}\n{"n":1,"preview":true}\n')
+        args = ["scenarios", "create", "--from-jsonl", str(path), "-o", str(target), "--filter"]
+        runner = CliRunner()
+        for expr, count in [("not preview", 1), ("n < 0", 0)]:
+            result = runner.invoke(cli_module.app, args + [expr])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["input_count"] == 2 and data["filtered_out"] == 2 - count
+            assert data["scenario_count"] == count
+            assert [row["n"] for row in ScenarioList.git.load(target)] == [0][:count]
+        original = target.read_bytes()
+        assert runner.invoke(cli_module.app, args + ["unknown"]).exit_code != 0
+        assert target.read_bytes() == original
+
+    def test_scenario_jsonl_headers_and_empty_sources(self, tmp_path):
+        from edsl import Scenario, ScenarioList
+        from edsl.scenarios.serialization.scenario_list_serializer import ScenarioListSerializer
+
+        saved = ScenarioList([Scenario({"badge": "007"})], codebook={"badge": "Badge number"})
+        restored = ScenarioList.from_jsonl(saved.to_jsonl())
+        assert restored.codebook == saved.codebook and restored[0] == saved[0]
+        assert list(ScenarioListSerializer.iter_scenarios_from_jsonl(saved.to_jsonl())) == list(saved)
+        assert len(ScenarioList.from_jsonl(iter([" ", "\n"]))) == 0
+        from edsl import FileStore
+        asset = tmp_path / "receipt.txt"
+        asset.write_text("example receipt")
+        bundle = tmp_path / "records.jsonl"
+        ScenarioList([Scenario({"receipt": FileStore(str(asset))})]).to_jsonl(
+            filename=bundle, offload_filestores=True
+        )
+        attached = ScenarioList.from_jsonl(bundle)[0]["receipt"]
+        assert attached.base64_string == FileStore(str(asset)).base64_string
+        row = {"comment": "x" * 2048}
+        assert dict(ScenarioList.from_jsonl(json.dumps(row))[0]) == row
+        with pytest.raises(ValueError, match="Expected a ScenarioList header"):
+            ScenarioList.from_jsonl(Scenario({"badge": "007"}).to_jsonl())
+        assert dict(ScenarioList.from_jsonl('{"__header__": true, "badge": "007"}')[0]) == {
+            "__header__": True, "badge": "007"
+        }
+
     def test_objects_group_lists_commands(self):
         result = CliRunner().invoke(cli_module.app, ["objects"])
 
@@ -693,6 +790,54 @@ class TestObjectTransformCli:
         assert selected.exit_code == 0, selected.output
         assert "--keep name --keep instruction" in json.loads(selected.stdout)["warnings"][0]
         assert AgentList.git.load(destination, sync_coop=False)[0].name is None
+
+    def test_inspect_agent_protocol_and_sample_coverage(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        panel = AgentList([
+            Agent(name="A", traits={"delay": 4}, instruction="Report observed waits.",
+                  codebook={"delay": "Minutes elapsed"}),
+            Agent(name="B", traits={"delay": 5}, codebook={"delay": "Seconds elapsed"}),
+        ])
+        path = tmp_path / "dispatch.ep"
+        panel.git.save(path)
+        for count in (0, 1, 2, 10):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), "--sample", str(count)])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["sample_count"] == min(count, 2)
+            assert data["agents_not_shown"] == 2 - min(count, 2)
+            if count == 1:
+                assert data["panel_variation"] == {
+                    "varying_fields": ["instruction", "codebook"],
+                    "scope": "all agents",
+                    "inspect_all": "--sample 2",
+                }
+            else:
+                assert "panel_variation" not in data
+            assert data["trait_keys"] == ["delay"]
+            for row, agent in zip(data["sample"], panel):
+                assert row["name"] == agent.name and row["traits"] == agent.traits
+                assert row["instruction"] == agent.instruction
+                assert row["instruction_source"] == ("explicit" if agent.set_instructions else "default")
+                assert row["codebook"] == agent.codebook
+
+    def test_inspect_dynamic_agent_reads_static_traits(self):
+        from edsl import Agent, AgentList
+        from edsl.cli_commands.inspect import _summary
+
+        calls = []
+
+        def runtime_traits():
+            calls.append(True)
+            return {"computed": "runtime value"}
+
+        agent = Agent(dynamic_traits_function=runtime_traits)
+        summary = _summary(AgentList([agent]), sample=1)
+        assert summary["trait_keys"] == []
+        assert summary["sample"][0]["traits"] == {}
+        assert summary["sample"][0]["has_dynamic_traits"] is True
+        assert calls == []
 
     def test_agents_create_from_csv_saves_expected_agent_list(self, tmp_path):
         from edsl import AgentList
@@ -1968,6 +2113,106 @@ class TestValidate:
 # ---------------------------------------------------------------------------
 
 class TestModels:
+    def test_saved_judgment_model_settings(self, tmp_path):
+        from edsl import ModelList
+        from edsl.evaluations.model import JudgmentModel
+
+        source = tmp_path / "judges.ep"
+        ModelList([JudgmentModel()]).git.save(source, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["inspect", str(source)])
+        assert result.exit_code == 0, result.output
+        model, = json.loads(result.stdout)["data"]["models"]
+        assert model == {"model_name": "jev-latest", "service_name": "typesafe", "parameters": {}}
+        target = tmp_path / "judges.csv"
+        result = runner.invoke(cli_module.app, ["models", "export", str(source), "--output", str(target)])
+        assert result.exit_code == 0, result.output
+        assert "typesafe" in target.read_text()
+
+    def test_inspect_saved_model_conditions(self, tmp_path):
+        from edsl import Model, ModelList
+
+        models = ModelList([
+            Model("gpt-4o-mini", service_name="openai", temperature=t, max_tokens=n)
+            for t, n in [(0, 128), (0.8, 128), (0, 256), (0, 512)]
+        ])
+        path = tmp_path / "lineup.ep"
+        models.git.save(path)
+        for options, shown in [([], 3), (["--sample", "0"], 0), (["--sample", "8"], 4)]:
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), *options])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["model_count"] == 4
+            assert data["sample_count"] == shown
+            assert data["models_not_shown"] == 4 - shown
+            assert data["models"] == [
+                {"model_name": model.model, "service_name": "openai", "parameters": model.parameters}
+                for model in models[:shown]
+            ]
+
+    def test_model_settings_csv(self, tmp_path):
+        import csv
+        from edsl import Model, ModelList
+
+        first = Model("test", canned_response="one, two")
+        second = Model("test", canned_response="three")
+        second.parameters.update({"details": [1, "two"], "model_name": "custom"})
+        source = tmp_path / "models.ep"
+        ModelList([first, second]).git.save(source)
+        original = source.read_bytes()
+        target = tmp_path / "nested" / "handoff.csv"
+        args = ["models", "export", str(source), "--output", str(target)]
+        fields = ["model_name", "canned_response", "details", "parameters.model_name"]
+        selection = [arg for field in fields for arg in ("--column", field)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + selection)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["columns"] == fields
+        with target.open(newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                fields, ["test", "one, two", "", ""], ["test", "three", '[1, "two"]', "custom"]
+            ]
+        exported = target.read_bytes()
+        result = runner.invoke(cli_module.app, args + ["--column", "missing"])
+        assert result.exit_code == 2
+        assert "canned_response" in json.loads(result.stdout)["error"]["suggestion"]
+        assert target.read_bytes() == exported
+        assert runner.invoke(cli_module.app, args[:-1] + [str(source)]).exit_code == 2
+        assert source.read_bytes() == original
+
+    def test_model_settings_export_empty_and_wrong_type(self, tmp_path):
+        from edsl import ModelList, Survey
+
+        source = tmp_path / "models.json"
+        source.write_text(json.dumps(ModelList([]).to_dict()))
+        target = tmp_path / "settings.csv"
+        runner = CliRunner()
+        args = ["models", "export", str(source), "--output", str(target)]
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+        source.write_text(json.dumps(Survey.example().to_dict()))
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 2
+        assert "Survey" in json.loads(result.stdout)["error"]["message"]
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+
+    def test_inspect_masks_model_authentication_parameters(self):
+        from edsl.cli_commands.models import _inspection_parameters
+
+        assert _inspection_parameters({
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": {"Authorization": "example"},
+            "options": [{"api-key": "example", "top_p": 0}],
+        }) == {
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": "***",
+            "options": [{"api-key": "***", "top_p": 0}],
+        }
+
     @pytest.fixture
     def fake_model_catalog(self, monkeypatch, tmp_path):
         import edsl.coop
@@ -2335,7 +2580,12 @@ class TestModels:
 # ---------------------------------------------------------------------------
 
 class TestSearch:
-    def test_search_lists_shared_objects(self, monkeypatch):
+    @pytest.mark.parametrize("search_args", [
+        ["search", "--query", "economic policy"],
+        ["search", "economic policy"],
+        ["objects", "search", "economic", "policy"],
+    ])
+    def test_search_lists_shared_objects(self, monkeypatch, search_args):
         import edsl.coop
 
         class FakeSearchResult(list):
@@ -2350,7 +2600,7 @@ class TestSearch:
                     "page": 2,
                     "page_size": 5,
                     "community": True,
-                    "search_query": "economics",
+                    "search_query": "economic policy",
                     "object_type": "survey",
                     "visibility": "public",
                 }
@@ -2369,9 +2619,7 @@ class TestSearch:
         result = CliRunner().invoke(
             cli_module.app,
             [
-                "search",
-                "--query",
-                "economics",
+                *search_args,
                 "--type",
                 "survey",
                 "--visibility",
@@ -2394,7 +2642,7 @@ class TestSearch:
         assert out["data"]["current_page"] == 2
         assert out["data"]["total_pages"] == 4
         assert out["data"]["total_count"] == 19
-        assert out["data"]["query"] == "economics"
+        assert out["data"]["query"] == "economic policy"
         assert out["data"]["type"] == "survey"
         assert out["data"]["visibility"] == "public"
         assert out["data"]["community"] is True
@@ -2407,6 +2655,51 @@ class TestSearch:
                 "visibility": "public",
             }
         ]
+
+    @pytest.mark.parametrize("exc_name", ["ConnectionError", "Timeout"])
+    def test_search_network_failure(self, monkeypatch, exc_name):
+        import edsl.coop
+        import requests
+
+        class OfflineCoop:
+            def list(self, **kwargs):
+                raise getattr(requests.exceptions, exc_name)("unreachable")
+
+        monkeypatch.setattr(edsl.coop, "Coop", OfflineCoop)
+        result = CliRunner().invoke(cli_module.app, ["search", "survey", "--community"])
+        assert result.exit_code == 6
+        payload = json.loads(result.output)
+        assert payload["error"]["code"] == "SEARCH_ERROR"
+        assert "network access" in payload["error"]["suggestion"]
+
+    def test_rejects_duplicate_query(self):
+        result = CliRunner().invoke(cli_module.app, ["search", "a", "-q", "b"])
+        assert result.exit_code == 2
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
+    @pytest.mark.parametrize(("args", "kwargs", "expect_hint"), [
+        ([], {}, True),
+        (["--visibility", "public"], {"visibility": "public"}, True),
+        (["--community"], {"community": True}, False),
+        (["--page", "2"], {"page": 2}, False),
+        (["--visibility", "private"], {"visibility": "private"}, False),
+    ])
+    def test_empty_search_scope_hint(self, monkeypatch, args, kwargs, expect_hint):
+        import edsl.coop
+
+        expected = {"community": False, "page": 1, "page_size": 10, **kwargs}
+
+        class FakeCoop:
+            def list(self, **params):
+                assert params == expected
+                return []
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["search", *args])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["data"]["objects"] == []
+        assert any("--community" in hint for hint in payload["warnings"]) == expect_hint
 
 
 # ---------------------------------------------------------------------------
@@ -3697,6 +3990,35 @@ class TestHumanizeCli:
         assert schema["questions"]["rating"]["navigation"]["allow_back_past"] is False
         assert json.loads(schema_path.read_text(encoding="utf-8")) == schema
 
+    def test_humanize_schema_create_revises_local_base(self, tmp_path):
+        survey = self._logo_survey_path(tmp_path)
+        base = tmp_path / "current.json.gz"
+        dest = tmp_path / "revised.json.gz"
+        settings = {"survey": {"login_required": True, "navigation": None},
+                    "questions": {"feedback": {"optional": True, "navigation": None}}}
+        with gzip.open(base, "wt", encoding="utf-8") as stream:
+            json.dump(settings, stream)
+        before = base.read_bytes()
+        args = ["humanize", "schema", "create", "--survey", str(survey), "--base-schema", str(base)]
+        runner = CliRunner()
+        preview = runner.invoke(cli_module.app, args)
+        assert preview.exit_code == 0, preview.output
+        assert json.loads(preview.output)["data"]["schema"] == settings
+        revised = runner.invoke(cli_module.app, [*args, "--back-button", "--no-back-past", "feedback", "-o", str(dest)])
+        assert revised.exit_code == 0, revised.output
+        with gzip.open(dest, "rt", encoding="utf-8") as stream:
+            assert json.load(stream) == {
+                "survey": {"login_required": True, "navigation": {"back_button": True}},
+                "questions": {"feedback": {"optional": True, "navigation": {"allow_back_past": False}}},
+            }
+        assert base.read_bytes() == before
+        invalid = runner.invoke(cli_module.app, [*args, "--no-back-past", "absent", "-o", str(base)])
+        assert invalid.exit_code == 5
+        problem = json.loads(invalid.output)["error"]
+        assert "Available question names: feedback" in problem["message"]
+        assert "ep surveys questions" in problem["suggestion"]
+        assert base.read_bytes() == before
+
     def _logo_survey_path(self, tmp_path):
         from edsl.questions import QuestionFreeText
         from edsl.surveys import Survey
@@ -3788,6 +4110,37 @@ class TestHumanizeCli:
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
         assert "assets upload" in out["error"]["suggestion"]
+
+    def test_humanize_slider_warnings_use_selectable_values_and_enforced_bounds(self, tmp_path):
+        from edsl import QuestionNumerical, Survey
+
+        survey = Survey([
+            QuestionNumerical(question_name="meal", question_text="Meal?", min_value=5, max_value=45),
+            QuestionNumerical(question_name="fare", question_text="Fare?", min_value=0, max_value=0.3),
+            QuestionNumerical(question_name="notes", question_text="Estimate?", max_value=5, permissive=True),
+            QuestionNumerical(question_name="distance", question_text="Distance?"),
+        ])
+        source = tmp_path / "claims.ep"
+        schema = tmp_path / "settings.json"
+        survey.git.save(source, sync_coop=False)
+        runner = CliRunner()
+        args = ["humanize", "schema", "create", "--survey", str(source), "--output", str(schema)]
+        created = runner.invoke(cli_module.app, [
+            *args, "--slider", "meal:0:52:5", "--slider", "fare:0:0.39:0.1",
+            "--slider", "notes:0:10:1", "--slider", "distance:0:100:10",
+        ])
+        assert created.exit_code == 0, created.output
+        receipt = json.loads(created.output)
+        assert receipt["data"]["valid"] is True
+        low, high = receipt["warnings"]
+        assert "meal" in low and "offers 0" in low and "minimum of 5" in low
+        assert "meal" in high and "offers 50" in high and "maximum of 45" in high
+        checked = runner.invoke(cli_module.app, ["humanize", "schema", "validate", "--survey", str(source), "--schema", str(schema)])
+        assert checked.exit_code == 0, checked.output
+        assert json.loads(checked.output)["warnings"] == [low, high]
+        corrected = runner.invoke(cli_module.app, [*args, "--slider", "meal:10:40:5"])
+        assert corrected.exit_code == 0, corrected.output
+        assert json.loads(corrected.output)["warnings"] == []
 
     def test_humanize_schema_create_logo_requires_alt(self, tmp_path):
         survey_path = self._logo_survey_path(tmp_path)
