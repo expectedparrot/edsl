@@ -89,6 +89,8 @@ ep run test-job.ep --local --output test-results.ep
 ep results select --file test-results.ep --column answer.feedback --limit 5
 ```
 
+To inspect a finished pilot, run `ep inspect test-results.ep --sample 3` for the first three answer rows. For a local Results file with recorded user prompts, the JSON summary also gives a bounded `commands.inspect_recorded_prompts` command. It selects stored wording alongside answers and available scenario fields. A missing prompt is returned as null.
+
 The selected answer is `A test response.` The completed responses are saved in `test-results.ep`; the `run` command returns execution metadata rather than response rows.
 
 Read each command's JSON response and check `status` before proceeding to the next command.
@@ -153,6 +155,25 @@ data = response["data"]
 If stdout cannot be parsed as JSON, treat it as a command failure and inspect stderr. Do not continue with missing or guessed output values.
 
 ## Create and validate study objects
+
+### Check a CSV before importing or sharing it
+
+```sh
+ep inspect roster.csv --sample 3
+ep agents create --from-csv roster.csv --name-field worker_id --output roster.ep
+```
+
+Inspection checks every data record and returns the original headers, row count,
+column count, and a sample of cells as text. Use `--sample 0` for counts only.
+Quoted commas, quotes and line breaks belong to the same field. An empty cell
+still counts as a field, and completely blank physical lines between records
+are ignored. A width mismatch or a CSV parsing error returns `INVALID_CSV`
+with exit code 5. Its details locate the first bad record by one-based data
+record number and physical start and end lines (record 0 means the header).
+On a width mismatch, inspection also includes the first 12 header and record cells, each limited to 100 characters. Use `--sample 0` to suppress those values.
+Both `ep agents create --from-csv` and `ep scenarios create --from-csv` check
+the input before saving, preserving any previous output if a record fails.
+Inspection checks structure. Values and calculations need their own checks.
 
 Use `ep surveys check-answers signup.ep --cases checks.json` to try concrete
 answers on a saved survey. Each checkbox observation includes the submitted
@@ -253,6 +274,54 @@ ep surveys set-scale-direction-randomization survey.ep --question satisfaction
 ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
+
+### Review saved survey revisions
+
+To recover the questionnaire actually fielded, supply the wording and choices from
+your notes. Every clue must match in the same revision. Options are order-sensitive.
+
+```bash
+ep surveys find-revisions pilot.ep --question '{"question_text":"Which entrance?","question_options":["North","South"]}' --question '{"question_text":"Why?"}' --output appendix.ep
+```
+
+The report counts all committed revisions reachable from the current HEAD and returns
+the matching source hashes. `--limit` bounds the displayed list. Omit `--output` to inspect
+ambiguous matches. A unique match can be saved as a new independent Survey package,
+including its instructions, routing and memory. The original package keeps its history.
+
+```bash
+ep surveys diff platform.ep
+ep surveys diff platform.ep --from-ref HEAD~2 --to-ref HEAD
+ep surveys diff approved.ep revised.ep
+ep surveys diff approved.ep north.ep east.ep west.ep
+```
+
+With multiple candidate packages, `data.comparisons` contains an entry for each
+path, including unchanged copies. All entries use the same master and are returned
+in argument order. A field with only a `before` value was present in the master
+and removed from the named copy. Edits to questions and instructions list their
+`added_fields` and `removed_fields` when present. Reversing the inputs reverses
+these directions.
+
+For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
+closing question_text` checks that the closing question’s wording changed and
+all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`
+for each required field. Added or removed questions, order changes, instruction
+edits and survey settings count as unexpected changes. A mismatch exits 5
+with the complete comparison in `error.details[0]`, including matching copies
+when several were checked. Review the new wording itself before approving it.
+
+One package compares the selected commit with its first parent. Two packages compare their saved definitions, even if they have independent history. The receipt identifies both commits and lists changes to questions, instructions, order and survey settings, including sampling, scale direction, recall and routing. For question sampling, the receipt gives the total, the required questions within it, any additional slots and the questions the sampler cannot select. Routing can still skip an assigned question. A wording edit that is also mirrored in the recall metadata is reported once. An empty change list means the stored survey definitions agree. Use `ep log platform.ep` to find older commit IDs. Both the CLI and the version history in `ep open` use the same comparison.
+
+### Import selected roster fields
+
+To prepare a panel from a larger staff roster, choose its fields at import time. This example uses each badge as the agent name and keeps district and shift as traits.
+
+```bash
+ep agents create --from-csv outreach.csv --name-field badge_id --select district --select shift --output vendor-panel.ep
+```
+
+For an Excel workbook, use `--from-xlsx` and `--sheet`. Use a new output path when the recipient should receive only the selected fields. Saving over an existing `.ep` preserves its earlier versions.
 
 ### Check routing after an option changes
 
@@ -409,6 +478,9 @@ ep run jobs.ep --output results.ep
 
 Blocking runs require an output file. Use `.ep` for a Results package or `.json` for serialized data.
 
+An `ok` response can include a `PARTIAL_RESULTS` warning. For example, “Found answers in 0/50 result rows. 50/50 interviews failed.”
+Check `data.meta.completion.answered_interviews` for the number of rows with at least one answer and `data.meta.failed_interview_count` for the number of unsuccessful interviews. An interview that answers one question and fails on another counts toward both.
+
 To disable remote inference, add `--local`. This runs execution on your machine but can still call a model provider over the network and incur charges. Provider credentials or a configured local model server are required for real model calls. See [Connect to your own model server](/en/latest/language_models#connect-to-your-own-model-server) for endpoint configuration.
 
 When overriding a saved job, `--agent_list`, `--scenario_list`, and `--model_list` replace the corresponding component. `--model` replaces the model list with one model; it cannot be combined with `--model_list`.
@@ -428,6 +500,35 @@ ep jobs status JOB_UUID
 ep jobs results JOB_UUID --output results.ep
 ep jobs errors JOB_UUID --output error.md
 ```
+
+A completed or partially failed job can have answers ready on the runner before its published Results UUID exists. If the job reports `latest_job_run_details.results_available`, the same `ep jobs results JOB_UUID --output results.ep` command retrieves the submitted questionnaire and the available interview pages. Its JSON receipt reports `result_source: "runner"` and `results_uuid: null`. Any supplied Results UUID must still match a published receipt. The CLI verifies page counts and the interview IDs supplied in the manifest before saving. If a page disappears during retrieval, retry the job command. A completed job with `ep jobs wait JOB_UUID --output results.ep` uses the same reader. A partial-failure wait gives recovery commands for the available answers and the exception report.
+
+If a transfer sheet gives you both IDs, pass them together to check that the answers belong to that run.
+
+```bash
+ep jobs status JOB_UUID --results RESULTS_UUID
+ep jobs results JOB_UUID --results RESULTS_UUID --output confirmed.ep
+```
+
+Both commands look up the job first. If the receipt differs, the command exits with code 5 and `RESULTS_RECEIPT_MISMATCH`. Its details include the supplied receipt and the job’s published Results ID. An unpublished result returns `RESULTS_NOT_AVAILABLE`. In either case, the CLI stops before downloading or writing. If you have only a Results ID, `ep jobs results --results RESULTS_UUID --output answers.ep` still fetches that object directly.
+
+To check an entire delivery register, name its job and receipt columns and choose a separate CSV destination.
+
+```bash
+ep jobs audit-receipts register.csv --job-column run_id --receipt-column receipt -o reviewed.csv
+```
+
+The command reads each distinct job’s publication record once. It preserves the input columns, row order and duplicates, then appends `published_receipt` and `finding`. The default input column names are `job_uuid` and `results_uuid`. Add `--exceptions-only` to omit matching rows from the output.
+
+| Finding | What the archive desk knows |
+| --- | --- |
+| matched | The filed receipt belongs to this job. |
+| mismatch | The job published a different receipt. |
+| missing on sheet | The job published a receipt and the input cell is blank. |
+| unpublished | The visible job record has no published Results ID. |
+| unverified | The server returned HTTP 403 or 404 for this lookup. |
+
+A partial lookup caused by a network failure, authentication failure (401), rate limit or server error leaves a prior report intact. A completed audit returns status `ok` and a count for each observed finding, including discrepancies. It reads job metadata only. The presence of a published receipt is independent of the number of successful interviews.
 
 Fetch results after the job completes; fetch the error report when investigating failures. To submit, wait, and save in one command:
 
@@ -483,6 +584,33 @@ ep results select --file results.ep \
 ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
+
+For a compact summary of answer frequencies and numerical means by district, run:
+
+```bash
+ep results review results.ep --column answer.remedy --column answer.rating --group-by agent.district
+```
+
+When inspecting a local Results file, the JSON from `ep inspect` includes a runnable review command and templates for comparing groups. Substitute qualified fields from the same receipt for the uppercase placeholders.
+
+To see how each visit type changed over time, request both grouping fields in one review.
+
+```bash
+ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
+```
+
+`segment_summaries` contains the separate period and visit-type totals.
+`joint_segment_summary` includes each observed period and visit-type combination.
+Its groups report the number of rows, the number with numeric answers, and the mean.
+Check `groups_truncated` before reporting a complete breakdown.
+
+`answer_distributions` counts distinct full answer values. `--text-chars` controls
+how much of each label is displayed. Long labels retain their beginning and end
+and carry `value_truncated: true`. `value_type` distinguishes text codes from
+numbers with the same printed label. Within each segment, `count` gives the total
+number of result rows. `numeric_counts` gives the number of numeric replies to
+each summarized question, including zero ratings. A question with no numeric
+replies in that group has no entry in `means`.
 
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 

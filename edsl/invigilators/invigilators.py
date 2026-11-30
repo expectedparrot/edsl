@@ -496,6 +496,9 @@ class InvigilatorAI(InvigilatorBase):
                     self.scenario | prior_answers_dict | {"agent": self.agent.traits}
                 )
                 question_with_validators = self.question.render(replacement_dict)
+                question_with_validators._options_already_rendered = isinstance(
+                    getattr(question_with_validators, "question_options", None), list
+                )
                 question_with_validators.use_code = self.question.use_code
             else:
                 question_with_validators = self.question

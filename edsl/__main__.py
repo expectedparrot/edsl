@@ -204,6 +204,7 @@ def results(ctx):
 
     \b
     Examples:
+      ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
@@ -213,6 +214,7 @@ def results(ctx):
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
+      ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
     if ctx.invoked_subcommand is None:
         _output({
@@ -247,7 +249,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Create and inspect AgentList objects.
+    """Import or check respondent panels (AgentLists) and their invitation contacts.
 
     \b
     Examples:
@@ -255,6 +257,7 @@ def agents(ctx):
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
       ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
+      ep agents check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep inspect agents.ep
       ep run --survey survey.ep --agent_list agents.ep --model gpt-4o
 
@@ -263,7 +266,7 @@ def agents(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["create"],
+            "commands": ["create", "transform", "check-contacts"],
             "help": "Use 'ep agents <command> --help' for details.",
         })
 
@@ -294,6 +297,9 @@ def scenarios(ctx):
 def surveys(ctx):
     """Create and inspect Survey objects.
 
+    In a simulated survey, quote a previous answer exactly with
+    {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
+
     Web survey settings such as pages, styling, and the respondent Back button
     live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
 
@@ -302,16 +308,15 @@ def surveys(ctx):
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
       ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
       ep surveys questions survey.ep
+      ep surveys find-revisions survey.ep --question '{"question_text":"Why?"}'
+      ep surveys diff survey.ep
+      ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": [
-                "create", "add-question", "drop-question", "move-question",
-                "show", "questions", "add-skip-rule", "add-stop-rule",
-                "set-scale-direction-randomization",
-            ],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep surveys <command> --help' for details.",
         })
 
@@ -367,11 +372,12 @@ def gate(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def humanize(ctx):
-    """Create and manage human surveys.
+    """Field human surveys and check invitation rosters.
 
     \b
     Examples:
       ep humanize create --survey survey.ep --name "Customer feedback"
+      ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
@@ -381,7 +387,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview",
+                "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "agent-access", "schema", "css", "custom-js-access",

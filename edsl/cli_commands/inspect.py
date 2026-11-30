@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from itertools import islice
 from pathlib import Path
+import os
+import shlex
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import click
 
@@ -13,6 +18,7 @@ from edsl.cli_shared import (
     error,
     jsonable,
     load_any_object,
+    load_git_object,
     markdown_page,
     output,
     raw_output_written,
@@ -24,17 +30,21 @@ def register(app: click.Group) -> None:
     @app.command("inspect")
     @click.argument("target")
     @click.option(
+        "--ref",
+        help="Inspect a saved revision of a local .ep file (commit, tag or HEAD~1). Use ep log to list commits. With --save, write a fresh copy.",
+    )
+    @click.option(
         "--type",
         "object_type",
         default=None,
-        help="Expected remote object type when inspecting a UUID or URL.",
+        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
     @click.option("--sheet", help="Preview one worksheet in a local .xlsx workbook.")
     @click.option(
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON summary samples (default 3).",
+        help="Number of JSON samples (default 3), including survey questions with wording and choices. Results show answer rows only when requested.",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -54,6 +64,7 @@ def register(app: click.Group) -> None:
     )
     def inspect_object(
         target: str,
+        ref: str | None,
         object_type: str | None,
         sheet: str | None,
         sample: int | None,
@@ -62,58 +73,117 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect an EDSL object or preview sheets in an Excel workbook.
+        """Inspect a local object, UUID, URL, or shared owner/alias, check the records in a local CSV, or preview sheets in an Excel workbook.
 
         \b
         Examples:
           ep inspect survey.ep
+          ep inspect survey.ep --ref HEAD~1 --save pilot.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
+          ep inspect owner/alias --type Survey --sample 5
+          ep inspect owner/alias --type Survey --markdown
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
+          ep inspect roster.csv --sample 3
           ep inspect dispatch.xlsx
           ep inspect dispatch.xlsx --sheet Dispatchers --sample 5
           ep inspect prompt.json
+
+        For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
         try:
             path = Path(target)
             if path.suffix.lower() == ".xlsx" and path.is_file():
-                if markdown or page is not None or page_size is not None or save_path or object_type:
+                if markdown or page is not None or page_size is not None or save_path or object_type or ref is not None:
                     error("USAGE_ERROR", "Use --sheet and --sample to inspect an Excel workbook.",
                           "Use ep scenarios create or ep agents create to import it.", EXIT_USAGE)
                 output(_workbook_summary(path, sheet, 3 if sample is None else max(0, sample)))
                 return
             if sheet is not None:
                 error("USAGE_ERROR", "--sheet requires a local .xlsx workbook.", exit_code=EXIT_USAGE)
-            if markdown:
-                if sample is not None or save_path == "-":
-                    error(
-                        "USAGE_ERROR",
-                        "Use --page-size for Markdown and a file path for --save.",
-                        exit_code=EXIT_USAGE,
-                    )
-                obj = load_any_object(
-                    target, expected_object_type=object_type, preview=True
-                )
-                rendered = markdown_page(obj, page, page_size)
-                if save_path:
-                    save_edsl_object(obj, save_path)
-                click.echo(rendered)
+            if path.suffix.lower() == ".csv" and path.is_file():
+                if markdown or page is not None or page_size is not None or save_path or object_type or ref is not None:
+                    error("USAGE_ERROR", "Use --sample N to preview a CSV file.", exit_code=EXIT_USAGE)
+                from .csv_inspection import inspect_csv
+
+                output(inspect_csv(path, 3 if sample is None else max(0, sample)))
                 return
-            if page is not None or page_size is not None:
+            if markdown and (sample is not None or save_path == "-"):
+                error(
+                    "USAGE_ERROR",
+                    "Use --page-size for Markdown and a file path for --save.",
+                    exit_code=EXIT_USAGE,
+                )
+            if not markdown and (page is not None or page_size is not None):
                 error(
                     "USAGE_ERROR",
                     "Pagination requires --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            obj = load_any_object(target, expected_object_type=object_type)
-            data = _summary(obj, sample=3 if sample is None else max(0, sample))
+            if ref is None:
+                obj = load_any_object(
+                    target, expected_object_type=object_type, preview=markdown
+                )
+            else:
+                source = Path(target)
+                if not source.is_file() or source.suffix != ".ep":
+                    error(
+                        "USAGE_ERROR",
+                        "--ref requires a local .ep file.",
+                        exit_code=EXIT_USAGE,
+                    )
+                if not ref.strip() or ref.startswith("-"):
+                    error(
+                        "USAGE_ERROR",
+                        "Choose a revision from ep log.",
+                        exit_code=EXIT_USAGE,
+                    )
+                obj = load_git_object(source, ref=ref, sync_coop=False)
+            if markdown:
+                rendered = markdown_page(obj, page, page_size)
+                if save_path:
+                    _save_inspected(obj, save_path, ref)
+                click.echo(rendered)
+                return
+            data = _summary(obj, sample=sample, target=target)
+            if data["object_type"] == "Results" and target != "-" and Path(target).exists():
+                local_target = f"./{target}" if target.startswith("-") else target
+                review = f"ep results review {shlex.quote(local_target)}"
+                by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
+                data = {
+                    "commands": {"review": review, **data.pop("commands", {})},
+                    "command_templates": {
+                        "counts_and_means_by_group": by_group,
+                        "counts_and_means_by_two_groups": f"{by_group} --group-by SECOND_GROUP_COLUMN",
+                    },
+                    **data,
+                }
+            elif data["object_type"] == "Results" and target != "-":
+                result_id = _remote_results_uuid(target)
+                if result_id:
+                    data = {
+                        "commands": {
+                            "job_status": f"ep jobs status --results {result_id}",
+                            "download": f"ep jobs results --results {result_id} --output results.ep",
+                            **data.pop("commands", {}),
+                        },
+                        **data,
+                    }
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
+            if ref is not None:
+                data["revision"] = {
+                    "ref": ref,
+                    "commit": obj.git.commit,
+                    "preview_command": shlex.join(
+                        ["ep", "inspect", target, "--ref", obj.git.commit, "--markdown"]
+                    ),
+                }
             if save_path:
-                data["saved"] = save_edsl_object(obj, save_path)
+                data["saved"] = _save_inspected(obj, save_path, ref)
                 if raw_output_written(data["saved"]):
                     return
             output(
@@ -129,7 +199,11 @@ def register(app: click.Group) -> None:
             error(
                 "INSPECT_ERROR",
                 f"Failed to inspect object: {e}",
-                suggestion="Check the path, UUID, URL, or --type value.",
+                suggestion=(
+                    "Use ep log to list the package revisions."
+                    if ref is not None
+                    else "Check the path, UUID, URL, or --type value."
+                ),
                 exit_code=EXIT_ERROR,
             )
 
@@ -167,7 +241,57 @@ def _workbook_summary(path: Path, sheet: str | None, sample: int) -> dict:
         workbook.close()
 
 
-def _summary(obj, sample: int) -> dict:
+def _remote_results_uuid(target):
+    # Content URLs may also end in owner/alias, which cannot identify a job.
+    if target.startswith(("http://", "https://")):
+        parts = urlsplit(target).path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "content":
+            return None
+        target = parts[1]
+    try:
+        return UUID(target)
+    except ValueError:
+        return None
+
+
+def _save_inspected(obj, save_path: str, ref: str | None):
+    if ref is None or save_path == "-":
+        return save_edsl_object(obj, save_path)
+
+    # The normal .ep writer appends history when the destination exists.
+    # A historical export must instead start an independent package.
+    destination = Path(save_path)
+    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
+        ".json.gz"
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a .ep, .json, or .json.gz filename for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    if destination.exists() or destination.is_symlink():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the revision.",
+            exit_code=EXIT_USAGE,
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        saved = save_edsl_object(obj, str(Path(directory) / destination.name))
+        try:
+            os.link(saved["path"], destination)
+        except FileExistsError:
+            error(
+                "USAGE_ERROR",
+                "Choose a new output path for the revision.",
+                exit_code=EXIT_USAGE,
+            )
+    return {**saved, "path": str(destination)}
+
+
+def _summary(obj, sample: int | None, target: str | None = None) -> dict:
+    explicit_sample = sample is not None
+    sample = 3 if sample is None else max(0, sample)
     class_name = type(obj).__name__
     data = {
         "object_type": class_name,
@@ -175,10 +299,14 @@ def _summary(obj, sample: int) -> dict:
     }
 
     if class_name == "Survey":
+        from .surveys import _non_default_rules, _question_summary
+
         questions = getattr(obj, "questions", [])
         data.update(
             {
                 "question_count": len(questions),
+                "rule_count": len(_non_default_rules(obj)),
+                "sample_questions": [_question_summary(q) for q in questions[:sample]],
                 "question_names": list(getattr(obj, "question_names", [])),
                 "question_types": [
                     getattr(q, "question_type", type(q).__name__) for q in questions
@@ -241,12 +369,25 @@ def _summary(obj, sample: int) -> dict:
         )
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
+        answers = [c for c in columns if c.startswith("answer.")]
+        if explicit_sample:
+            data["sample"] = [
+                {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}
+                for row in islice(obj, sample)
+            ]
+        if target and Path(target).exists() and any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
+            command = ["ep", "results", "select", "--file", target]
+            for family in ("scenario", "answer"):
+                if any(c.startswith(family + ".") for c in columns):
+                    command.extend(["--column", family + ".*"])
+            command.extend(["--column", "prompt.*_user_prompt", "--limit", str(sample or 3)])
+            data["commands"] = {"inspect_recorded_prompts": shlex.join(command)}
         data.update(
             {
                 "result_count": len(obj),
                 "completion": obj.completion_summary(),
                 "columns": columns,
-                "answer_columns": [c for c in columns if c.startswith("answer.")],
+                "answer_columns": answers,
                 "scenario_columns": [c for c in columns if c.startswith("scenario.")],
                 "agent_columns": [c for c in columns if c.startswith("agent.")],
                 "model_columns": [c for c in columns if c.startswith("model.")],

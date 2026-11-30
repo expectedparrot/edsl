@@ -358,7 +358,7 @@ renamed.codebook()
 
 | Task | Method and behavior |
 | --- | --- |
-| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. |
+| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
 | Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
 | Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
 | Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders a flow diagram and may require Graphviz. |
@@ -366,6 +366,16 @@ renamed.codebook()
 | Prepare execution without added components | `survey.to_jobs()` returns Jobs. `survey.run(...)` and `await survey.run_async(...)` execute the survey with run options. |
 
 For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
+
+## Prepare a translation worksheet
+
+To give a translator a blank worksheet from a saved survey, run the following command.
+
+```bash
+ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
+```
+
+Each row carries the saved question or instruction ID, an optional scale-point code, the original wording and an empty translation cell. The worksheet follows the authored question and instruction order and includes stems, text choices, matrix rows and scale anchors. It preserves line breaks and template expressions such as `{{ city }}`. The command reports dynamic choice templates that need review with actual study data. Messages configured separately on a human survey deployment live in the deployment settings.
 
 ## Import, save, and reuse
 

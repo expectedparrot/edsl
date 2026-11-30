@@ -208,7 +208,7 @@ GIT_OBJECT_MODULES = {
 }
 
 
-def load_git_object(path: Path, *, sync_coop: bool = True):
+def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     import importlib
 
     manifest = read_package_manifest(path)
@@ -216,13 +216,20 @@ def load_git_object(path: Path, *, sync_coop: bool = True):
     module_name = GIT_OBJECT_MODULES.get(class_name)
     if module_name:
         object_class = getattr(importlib.import_module(module_name), class_name)
-        return object_class.git.load(path, sync_coop=sync_coop)
+        return object_class.git.load(path, ref=ref, sync_coop=sync_coop)
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
         suggestion="Currently supported package types: Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
+
+
+def coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
+    """Expand an owner/alias for the Coop client. UUIDs and URLs pass through."""
+    if "/" in identifier and not identifier.startswith(("http://", "https://")):
+        return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
+    return identifier
 
 
 def load_any_object(
@@ -236,9 +243,22 @@ def load_any_object(
             return load_git_object(path, sync_coop=not preview)
         return load_openable_json(path, preview=preview)
 
+    from edsl.config import CONFIG
     from edsl.coop import Coop
 
-    return Coop().pull(target, expected_object_type=expected_object_type)
+    # Only the two-part library shorthand is an alias here. Preserve how missing
+    # filesystem paths are passed to Coop by callers of this general loader.
+    parts = target.rstrip("/").split("/")
+    identifier = target
+    if len(parts) == 2 and all(part and part not in {".", ".."} for part in parts):
+        identifier = coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+    if expected_object_type:
+        from edsl.coop.utils import ObjectRegistry
+
+        expected_object_type = ObjectRegistry().edsl_class_to_object_type.get(
+            expected_object_type, expected_object_type
+        )
+    return Coop().pull(identifier, expected_object_type=expected_object_type)
 
 
 def load_openable_json(path: Path, *, preview: bool = False):
