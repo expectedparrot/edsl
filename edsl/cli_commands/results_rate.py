@@ -1,0 +1,295 @@
+"""Calculate a response percentage with its denominator from saved Results."""
+
+import csv
+import json
+import shlex
+from math import isfinite
+from pathlib import Path
+
+import click
+
+from edsl.cli_shared import (
+    EXIT_USAGE,
+    EXIT_VALIDATION,
+    error,
+    load_results_object,
+    output,
+    private_output,
+)
+
+
+def _response_weight(raw, column, row_number):
+    try:
+        if raw is None or isinstance(raw, bool):
+            raise ValueError
+        weight = float(raw)
+        if not isfinite(weight) or weight < 0:
+            raise ValueError
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError(
+            f"Invalid weight in {column} on filtered result row {row_number}. "
+            "Every answered row needs a finite, nonnegative numeric weight."
+        ) from None
+    return weight
+
+
+def _response_rates(results, column, group_by, values, filter_expr, weight=None):
+    columns = list(dict.fromkeys([*group_by, column]))
+    if weight is not None and weight not in columns:
+        columns.append(weight)
+    available = set(results.columns)
+    if results.survey is not None:
+        available.update(f"answer.{name}" for name in results.survey.question_names)
+    unknown = [name for name in columns if name not in available]
+    if unknown:
+        raise ValueError(
+            f"Unknown Results columns: {unknown}. Use ep results columns --file to see qualified names."
+        )
+
+    # JSON booleans and numbers are distinct categories (True == 1 in Python).
+    targets = {(isinstance(v, bool), v): i for i, v in enumerate(values)}
+
+    def new_group(labels):
+        return {
+            **dict(zip(group_by, labels)),
+            "total": 0,
+            "answered": 0,
+            "matched": [0] * len(values),
+            **({"answered_weight": 0.0, "matched_weight": [0.0] * len(values)} if weight else {}),
+        }
+
+    groups = {} if group_by else {(): new_group(())}
+    selected = results.filter(filter_expr) if filter_expr else results
+    parts = {name: name.split(".", 1) for name in columns}
+    for row_number, record in enumerate(selected, start=1):
+        fields = record.sub_dicts
+        row = {
+            name: fields[namespace].get(key) for name, (namespace, key) in parts.items()
+        }
+        labels = [row[name] for name in group_by]
+        if any(isinstance(label, (list, dict)) for label in labels):
+            raise ValueError(
+                "Group by scalar fields such as a branch, model or condition."
+            )
+        # Python treats True and 1 as the same key. Keep distinct JSON categories.
+        key = tuple((isinstance(label, bool), label) for label in labels)
+        if key not in groups:
+            groups[key] = new_group(labels)
+        counts = groups[key]
+        counts["total"] += 1
+        answer = row[column]
+        if answer is None:
+            continue
+        counts["answered"] += 1
+        if weight:
+            amount = _response_weight(row[weight], weight, row_number)
+            counts["answered_weight"] += amount
+            if not isfinite(counts["answered_weight"]):
+                raise ValueError(
+                    f"Total of {weight} exceeds the supported numeric range."
+                )
+        choices = answer if isinstance(answer, list) else [answer]
+        if any(isinstance(choice, (dict, list)) for choice in choices):
+            raise ValueError(
+                f"{column} contains structured answers. Choose a scalar answer or a flat list of choices."
+            )
+        for choice_key in {(isinstance(choice, bool), choice) for choice in choices}:
+            index = targets.get(choice_key)
+            if index is not None:
+                counts["matched"][index] += 1
+                if weight:
+                    counts["matched_weight"][index] += amount
+
+    rows = []
+    for counts in groups.values():
+        for i, value in enumerate(values):
+            row = {**counts, "matched": counts["matched"][i]}
+            if len(values) > 1:
+                row["value"] = value
+            if weight:
+                row["matched_weight"] = counts["matched_weight"][i]
+                matched, base = row["matched_weight"], row["answered_weight"]
+            else:
+                matched, base = row["matched"], row["answered"]
+            row["percent"] = (matched / base) * 100 if base else None
+            rows.append(row)
+    return rows
+
+
+def response_rates(results, column, group_by, value, filter_expr, weight=None):
+    return _response_rates(results, column, group_by, [value], filter_expr, weight)
+
+
+@click.command(
+    "rate",
+    short_help="Create a table of choice counts and percentages by group.",
+)
+@click.argument("file_path", type=click.Path(exists=True))
+@click.option(
+    "--column",
+    required=True,
+    metavar="ANSWER_COLUMN",
+    help="Qualified answer column, e.g. answer.approved.",
+)
+@click.option(
+    "--value",
+    multiple=True, help="Match a literal answer or checkbox label. Repeat to report several options together.",
+)
+@click.option("--value-json", multiple=True, help="Match a typed scalar such as 0 or false. Repeat for multiple values.")
+@click.option(
+    "--group-by",
+    multiple=True,
+    metavar="COLUMN",
+    help="Return rates by this qualified field. Repeat for joint groups.",
+)
+@click.option(
+    "--weight",
+    metavar="COLUMN",
+    help="Weight answering rows by a qualified numeric column, e.g. agent.survey_weight. Keep raw counts.",
+)
+@click.option(
+    "--filter", "filter_expr", help="Filter result rows before computing rates."
+)
+@click.option(
+    "--output",
+    "-o",
+    "output_path",
+    type=click.Path(path_type=Path),
+    help="Save all groups as a CSV instead of printing rows.",
+)
+@click.option(
+    "--report-column",
+    multiple=True,
+    nargs=2,
+    metavar="FIELD HEADING",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets), total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
+)
+def results_rate(
+    file_path,
+    column,
+    value,
+    value_json,
+    group_by,
+    weight,
+    filter_expr,
+    output_path,
+    report_column,
+):
+    """Report counts and percent matching an answer among non-null replies.
+
+    Repeat --value for one report row per group and choice. With --output,
+    use --report-column value Choice to name the choice column.
+
+    Each result row counts once. For checkbox answers, match if the label is
+    selected. An empty list is an answered row with no selections. With --weight,
+    percent is the share of answering weight that matched. A zero base has no percent.
+    """
+    if not value and not value_json:
+        counts = shlex.join(["ep", "results", "review", file_path, "--column", column])
+        # Review summarizes the whole file. Do not suggest it for a filtered subset.
+        suggestion = "Use --value LABEL for a text answer or --value-json for a number or boolean."
+        if not filter_expr and not weight:
+            suggestion += (
+                f" To see overall answer counts across the file, run {counts}."
+            )
+        error(
+            "USAGE_ERROR",
+            "Choose an answer to calculate its response rate.",
+            suggestion,
+            EXIT_USAGE,
+        )
+    if value and value_json:
+        error(
+            "USAGE_ERROR",
+            "Use either --value TEXT or --value-json JSON throughout the command.",
+            exit_code=EXIT_USAGE,
+        )
+    if not column.startswith("answer.") or len(set(group_by)) != len(group_by):
+        error(
+            "USAGE_ERROR",
+            "Use an answer.* column and distinct --group-by fields.",
+            exit_code=EXIT_USAGE,
+        )
+    if output_path and (
+        output_path.suffix.lower() != ".csv"
+        or output_path.resolve() == Path(file_path).resolve()
+    ):
+        error(
+            "USAGE_ERROR",
+            "Choose a separate .csv file for --output.",
+            exit_code=EXIT_USAGE,
+        )
+    values = list(value)
+    for literal in value_json:
+        try:
+            parsed = json.loads(literal)
+        except ValueError:
+            error("USAGE_ERROR", "Expected a JSON scalar for --value-json.", exit_code=EXIT_USAGE)
+        if parsed is None or isinstance(parsed, (list, dict)) or (isinstance(parsed, float) and not isfinite(parsed)):
+            error("USAGE_ERROR", "Choose a text, finite numeric or boolean answer value.", exit_code=EXIT_USAGE)
+        values.append(parsed)
+    if len({(isinstance(v, bool), v) for v in values}) != len(values):
+        error("USAGE_ERROR", "Each requested answer value must be distinct.", exit_code=EXIT_USAGE)
+    fields = list(group_by)
+    if len(values) > 1:
+        fields.append("value")
+    fields.extend(["total", "answered", "matched", "percent"])
+    if weight:
+        fields.extend(["answered_weight", "matched_weight"])
+    requested = report_column or [(field, field) for field in fields]
+    if report_column:
+        if not output_path:
+            error(
+                "USAGE_ERROR",
+                "Supply --output FILE.csv to label the report columns.",
+                exit_code=EXIT_USAGE,
+            )
+        headings = [label.strip() for _, label in requested]
+        if (
+            any(key not in fields for key, _ in requested)
+            or not all(headings)
+            or len(set(headings)) != len(headings)
+        ):
+            error(
+                "USAGE_ERROR",
+                f"Choose fields from {fields} and give each output column a distinct nonblank heading.",
+                exit_code=EXIT_USAGE,
+            )
+    try:
+        rows = _response_rates(
+            load_results_object(file_path), column, group_by, values, filter_expr, weight
+        )
+        receipt = {
+            "column": column,
+            **({"value": values[0]} if len(values) == 1 else {"values": values}),
+            "group_by": list(group_by),
+            "group_count": len(rows) // len(values),
+        }
+        if weight:
+            receipt["weight"] = weight
+        if output_path:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            with private_output(output_path) as temporary, temporary.open(
+                "w", newline="", encoding="utf-8"
+            ) as stream:
+                writer = csv.writer(stream)
+                writer.writerow([label for _, label in requested])
+                writer.writerows([row[key] for key, _ in requested] for row in rows)
+            # Each option repeats the same group denominator in the CSV.
+            group_rows = rows[::len(values)]
+            receipt.update(
+                path=str(output_path),
+                row_count=len(rows),
+                result_rows=sum(row["total"] for row in group_rows),
+                answered_rows=sum(row["answered"] for row in group_rows),
+            )
+        else:
+            receipt["rows"] = rows
+        output(receipt)
+    except Exception as exc:
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion="Check the Results columns, filter, and destination.",
+            exit_code=EXIT_VALIDATION,
+        )

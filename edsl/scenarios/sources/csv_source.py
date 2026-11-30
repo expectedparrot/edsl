@@ -7,6 +7,7 @@ import warnings
 from io import StringIO
 from urllib.parse import urlparse
 from collections import defaultdict
+from itertools import chain
 from typing import TYPE_CHECKING
 
 from .base import Source
@@ -20,12 +21,33 @@ if TYPE_CHECKING:
 COLUMN_TYPES = {"str": str, "int": int, "float": float}
 
 
-class CSVRowWidthWarning(UserWarning):
-    """A delimited record was skipped because it does not match the header width."""
-
-
 class ColumnTypeError(ScenarioError):
     """A requested column or its CSV value does not match the import schema."""
+
+
+class CSVRecordError(ValueError):
+    """A record cannot be read using the header's column layout."""
+
+    def __init__(
+        self,
+        message,
+        record,
+        start_line,
+        end_line,
+        *,
+        header=None,
+        fields=None,
+        **counts,
+    ):
+        super().__init__(message)
+        self.header = header
+        self.fields = fields
+        self.details = {
+            "record": record,
+            "start_line": start_line,
+            "end_line": end_line,
+            **counts,
+        }
 
 
 class DelimitedFileSource(Source):
@@ -40,6 +62,7 @@ class DelimitedFileSource(Source):
         has_header: bool = True,
         encoding: str = "utf-8",
         column_types: dict[str, str] | None = None,
+        validate_rows: bool = False,
         **kwargs,
     ):
         """
@@ -51,6 +74,7 @@ class DelimitedFileSource(Source):
             has_header: Whether the file has a header row (default is True).
             encoding: The file encoding to use (default is 'utf-8').
             column_types: Optional types keyed by CSV header before snakification.
+            validate_rows: Reject incomplete or surplus records with their source line numbers.
             **kwargs: Additional parameters for csv reader.
         """
         self.file_or_url = file_or_url
@@ -58,6 +82,7 @@ class DelimitedFileSource(Source):
         self.has_header = has_header
         self.encoding = encoding
         self.column_types = column_types or {}
+        self.validate_rows = validate_rows
         self.kwargs = kwargs
 
     @classmethod
@@ -79,9 +104,7 @@ class DelimitedFileSource(Source):
 
         return cls(file_or_url=temp_path, delimiter=",", has_header=True)
 
-    def to_scenario_list(self):
-        """Create a ScenarioList from a delimited file or URL."""
-        from ..scenario_list import ScenarioList
+    def _read_content(self):
         import requests
 
         # Check if the input is a URL
@@ -100,7 +123,12 @@ class DelimitedFileSource(Source):
         else:
             # Assume it's a file path
             try:
-                with open(self.file_or_url, "r", encoding=self.encoding) as f:
+                with open(
+                    self.file_or_url,
+                    "r",
+                    encoding=self.encoding,
+                    newline="" if self.validate_rows else None,
+                ) as f:
                     content = f.read()
             except UnicodeDecodeError:
                 # Try different encoding if specified encoding fails
@@ -110,7 +138,12 @@ class DelimitedFileSource(Source):
 
                 for encoding in encodings_to_try:
                     try:
-                        with open(self.file_or_url, "r", encoding=encoding) as f:
+                        with open(
+                            self.file_or_url,
+                            "r",
+                            encoding=encoding,
+                            newline="" if self.validate_rows else None,
+                        ) as f:
                             content = f.read()
                         break
                     except UnicodeDecodeError:
@@ -122,26 +155,81 @@ class DelimitedFileSource(Source):
             except Exception as e:
                 raise ScenarioError(f"Failed to read file: {str(e)}")
 
-        # Parse the content
-        csv_reader = csv.reader(
-            StringIO(content), delimiter=self.delimiter, **self.kwargs
+        return content
+
+    def read_table(self):
+        """Return the header and an iterator over data rows, keeping physical line locations."""
+        content = self._read_content()
+        if self.validate_rows:
+            content = content.removeprefix("\ufeff")
+        options = dict(self.kwargs)
+        if self.validate_rows:
+            options["strict"] = True
+        reader = csv.reader(
+            StringIO(content, newline=""), delimiter=self.delimiter, **options
         )
-        rows = list(csv_reader)
 
-        if not rows:
-            if self.column_types:
-                raise ColumnTypeError("Cannot type columns in a CSV without a header.")
-            return ScenarioList()
+        def records():
+            number = 0 if self.has_header else 1
+            while True:
+                start = reader.line_num + 1
+                try:
+                    row = next(reader)
+                except StopIteration:
+                    return
+                except csv.Error as exc:
+                    if not self.validate_rows:
+                        raise
+                    raise CSVRecordError(
+                        f"CSV parsing failed at lines {start}–{reader.line_num}: {exc}.",
+                        number,
+                        start,
+                        reader.line_num,
+                    ) from exc
+                if self.validate_rows and not row:
+                    continue
+                yield number, start, reader.line_num, row
+                number += 1
 
-        # Handle header row
+        source = records()
+        first = next(source, None)
+        if first is None:
+            return [], iter(())
         if self.has_header:
-            header = rows[0]
-            data_rows = rows[1:]
+            header = first[3]
         else:
-            # Auto-generate column names
-            header = [f"col{i}" for i in range(len(rows[0]))]
-            data_rows = rows
+            header = [f"col{i}" for i in range(len(first[3]))]
+            source = chain([first], source)
 
+        def data_rows():
+            for number, start, end, row in source:
+                if len(row) == len(header):
+                    yield row
+                elif self.validate_rows:
+                    raise CSVRecordError(
+                        f"Data record {number} (line {start}) has {len(row)} fields; the header has {len(header)}.",
+                        number,
+                        start,
+                        end,
+                        header=header,
+                        fields=row,
+                        expected_fields=len(header),
+                        actual_fields=len(row),
+                    )
+                else:
+                    warnings.warn(
+                        f"Skipping row with {len(row)} values (expected {len(header)})"
+                    )
+
+        return header, data_rows()
+
+    def to_scenario_list(self):
+        """Create a ScenarioList from a delimited file or URL."""
+        from ..scenario_list import ScenarioList
+
+        header, data_rows = self.read_table()
+        if not header and self.column_types:
+            raise ColumnTypeError("Cannot type columns in a CSV without a header.")
         header_counts = defaultdict(lambda: 0)
         new_header = []
         for h in header:
@@ -164,16 +252,8 @@ class DelimitedFileSource(Source):
                 raise ColumnTypeError(f"Unsupported type {kind!r} for column {column!r}. Choose str, int or float.")
             converters[column] = COLUMN_TYPES[kind]
 
-        # Create scenarios
         scenarios = []
         for record_number, row in enumerate(data_rows, start=2 if self.has_header else 1):
-            if len(row) != len(new_header):
-                warnings.warn(
-                    f"Skipping record {record_number}: found {len(row)} fields, expected {len(header)}.",
-                    CSVRowWidthWarning,
-                )
-                continue
-
             scenario_dict = dict(zip(new_header, row))
             for column, convert in converters.items():
                 value = scenario_dict[column]

@@ -116,6 +116,16 @@ class Rule:
                 )
 
             extracted_question_names = extract_variable_names(self.ast_tree)
+            # Jinja renders references inside Python string literals too. Python's
+            # AST alone treats these as constants and misses their dependencies.
+            if any(isinstance(node, ast.Constant) and isinstance(node.value, str)
+                   and "{{" in node.value for node in ast.walk(self.ast_tree)):
+                from jinja2.meta import find_undeclared_variables
+                from ...utilities.jinja import make_environment
+
+                template = make_environment().parse(self.expression)
+                embedded = find_undeclared_variables(template)
+                extracted_question_names.extend(sorted(embedded - set(extracted_question_names)))
 
             # Cache for future use
             Rule._expression_cache[self.expression] = (
