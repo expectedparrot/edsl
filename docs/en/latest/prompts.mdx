@@ -25,6 +25,20 @@ Use `Agent(instruction=...)` to change respondent instructions. Use a question's
 
 Piped answers and memory depend on earlier responses. A preview cannot show answers that have not yet been generated. Use the recorded prompts after execution to see the actual earlier answers supplied to a follow-up question. Providers may format these instructions differently, so compare prompts with the selected model in mind.
 
+### Quote a respondent’s exact wording
+
+If a respondent copies a broken email subject, the braces can be part of the evidence. In a simulated survey, put the `verbatim` filter last on the text you want the follow-up to quote.
+
+```python
+QuestionFreeText(
+    question_name="review",
+    question_text="At {{ shop }}, the customer reported «{{ reported.answer | verbatim }}». What was confusing?",
+)
+```
+
+For a respondent at Pine who entered `Thanks from {{ shop }}!`, the reviewer sees `At Pine, the customer reported «Thanks from {{ shop }}!». What was confusing?` The filter also preserves unfinished text such as `Thanks {{`. Use it on the final displayed value. Conditions and filters such as `reported.answer | length` can use the original answer directly.
+
+
 ## Inspect after execution
 
 After running the `job` above with configured model access:

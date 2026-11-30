@@ -546,7 +546,7 @@ class Coop(CoopFunctionsMixin):
                 self._logger.error(
                     f"Failed to decode server error response: {decode_error}"
                 )
-                raise CoopServerResponseError(decode_error)
+                raise CoopServerResponseError(decode_error, status_code=response.status_code)
             # print(response.text)
             if "The API key you provided is invalid" in message and check_api_key:
                 import secrets
@@ -580,7 +580,7 @@ class Coop(CoopFunctionsMixin):
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
-            raise CoopServerResponseError(message)
+            raise CoopServerResponseError(message, status_code=response.status_code)
 
     def _resolve_gcs_response(self, response: requests.Response) -> None:
         """

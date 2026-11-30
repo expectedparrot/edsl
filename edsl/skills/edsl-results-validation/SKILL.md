@@ -12,6 +12,29 @@ human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
 
+Before handing off a CSV, reopen the delivered file with `ep inspect report.csv`. Check its headers, row count and sample. A label containing a comma must round-trip as one cell. The inspection checks record layout. Verify report values separately.
+
+If the analysis depends on which question a respondent saw first, run `ep results exposure responses.ep --question shade --question lights`. Inspect recorded presentation times, ties and missing evidence. For model interviews, concurrent answers can finish in a different order from their prompts. Use the report’s separate completion-order and presentation fields.
+
+For a grouped scorecard, cross-tabulation, or pooled comparison from a saved
+Results file, `ep results sql feedback.ep --query-file analysis.sql --output report.csv`
+can write the table directly. Query `self` and use qualified names such as
+`[answer.rating]` and `[scenario.site]`. Discover the available names with
+`ep results columns --file feedback.ep`. Give report columns their desired
+headings with SQL aliases.
+
+For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
+
+For a panel or roster comparison, load the other inputs in the same query with
+`ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
+The primary wave is `self`. Use `--as spring` if an existing query calls it
+`spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
+`FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
+On a missing-column error, read the suggested field for that input. If the query
+uses an alias such as `s`, check which table the alias names before applying the hint.
+CSV identifiers stay text. Use a left join from the roster when invited people
+with no responses belong in the denominator.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:
@@ -29,6 +52,29 @@ Ask one concise question if the user's goal or the shared unit is unclear. If
 there are multiple human judgments per record, preserve them for an inter-rater
 analysis or document how adjudicated labels were made; do not silently select
 the first response or treat an unresolved majority as ground truth.
+
+For unweighted percentages of a categorical answer or checkbox choice, run
+`ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region`.
+Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
+for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
+
+For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
+weight column from the data). Report `answered` for the number of actual replies,
+`answered_weight` for the represented base, and `percent` for the weighted share.
+Repeat `--value` for several choices in the same table, for example `--value Walking --value Cycling`.
+Each group gets one row per requested choice, including choices selected by nobody.
+Use `--report-column value Choice` to label the option in a CSV. Each percentage
+uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
+The CSV receipt reports output rows, filtered Results rows and answering rows; the latter two count each source row once across choices.
+A recorded reply with weight zero still counts toward the number of replies.
+A zero represented base yields a blank percentage in CSV.
+
+For a quick count of distinct responses and group-level numeric means, use
+`ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district`.
+For a before/after comparison within groups, pass both columns with separate `--group-by` flags. Use `joint_segment_summary` for the combinations and `segment_summaries` for pooled values.
+Each segment's `count` includes every result row. Use `numeric_counts` for
+the denominator of each mean. When preparing a complete frequency table, check
+`values_truncated` and `groups_truncated` before reporting the displayed rows.
 
 ## Inspect inputs and check comparability
 
@@ -50,6 +96,8 @@ question being considered:
 | Routing and missingness | Skips, nonresponse, failed answers, and partial submissions have the same inclusion meaning. |
 | Sampling unit | Identify a human respondent, simulated agent, scenario/record, model, and iteration; determine which rows are independent. |
 | Subgroups and weights | Verify variables have the same definitions and coding on both sides; inspect missing and invalid weights. |
+
+To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. The saved task status, validation evidence, failure stage, and known provider-call count help distinguish a skip from a failure. Treat a blank with insufficient evidence as unknown. Use the recorded cause when deciding which respondents enter a denominator.
 
 Stop or narrow the analysis when a material mismatch remains. Explain the
 mismatch and either harmonize it with a documented rule, compare only the
@@ -122,6 +170,8 @@ missing-answer rule, weight variable, subgroup definitions, resampling unit,
 metric, random seed, and number of resamples. Do not claim representativeness or
 population validity from a convenience sample or a distance score alone.
 
+For a small preview, run `ep results head results.ep --limit 2`. For a handoff, `ep results export results.ep --column "answer.*" --limit 10 --output preview.csv` writes up to ten matching rows. Use `--limit 0` for a header-only CSV. The Results path can also be supplied with `--file`.
+
 ## Deliverables
 
 Create a reproducible analysis script and save outputs beside it, typically:
@@ -141,3 +191,5 @@ cannot establish.
 
 Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
+
+For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps.

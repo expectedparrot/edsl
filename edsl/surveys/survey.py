@@ -2371,9 +2371,15 @@ class Survey(Base):
         return combined
 
     def move_question(self, identifier: Union[str, int], new_index: int) -> Survey:
-        """
-        >>> from edsl import QuestionMultipleChoice, Survey
-        >>> s = Survey.example()
+        """Move a question to a zero-based position, in place.
+
+        Default routing follows the new order. A before-rule pointing to the
+        immediate successor skips one question in the new order. Other jumps
+        retain their destinations. Instructions stay at their positions.
+        A move that breaks a dependency or splits a group raises before editing.
+
+        >>> from edsl import Survey
+        >>> s = Survey(Survey.example().questions)
         >>> s.question_names
         ['q0', 'q1', 'q2']
         >>> s.move_question("q0", 2).question_names

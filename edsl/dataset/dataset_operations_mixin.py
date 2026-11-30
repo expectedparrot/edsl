@@ -12,6 +12,7 @@ ScenarioList, AgentList) to share the same data manipulation interface, enabling
 fluid operations across different parts of the EDSL ecosystem.
 """
 
+from contextlib import closing
 import io
 import warnings
 import textwrap
@@ -31,6 +32,34 @@ if TYPE_CHECKING:
     from .dataset import Dataset
     from ..scenarios import ScenarioList
     from ..jobs import Job  # noqa: F401
+
+
+def _sqlite_value(value):
+    """Bind native cells without guessing types from their printed representation."""
+    if isinstance(value, int) and not -(2**63) <= value < 2**63:
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bytes)):
+        return value
+    if isinstance(value, (list, dict, tuple)):
+        import json
+
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)
+
+
+def _add_sqlite_table(connection, name, columns, rows):
+    """Add one wide table. Bind cell values and quote all identifiers."""
+    def quote(identifier):
+        return '"' + identifier.replace('"', '""') + '"'
+
+    table = quote(name)
+    fields = ", ".join(quote(col) for col in columns)
+    connection.execute(f"CREATE TABLE {table} ({fields})")
+    placeholders = ", ".join("?" for _ in columns)
+    connection.executemany(
+        f"INSERT INTO {table} VALUES ({placeholders})",
+        (tuple(_sqlite_value(cell) for cell in row) for row in rows),
+    )
 
 
 class DataOperationsBase:
@@ -461,15 +490,12 @@ class DataOperationsBase:
         import csv
         import sqlite3
 
-        # Use to_csv to serialize all data to strings (handles complex objects)
-        csv_string = self.to_csv(remove_prefix=(remove_prefix and shape == "wide")).text
-        reader = csv.reader(io.StringIO(csv_string))
-        columns = next(reader)
-        rows = list(reader)
-
         conn = sqlite3.connect(":memory:")
-
         if shape == "long":
+            csv_string = self.to_csv(remove_prefix=False).text
+            reader = csv.reader(io.StringIO(csv_string))
+            columns = next(reader)
+            rows = list(reader)
             conn.execute(
                 "CREATE TABLE self (row_number INTEGER, key TEXT, value TEXT, data_type TEXT)"
             )
@@ -490,24 +516,8 @@ class DataOperationsBase:
                     )
                     row_num += 1
         else:
-            quoted_cols = [f'"{c}"' for c in columns]
-            conn.execute(f"CREATE TABLE self ({', '.join(quoted_cols)})")
-            placeholders = ", ".join(["?"] * len(columns))
-            for row in rows:
-                # Try to convert numeric strings back to numbers
-                typed_row = []
-                for val in row:
-                    if val == "":
-                        typed_row.append(None)
-                    else:
-                        try:
-                            typed_row.append(int(val))
-                        except ValueError:
-                            try:
-                                typed_row.append(float(val))
-                            except ValueError:
-                                typed_row.append(val)
-                conn.execute(f"INSERT INTO self VALUES ({placeholders})", typed_row)
+            columns, rows = self.make_tabular(remove_prefix=remove_prefix)
+            _add_sqlite_table(conn, "self", columns, rows)
 
         conn.commit()
         return conn
@@ -566,10 +576,10 @@ class DataOperationsBase:
             >>> len(r.sql("SELECT * FROM self", shape="long")) > len(r)
             True
         """
-        conn = self._db(remove_prefix=remove_prefix, shape=shape)
-        cursor = conn.execute(query)
-        col_names = [desc[0] for desc in cursor.description]
-        rows = cursor.fetchall()
+        with closing(self._db(remove_prefix=remove_prefix, shape=shape)) as conn:
+            cursor = conn.execute(query)
+            col_names = [desc[0] for desc in cursor.description]
+            rows = cursor.fetchall()
         from .dataset import Dataset
 
         if transpose or transpose_by:
