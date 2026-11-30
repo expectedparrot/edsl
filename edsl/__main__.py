@@ -295,6 +295,9 @@ def scenarios(ctx):
 def surveys(ctx):
     """Create and inspect Survey objects.
 
+    In a simulated survey, quote a previous answer exactly with
+    {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
+
     Web survey settings such as pages, styling, and the respondent Back button
     live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
 

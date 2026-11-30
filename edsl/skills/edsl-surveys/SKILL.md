@@ -37,6 +37,8 @@ row, use `checkbox_matrix`. Compare the related types with
 
 EDSL questions are stateless by default. When a later question depends on an earlier choice, pipe each relevant answer into its question text with `{{ question_name.answer }}` or use an appropriate memory mode. Do not add unrelated prior answers.
 
+For simulated surveys that quote a previous free-text answer exactly, use `{{ reported.answer | verbatim }}` in the follow-up. This keeps literal placeholders, template-like text and unfinished braces in pasted email subjects, receipts or code. Put `verbatim` last when displaying a transformed value. Check both the recorded user prompt and question text with a sample that actually contains braces.
+
 For a checkbox with hard selection limits, set `min_selections` and
 `max_selections` and keep `permissive` false. Set `permissive` true for
 advisory counts. The checkbox still requires choices from its option list.
