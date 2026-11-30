@@ -155,18 +155,15 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "ModelList":
-        data.update(
-            {
-                "model_count": len(obj),
-                "models": [
-                    {
-                        "model_name": getattr(model, "model", None),
-                        "service_name": getattr(model, "_inference_service_", None),
-                    }
-                    for model in list(obj)[:sample or len(obj)]
-                ],
-            }
-        )
+        from edsl.cli_commands.models import saved_model_settings
+
+        models = [saved_model_settings(model) for model in obj[:sample]]
+        data.update({
+            "model_count": len(obj),
+            "models": models,
+            "sample_count": len(models),
+            "models_not_shown": len(obj) - len(models),
+        })
     elif class_name == "Jobs":
         from edsl.language_models.output_token_policy import model_token_policy
 

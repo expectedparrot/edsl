@@ -2025,6 +2025,106 @@ class TestValidate:
 # ---------------------------------------------------------------------------
 
 class TestModels:
+    def test_saved_judgment_model_settings(self, tmp_path):
+        from edsl import ModelList
+        from edsl.evaluations.model import JudgmentModel
+
+        source = tmp_path / "judges.ep"
+        ModelList([JudgmentModel()]).git.save(source, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["inspect", str(source)])
+        assert result.exit_code == 0, result.output
+        model, = json.loads(result.stdout)["data"]["models"]
+        assert model == {"model_name": "jev-latest", "service_name": "typesafe", "parameters": {}}
+        target = tmp_path / "judges.csv"
+        result = runner.invoke(cli_module.app, ["models", "export", str(source), "--output", str(target)])
+        assert result.exit_code == 0, result.output
+        assert "typesafe" in target.read_text()
+
+    def test_inspect_saved_model_conditions(self, tmp_path):
+        from edsl import Model, ModelList
+
+        models = ModelList([
+            Model("gpt-4o-mini", service_name="openai", temperature=t, max_tokens=n)
+            for t, n in [(0, 128), (0.8, 128), (0, 256), (0, 512)]
+        ])
+        path = tmp_path / "lineup.ep"
+        models.git.save(path)
+        for options, shown in [([], 3), (["--sample", "0"], 0), (["--sample", "8"], 4)]:
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(path), *options])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["model_count"] == 4
+            assert data["sample_count"] == shown
+            assert data["models_not_shown"] == 4 - shown
+            assert data["models"] == [
+                {"model_name": model.model, "service_name": "openai", "parameters": model.parameters}
+                for model in models[:shown]
+            ]
+
+    def test_model_settings_csv(self, tmp_path):
+        import csv
+        from edsl import Model, ModelList
+
+        first = Model("test", canned_response="one, two")
+        second = Model("test", canned_response="three")
+        second.parameters.update({"details": [1, "two"], "model_name": "custom"})
+        source = tmp_path / "models.ep"
+        ModelList([first, second]).git.save(source)
+        original = source.read_bytes()
+        target = tmp_path / "nested" / "handoff.csv"
+        args = ["models", "export", str(source), "--output", str(target)]
+        fields = ["model_name", "canned_response", "details", "parameters.model_name"]
+        selection = [arg for field in fields for arg in ("--column", field)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + selection)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["columns"] == fields
+        with target.open(newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                fields, ["test", "one, two", "", ""], ["test", "three", '[1, "two"]', "custom"]
+            ]
+        exported = target.read_bytes()
+        result = runner.invoke(cli_module.app, args + ["--column", "missing"])
+        assert result.exit_code == 2
+        assert "canned_response" in json.loads(result.stdout)["error"]["suggestion"]
+        assert target.read_bytes() == exported
+        assert runner.invoke(cli_module.app, args[:-1] + [str(source)]).exit_code == 2
+        assert source.read_bytes() == original
+
+    def test_model_settings_export_empty_and_wrong_type(self, tmp_path):
+        from edsl import ModelList, Survey
+
+        source = tmp_path / "models.json"
+        source.write_text(json.dumps(ModelList([]).to_dict()))
+        target = tmp_path / "settings.csv"
+        runner = CliRunner()
+        args = ["models", "export", str(source), "--output", str(target)]
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+        source.write_text(json.dumps(Survey.example().to_dict()))
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 2
+        assert "Survey" in json.loads(result.stdout)["error"]["message"]
+        assert target.read_text().splitlines() == ["model_name,service_name"]
+
+    def test_inspect_masks_model_authentication_parameters(self):
+        from edsl.cli_commands.models import _inspection_parameters
+
+        assert _inspection_parameters({
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": {"Authorization": "example"},
+            "options": [{"api-key": "example", "top_p": 0}],
+        }) == {
+            "max_tokens": 128,
+            "stop_token": "</s>",
+            "extra_headers": "***",
+            "options": [{"api-key": "***", "top_p": 0}],
+        }
+
     @pytest.fixture
     def fake_model_catalog(self, monkeypatch, tmp_path):
         import edsl.coop
