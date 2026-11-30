@@ -141,8 +141,9 @@ class FileStore(Scenario):
             or _suffix_mime_types.get((self.suffix or "").lower())
             or "application/octet-stream"
         )
-        self.base64_string = base64_string or self.encode_file_to_base64_string(
-            path or ""
+        self.base64_string = (
+            self.encode_file_to_base64_string(path or "")
+            if base64_string is None else base64_string
         )
         self.external_locations = external_locations or {}
 
@@ -668,29 +669,14 @@ class FileStore(Scenario):
         return self._html_download_link(self.path)
 
     def encode_file_to_base64_string(self, file_path: str):
-        try:
-            # Attempt to open the file in text mode
-            with open(file_path, "r") as text_file:
-                # Read the text data
-                text_data = text_file.read()
-                # Encode the text data to a base64 string
-                base64_encoded_data = base64.b64encode(text_data.encode("utf-8"))
-        except UnicodeDecodeError:
-            # If reading as text fails, open the file in binary mode
-            with open(file_path, "rb") as binary_file:
-                # Read the binary data
-                binary_data = binary_file.read()
-                # Encode the binary data to a base64 string
-                base64_encoded_data = base64.b64encode(binary_data)
+        with open(file_path, "rb") as stream:
+            content = stream.read()
+        if not self.binary:
+            try:
+                content.decode("utf-8")
+            except UnicodeDecodeError:
                 self.binary = True
-        # Convert the base64 bytes to a string
-        except FileNotFoundError:
-            print(f"File not found: {file_path}")
-            print("Current working directory:", os.getcwd())
-            raise
-        base64_string = base64_encoded_data.decode("utf-8")
-
-        return base64_string
+        return base64.b64encode(content).decode("ascii")
 
     def open(self) -> "IO":
         if self.binary:
@@ -708,9 +694,6 @@ class FileStore(Scenario):
         Returns:
             str: The path to the written file.
         """
-        # Determine the mode based on binary flag
-        mode = "wb" if self.binary else "w"
-
         # If no filename provided, create a temporary file
         if filename is None:
             from tempfile import NamedTemporaryFile
@@ -718,18 +701,8 @@ class FileStore(Scenario):
             with NamedTemporaryFile(delete=False, suffix="." + self.suffix) as f:
                 filename = f.name
 
-        # Write the content using the appropriate mode
-        try:
-            with open(filename, mode) as f:
-                content = self.open().read()
-                # For text mode, ensure we're writing a string
-                if not self.binary and isinstance(content, bytes):
-                    content = content.decode("utf-8")
-                f.write(content)
-                # print(f"File written to {filename}")
-        except Exception as e:
-            print(f"Error writing file: {e}")
-            raise
+        with open(filename, "wb") as f:
+            f.write(base64.b64decode(self.base64_string))
 
         return filename
 
@@ -772,29 +745,8 @@ class FileStore(Scenario):
     def to_tempfile(self, suffix=None):
         if suffix is None:
             suffix = self.suffix
-        if self.binary:
-            file_like_object = self.base64_to_file(self.base64_string, is_binary=True)
-        else:
-            file_like_object = self.base64_to_text_file(self.base64_string)
-
-        # Create a named temporary file
-        # We need different parameters for binary vs text mode
-        if self.binary:
-            temp_file = tempfile.NamedTemporaryFile(
-                delete=False, suffix="." + suffix, mode="wb"
-            )
-        else:
-            temp_file = tempfile.NamedTemporaryFile(
-                delete=False, suffix="." + suffix, encoding="utf-8", mode="w"
-            )
-
-        if self.binary:
-            temp_file.write(file_like_object.read())
-        else:
-            temp_file.write(file_like_object.read())
-
-        temp_file.close()
-
+        with tempfile.NamedTemporaryFile(delete=False, suffix="." + suffix) as temp_file:
+            temp_file.write(base64.b64decode(self.base64_string))
         return temp_file.name
 
     def view(self) -> None:

@@ -289,7 +289,7 @@ class DemandResponseValidator(ResponseValidatorABC):
 
 class QuestionDemand(QuestionBase):
     """
-    A question that prompts the agent to provide quantities demanded at different prices.
+    Collect the quantity a respondent would buy at each of several prices.
 
     QuestionDemand is designed for economic scenarios where you want to understand
     how demand varies with price. The agent provides a quantity they would purchase

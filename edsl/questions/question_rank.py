@@ -109,6 +109,7 @@ def create_response_model(
                                 "msg": f"Expected exactly {num_selections} selections, got {len(answer)}",
                                 "input": answer,
                                 "ctx": {
+                                    "error": f"Expected {num_selections} selections, got {len(answer)}",
                                     "expected": num_selections,
                                     "actual": len(answer),
                                 },
@@ -123,7 +124,7 @@ def create_response_model(
                     )
 
             # Check for duplicates
-            if len(answer) != len(set(answer)):
+            if any(item in answer[:index] for index, item in enumerate(answer)):
                 validation_error = ValidationError.from_exception_data(
                     title="RankResponse",
                     line_errors=[
@@ -158,7 +159,7 @@ def create_response_model(
                                     "loc": ("answer", idx),
                                     "msg": f"Value {item} is not a valid choice",
                                     "input": item,
-                                    "ctx": {"allowed_values": choice_tuple},
+                                    "ctx": {"error": f"Invalid choice: {item!r}", "allowed_values": choice_tuple},
                                 }
                             ],
                         )
