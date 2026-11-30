@@ -114,7 +114,7 @@ def create_checkbox_matrix_response(
 
 
 class QuestionCheckboxMatrix(QuestionBase):
-    """A grid question allowing multiple selected options in each row.
+    """A checkbox grid with fixed row labels and multiple selections per row.
 
     Answers are dictionaries mapping each row label to a list of selected option
     values, for example ``{"Monday": ["Exercise", "Cooking"]}``.
