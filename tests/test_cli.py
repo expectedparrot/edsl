@@ -887,6 +887,46 @@ class TestObjectTransformCli:
         assert problem["details"] == [{"field": flags[1], "record": 1, "available_columns": ["name", "badge_id", "shift"]}]
         assert path.read_bytes() == b"previous contents"
 
+    def test_agents_transform_keep_mixed_names_and_directions(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        source = tmp_path / "panel.ep"
+        destination = tmp_path / "brief.ep"
+        panel = AgentList([
+            Agent(name="007", instruction="Use the dispatch log.", traits={"role": "lead", "phone": "X1"},
+                  codebook={"role": "Job", "phone": "Extension"}),
+            Agent(traits={"role": "driver", "region": "N"}, codebook={"role": "Job", "region": "Area"}),
+        ])
+        panel.git.save(source)
+        original_bytes = source.read_bytes()
+        args = ["agents", "transform", str(source), "--output", str(destination)]
+        result = CliRunner().invoke(cli_module.app, [*args, "--keep", "name", "--keep", "instruction", "--keep", "role"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["warnings"] == []
+        kept = AgentList.git.load(destination, sync_coop=False)
+        assert [a.name for a in kept] == ["007", None]
+        assert [a.instruction for a in kept] == [a.instruction for a in panel]
+        assert [a.set_instructions for a in kept] == [True, False]
+        assert [a.traits for a in kept] == [{"role": "lead"}, {"role": "driver"}]
+        assert [a.codebook for a in kept] == [{"role": "Job"}, {"role": "Job"}]
+        assert source.read_bytes() == original_bytes
+
+        mixed = CliRunner().invoke(cli_module.app, [
+            *args, "--select", "role", "--keep", "name", "--keep", "instruction",
+        ])
+        assert mixed.exit_code == 0, mixed.output
+        assert AgentList.git.load(destination, sync_coop=False).to_dict() == kept.to_dict()
+
+        before = destination.read_bytes()
+        invalid = CliRunner().invoke(cli_module.app, [*args, "--keep", "rol"])
+        assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
+        assert destination.read_bytes() == before
+
+        selected = CliRunner().invoke(cli_module.app, [*args, "--select", "role"])
+        assert selected.exit_code == 0, selected.output
+        assert "--keep name --keep instruction" in json.loads(selected.stdout)["warnings"][0]
+        assert AgentList.git.load(destination, sync_coop=False)[0].name is None
+
     def test_inspect_agent_protocol_and_sample_coverage(self, tmp_path):
         from edsl import Agent, AgentList
 
