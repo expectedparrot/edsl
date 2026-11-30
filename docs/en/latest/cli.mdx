@@ -156,6 +156,25 @@ If stdout cannot be parsed as JSON, treat it as a command failure and inspect st
 
 ## Create and validate study objects
 
+### Check a CSV before importing or sharing it
+
+```sh
+ep inspect roster.csv --sample 3
+ep agents create --from-csv roster.csv --name-field worker_id --output roster.ep
+```
+
+Inspection checks every data record and returns the original headers, row count,
+column count, and a sample of cells as text. Use `--sample 0` for counts only.
+Quoted commas, quotes and line breaks belong to the same field. An empty cell
+still counts as a field, and completely blank physical lines between records
+are ignored. A width mismatch or a CSV parsing error returns `INVALID_CSV`
+with exit code 5. Its details locate the first bad record by one-based data
+record number and physical start and end lines (record 0 means the header).
+On a width mismatch, inspection also includes the first 12 header and record cells, each limited to 100 characters. Use `--sample 0` to suppress those values.
+Both `ep agents create --from-csv` and `ep scenarios create --from-csv` check
+the input before saving, preserving any previous output if a record fails.
+Inspection checks structure. Values and calculations need their own checks.
+
 Use `ep surveys check-answers signup.ep --cases checks.json` to try concrete
 answers on a saved survey. Each checkbox observation includes the submitted
 selection count. If a checkbox accepts more or fewer selections than its saved

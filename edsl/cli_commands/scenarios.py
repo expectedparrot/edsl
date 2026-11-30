@@ -10,6 +10,8 @@ import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_any_object, output, raw_output_written, save_edsl_object
 
+from .csv_inspection import CSVRecordError, report_csv_error
+
 
 def register(scenarios_group: click.Group) -> None:
     from .scenario_files import embed_file_columns, scenario_files
@@ -17,7 +19,7 @@ def register(scenarios_group: click.Group) -> None:
     scenarios_group.add_command(scenario_files)
 
     @scenarios_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records. Use ep inspect FILE.csv to check the layout.")
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--from-file", "file_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed one original file per scenario. Repeat for multiple PDFs, images, or other documents.")
     @click.option("--file-key", default=None, help="Scenario field for --from-file attachments (default: file).")
@@ -95,7 +97,7 @@ def register(scenarios_group: click.Group) -> None:
             from edsl import FileStore, Scenario, ScenarioList
 
             if csv_path:
-                scenarios = ScenarioList.from_source("csv", csv_path, snakify=snakify)
+                scenarios = ScenarioList.from_source("csv", csv_path, snakify=snakify, validate_rows=True)
                 source = csv_path
             elif xlsx_path:
                 kwargs = {"snakify": snakify}
@@ -156,6 +158,8 @@ def register(scenarios_group: click.Group) -> None:
                     command.extend(["--id-field", id_field])
                 data["commands"] = {"files": shlex.join(command)}
             output(data)
+        except CSVRecordError as exc:
+            report_csv_error(exc, csv_path)
         except SystemExit:
             raise
         except Exception as e:

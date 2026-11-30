@@ -71,7 +71,7 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local object, UUID, URL, or shared owner/alias.
+        """Inspect a local object, UUID, URL, or shared owner/alias, or check the records in a local CSV.
 
         \b
         Examples:
@@ -84,11 +84,20 @@ def register(app: click.Group) -> None:
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
+          ep inspect roster.csv --sample 3
           ep inspect prompt.json
 
         For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
         try:
+            path = Path(target)
+            if path.suffix.lower() == ".csv" and path.is_file():
+                if markdown or page is not None or page_size is not None or save_path or object_type or ref is not None:
+                    error("USAGE_ERROR", "Use --sample N to preview a CSV file.", exit_code=EXIT_USAGE)
+                from .csv_inspection import inspect_csv
+
+                output(inspect_csv(path, 3 if sample is None else max(0, sample)))
+                return
             if markdown and (sample is not None or save_path == "-"):
                 error(
                     "USAGE_ERROR",

@@ -9,6 +9,8 @@ import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, load_any_object, output, raw_output_written, read_text_or_value, save_edsl_object
 
+from .csv_inspection import CSVRecordError, report_csv_error
+
 
 def register(agents_group: click.Group) -> None:
     from .humanize_contacts import check_contacts
@@ -16,7 +18,7 @@ def register(agents_group: click.Group) -> None:
     agents_group.add_command(check_contacts)
 
     @agents_group.command("create")
-    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Create from a CSV file.")
+    @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records. Use ep inspect FILE.csv to check the layout.")
     @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Create from an Excel file.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
@@ -85,7 +87,7 @@ def register(agents_group: click.Group) -> None:
                 kwargs["codebook"] = codebook
 
             if csv_path:
-                agents = AgentList.from_source("csv", csv_path, **kwargs)
+                agents = AgentList.from_source("csv", csv_path, validate_rows=True, **kwargs)
                 source = csv_path
             else:
                 if name_field or require_unique_names:
@@ -134,6 +136,8 @@ def register(agents_group: click.Group) -> None:
                 suggestion="Check the source column names passed to --name-field and --select.",
                 exit_code=EXIT_VALIDATION,
             )
+        except CSVRecordError as exc:
+            report_csv_error(exc, csv_path)
         except SystemExit:
             raise
         except Exception as e:
