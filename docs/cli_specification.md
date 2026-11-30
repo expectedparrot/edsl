@@ -511,7 +511,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Description |
 |------|-------------|
-| `--file` | Path to serialized Results `.ep`, JSON, or JSON.gz |
+| `FILE` or `--file FILE` | One serialized Results `.ep`, JSON, or JSON.gz input |
 
 ```json
 {
@@ -532,7 +532,7 @@ Load a serialized Results `.ep`, JSON, or JSON.gz file and run select/filter/ord
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--file` | | Path to serialized Results `.ep`, JSON, or JSON.gz (required) |
+| `FILE` or `--file FILE` | | One serialized Results `.ep`, JSON, or JSON.gz input |
 | `--column` | | Column to select; repeat for multiple columns. Supports wildcards like `"answer.*"` |
 | `--filter` | `-f` | Filter expression using EDSL's existing expression syntax |
 | `--order_by` | | Sort by column |

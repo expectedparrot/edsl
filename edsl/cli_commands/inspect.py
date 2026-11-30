@@ -41,7 +41,7 @@ def register(app: click.Group) -> None:
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON samples, including survey questions with wording and choices (default 3).",
+        help="Number of JSON samples (default 3), including survey questions with wording and choices. Results show answer rows only when requested.",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -124,13 +124,13 @@ def register(app: click.Group) -> None:
                     _save_inspected(obj, save_path, ref)
                 click.echo(rendered)
                 return
-            data = _summary(obj, sample=3 if sample is None else max(0, sample))
+            data = _summary(obj, sample=sample, target=target)
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
                 review = f"ep results review {shlex.quote(local_target)}"
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
-                    "commands": {"review": review},
+                    "commands": {"review": review, **data.pop("commands", {})},
                     "command_templates": {
                         "counts_and_means_by_group": by_group,
                         "counts_and_means_by_two_groups": f"{by_group} --group-by SECOND_GROUP_COLUMN",
@@ -209,7 +209,9 @@ def _save_inspected(obj, save_path: str, ref: str | None):
     return {**saved, "path": str(destination)}
 
 
-def _summary(obj, sample: int) -> dict:
+def _summary(obj, sample: int | None, target: str | None = None) -> dict:
+    explicit_sample = sample is not None
+    sample = 3 if sample is None else max(0, sample)
     class_name = type(obj).__name__
     data = {
         "object_type": class_name,
@@ -287,12 +289,25 @@ def _summary(obj, sample: int) -> dict:
         )
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
+        answers = [c for c in columns if c.startswith("answer.")]
+        if explicit_sample:
+            data["sample"] = [
+                {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}
+                for row in islice(obj, sample)
+            ]
+        if target and Path(target).exists() and any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
+            command = ["ep", "results", "select", "--file", target]
+            for family in ("scenario", "answer"):
+                if any(c.startswith(family + ".") for c in columns):
+                    command.extend(["--column", family + ".*"])
+            command.extend(["--column", "prompt.*_user_prompt", "--limit", str(sample or 3)])
+            data["commands"] = {"inspect_recorded_prompts": shlex.join(command)}
         data.update(
             {
                 "result_count": len(obj),
                 "completion": obj.completion_summary(),
                 "columns": columns,
-                "answer_columns": [c for c in columns if c.startswith("answer.")],
+                "answer_columns": answers,
                 "scenario_columns": [c for c in columns if c.startswith("scenario.")],
                 "agent_columns": [c for c in columns if c.startswith("agent.")],
                 "model_columns": [c for c in columns if c.startswith("model.")],

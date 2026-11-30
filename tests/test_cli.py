@@ -1181,6 +1181,36 @@ class TestObjectTransformCli:
         assert len(scenarios) == 1
         assert set(dict(scenarios[0])) == {"topic", "tone"}
 
+    def test_inspect_results_samples_and_replays_recorded_prompts(self, tmp_path):
+        import shlex
+        from edsl import Model, QuestionFreeText, ScenarioList
+
+        q = QuestionFreeText(question_name="commentary", question_text="Comment on {{ town }}.")
+        results = q.by(ScenarioList.from_list("town", ["West", "East"])).by(Model("test")).run(
+            disable_remote_inference=True, disable_remote_cache=True, cache=False,
+        )
+        results[1]["prompt"].pop("commentary_user_prompt")
+        results[1].answer["commentary"] = None
+        path = str(tmp_path / "resident's pilot.ep")
+        results.git.save(path)
+        def call(*args):
+            reply = CliRunner().invoke(cli_module.app, list(args))
+            assert reply.exit_code == 0, reply.output
+            return json.loads(reply.output)["data"]
+
+        assert "sample" not in call("inspect", path)
+        assert call("inspect", path, "--sample", "0")["sample"] == []
+        one = call("inspect", path, "--sample", "1")
+        assert one["sample"] == [{"answer.commentary": results[0].answer["commentary"]}]
+        two = call("inspect", path, "--sample", "2")
+        assert two["sample"][1] == {"answer.commentary": None}
+        command = shlex.split(two["commands"]["inspect_recorded_prompts"])
+        assert command[0] == "ep"
+        rows = call(*command[1:])["data"]
+        assert [r["scenario.town"] for r in rows] == ["West", "East"]
+        assert "Comment on West." in rows[0]["prompt.commentary_user_prompt"]
+        assert rows[1]["prompt.commentary_user_prompt"] is None
+
     def test_inspect_can_save_copy(self, tmp_path):
         from edsl.surveys import Survey
 
@@ -7168,6 +7198,82 @@ class TestResults:
         data = out["data"]["data"]
         assert isinstance(data, list)
         assert len(data) > 0
+
+    @pytest.mark.parametrize("command, flags", [
+        ("columns", []), ("select", ["--column", "answer.q0"]),
+        ("head", ["--limit", "1", "--column", "answer.q0"]),
+        ("sample", ["--limit", "1", "--column", "answer.q0"]),
+        ("summary", []), ("review", ["--column", "answer.q0"]),
+        ("values", ["--column", "answer.q0"]), ("first", ["--column", "answer.q0"]),
+        ("cost", []), ("export", []),
+    ])
+    def test_results_input_spellings_agree(self, results_file, tmp_path, command, flags):
+        if command == "export":
+            flags = ["--output", str(tmp_path / "answers.csv")]
+        runner = CliRunner()
+        positional = runner.invoke(cli_module.app, ["results", command, results_file, *flags])
+        option = runner.invoke(cli_module.app, ["results", command, *flags, "--file", results_file])
+        assert positional.exit_code == option.exit_code == 0, (positional.output, option.output)
+        assert json.loads(positional.stdout) == json.loads(option.stdout)
+
+    @pytest.mark.parametrize("command", ["columns", "select"])
+    def test_results_preserve_stdin(self, results_file, command):
+        runner = CliRunner()
+        for args in (["-"], ["--file", "-"]):
+            response = runner.invoke(cli_module.app, ["results", command, *args], input=Path(results_file).read_text())
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["status"] == "ok"
+
+    def test_results_report_missing_and_duplicate_input(self, results_file):
+        runner = CliRunner()
+        for args in ([], [results_file, "--file", results_file], ["--file", results_file, "--file", results_file]):
+            response = runner.invoke(cli_module.app, ["results", "columns", *args])
+            assert response.exit_code == 2, response.output
+            problem = json.loads(response.stdout)["error"]
+            assert problem["code"] == "USAGE_ERROR"
+            assert "--file" in problem["message"] + problem["suggestion"]
+
+    @pytest.mark.parametrize("command", ["head", "sample"])
+    def test_results_limit_alias(self, results_file, command):
+        runner = CliRunner()
+        for flag in ("--rows", "--limit"):
+            response = runner.invoke(cli_module.app, ["results", command, results_file, flag, "0"])
+            assert response.exit_code == 0, response.output
+            assert json.loads(response.stdout)["data"]["data"] == []
+
+    def test_export_limit_applies_after_filter(self, tmp_path):
+        from edsl import Results
+
+        results = Results.example()
+        field = "how_feeling"
+        assert len(results) >= 3
+        target = "included"
+        for index, row in enumerate(results):
+            row.answer[field] = target if index in (1, 2) else "other"
+            row.answer["record_id"] = index
+        path = tmp_path / "records.json"
+        path.write_text(json.dumps(results.to_dict(), default=str))
+        dest = tmp_path / "selected.json"
+        args = [
+            "results", "export", str(path), "--column", "answer.record_id",
+            "--filter", f"answer.{field} == {target!r}", "--format", "json", "--output", str(dest),
+        ]
+        runner = CliRunner()
+        limited = runner.invoke(cli_module.app, [*args, "--limit", "1"])
+        assert limited.exit_code == 0, limited.output
+        assert json.loads(limited.stdout)["data"]["row_count"] == 1
+        assert json.loads(dest.read_text()) == [{"answer.record_id": 1}]
+        empty = runner.invoke(cli_module.app, [*args, "--limit", "0"])
+        assert empty.exit_code == 0 and json.loads(dest.read_text()) == []
+
+    def test_zero_limit_export_keeps_csv_header(self, results_file, tmp_path):
+        path = tmp_path / "headers.csv"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", results_file, "--column", "answer.q0", "--limit", "0", "--output", str(path),
+        ])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert path.read_text().splitlines() == ["answer.q0"]
 
     def test_select_wildcard(self, results_file):
         out = run_cli("results", "select", "--file", results_file, "--column", "answer.*")
