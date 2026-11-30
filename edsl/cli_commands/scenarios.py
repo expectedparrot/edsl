@@ -25,7 +25,9 @@ def register(scenarios_group: click.Group) -> None:
     @click.option("--file-column", "file_columns", multiple=True, help="Embed files named in this CSV or XLSX column. Use the imported field name. Paths are relative to the table folder. Repeat for more columns.")
     @click.option("--from-image", "image_paths", multiple=True, type=click.Path(exists=True), help="Image file to include. Repeat for multiple images.")
     @click.option("--from-json", "json_source", default=None, help="JSON string or path containing a list of scenario dicts.")
+    @click.option("--from-jsonl", "jsonl_path", type=click.Path(exists=True, dir_okay=False), help="Read one JSON object per line, or restore EDSL ScenarioList JSONL.")
     @click.option("--from-list", "list_values", multiple=True, help="Value for one-field scenarios. Repeat for multiple values.")
+    @click.option("--filter", "filter_expression", help="Keep matching rows before saving. Uses the same expressions as scenarios transform.")
     @click.option("--field", "list_field", default="value", show_default=True, help="Field name for --from-list.")
     @click.option("--sheet", default=None, help="Excel sheet name.")
     @click.option("--snakify/--no-snakify", default=True, show_default=True, help="Normalize field names when supported.")
@@ -41,6 +43,8 @@ def register(scenarios_group: click.Group) -> None:
         file_columns: tuple[str, ...],
         id_field: str | None,
         json_source: str | None,
+        jsonl_path: str | None,
+        filter_expression: str | None,
         list_values: tuple[str, ...],
         list_field: str,
         sheet: str | None,
@@ -49,7 +53,7 @@ def register(scenarios_group: click.Group) -> None:
         filename_key: str,
         output_path: str,
     ):
-        """Create a ScenarioList from tabular data or file attachments.
+        """Import and optionally filter JSON Lines, tabular records, images, or file attachments.
 
         \b
         Examples:
@@ -60,6 +64,7 @@ def register(scenarios_group: click.Group) -> None:
           ep scenarios create --from-csv placements.csv --file-column artwork --output placements.ep
           ep scenarios create --from-image chart.png --from-image map.png --image-key image --filename-key source_file --output image_scenarios.ep
           ep scenarios create --from-json scenarios.json --output scenarios.ep
+          ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
           ep scenarios create --from-list AI --from-list Climate --field topic --output scenarios.ep
           ep scenarios create --from-csv topics.csv --output -
 
@@ -68,11 +73,11 @@ def register(scenarios_group: click.Group) -> None:
           ep inspect scenarios.ep
           ep run --survey survey.ep --scenario_list scenarios.ep --model gpt-4o
         """
-        source_count = sum(bool(value) for value in (csv_path, xlsx_path, image_paths, file_paths, json_source, list_values))
+        source_count = sum(bool(value) for value in (csv_path, xlsx_path, image_paths, file_paths, json_source, jsonl_path, list_values))
         if source_count != 1:
             error(
                 "USAGE_ERROR",
-                "Provide exactly one source: --from-csv, --from-xlsx, --from-file, --from-image, --from-json, or --from-list.",
+                "Provide exactly one source: --from-csv, --from-xlsx, --from-file, --from-image, --from-json, --from-jsonl, or --from-list.",
                 exit_code=EXIT_USAGE,
             )
 
@@ -98,6 +103,14 @@ def register(scenarios_group: click.Group) -> None:
                     kwargs["sheet_name"] = sheet
                 scenarios = ScenarioList.from_source("excel", xlsx_path, **kwargs)
                 source = xlsx_path
+            elif jsonl_path:
+                if output_path != "-" and Path(jsonl_path).resolve() == Path(output_path).resolve():
+                    error("USAGE_ERROR", "Choose an output path different from the JSON Lines input.", exit_code=EXIT_USAGE)
+                try:
+                    scenarios = ScenarioList.from_jsonl(Path(jsonl_path))
+                except ValueError as exc:
+                    error("INVALID_JSONL", str(exc), suggestion="Check the reported record in the JSON Lines file.", exit_code=EXIT_USAGE)
+                source = jsonl_path
             elif json_source:
                 scenarios = ScenarioList.from_list_of_dicts(_load_list_of_dicts(json_source))
                 source = json_source
@@ -120,12 +133,19 @@ def register(scenarios_group: click.Group) -> None:
             if file_columns:
                 embed_file_columns(scenarios, file_columns, Path(source).resolve().parent, id_field)
 
+            selection = {}
+            if filter_expression is not None:
+                input_count = len(scenarios)
+                scenarios = scenarios.filter(filter_expression)
+                selection = {"input_count": input_count, "filtered_out": input_count - len(scenarios)}
+
             saved = save_edsl_object(scenarios, output_path, object_type="ScenarioList")
             if raw_output_written(saved):
                 return
             data = {
                 "object_type": "ScenarioList",
                 "source": source,
+                **selection,
                 "scenario_count": len(scenarios),
                 "keys": sorted(_scenario_keys(scenarios)),
                 "saved": saved,
@@ -231,7 +251,8 @@ def _load_list_of_dicts(value: str) -> list[dict]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
-        error("INVALID_JSON", f"Failed to parse JSON: {e}", exit_code=EXIT_USAGE)
+        suggestion = "For a file with one JSON object per line, use --from-jsonl." if e.msg == "Extra data" else None
+        error("INVALID_JSON", f"Failed to parse JSON: {e}", suggestion=suggestion, exit_code=EXIT_USAGE)
     if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
         error("USAGE_ERROR", "Expected a JSON list of objects.", exit_code=EXIT_USAGE)
     return data

@@ -12,6 +12,25 @@ human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
 
+For a grouped scorecard, cross-tabulation, or pooled comparison from a saved
+Results file, `ep results sql feedback.ep --query-file analysis.sql --output report.csv`
+can write the table directly. Query `self` and use qualified names such as
+`[answer.rating]` and `[scenario.site]`. Discover the available names with
+`ep results columns --file feedback.ep`. Give report columns their desired
+headings with SQL aliases.
+
+For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
+
+For a panel or roster comparison, load the other inputs in the same query with
+`ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
+The primary wave is `self`. Use `--as spring` if an existing query calls it
+`spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
+`FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
+On a missing-column error, read the suggested field for that input. If the query
+uses an alias such as `s`, check which table the alias names before applying the hint.
+CSV identifiers stay text. Use a left join from the roster when invited people
+with no responses belong in the denominator.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:
@@ -141,3 +160,5 @@ cannot establish.
 
 Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
+
+For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps.
