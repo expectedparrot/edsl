@@ -212,6 +212,17 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+### Enrich scenarios from a lookup table
+
+For a study where each visit needs the correct site's rate for the period, attach it before building the job. Each combination of the repeated `--on` fields must identify a single lookup row.
+
+```bash
+ep scenarios join visits.ep rates.ep --on site --on period \
+  --id-field visit_id --output priced-visits.ep
+```
+
+The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must match a lookup key. To release a table only if every visit has a recorded fee, add `--require-value fee_cents`. Repeat the flag for additional mandatory lookup fields. Missing fields, nulls and whitespace-only strings fail this check. Zero and false are valid. The JSON receipt distinguishes unmatched inputs from matched rows with missing values, and gives field counts and bounded examples. Without the flag, missing values remain permitted and the receipt reports gaps across all lookup fields. Use `--check-only` in place of `--output` for a local audit. The first duplicate lookup key fails with both lookup row positions, a sample of differing scalar values, and a count and sample of the affected input rows. Non-key fields must have distinct names across inputs.
+
 ### Import an Excel worksheet
 
 ```bash
