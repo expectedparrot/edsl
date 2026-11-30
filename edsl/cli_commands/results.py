@@ -233,6 +233,10 @@ def _results_input(*, check_exists=True):
 
 
 def register(results_group: click.Group) -> None:
+    from .results_rate import results_rate
+
+    results_group.add_command(results_rate)
+
     from .results_outcomes import outcomes
 
     results_group.add_command(outcomes)

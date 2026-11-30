@@ -53,6 +53,22 @@ there are multiple human judgments per record, preserve them for an inter-rater
 analysis or document how adjudicated labels were made; do not silently select
 the first response or treat an unresolved majority as ground truth.
 
+For unweighted percentages of a categorical answer or checkbox choice, run
+`ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region`.
+Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
+for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
+
+For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
+weight column from the data). Report `answered` for the number of actual replies,
+`answered_weight` for the represented base, and `percent` for the weighted share.
+Repeat `--value` for several choices in the same table, for example `--value Walking --value Cycling`.
+Each group gets one row per requested choice, including choices selected by nobody.
+Use `--report-column value Choice` to label the option in a CSV. Each percentage
+uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
+The CSV receipt reports output rows, filtered Results rows and answering rows; the latter two count each source row once across choices.
+A recorded reply with weight zero still counts toward the number of replies.
+A zero represented base yields a blank percentage in CSV.
+
 For a quick count of distinct responses and group-level numeric means, use
 `ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district`.
 For a before/after comparison within groups, pass both columns with separate `--group-by` flags. Use `joint_segment_summary` for the combinations and `segment_summaries` for pooled values.

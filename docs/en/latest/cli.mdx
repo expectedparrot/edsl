@@ -611,6 +611,31 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+For a categorical response, use `ep results rate` to count the total result rows,
+answered rows, rows matching one value, and percent matching among answered
+rows. Each result row is one observation. A group with zero replies has a
+blank percent in CSV and `null` in JSON. A group with replies and zero matches
+has a numeric zero. Repeat `--group-by` to report joint groups.
+
+```bash
+ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region --output recommendation.csv
+```
+
+To deliver selected columns with reader-facing headings, repeat
+`--report-column FIELD HEADING` in the desired CSV order, for example
+`--report-column scenario.region Region --report-column answered Replies --report-column percent "Approval (%)"`.
+
+Use `--weight agent.survey_weight` to calculate a survey-weighted percentage.
+The command keeps the raw row counts, adds `answered_weight` and `matched_weight`,
+and calculates `percent` as 100 times their ratio (matched over answered).
+Answered rows need a finite, nonnegative number or numeric string. A zero-weight
+reply counts toward `answered`. Unanswered rows contribute no weight, and a
+zero total answering weight yields a blank CSV percentage or JSON `null`.
+
+For checkbox responses each row contributes at most one match. Nulls are
+unanswered, while an empty list means a recorded answer with no choices.
+Use `--value-json 1` for a numeric answer or `--value 01` for a text code.
+
 For a compact summary of answer frequencies and numerical means by district, run:
 
 ```bash
