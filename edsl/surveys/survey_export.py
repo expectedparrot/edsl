@@ -97,6 +97,60 @@ def _translate_rule_expression(expression, questions, question_ids):
     return translated
 
 
+_DOCX_CONVENTIONS = (
+    "Respondent-facing text appears as normal text. Programmer notes are in ALL CAPS inside square brackets.",
+    "Question IDs use the stable question names shown below. Preserve IDs across revisions; use letter suffixes for additions (for example, Q_namea).",
+)
+
+
+class UnrecognizedSurveyDocx(ValueError):
+    """A Word document was readable, but contained no EDSL survey records."""
+
+    def __init__(self, paragraphs, table_count):
+        super().__init__(
+            "No EDSL survey questions or instructions were recognized in this Word document. "
+            "A programming specification uses Heading 2 for Q_name (name)."
+        )
+        texts = [paragraph.text for paragraph in paragraphs if paragraph.text.strip()]
+        self.preview = {
+            "paragraph_count": len(texts),
+            "paragraph_preview": [text[:240] for text in texts[:20]],
+            "preview_truncated": len(texts) > 20 or any(len(t) > 240 for t in texts[:20]),
+            "table_count": table_count,
+        }
+
+
+class InvalidDocxResponseCode(ValueError):
+    """A programmed navigation rule uses a code absent from its question."""
+
+    def __init__(self, question_id, token, codes, condition):
+        expected = f"1 through {len(codes)}" if codes else "no fixed response codes"
+        super().__init__(f"Invalid response code {token} for {question_id}. Expected {expected}.")
+        self.details = {
+            "question_id": question_id,
+            "invalid_code": token,
+            "condition": condition,
+            "response_codes": [
+                {"code": code, "label": label} for code, label in list(codes.items())[:20]
+            ],
+            "response_code_count": len(codes),
+        }
+
+
+def _is_empty_docx_template(paragraphs):
+    """Recognize the empty questionnaire body in existing EDSL exports."""
+    headings = [(p.style.name, p.text) for p in paragraphs]
+    try:
+        start = headings.index(("Heading 1", "Programming conventions"))
+        end = headings.index(("Heading 1", "Closing and screen-out text"))
+    except ValueError:
+        return False
+    return (
+        ("Title", "Survey Programming Specification") in headings
+        and tuple(text for _, text in headings[start + 1:end] if text.strip()) == _DOCX_CONVENTIONS
+    )
+
+
 def survey_from_docx(source):
     """Rebuild a Survey by reading the visible programming specification."""
     from docx import Document
@@ -113,7 +167,9 @@ def survey_from_docx(source):
     reading_respondent_text = False
     for paragraph in paragraphs:
         text = paragraph.text.strip()
-        if paragraph.style.name == "Heading 2" and text.startswith("Q_") and " (" in text:
+        if paragraph.style.name == "Heading 2" and text.startswith("Q_"):
+            if " (" not in text or not text.endswith(")"):
+                raise ValueError(f"Malformed DOCX question heading {text!r}. Use Q_name (name).")
             if current is not None:
                 current["rules"] = current_rule_lines
                 records.append(current)
@@ -143,6 +199,8 @@ def survey_from_docx(source):
                 current = None
             records.append({"instruction": True, "name": text[len("Section transition ("):-1]})
             continue
+        if current is not None and "type" in current and not reading_respondent_text and text.startswith("Question type: "):
+            raise ValueError("A question type has no corresponding Heading 2 question ID. Restore its Q_name (name) heading.")
         if current is None:
             if records and records[-1].get("instruction") and "text" not in records[-1] and text:
                 records[-1]["text"] = text
@@ -151,6 +209,8 @@ def survey_from_docx(source):
                 if match:
                     records[-1]["keep"] = json.loads(match.group(1))
                     records[-1]["drop"] = json.loads(match.group(2))
+            elif text == "[RESPONDENT TEXT]":
+                raise ValueError("Respondent text has no corresponding Heading 2 question ID. Restore its Q_name (name) heading.")
             continue
         if text == "[RESPONDENT TEXT]":
             reading_respondent_text = True
@@ -206,6 +266,9 @@ def survey_from_docx(source):
     if current is not None:
         current["rules"] = current_rule_lines
         records.append(current)
+
+    if not records and not (_is_empty_docx_template(paragraphs) and not doc.tables):
+        raise UnrecognizedSurveyDocx(paragraphs, len(doc.tables))
 
     questions = []
     by_id = {}
@@ -293,7 +356,7 @@ def _docx_logic_to_expression(condition, by_id):
     if condition.strip() in {"True", "False"}:
         return condition.strip()
     pattern = re.compile(
-        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)'
+        r'\b(Q_[A-Za-z_]\w*)\s*(==|!=|>=|<=|>|<)\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|-?\d+(?:\.\d+)?)(?=[\s)*/%+-]|$)'
     )
     def replace(match):
         qid, operator, token = match.groups()
@@ -305,9 +368,16 @@ def _docx_logic_to_expression(condition, by_id):
             value = _parse_docx_scalar(token)
             answer = repr(value)
         elif options is not None:
-            code = int(float(token))
-            if code not in record["option_codes"]:
-                raise ValueError(f"Invalid option code {code} for {qid}")
+            # Arithmetic is meaningful for numerical thresholds. A response
+            # code must stand on its own before we translate it to a label.
+            if condition[match.end():].lstrip().startswith(("*", "/", "%", "+", "-")):
+                return match.group(0)
+            from decimal import Decimal
+
+            number = Decimal(token)
+            code = int(number)
+            if number != code or code not in record["option_codes"]:
+                raise InvalidDocxResponseCode(qid, token, record["option_codes"], condition)
             option_value = record["option_codes"][code]
             if operator in ("==", "!="):
                 answer = repr(option_value)
@@ -316,10 +386,7 @@ def _docx_logic_to_expression(condition, by_id):
         else:
             answer = token
         return f"{{{{ {question.question_name}.answer }}}} {operator} {answer}"
-    try:
-        result, count = pattern.subn(replace, condition)
-    except ValueError:
-        return None
+    result, count = pattern.subn(replace, condition)
     if not count:
         return condition if condition.strip() in {"True", "False"} else None
     return result if not re.search(r"\bQ_", result) else None
@@ -448,8 +515,8 @@ class SurveyExport:
                       "Data deliverables (format; labeled or coded)", "Vendor template / platform"):
             doc.add_paragraph(f"{label}: [to be supplied]")
         doc.add_heading("Programming conventions", level=1)
-        doc.add_paragraph("Respondent-facing text appears as normal text. Programmer notes are in ALL CAPS inside square brackets.")
-        doc.add_paragraph("Question IDs use the stable question names shown below. Preserve IDs across revisions; use letter suffixes for additions (for example, Q_namea).")
+        for convention in _DOCX_CONVENTIONS:
+            doc.add_paragraph(convention)
 
         ordered = self.survey.recombined_questions_and_instructions()
         for item in ordered:

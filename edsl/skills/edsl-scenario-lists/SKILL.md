@@ -6,6 +6,8 @@ tags: [edsl, reference]
 
 # EDSL ScenarioList
 
+For newline-delimited records such as a downloaded event log, use `ep scenarios create --from-jsonl events.jsonl -o events.ep`. To keep a subset at import, add `--filter "not is_preview"` when the input includes that boolean field. The command reports how many rows it kept and excluded.
+
 Use `ScenarioList` to represent scenario variations for surveys and jobs. Construct from `Scenario` instances, dictionaries, supported CSV/Excel inputs, or combinations. For image scenarios, use `Scenario.from_image(...)` and reference the image field in every question that needs the image.
 
 A scenario value must be used in question text where required by EDSL jobs compatibility checks. `ScenarioList` supports normal mutable-sequence operations, including `.append()`. Save durable artifacts with `.git.save(...)`.

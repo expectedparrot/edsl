@@ -4,7 +4,6 @@ EDSL CLI — agent-friendly interface. Default output is JSON on stdout.
 Entry point: ep = "edsl.__main__:main" (pyproject.toml)
 """
 
-import sys
 
 import click
 
@@ -38,7 +37,7 @@ from edsl.cli_commands import study as study_commands
 from edsl.skills.cli import skills as skills_commands
 from edsl.cli_commands import validate as validate_commands
 from edsl.skills.cli import skills as skills_commands
-from ep_workflow import cli as workflow_commands
+from edsl.cli_commands.workflow_gates import cli as workflow_commands
 from edsl.cli_shared import (
     EXIT_AUTH,
     EXIT_ERROR,
@@ -199,18 +198,26 @@ def profiles(ctx):
 def results(ctx):
     """Query and extract data from Results files.
 
+    For model agreement or a model switch, results sql --pair answer.FIELD matches answers
+    by participant, scenario and iteration. It reports excluded pairs and can
+    export disagreements to CSV. Run ep results sql --help for the syntax.
+
     \b
     Examples:
+      ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
       ep results export results.ep --column answer.q0 --format csv --output answers.csv
+      ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
+      ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
+      ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state"],
+            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "sql", "summary", "cost", "state"],
             "help": "Use 'ep results <command> --help' for details.",
         })
 
@@ -270,6 +277,7 @@ def scenarios(ctx):
     \b
     Examples:
       ep scenarios create --from-csv topics.csv --output scenarios.ep
+      ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
       ep inspect scenarios.ep
@@ -286,6 +294,9 @@ def scenarios(ctx):
 @click.pass_context
 def surveys(ctx):
     """Create and inspect Survey objects.
+
+    Web survey settings such as pages, styling, and the respondent Back button
+    live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
 
     \b
     Examples:
@@ -447,11 +458,18 @@ def main():
     try:
         app(standalone_mode=False)
     except click.exceptions.MissingParameter as e:
-        # Use the flag name (e.g. --type) not the Python variable name
-        flag = e.param.opts[0] if e.param and e.param.opts else f"--{e.param.name}"
-        _error("USAGE_ERROR", f"Missing required option: {flag}",
-               suggestion=f"Run 'ep {' '.join(sys.argv[1:])} --help' for usage.",
-               exit_code=EXIT_USAGE)
+        ctx = e.ctx
+        command = "ep"
+        if ctx is not None:
+            command += ctx.command_path.removeprefix(ctx.find_root().command_path)
+        hint = f"Run '{command} --help' for usage."
+        if isinstance(e.param, click.Option):
+            message = f"Missing required option: {e.param.opts[0]}"
+            if e.param.help:
+                hint = f"{e.param.help} {hint}"
+        else:
+            message = e.format_message()
+        _error("USAGE_ERROR", message, suggestion=hint, exit_code=EXIT_USAGE)
     except click.exceptions.BadParameter as e:
         _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
     except click.exceptions.UsageError as e:

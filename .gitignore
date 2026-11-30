@@ -74,6 +74,7 @@ benchmark_logs/*
 performance.yml
 edsl/assistants/edsl_output/
 # Generated shared-state and workflow run outputs; source examples remain tracked.
+/artifacts/shared-state-acceptance/
 artifacts/shared-state-path-dependence-report-build/
 artifacts/shared_state_path_dependence_report.pdf
 artifacts/shared_state_case_studies/

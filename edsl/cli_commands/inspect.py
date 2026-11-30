@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from pathlib import Path
 
 import click
@@ -26,13 +27,13 @@ def register(app: click.Group) -> None:
         "--type",
         "object_type",
         default=None,
-        help="Expected remote object type when inspecting a UUID or URL.",
+        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
     )
     @click.option(
         "--sample",
         default=None,
         type=int,
-        help="Number of JSON summary samples (default 3).",
+        help="Number of JSON samples, including survey questions with wording and choices (default 3).",
     )
     @click.option(
         "--markdown", is_flag=True, help="Print a page of Markdown to stdout."
@@ -59,13 +60,15 @@ def register(app: click.Group) -> None:
         page_size: int | None,
         save_path: str | None,
     ):
-        """Inspect a local EDSL object package/file or remote object.
+        """Inspect a local object, UUID, URL, or shared owner/alias.
 
         \b
         Examples:
           ep inspect survey.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
+          ep inspect owner/alias --type Survey --sample 5
+          ep inspect owner/alias --type Survey --markdown
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
@@ -128,10 +131,14 @@ def _summary(obj, sample: int) -> dict:
     }
 
     if class_name == "Survey":
+        from .surveys import _non_default_rules, _question_summary
+
         questions = getattr(obj, "questions", [])
         data.update(
             {
                 "question_count": len(questions),
+                "rule_count": len(_non_default_rules(obj)),
+                "sample_questions": [_question_summary(q) for q in questions[:sample]],
                 "question_names": list(getattr(obj, "question_names", [])),
                 "question_types": [
                     getattr(q, "question_type", type(q).__name__) for q in questions
@@ -139,13 +146,25 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "AgentList":
+        records = [_agent_summary(agent) for agent in islice(obj, sample)]
         data.update(
             {
                 "agent_count": len(obj),
                 "trait_keys": _agent_trait_keys(obj),
-                "sample": [_agent_summary(agent) for agent in list(obj)[:sample]],
+                "sample": records,
+                "sample_count": len(records),
+                "agents_not_shown": len(obj) - len(records),
             }
         )
+        if 0 < len(records) < len(obj):
+            data["panel_variation"] = {
+                "varying_fields": [
+                    field for field in ("instruction", "codebook")
+                    if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
+                ],
+                "scope": "all agents",
+                "inspect_all": f"--sample {len(obj)}",
+            }
     elif class_name == "ScenarioList":
         data.update(
             {
@@ -155,18 +174,15 @@ def _summary(obj, sample: int) -> dict:
             }
         )
     elif class_name == "ModelList":
-        data.update(
-            {
-                "model_count": len(obj),
-                "models": [
-                    {
-                        "model_name": getattr(model, "model", None),
-                        "service_name": getattr(model, "_inference_service_", None),
-                    }
-                    for model in list(obj)[:sample or len(obj)]
-                ],
-            }
-        )
+        from edsl.cli_commands.models import saved_model_settings
+
+        models = [saved_model_settings(model) for model in obj[:sample]]
+        data.update({
+            "model_count": len(obj),
+            "models": models,
+            "sample_count": len(models),
+            "models_not_shown": len(obj) - len(models),
+        })
     elif class_name == "Jobs":
         from edsl.language_models.output_token_policy import model_token_policy
 
@@ -235,14 +251,18 @@ def _safe_len(value) -> int | None:
 def _agent_trait_keys(agent_list) -> list[str]:
     keys = set()
     for agent in agent_list:
-        keys.update((getattr(agent, "traits", None) or {}).keys())
+        keys.update(agent._traits)
     return sorted(keys)
 
 
 def _agent_summary(agent) -> dict:
     return {
-        "name": getattr(agent, "name", None),
-        "traits": jsonable(getattr(agent, "traits", {}) or {}),
+        "name": agent.name,
+        "traits": jsonable(agent._traits),
+        "has_dynamic_traits": agent.has_dynamic_traits_function,
+        "instruction": agent.instruction,
+        "instruction_source": "explicit" if agent.set_instructions else "default",
+        "codebook": jsonable(agent.codebook or {}),
     }
 
 

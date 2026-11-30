@@ -9,6 +9,7 @@ import sys
 import click
 
 from edsl.cli_shared import (
+    coop_content_identifier,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
@@ -49,7 +50,7 @@ def register(app: click.Group) -> None:
                     )
                 return
 
-            coop_identifier = _coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
+            coop_identifier = coop_content_identifier(identifier, CONFIG.EXPECTED_PARROT_URL)
             coop_client = Coop()
             coop_info = None if _is_uuid(identifier) else _plain_dict(
                 coop_client.get_metadata(coop_identifier)
@@ -176,17 +177,6 @@ def register(app: click.Group) -> None:
         )
 
 
-    def _coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
-        if identifier.startswith(("http://", "https://")):
-            return identifier
-        is_uuid = len(identifier) == 36 and identifier.count("-") == 4
-        if is_uuid:
-            return identifier
-        if "/" in identifier:
-            return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
-        return identifier
-
-
     def _default_clone_path(identifier: str, coop_info: dict, obj) -> str:
         alias = coop_info.get("alias")
         if not alias and "/" in identifier and not identifier.startswith(("http://", "https://")):
@@ -235,7 +225,7 @@ def register(app: click.Group) -> None:
             return obj.git._coop_identifier(coop_info)
         from edsl.config import CONFIG
 
-        return _coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+        return coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
 
 
     @app.command("push")
@@ -681,6 +671,8 @@ objects that have no package format, such as prompts. Other regular files
     # ---------------------------------------------------------------------------
 
     def _search_objects(query, obj_type, visibility, community, page, page_size):
+        from requests.exceptions import ConnectionError, Timeout
+
         try:
             from edsl.coop import Coop
             coop_client = Coop()
@@ -725,10 +717,20 @@ objects that have no package format, such as prompts. Other regular files
                     data[attr] = getattr(result, attr)
             if hasattr(result, "page_size"):
                 data["page_size"] = getattr(result, "page_size")
-            output(data)
+            warnings = []
+            if not objects and page == 1 and not community and visibility in (None, "public"):
+                warnings.append(
+                    "Searched objects you own or that were shared with you. "
+                    "Add --community to search the public library."
+                )
+            output(data, warnings=warnings)
 
         except SystemExit:
             raise
+        except (ConnectionError, Timeout) as e:
+            error("SEARCH_ERROR", str(e),
+                  suggestion="Check network access to the Expected Parrot API, then retry the search.",
+                  exit_code=EXIT_REMOTE)
         except Exception as e:
             error("SEARCH_ERROR", str(e),
                    suggestion="Check your API key with 'ep auth status'.",
@@ -736,14 +738,23 @@ objects that have no package format, such as prompts. Other regular files
 
 
     @app.command("search")
+    @click.argument("terms", nargs=-1)
     @click.option("--query", "-q", default=None, help="Search by description.")
     @click.option("--type", "obj_type", default=None, help="Filter by object type.")
-    @click.option("--visibility", default=None, help="public, private, unlisted.")
-    @click.option("--community", is_flag=True, default=False, help="Search community objects.")
+    @click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")
+    @click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")
     @click.option("--page", default=1, type=int, help="Page number.")
     @click.option("--page_size", default=10, type=int, help="Results per page (max 100).")
-    def search(query, obj_type, visibility, community, page, page_size):
-        """Search for shared EDSL objects."""
+    def search(terms, query, obj_type, visibility, community, page, page_size):
+        """Search descriptions of objects you own or that were shared with you.
+
+        For the public library, use ep search "research topic" --community.
+        """
+        if terms:
+            if query is not None:
+                error("USAGE_ERROR", "Search text supplied twice.",
+                      suggestion="Use positional search terms or --query.", exit_code=EXIT_USAGE)
+            query = " ".join(terms)
         _search_objects(query, obj_type, visibility, community, page, page_size)
 
 

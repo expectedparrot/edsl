@@ -15,18 +15,27 @@ from edsl.cli_shared import (
     EXIT_VALIDATION,
     error,
     load_any_object,
+    load_survey_docx,
     markdown_page,
     output,
     private_output,
     raw_output_written,
+    read_text_or_value,
     save_edsl_object,
 )
+
+from .option_order import review_option_order
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
 
 
 def register(surveys_group: click.Group) -> None:
+    from .survey_answers import check_answers, response_schema
+
+    surveys_group.add_command(check_answers)
+    surveys_group.add_command(response_schema)
+
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
     @click.option("--output", "output_path", required=True, type=click.Path(), help="Output .docx file.")
@@ -88,11 +97,12 @@ def register(surveys_group: click.Group) -> None:
     @click.argument("docx_path", type=click.Path(exists=True))
     @click.option("--output", "output_path", required=True, help="Output Survey .ep package, JSON file, or '-' for raw JSON stdout.")
     def import_docx(docx_path: str, output_path: str):
-        """Import a vendor-ready DOCX as a Survey."""
-        try:
-            from edsl.surveys import Survey
+        """Rebuild a Survey from an EDSL programming DOCX and its visible edits.
 
-            survey = Survey.from_docx(docx_path)
+        Check a proof before saving with ep validate --file proof.docx.
+        """
+        try:
+            survey = load_survey_docx(docx_path)
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return
@@ -142,7 +152,7 @@ def register(surveys_group: click.Group) -> None:
             )
 
     @surveys_group.command("create")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
@@ -229,7 +239,7 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("add-question")
     @click.argument("survey_path")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
     @click.option("--question-text", required=True, help="Question text.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
@@ -340,7 +350,7 @@ def register(surveys_group: click.Group) -> None:
             from edsl.instructions import Instruction
 
             survey = _load_survey(survey_path)
-            survey = survey.add_instruction(Instruction(name=name, text=_read_text_or_value(text), preamble=preamble))
+            survey = survey.add_instruction(Instruction(name=name, text=read_text_or_value(text), preamble=preamble))
             saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
             if raw_output_written(saved):
                 return
@@ -431,6 +441,7 @@ def register(surveys_group: click.Group) -> None:
 
         try:
             survey = _load_survey(survey_path)
+            pin_options = {}
             if clear:
                 survey.questions_to_randomize = []
                 survey.options_to_pin = {}
@@ -453,10 +464,17 @@ def register(surveys_group: click.Group) -> None:
                 survey.questions_to_randomize = list(question_names)
                 survey.options_to_pin = pin_options
 
+            option_scope, option_findings = review_option_order(survey)
+            invalid = [f for f in option_findings if f["code"] == "UNKNOWN_PINNED_OPTION"
+                       and f["label"] in pin_options.get(f["question"], [])]
+            if invalid:
+                error("INVALID_PINNED_OPTIONS", "Some requested pins match no fixed choice.",
+                      suggestion="Use the exact current choice values shown in the error details.",
+                      details=invalid, exit_code=EXIT_VALIDATION)
             saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            output({**_survey_summary(survey, saved=saved), "option_order_check": option_scope}, warnings=option_findings)
         except SystemExit:
             raise
         except Exception as e:
@@ -636,11 +654,12 @@ def register(surveys_group: click.Group) -> None:
         page: int | None,
         page_size: int | None,
     ):
-        """Summarize a Survey.
+        """Read questions and routing from a local survey or a shared owner/alias.
 
         \b
         Examples:
           ep surveys show survey.ep
+          ep surveys show owner/alias
           ep surveys show survey.ep --markdown
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
         """
@@ -667,9 +686,13 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            summary = _survey_summary(survey)
+            from .routing_labels import review_routing_labels
+
+            scope, findings = review_routing_labels(survey, source=survey_path)
+            option_scope, option_findings = review_option_order(survey)
+            summary = {"routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}
             summary["commands"] = _WORDING_COMMANDS
-            output(summary)
+            output(summary, warnings=[*findings, *option_findings])
         except SystemExit:
             raise
         except Exception as e:
@@ -1011,7 +1034,7 @@ def _question_summary(question) -> dict:
         data["question_options"] = getattr(question, "question_options")
     if getattr(question, "option_labels", None):
         data["option_labels"] = question.option_labels
-    for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections"):
+    for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections", "permissive"):
         if hasattr(question, attr):
             data[attr] = getattr(question, attr)
     return data
@@ -1109,9 +1132,9 @@ def _apply_direct_question_flags(
         if value is not None:
             spec[key] = value
     if answering_instructions:
-        spec["answering_instructions"] = _read_text_or_value(answering_instructions)
+        spec["answering_instructions"] = read_text_or_value(answering_instructions)
     if question_presentation:
-        spec["question_presentation"] = _read_text_or_value(question_presentation)
+        spec["question_presentation"] = read_text_or_value(question_presentation)
 
 
 def _parse_option_labels(items: tuple[str, ...], question_options: list | None = None) -> dict:
@@ -1236,15 +1259,6 @@ def _instruction_summary(survey) -> list[dict]:
     ]
 
 
-def _read_text_or_value(value: str) -> str:
-    from pathlib import Path
-
-    path = Path(value)
-    if path.exists() and path.is_file():
-        return path.read_text(encoding="utf-8")
-    return value
-
-
 def _build_question(spec: dict):
     if not isinstance(spec, dict):
         error("USAGE_ERROR", "Each question spec must be an object.", exit_code=EXIT_USAGE)
@@ -1268,7 +1282,7 @@ def _build_question(spec: dict):
         error(
             "UNKNOWN_QUESTION_TYPE",
             f"Unknown question type: {question_type}",
-            suggestion=f"Known types include: {', '.join(sorted(type_map)[:20])}",
+            suggestion="Run ep schema list for every registered type and its purpose. Use ep schema list --search WORD to filter the catalog.",
             exit_code=EXIT_USAGE,
         )
 
