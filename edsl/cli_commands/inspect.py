@@ -7,6 +7,8 @@ from pathlib import Path
 import os
 import shlex
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import click
 
@@ -137,6 +139,17 @@ def register(app: click.Group) -> None:
                     },
                     **data,
                 }
+            elif data["object_type"] == "Results" and target != "-":
+                result_id = _remote_results_uuid(target)
+                if result_id:
+                    data = {
+                        "commands": {
+                            "job_status": f"ep jobs status --results {result_id}",
+                            "download": f"ep jobs results --results {result_id} --output results.ep",
+                            **data.pop("commands", {}),
+                        },
+                        **data,
+                    }
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             model_warnings = token_limit_warnings(getattr(obj, "models", []))
@@ -172,6 +185,19 @@ def register(app: click.Group) -> None:
                 ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _remote_results_uuid(target):
+    # Content URLs may also end in owner/alias, which cannot identify a job.
+    if target.startswith(("http://", "https://")):
+        parts = urlsplit(target).path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "content":
+            return None
+        target = parts[1]
+    try:
+        return UUID(target)
+    except ValueError:
+        return None
 
 
 def _save_inspected(obj, save_path: str, ref: str | None):

@@ -3386,6 +3386,42 @@ class TestJobsCli:
         out = json.loads(result.output)
         assert out["data"]["status"] == "completed"
 
+    def test_status_from_results_uuid_returns_job_recovery_commands(self, monkeypatch):
+        from edsl.coop import Coop
+
+        def lookup(self, job_uuid, results_uuid, include_json_string):
+            assert job_uuid is None and results_uuid == "results-uuid"
+            return {"status": "partial_failed", "job_uuid": "original-job", "results_uuid": results_uuid}
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", lookup)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "status", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors original-job --output error.md",
+            "results": "ep jobs results original-job --output partial-results.ep",
+        }
+
+    @pytest.mark.parametrize("prefix", ["", "https://example.com/content/"])
+    def test_inspect_remote_results_exposes_job_lookup(self, tmp_path, monkeypatch, prefix):
+        import edsl.cli_commands.inspect as inspect_command
+        from edsl.results import Results
+
+        identifier = "feac9f17-7b35-4e00-9e6b-69e0859d2499"
+        obj = Results.example()
+        monkeypatch.setattr(inspect_command, "load_any_object", lambda *args, **kwargs: obj)
+        runner = CliRunner()
+        outcome = runner.invoke(cli_module.app, ["inspect", prefix + identifier])
+        assert outcome.exit_code == 0, outcome.output
+        info = json.loads(outcome.output)["data"]
+        assert info["commands"]["job_status"] == f"ep jobs status --results {identifier}"
+
+        local = tmp_path / identifier
+        local.touch()
+        for target in (str(local), "https://example.com/content/team/" + identifier, "-"):
+            outcome = runner.invoke(cli_module.app, ["inspect", target])
+            assert outcome.exit_code == 0, outcome.output
+            assert "job_status" not in json.loads(outcome.output)["data"].get("commands", {})
+
     def test_jobs_cancel_requires_confirmation(self):
         result = CliRunner().invoke(cli_module.app, ["jobs", "cancel", "job-uuid"])
 
@@ -3449,6 +3485,61 @@ class TestJobsCli:
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
 
+    @pytest.mark.parametrize("partial_status", ["partial_failed", "partially_failed"])
+    def test_wait_then_recover_partial_results(self, tmp_path, monkeypatch, partial_status):
+        import shlex
+        from edsl.results import Results
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                assert job_uuid == "job-uuid"
+                return {"status": partial_status, "results_uuid": "partial-uuid"}
+
+            def pull(self, identifier, expected_object_type):
+                assert (identifier, expected_object_type) == ("partial-uuid", "results")
+                return Results.example()
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        path = tmp_path / "available rows.ep"
+        runner = CliRunner()
+        wait = runner.invoke(cli_module.app, ["jobs", "wait", "job-uuid", "-o", str(path)])
+        assert wait.exit_code == 0, wait.output
+        receipt = json.loads(wait.output)["data"]
+        assert receipt["completed"] is False
+        assert receipt["results_uuid"] == "partial-uuid"
+        assert not path.exists()
+        command = shlex.split(receipt["commands"]["results"])
+        assert command[0] == "ep"
+        recovered = runner.invoke(cli_module.app, command[1:])
+        assert recovered.exit_code == 0, recovered.output
+        out = json.loads(recovered.output)
+        assert out["data"]["status"] == partial_status
+        assert out["data"]["saved"]["path"] == str(path)
+        assert path.exists()
+        assert out["data"]["commands"]["errors"] == receipt["commands"]["errors"]
+        assert any(isinstance(w, dict) and w.get("code") == "REMOTE_PARTIAL_RESULTS" for w in out["warnings"])
+
+    def test_wait_for_failed_job_without_results(self, monkeypatch):
+        import edsl.coop
+
+        class FakeCoop:
+            def new_remote_inference_get(self, job_uuid):
+                return {"status": "failed", "results_uuid": None}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "wait", "job-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {
+            "errors": "ep jobs errors job-uuid --output error.md"
+        }
+
+        missing = CliRunner().invoke(cli_module.app, ["jobs", "results", "job-uuid"])
+        assert missing.exit_code == cli_module.EXIT_NOT_FOUND
+        failure = json.loads(missing.output)["error"]
+        assert "failed" in failure["message"]
+        assert "ep jobs errors job-uuid" in failure["suggestion"]
+
     def test_jobs_results_fetches_and_saves_results(self, tmp_path, monkeypatch):
         from edsl.results import Results
         import edsl.coop
@@ -3483,6 +3574,20 @@ class TestJobsCli:
         assert out["data"]["status"] == "completed"
         assert out["data"]["saved"]["format"] == "ep"
         assert output_path.exists()
+
+    def test_direct_results_offer_status_lookup_without_fetching_it(self, monkeypatch):
+        from edsl.coop import Coop
+        from edsl.results import Results
+
+        monkeypatch.setattr(Coop, "pull", lambda self, identifier, expected_object_type: Results.example())
+
+        def unexpected_status(self, **kwargs):
+            pytest.fail("Direct object downloads do not require access to the job")
+
+        monkeypatch.setattr(Coop, "new_remote_inference_get", unexpected_status)
+        result = CliRunner().invoke(cli_module.app, ["jobs", "results", "--results", "results-uuid"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["commands"] == {"status": "ep jobs status --results results-uuid"}
 
     def test_jobs_results_requires_available_results_uuid(self, monkeypatch):
         import edsl.coop
@@ -3588,6 +3693,7 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["data"]["saved_to"] == str(output_path)
+        assert json.loads(result.output)["data"]["commands"] == {"markdown": "ep jobs errors job-uuid"}
         assert json.loads(output_path.read_text(encoding="utf-8")) == envelope
 
     def test_jobs_errors_rejects_unknown_format(self, monkeypatch):
@@ -7917,7 +8023,7 @@ class TestRunValidation:
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         output_path = tmp_path / "wait-results.ep"
         captured = {}
@@ -7983,7 +8089,7 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,
@@ -8016,7 +8122,7 @@ class TestRunValidation:
         from edsl.jobs import Jobs
         from edsl.results import Results
         import edsl.coop
-        import edsl.cli_commands.run as run_command
+        import edsl.cli_commands.jobs as jobs_command
 
         def fake_run(self, **kwargs):
             job_info = SimpleNamespace(
@@ -8039,8 +8145,8 @@ class TestRunValidation:
 
         monkeypatch.setattr(Jobs, "run", fake_run)
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
-        monkeypatch.setattr(run_command.time, "monotonic", fake_monotonic)
-        monkeypatch.setattr(run_command.time, "sleep", lambda _: None)
+        monkeypatch.setattr(jobs_command.time, "monotonic", fake_monotonic)
+        monkeypatch.setattr(jobs_command.time, "sleep", lambda _: None)
 
         result = CliRunner().invoke(
             cli_module.app,

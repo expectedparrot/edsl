@@ -432,6 +432,35 @@ ep jobs results JOB_UUID --output results.ep
 ep jobs errors JOB_UUID --output error.md
 ```
 
+A completed or partially failed job can have answers ready on the runner before its published Results UUID exists. If the job reports `latest_job_run_details.results_available`, the same `ep jobs results JOB_UUID --output results.ep` command retrieves the submitted questionnaire and the available interview pages. Its JSON receipt reports `result_source: "runner"` and `results_uuid: null`. Any supplied Results UUID must still match a published receipt. The CLI verifies page counts and the interview IDs supplied in the manifest before saving. If a page disappears during retrieval, retry the job command. A completed job with `ep jobs wait JOB_UUID --output results.ep` uses the same reader. A partial-failure wait gives recovery commands for the available answers and the exception report.
+
+If a transfer sheet gives you both IDs, pass them together to check that the answers belong to that run.
+
+```bash
+ep jobs status JOB_UUID --results RESULTS_UUID
+ep jobs results JOB_UUID --results RESULTS_UUID --output confirmed.ep
+```
+
+Both commands look up the job first. If the receipt differs, the command exits with code 5 and `RESULTS_RECEIPT_MISMATCH`. Its details include the supplied receipt and the job’s published Results ID. An unpublished result returns `RESULTS_NOT_AVAILABLE`. In either case, the CLI stops before downloading or writing. If you have only a Results ID, `ep jobs results --results RESULTS_UUID --output answers.ep` still fetches that object directly.
+
+To check an entire delivery register, name its job and receipt columns and choose a separate CSV destination.
+
+```bash
+ep jobs audit-receipts register.csv --job-column run_id --receipt-column receipt -o reviewed.csv
+```
+
+The command reads each distinct job’s publication record once. It preserves the input columns, row order and duplicates, then appends `published_receipt` and `finding`. The default input column names are `job_uuid` and `results_uuid`. Add `--exceptions-only` to omit matching rows from the output.
+
+| Finding | What the archive desk knows |
+| --- | --- |
+| matched | The filed receipt belongs to this job. |
+| mismatch | The job published a different receipt. |
+| missing on sheet | The job published a receipt and the input cell is blank. |
+| unpublished | The visible job record has no published Results ID. |
+| unverified | The server returned HTTP 403 or 404 for this lookup. |
+
+A partial lookup caused by a network failure, authentication failure (401), rate limit or server error leaves a prior report intact. A completed audit returns status `ok` and a count for each observed finding, including discrepancies. It reads job metadata only. The presence of a published receipt is independent of the number of successful interviews.
+
 Fetch results after the job completes; fetch the error report when investigating failures. To submit, wait, and save in one command:
 
 ```bash
