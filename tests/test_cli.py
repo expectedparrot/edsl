@@ -3657,6 +3657,35 @@ class TestHumanizeCli:
         assert schema["questions"]["rating"]["navigation"]["allow_back_past"] is False
         assert json.loads(schema_path.read_text(encoding="utf-8")) == schema
 
+    def test_humanize_schema_create_revises_local_base(self, tmp_path):
+        survey = self._logo_survey_path(tmp_path)
+        base = tmp_path / "current.json.gz"
+        dest = tmp_path / "revised.json.gz"
+        settings = {"survey": {"login_required": True, "navigation": None},
+                    "questions": {"feedback": {"optional": True, "navigation": None}}}
+        with gzip.open(base, "wt", encoding="utf-8") as stream:
+            json.dump(settings, stream)
+        before = base.read_bytes()
+        args = ["humanize", "schema", "create", "--survey", str(survey), "--base-schema", str(base)]
+        runner = CliRunner()
+        preview = runner.invoke(cli_module.app, args)
+        assert preview.exit_code == 0, preview.output
+        assert json.loads(preview.output)["data"]["schema"] == settings
+        revised = runner.invoke(cli_module.app, [*args, "--back-button", "--no-back-past", "feedback", "-o", str(dest)])
+        assert revised.exit_code == 0, revised.output
+        with gzip.open(dest, "rt", encoding="utf-8") as stream:
+            assert json.load(stream) == {
+                "survey": {"login_required": True, "navigation": {"back_button": True}},
+                "questions": {"feedback": {"optional": True, "navigation": {"allow_back_past": False}}},
+            }
+        assert base.read_bytes() == before
+        invalid = runner.invoke(cli_module.app, [*args, "--no-back-past", "absent", "-o", str(base)])
+        assert invalid.exit_code == 5
+        problem = json.loads(invalid.output)["error"]
+        assert "Available question names: feedback" in problem["message"]
+        assert "ep surveys questions" in problem["suggestion"]
+        assert base.read_bytes() == before
+
     def _logo_survey_path(self, tmp_path):
         from edsl.questions import QuestionFreeText
         from edsl.surveys import Survey

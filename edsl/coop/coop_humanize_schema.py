@@ -1704,9 +1704,13 @@ def validate_humanize_schema(
     # FreeTextHumanizeSchema).
     for question_name in validated_schema.questions:
         if question_name not in questions:
+            names = survey.question_names
+            available = ", ".join(names[:12]) or "(none)"
+            if len(names) > 12:
+                available += f", … ({len(names)} total)"
             raise HumanizeSchemaValidationError(
                 f"Humanize schema references question {question_name!r}, "
-                "which is not in the survey."
+                f"which is not in the survey. Available question names: {available}."
             )
         q: QuestionType = questions[question_name]
         if not isinstance(q, QuestionBase):

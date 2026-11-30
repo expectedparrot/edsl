@@ -287,6 +287,9 @@ def scenarios(ctx):
 def surveys(ctx):
     """Create and inspect Survey objects.
 
+    Web survey settings such as pages, styling, and the respondent Back button
+    live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
+
     \b
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep

@@ -34,6 +34,16 @@ humanize_schema = {
 }
 ```
 
+### Edit an existing local schema
+
+Start with the approved settings in `--base-schema`, apply the controls you want to change, and save the validated result with `--output`. For example, allow participants to revise earlier answers until they reach the question named `reveal`:
+
+```bash
+ep humanize schema create --survey survey.ep --base-schema web.json --back-button --no-back-past reveal --output revised.json
+```
+
+Participants can return to the reveal question from a later screen. Once they reach it, they cannot go back across it to the earlier questions. The command operates locally.
+
 ### Requiring Expected Parrot login
 
 Set `survey.login_required` to `True` to require browser respondents to sign in
