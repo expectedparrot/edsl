@@ -7,8 +7,6 @@ from datetime import datetime
 from .jobs_status_enums import JobsStatus
 from .jobs_remote_inference_logger import JobLogger, JobRunExceptionCounter, ModelCost
 from .exceptions import RemoteInferenceError
-from ..prompts import Prompt
-from ..runner.models import _decode_answer_value
 
 Seconds = NewType("Seconds", float)
 JobUUID = NewType("JobUUID", str)
@@ -698,177 +696,17 @@ class JobsRemoteInferenceHandler:
         and builds Result objects locally.
         """
         from ..coop import Coop
-        from ..results import Results, Result
-        from ..agents import Agent
-        from ..scenarios import Scenario
-        from ..language_models import LanguageModel
-        from ..language_models.response_metadata import response_metadata
-        from copy import deepcopy
+        from .runner_results import fetch_runner_results
 
-        coop = Coop(api_key=self.api_key)
-
-        # Step 1: Get the manifest
-        manifest = coop.remote_inference_results_manifest(job_info.job_uuid)
-        total_interviews = manifest.get("total_interviews", 0)
-        page_count = manifest.get("page_count", 0)
-        page_size = manifest.get("page_size", 100)
-
-        job_info.logger.update(
-            f"Fetching results: 0/{total_interviews} interviews",
-            status=JobsStatus.COMPLETED
-            if job_status == "completed"
-            else JobsStatus.PARTIALLY_FAILED,
-        )
-
-        # Step 2: Fetch pages and build Result objects locally
-        result_list = []
-        fetched = 0
-
-        for page_num in range(page_count):
-            page_data = coop.remote_inference_results_page(
-                job_info.job_uuid, page=page_num, page_size=page_size
-            )
-
-            for interview in page_data.get("interviews", []):
-                # Deserialize EDSL objects from raw dicts
-                agent_data = interview.get("agent") or {}
-                scenario_data = interview.get("scenario") or {}
-                model_data = interview.get("model") or {}
-                iteration = interview.get("iteration", 0)
-                answers_raw = interview.get("answers", [])
-
-                agent = Agent.from_dict(agent_data) if agent_data else Agent()
-                scenario = (
-                    Scenario.from_dict(scenario_data) if scenario_data else Scenario()
-                )
-                model = LanguageModel.from_dict(model_data) if model_data else None
-
-                # Build answer dicts matching EDSL Result structure
-                answer_dict = {}
-                prompt_dict = {}
-                raw_model_response_dict = {}
-                generated_tokens_dict = {}
-                comments_dict = {}
-                reasoning_summaries_dict = {}
-                cache_used_dict = {}
-                cache_keys = {}
-                validated_dict = {}
-                question_to_attributes = deepcopy(
-                    self.jobs.survey.question_to_attributes() if self.jobs else {}
-                )
-
-                for a in answers_raw:
-                    qname = a["question_name"]
-                    # Options/text may have changed with shared state since
-                    # this answer was requested. Use the captured presentation.
-                    captured = a.get("question_presentation")
-                    if captured is not None:
-                        attributes = question_to_attributes.setdefault(qname, {})
-                        attributes.update(deepcopy(captured["attributes"]))
-                        attributes["presentation"] = deepcopy(
-                            {k: v for k, v in captured.items() if k != "attributes"}
-                        )
-                    # Answers cross the wire as JSON, so EDSL-object answers
-                    # (image_generation returns a FileStore) arrive as dicts and
-                    # have to be rebuilt into live objects.
-                    answer_dict[qname] = _decode_answer_value(a.get("answer"))
-                    prompt_dict[f"{qname}_user_prompt"] = Prompt(
-                        text=a.get("user_prompt") or ""
-                    )
-                    prompt_dict[f"{qname}_system_prompt"] = Prompt(
-                        text=a.get("system_prompt") or ""
-                    )
-                    raw_model_response_dict[f"{qname}_raw_model_response"] = a.get(
-                        "raw_model_response"
-                    )
-                    raw_model_response_dict[f"{qname}_response_metadata"] = {
-                        **response_metadata(a.get("raw_model_response")),
-                        **(a.get("response_metadata") or {}),
-                    }
-                    raw_model_response_dict[f"{qname}_input_tokens"] = a.get(
-                        "input_tokens"
-                    )
-                    raw_model_response_dict[f"{qname}_output_tokens"] = a.get(
-                        "output_tokens"
-                    )
-                    raw_model_response_dict[f"{qname}_thinking_tokens"] = a.get(
-                        "thinking_tokens"
-                    )
-                    raw_model_response_dict[
-                        f"{qname}_input_price_per_million_tokens"
-                    ] = a.get("input_price_per_million_tokens")
-                    raw_model_response_dict[
-                        f"{qname}_output_price_per_million_tokens"
-                    ] = a.get("output_price_per_million_tokens")
-
-                    # Calculate cost (thinking tokens charged at output rate)
-                    total_cost = None
-                    input_tokens = a.get("input_tokens")
-                    output_tokens = a.get("output_tokens")
-                    thinking_tokens = a.get("thinking_tokens") or 0
-                    if input_tokens is not None and output_tokens is not None:
-                        input_price = a.get("input_price_per_million_tokens") or 0
-                        output_price = a.get("output_price_per_million_tokens") or 0
-                        total_cost = (input_price / 1_000_000 * input_tokens) + (
-                            output_price / 1_000_000 * (output_tokens + thinking_tokens)
-                        )
-                    raw_model_response_dict[f"{qname}_cost"] = total_cost
-                    one_usd_buys = (
-                        "NA"
-                        if total_cost is None or total_cost == 0
-                        else 1.0 / total_cost
-                    )
-                    raw_model_response_dict[f"{qname}_one_usd_buys"] = one_usd_buys
-
-                    generated_tokens_dict[f"{qname}_generated_tokens"] = a.get(
-                        "generated_tokens"
-                    )
-                    comments_dict[f"{qname}_comment"] = a.get("comment")
-                    reasoning_summaries_dict[f"{qname}_reasoning_summary"] = a.get(
-                        "reasoning_summary"
-                    )
-                    cache_used_dict[qname] = a.get("cached", False)
-                    cache_keys[qname] = a.get("cache_key")
-                    validated_dict[f"{qname}_validated"] = a.get("validated")
-                    if a.get("answer_source") is not None:
-                        validated_dict[f"{qname}_answer_source"] = a.get(
-                            "answer_source"
-                        )
-
-                result = Result(
-                    agent=agent,
-                    scenario=scenario,
-                    model=model,
-                    iteration=iteration,
-                    answer=answer_dict,
-                    prompt=prompt_dict,
-                    raw_model_response=raw_model_response_dict,
-                    survey=self.jobs.survey if self.jobs else None,
-                    generated_tokens=generated_tokens_dict,
-                    comments_dict=comments_dict,
-                    reasoning_summaries_dict=reasoning_summaries_dict,
-                    cache_used_dict=cache_used_dict,
-                    cache_keys=cache_keys,
-                    validated_dict=validated_dict,
-                    metadata=interview.get("metadata", {}),
-                    question_to_attributes=question_to_attributes,
-                )
-                result_list.append(result)
-                fetched += 1
-
-            # Update progress
+        def report_progress(fetched, total):
             job_info.logger.update(
-                f"Fetching results: {fetched}/{total_interviews} interviews",
-                status=JobsStatus.COMPLETED
-                if job_status == "completed"
-                else JobsStatus.PARTIALLY_FAILED,
+                f"Fetching results: {fetched}/{total} interviews",
+                status=JobsStatus.COMPLETED if job_status == "completed" else JobsStatus.PARTIALLY_FAILED,
             )
 
-        # Step 3: Build the Results object
-        results = Results(
-            survey=self.jobs.survey if self.jobs else None,
-            data=result_list,
-            shared_state=manifest.get("shared_state"),
+        results = fetch_runner_results(
+            Coop(api_key=self.api_key), job_info.job_uuid,
+            self.jobs.survey if self.jobs else None, progress=report_progress,
         )
 
         # Runner streaming can finish before Coop assigns results_uuid; poll briefly.
@@ -882,9 +720,9 @@ class JobsRemoteInferenceHandler:
 
         # Log completion
         if job_status == "completed":
-            job_info.logger.add_info("completed_interviews", len(result_list))
+            job_info.logger.add_info("completed_interviews", len(results))
             job_info.logger.add_info("failed_interviews", 0)
-            completion_msg = f"Job completed. {len(result_list)} interviews fetched."
+            completion_msg = f"Job completed. {len(results)} interviews fetched."
             if results_url:
                 completion_msg += f" [View Results]({results_url})"
             job_info.logger.update(
@@ -895,7 +733,7 @@ class JobsRemoteInferenceHandler:
                 job_info.logger.job_completed(JobsStatus.COMPLETED)
         elif job_status == "partial_failed":
             partial_msg = (
-                f"Job partially failed. {len(result_list)} interviews fetched."
+                f"Job partially failed. {len(results)} interviews fetched."
             )
             if results_url:
                 partial_msg += f" [View partial results]({results_url})"

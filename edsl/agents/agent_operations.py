@@ -186,7 +186,8 @@ class AgentOperations:
         trait_categories = cast(dict[str, list[str]], d.get("trait_categories", {}))
 
         # Check that all requested fields exist
-        available_fields = set(d.keys()) | set(traits.keys())
+        # The compact representation omits an unset name and default instruction.
+        available_fields = set(d) | set(traits) | {"name", "instruction"}
         missing_fields = set(fields_to_keep) - available_fields
         if missing_fields:
             raise AgentErrors(

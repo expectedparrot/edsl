@@ -768,8 +768,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
 
 class QuestionMatrix(QuestionBase):
     """
-    A question that presents a matrix/grid where multiple items are rated
-    or selected from the same set of options.
+    A ratings grid with one choice per row. Rows may come from a prior checkbox answer.
 
     This question type allows respondents to provide an answer for each row
     in a grid, selecting from the same set of options for each row. It's often
