@@ -211,7 +211,9 @@ def results(ctx):
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
-      ep results export results.ep --column answer.q0 --format csv --output answers.csv
+      ep results export results.ep --column answer.q0 --output answers.csv
+      ep results export results.ep --field scenario.code id --field answer.q0 reply -o partner.ndjson
+      ep results export results.ep --column answer.q0 --header answer.q0 Rating --output answers.xlsx
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv

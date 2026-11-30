@@ -676,6 +676,47 @@ replies in that group has no entry in `means`.
 
 Repeat `--column` for multiple columns; do not pass a comma-separated list. Inspect available columns before selecting them. Use a bounded `select` to review responses and `export` to save larger datasets. Results queries support `.ep`, `.json`, and `.json.gz` files.
 
+Use `.jsonl` or `.ndjson` for a partner feed with one UTF-8 JSON object per line.
+Repeat `--field SOURCE NAME` to select and name exactly the fields the recipient
+should receive. You can also use `--column` with optional `--header` labels. If
+no fields or columns are specified, the command exports all available fields.
+Both forms also work with CSV, JSON arrays and Excel.
+
+```bash
+ep results export visitors.ep --filter "answer.share == 'Yes'" \
+  --field scenario.ticket_code ticket \
+  --field answer.follow_up requests --output referrals.ndjson
+```
+
+JSON Lines keeps ordered arrays, nulls, numbers, and strings with leading zeros.
+A newline in a response is escaped inside that record. No matching rows produces
+an empty file. The receipt includes the row count and final field names.
+This export can be read one line at a time by ordinary JSON consumers.
+
+Use `.xlsx` for a native Excel workbook. Repeat `--column` in the desired order and use `--filter` to select the rows. The workbook keeps identifiers stored as text, numeric answers, blank cells, and literal response text. Lists and dictionaries occupy one cell as JSON. Excel export uses the optional `openpyxl` dependency in the environment running `ep`.
+
+```bash
+ep results export results.ep --filter "scenario.wave == 'spring'" \
+  --column scenario.participant_id --column answer.rating \
+  --header scenario.participant_id "Participant ID" --header answer.rating Rating \
+  --sheet-name "Spring survey" --output spring.xlsx
+```
+
+Use `--sheet-by COLUMN` to give each branch, cohort, or model its own tab.
+The grouping field can be omitted from the displayed columns. Filters apply
+before grouping. Tabs follow first appearance and rows retain source order
+within each tab. The JSON response lists the final headers in order and the row
+count for each worksheet. The order of the `--column` flags determines the column
+order. Each `--header` changes a displayed name.
+
+```bash
+ep results export returns.ep --sheet-by scenario.branch --column scenario.slip_code --column answer.days_late --header scenario.slip_code Slip --header answer.days_late "Days late" --output branches.xlsx
+```
+
+Group values must give distinct, valid Excel tab names. A blank, invalid, or
+ambiguous name raises an error before the destination is replaced. An empty
+selection produces one header-only worksheet named `Results`.
+
 For randomized surveys, inspect assignment and exposure provenance as structured columns:
 
 ```bash

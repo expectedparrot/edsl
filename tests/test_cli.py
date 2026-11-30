@@ -57,7 +57,7 @@ def test_missing_export_output_reports_command_help_and_output_format(tmp_path):
     err = response["error"]
     assert err["code"] == "USAGE_ERROR"
     assert "--output" in err["message"]
-    assert "CSV or JSON" in err["suggestion"]
+    assert "CSV, JSON, JSON Lines or Excel workbook" in err["suggestion"]
     assert "'ep results export --help'" in err["suggestion"]
     assert str(source) not in err["suggestion"]
     assert "agent.badge" not in err["suggestion"]
@@ -7291,6 +7291,97 @@ class TestResults:
         path.write_text(json.dumps(results.to_dict(), indent=2, default=str))
         return str(path)
 
+    @pytest.mark.parametrize("extension,format_flags", [
+        ("ndjson", []), ("jsonl", []), ("txt", ["--format", "ndjson"]), ("txt", ["--format", "jsonl"])
+    ])
+    def test_export_json_lines_partner_projection(self, results_file, tmp_path, extension, format_flags):
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        base = saved["data"][0]
+        rows = [
+            ("007", True, [], None, "sí\nline two"),
+            ("private", False, ["X"], 9, "do not include"),
+            ("7", True, None, 0, '"Hey"'),
+            ("0007", True, ["X", "Y"], 2, None),
+        ]
+        saved["data"] = [
+            {**base, "scenario": {"ticket": ticket, "internal": "private"},
+             "answer": {"ok": ok, "things": things, "days": days, "q0": text}}
+            for ticket, ok, things, days, text in rows
+        ]
+        path.write_text(json.dumps(saved))
+        original = path.read_bytes()
+        dest = tmp_path / f"handoff.{extension}"
+        args = ["results", "export", results_file, "--output", str(dest), *format_flags]
+        for column, label in [("scenario.ticket", "ticket"), ("answer.things", "requests"),
+                              ("answer.days", "days"), ("answer.q0", "note")]:
+            if extension == "txt":
+                args.extend(["--column", column, "--header", column, label])
+            else:
+                args.extend(["--field", column, label])
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.ok == True"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)["data"]
+        assert data["format"] == "jsonl" and data["row_count"] == 3
+        assert data["headers"] == ["ticket", "requests", "days", "note"]
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [
+            {"ticket": t, "requests": choices, "days": d, "note": n} for t, ok, choices, d, n in rows if ok
+        ]
+        result = CliRunner().invoke(cli_module.app, [*args, "--filter", "answer.days == 100"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"]["row_count"] == 0
+        assert dest.read_bytes() == b""
+        assert path.read_bytes() == original
+
+    def test_overlapping_feed_columns_write_one_record_per_result(self, results_file, tmp_path):
+        dest = tmp_path / "feed.jsonl"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file,
+                                 "--column", "answer.q0", "--column", "answer.*", "-o", str(dest)])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["row_count"] == 1
+        assert [json.loads(line) for line in dest.read_text().splitlines()] == [{"answer.q0": "hello"}]
+
+    def test_ambiguous_field_spec_preserves_existing_export(self, results_file, tmp_path):
+        dest = tmp_path / "partner.ndjson"
+        dest.write_text("previous")
+        args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
+        for extra in (["--column", "agent.age"], ["--header", "answer.q0", "answer"],
+                      ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
+            run = CliRunner().invoke(cli_module.app, args + extra)
+            assert run.exit_code == 2, run.output
+            assert dest.read_text() == "previous"
+
+    def test_bad_json_lines_do_not_replace_previous_feed(self, results_file, tmp_path):
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        base = saved["data"][0]
+        saved["data"] = [{**base, "answer": {"q0": value}} for value in ["valid first row", float("inf")]]
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "partner.jsonl"
+        dest.write_text('{"prior": true}\n')
+        args = ["results", "export", results_file, "--column", "answer.q0", "--output", str(dest)]
+        run = CliRunner().invoke(cli_module.app, args)
+        assert run.exit_code == 5, run.output
+        assert "row 2" in json.loads(run.stdout)["error"]["message"]
+        assert dest.read_text() == '{"prior": true}\n'
+        run = CliRunner().invoke(cli_module.app, args + ["--column", "agent.age", "--header", "agent.age", "answer.q0"])
+        assert run.exit_code == 2 and dest.read_text() == '{"prior": true}\n'
+        original = source.read_bytes()
+        run = CliRunner().invoke(cli_module.app, ["results", "export", str(source), "--output", str(source)])
+        assert run.exit_code == 2 and source.read_bytes() == original
+
+    @pytest.mark.parametrize("extension", ["csv", "json"])
+    def test_export_renames_selected_fields(self, results_file, tmp_path, extension):
+        dest = tmp_path / f"out.{extension}"
+        run = CliRunner().invoke(cli_module.app, ["results", "export", results_file, "-o", str(dest),
+                                 "--column", "answer.q0", "--header", "answer.q0", "reply"])
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.stdout)["data"]["headers"] == ["reply"]
+        if extension == "csv":
+            assert dest.read_text().splitlines() == ["reply", "hello"]
+        else:
+            assert json.loads(dest.read_text()) == [{"reply": "hello"}]
+
     def test_columns(self, results_file):
         out = run_cli("results", "columns", "--file", results_file)
         cols = out["data"]["columns"]
@@ -7418,7 +7509,7 @@ class TestResults:
 
     def test_results_head_summary_and_export(self, tmp_path, results_file):
         csv_path = tmp_path / "results.csv"
-        json_path = tmp_path / "results.json"
+        json_path = tmp_path / "selected-rows.json"
 
         head = CliRunner().invoke(
             cli_module.app,
@@ -7458,6 +7549,157 @@ class TestResults:
         assert "answer.q0" in json.loads(summary.output)["data"]["answer_columns"]
         assert csv_path.read_text(encoding="utf-8").startswith("answer.q0")
         assert json.loads(json_path.read_text(encoding="utf-8"))[0]["answer.q0"] == "hello"
+
+    def test_results_excel_export_preserves_literals_types_and_empty_groups(self, tmp_path, results_file, monkeypatch):
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+
+        src = Path(results_file)
+        data = json.loads(src.read_text())
+        data["data"][0]["scenario"].update(code="00017", absent=None)
+        data["data"][0]["answer"].update(q0="=2+2", error_label="#N/A", count=0, items=["A", "B"])
+        src.write_text(json.dumps(data))
+        dest = tmp_path / "report.XLSX"
+        names = ["scenario.code", "answer.count", "scenario.absent", "answer.q0", "answer.error_label", "answer.items"]
+        args = ["results", "export", results_file, "--output", str(dest)]
+        for name in names:
+            args.extend(["--column", name])
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["data"] == {"path": str(dest), "format": "xlsx", "row_count": 1}
+        book = load_workbook(dest, read_only=True)
+        try:
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == names
+            assert [cell.value for cell in row] == ["00017", 0, None, "=2+2", "#N/A", '["A", "B"]']
+            assert [row[i].data_type for i in (0, 1, 3, 4)] == ["s", "n", "s", "s"]
+        finally:
+            book.close()
+        result = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert list(book.active.values) == [tuple(names)]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        monkeypatch.setitem(sys.modules, "openpyxl", None)
+        result = runner.invoke(cli_module.app, args)
+        assert json.loads(result.stdout)["error"]["code"] == "MISSING_DEPENDENCY"
+        assert dest.read_bytes() == previous
+
+    def test_excel_export_retains_filtered_records_in_order(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        original, = saved["data"]
+        saved["data"] = []
+        for index, keep in enumerate((False, True, False, True)):
+            row = deepcopy(original)
+            row["answer"].update(q0=f"response {index}", keep=keep)
+            row["scenario"]["code"] = f"00{index}"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        target = tmp_path / "filtered.xlsx"
+        result = CliRunner().invoke(cli_module.app, [
+            "results", "export", str(source), "--output", str(target), "--filter", "answer.keep == True",
+            "--column", "scenario.code", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(target, read_only=True)
+        try:
+            assert list(book.active.values) == [
+                ("scenario.code", "answer.q0"), ("001", "response 1"), ("003", "response 3"),
+            ]
+        finally:
+            book.close()
+
+    def test_excel_branch_tabs_follow_filtered_order_and_preserve_text(self, results_file, tmp_path):
+        from copy import deepcopy
+        from pathlib import Path
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        source = Path(results_file)
+        saved = json.loads(source.read_text())
+        template, = saved["data"]
+        saved["data"] = []
+        for index, branch in enumerate(("West", "Omitted", "East", "West")):
+            row = deepcopy(template)
+            row["scenario"].update(branch=branch, code=f"00{index}")
+            row["answer"]["q0"] = "=2+2" if index == 3 else "#N/A"
+            saved["data"].append(row)
+        source.write_text(json.dumps(saved))
+        dest = tmp_path / "branches.xlsx"
+        args = ["results", "export", str(source), "--sheet-by", "scenario.branch",
+                "--column", "scenario.code", "--header", "scenario.code", "Slip",
+                "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--filter", "scenario.branch != 'Omitted'"])
+        assert result.exit_code == 0, result.output
+        report = json.loads(result.stdout)["data"]
+        assert report["sheet_rows"] == {"West": 2, "East": 1}
+        assert report["headers"] == ["Slip", "answer.q0"]
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["West", "East"]
+            assert list(book["West"].values) == [("Slip", "answer.q0"), ("000", "#N/A"), ("003", "=2+2")]
+            assert list(book["East"].values) == [("Slip", "answer.q0"), ("002", "#N/A")]
+            assert all(cell.data_type == "s" for row in book["West"].rows for cell in row)
+        finally:
+            book.close()
+
+        empty = runner.invoke(cli_module.app, args + ["--filter", "agent.age < 0"])
+        assert empty.exit_code == 0, empty.output
+        assert json.loads(empty.stdout)["data"]["sheet_rows"] == {"Results": 0}
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Results"]
+            assert list(book.active.values) == [("Slip", "answer.q0")]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for extra in (["--sheet-name", "Both"], ["--format", "csv"], ["--sheet-by", "scenario.typo"]):
+            failed = runner.invoke(cli_module.app, args + extra)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+        for invalid in ("west", "Bad/Name", None, ["West"]):
+            saved["data"][1]["scenario"]["branch"] = invalid
+            source.write_text(json.dumps(saved))
+            failed = runner.invoke(cli_module.app, args)
+            assert failed.exit_code == 2, failed.output
+            assert dest.read_bytes() == previous
+
+    def test_excel_handoff_labels_preserve_rows_and_reject_typos(self, tmp_path, results_file):
+        load_workbook = pytest.importorskip("openpyxl").load_workbook
+        dest = tmp_path / "manager.xlsx"
+        args = ["results", "export", results_file, "--column", "agent.age", "--column", "answer.q0", "-o", str(dest)]
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, args + ["--header", "answer.q0", "=Quoted heading", "--sheet-name", "Manager copy"])
+        assert result.exit_code == 0, result.output
+        book = load_workbook(dest, read_only=True)
+        try:
+            assert book.sheetnames == ["Manager copy"]
+            header, row = list(book.active.rows)
+            assert [cell.value for cell in header] == ["agent.age", "=Quoted heading"]
+            assert header[1].data_type == "s"
+            assert [cell.value for cell in row] == [30, "hello"]
+        finally:
+            book.close()
+        previous = dest.read_bytes()
+        for flags in (
+            ["--header", "answer.typo", "Response"],
+            ["--header", "agent.age", "Age", "--header", "agent.age", "Years"],
+            ["--header", "answer.q0", ""],
+            ["--sheet-name", "Report?"],
+            ["--sheet-name", "x" * 32],
+            ["--format", "csv", "--sheet-name", "Manager copy"],
+        ):
+            result = runner.invoke(cli_module.app, args + flags)
+            assert result.exit_code == 2, result.output
+            assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
+            assert dest.read_bytes() == previous
 
     def test_results_sample_is_reproducible(self, results_file):
         first = CliRunner().invoke(

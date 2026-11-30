@@ -24,6 +24,8 @@ Use the installed CLI help and `edsl:edsl-surveys` for current APIs. A scenario 
 
 This skill covers EDSL file and object conventions only. Study design choices, cost approval, remote execution policies, reporting workflows, and EP Agent scaffolds belong to the separately managed EP Agent environment (`ep-agent:workflow-file-layout`, `ep-agent:workflow-model-selection`).
 
+For a partner feed of selected Results, use `ep results export results.ep --filter "answer.share == 'Yes'" --field answer.follow_up requests --output referrals.ndjson`. Repeat `--field COLUMN NAME` for each field the recipient should receive. The JSON Lines export preserves arrays, nulls, and source order and returns the written row count.
+
 To enrich one saved ScenarioList from another, use `ep scenarios join visits.ep rates.ep --on site --on period --id-field visit_id --output priced.ep`. When choosing between lookup tables, run the join on each candidate with `--check-only --require-value FIELD --id-field ID`. This reports each affected input record, including repeated keys. Read the unmatched and incomplete counts and their examples. If examples are truncated and you need every ID, increase `--max-examples`. Use the same required fields when saving the chosen join.
 
 Check a local CSV with `ep inspect input.csv` to see its header, row count and a sample. CSV list imports report the first malformed record and its source lines before saving. A short record cannot identify which column was omitted. If the study needs every source row, request the complete record before handing off the list.

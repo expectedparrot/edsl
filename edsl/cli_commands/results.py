@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from functools import wraps
@@ -9,7 +10,77 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, jsonable, load_results_object, output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_results_object, output, private_output
+
+
+def _validate_sheet_name(name):
+    if (not name.strip() or len(name) > 31 or any(c in name for c in "[]:*?/\\")
+            or name.startswith("'") or name.endswith("'") or name.casefold() == "history"
+            or any(ord(c) < 32 for c in name)):
+        error(
+            "USAGE_ERROR", f"Invalid Excel worksheet name {name!r}.",
+            "Use a nonblank name up to 31 characters with no control characters, "
+            "brackets, colons, asterisks, question marks, slashes, or leading or trailing "
+            "apostrophe. Excel reserves the name History.", exit_code=EXIT_USAGE,
+        )
+
+
+def _sheet_titles(results, filtered, field):
+    if field not in results.columns:
+        error("USAGE_ERROR", f"Unknown worksheet grouping column: {field}.",
+              "Use a fully qualified column from ep results columns.", exit_code=EXIT_USAGE)
+    values = filtered.select(field).to_list() if filtered else []
+    titles = []
+    seen = {}
+    for row, value in enumerate(values, 1):
+        if not isinstance(value, (str, int, float)):
+            error("USAGE_ERROR", f"Row {row} has no scalar worksheet name in {field}.",
+                  "Choose a text or numeric grouping field, or filter the affected rows.",
+                  exit_code=EXIT_USAGE)
+        name = str(value)
+        key = name.lower()
+        identity = (type(value), name)
+        if key not in seen:
+            _validate_sheet_name(name)
+            seen[key] = identity
+        elif seen[key] != identity:
+            error("USAGE_ERROR", f"Distinct values in {field} give the same Excel tab name: {name!r}.",
+                  "Use a grouping column with distinct names, ignoring case.", exit_code=EXIT_USAGE)
+        titles.append(name)
+    return titles
+
+
+def _export_labels(columns, headers):
+    """Map selected source columns to the requested output names."""
+    labels = {}
+    for column, label in headers:
+        if column not in columns:
+            error(
+                "USAGE_ERROR",
+                f"Header refers to an unselected column: {column}.",
+                "Use the full column name from ep results columns and include it in the export.",
+                exit_code=EXIT_USAGE,
+            )
+        if not label.strip() or column in labels:
+            error(
+                "USAGE_ERROR",
+                f"Expected one nonblank header for {column}.",
+                "Pass --header COLUMN LABEL once per column you want to relabel.",
+                exit_code=EXIT_USAGE,
+            )
+        labels[column] = label
+    return labels
+
+
+def _write_json_lines(path, rows):
+    with path.open("w", newline="\n", encoding="utf-8") as stream:
+        for index, row in enumerate(rows, 1):
+            try:
+                line = json.dumps(row, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                error("VALIDATION_ERROR", f"Selected row {index} cannot be written as JSON Lines: {exc}",
+                      "Select JSON-compatible values, including finite numbers.", exit_code=EXIT_VALIDATION)
+            stream.write(line + "\n")
 
 
 def _bounded(value, text_chars: int):
@@ -332,43 +403,111 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("export")
+    @results_group.command("export", short_help="Export Excel tabs by group (--sheet-by), CSV, JSON or JSON Lines.")
     @_results_input()
-    @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
+    @click.option("--column", multiple=True, help="Column to include. Repeat in the desired output order.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", type=click.IntRange(min=0), help="Maximum rows to export after filtering, in input order.")
-    @click.option("--format", "export_format", type=click.Choice(["csv", "json"]), default="csv", show_default=True)
-    @click.option("--output", "-o", "output_path", required=True, help="Output CSV or JSON path.")
-    def results_export(file_path, column, filter_expr, limit, export_format, output_path):
-        """Export selected Results rows to CSV or JSON.
+    @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx"]), help="Defaults to the output extension for .csv, .json, .jsonl, .ndjson and .xlsx, or CSV otherwise.")
+    @click.option("--field", "named_fields", multiple=True, nargs=2, metavar="COLUMN NAME",
+                  help="Select and rename one field. Repeat for every field to include in the export.")
+    @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
+                  help="Rename a selected output field. Repeat --column to choose which fields are shared.")
+    @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
+    @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
+    @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
+    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+        """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
         Examples:
           ep results export results.ep --output results.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
+          ep results export results.ep --filter "answer.share == 'Yes'" --field answer.q0 reply --output partner.ndjson
+          ep results export results.ep --column answer.q0 --header answer.q0 Rating --sheet-name Feedback --output responses.xlsx
         """
         try:
-            results_obj = load_results_object(file_path)
-            dataset = _select_dataset(results_obj, column, filter_expr, None)
+            if named_fields:
+                if column or headers:
+                    error("USAGE_ERROR", "--field already selects and renames columns.",
+                          "Repeat --field COLUMN NAME or use --column with optional --header.", exit_code=EXIT_USAGE)
+                column, names = zip(*named_fields)
+                if len(set(names)) != len(names):
+                    error("USAGE_ERROR", "Output field names must be unique.",
+                          "Give each --field a distinct output name.", exit_code=EXIT_USAGE)
+                headers = named_fields
+            path = Path(output_path)
+            if path.resolve().is_relative_to(Path(file_path).resolve()):
+                error("USAGE_ERROR", "The output must be separate from the input Results.",
+                      "Choose a different destination path.", exit_code=EXIT_USAGE)
+            if export_format is None:
+                suffix = path.suffix.lower().lstrip(".")
+                export_format = suffix if suffix in {"csv", "json", "jsonl", "ndjson", "xlsx"} else "csv"
+            if export_format == "ndjson":
+                export_format = "jsonl"
+            if (sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
+                error("USAGE_ERROR", "--sheet-name and --sheet-by apply to Excel workbooks.",
+                      "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
+            results_obj = load_results_object(file_path, sync_coop=False)
+            if sheet_name is not None and sheet_by is not None:
+                error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
+            filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
+            if not filtered and results_obj:
+                dataset = results_obj.select(*column).head(0)
+            else:
+                dataset = filtered.select(*column)
             if limit is not None:
                 dataset = dataset.head(limit)
-            rows = dataset.to_dicts(remove_prefix=False)
-            path = Path(output_path)
+            labels = _export_labels(dataset.keys(), headers)
             path.parent.mkdir(parents=True, exist_ok=True)
-            if export_format == "csv":
-                import csv as csv_mod
+            if export_format == "xlsx":
+                from edsl.dataset.file_exports import ExcelExport
 
-                fieldnames = list(dict.fromkeys(dataset.keys()))
-                with path.open("w", newline="", encoding="utf-8") as f:
-                    writer = csv_mod.DictWriter(f, fieldnames=fieldnames)
-                    writer.writeheader()
-                    writer.writerows(rows)
+                if sheet_name is not None:
+                    _validate_sheet_name(sheet_name)
+                titles = _sheet_titles(results_obj, filtered, sheet_by) if sheet_by is not None else None
+                if titles is not None and limit is not None:
+                    titles = titles[:limit]
+                try:
+                    exporter = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name)
+                    workbook = exporter.format_data(literal_strings=True, sheet_titles=titles)
+                except ModuleNotFoundError as exc:
+                    if exc.name != "openpyxl":
+                        raise
+                    error("MISSING_DEPENDENCY", "Excel export requires openpyxl.",
+                          "Install openpyxl in the environment that runs ep, or use a .csv output path.",
+                          exit_code=EXIT_ERROR)
+                with private_output(path) as temporary:
+                    temporary.write_bytes(workbook)
             else:
-                import json
-
-                path.write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
-            output({"path": str(path), "format": export_format, "row_count": len(rows)})
+                fields = list(dict.fromkeys(dataset.keys()))
+                names = [labels.get(field, field) for field in fields]
+                if len(set(names)) != len(names):
+                    error("USAGE_ERROR", "Two selected fields have the same output name.",
+                          "Give each field a unique --header label.", exit_code=EXIT_USAGE)
+                rows = (
+                    dict(zip(names, (row[field] for field in fields)))
+                    for row in dataset.iter_dicts(remove_prefix=False)
+                )
+                if export_format == "csv":
+                    with path.open("w", newline="", encoding="utf-8") as stream:
+                        writer = csv.DictWriter(stream, fieldnames=names)
+                        writer.writeheader()
+                        writer.writerows(rows)
+                elif export_format == "jsonl":
+                    with private_output(path) as temporary:
+                        _write_json_lines(temporary, rows)
+                else:
+                    path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
+            report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
+            if export_format == "jsonl" or (headers and export_format != "xlsx"):
+                report["headers"] = names
+            if sheet_by is not None:
+                from collections import Counter
+                report["sheet_rows"] = dict(Counter(titles)) or {"Results": 0}
+                report["headers"] = exporter.header
+            output(report)
         except SystemExit:
             raise
         except Exception as e:
