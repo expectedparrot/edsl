@@ -432,6 +432,43 @@ ep results export results.ep \
   --output randomization.csv
 ```
 
+### Calculate a report with SQL
+
+`ep results sql` loads a saved Results file into a local SQLite table named
+`self`, with one row per response. Quote each EDSL column name as a whole, for example
+`[scenario.branch_code]`. In a join, place the SQL table alias outside the
+identifier, as in `spring."answer.rating"`. CSV tables use their original headers. For example, load
+`--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
+when the CSV header is `branch`. Missing-column errors identify fields on the named
+input. For a query alias, the hint lists which loaded inputs have the dotted field.
+SQL can calculate several measures with the same denominator, group records,
+or compute a pooled total in the same report.
+
+```sh
+ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
+```
+
+Use `--query-file analysis.sql` to rerun a calculation on a new file.
+Brackets and double quotes both identify columns. Use single quotes for text
+values. A misspelled column such as `COUNT("answer.ratng")` returns a validation
+error with similar loaded fields when available. An existing output CSV is preserved.
+The JSON preview shows up to 20 rows by default. A CSV includes every row the
+query returns. Use `--column` repeatedly to load just the inputs to a large
+analysis. Text identifiers retain leading zeros, numeric ratings remain
+numeric, and missing answers are SQL NULL. List and dictionary answers are
+JSON text. For ranked or checkbox answers, `json_each` produces one row per
+selection with its original position. For example, this counts first preferences:
+
+```sql
+SELECT choice.value AS option, COUNT(*) AS ballots
+FROM self JOIN json_each([answer.preference]) AS choice
+WHERE choice.key = 0
+GROUP BY choice.value
+ORDER BY ballots DESC
+```
+
+Use `ORDER BY` when the report requires a particular order.
+
 ## Automation conventions
 
 - Discover commands and schemas from the installed version before generating inputs.
