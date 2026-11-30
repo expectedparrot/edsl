@@ -44,7 +44,9 @@ For a checkbox with hard selection limits, set `min_selections` and
 advisory counts. The checkbox still requires choices from its option list.
 Read each question’s `permissive` flag alongside its bounds in `ep surveys questions survey.ep`. Verify the saved survey with empty, in-range, and over-limit examples.
 
-To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary.
+To present a saved survey in a terminal, run `ep surveys show survey.ep --markdown`. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout is Markdown you can include directly in your reply. Use `ep surveys show survey.ep` for the JSON summary. Its `item_order` interleaves named instructions and questions in authored order. Read scale-point text from each question’s `option_labels` and matrix rows from `question_items`.
+
+For a translation or copy-editing worksheet, run `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv`. The CSV preserves authored text, placeholders and line breaks. Its Code column identifies scale anchors. For piped choices or matrix rows, the worksheet includes the source template and any saved text additions. Check the warnings for values supplied only at runtime. This exports the survey definition; deployment-specific messages and runtime substitutions are separate.
 
 For a vendor's Word proof, use `ep validate --file proof.docx` to check the
 visible programming specification before saving it with `ep surveys import-docx`.

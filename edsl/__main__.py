@@ -306,16 +306,13 @@ def surveys(ctx):
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
       ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
       ep surveys questions survey.ep
+      ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": [
-                "create", "add-question", "drop-question", "move-question",
-                "show", "questions", "add-skip-rule", "add-stop-rule",
-                "set-scale-direction-randomization",
-            ],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep surveys <command> --help' for details.",
         })
 
