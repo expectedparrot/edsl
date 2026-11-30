@@ -248,7 +248,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Create and inspect AgentList objects.
+    """Build respondent rosters and check invitation contacts.
 
     \b
     Examples:
@@ -256,6 +256,7 @@ def agents(ctx):
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
       ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
+      ep agents check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep inspect agents.ep
       ep run --survey survey.ep --agent_list agents.ep --model gpt-4o
 
@@ -264,7 +265,7 @@ def agents(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["create"],
+            "commands": ["create", "transform", "check-contacts"],
             "help": "Use 'ep agents <command> --help' for details.",
         })
 
@@ -368,11 +369,12 @@ def gate(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def humanize(ctx):
-    """Create and manage human surveys.
+    """Field human surveys and check invitation rosters.
 
     \b
     Examples:
       ep humanize create --survey survey.ep --name "Customer feedback"
+      ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
@@ -382,7 +384,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview",
+                "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "agent-access", "schema", "css", "custom-js-access",

@@ -3556,6 +3556,7 @@ class TestHumanizeCli:
             "responses",
             "qr",
             "preview",
+            "check-contacts",
             "respondents",
             "links",
             "events",
