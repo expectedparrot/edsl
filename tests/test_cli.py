@@ -7158,6 +7158,79 @@ class TestResults:
         assert json.loads(first.output)["data"]["value"] == "hello"
         assert json.loads(first.output)["data"]["found"] is True
 
+    @pytest.mark.parametrize("selector", ["q0", "answer.*", "answer.q0"])
+    def test_single_column_uses_resolved_name(self, results_file, selector):
+        runner = CliRunner()
+        for command in ("values", "first"):
+            result = runner.invoke(cli_module.app, ["results", command, results_file, "--column", selector])
+            assert result.exit_code == 0, result.output
+            data = json.loads(result.stdout)["data"]
+            assert data["column"] == selector
+            assert data["resolved_column"] == "answer.q0"
+            if command == "values":
+                assert data["values"] == ["hello"]
+            else:
+                assert data["value"] == data["row"]["answer.q0"] == "hello"
+
+    @pytest.mark.parametrize("command", ["first", "values"])
+    @pytest.mark.parametrize("selector", ["*", "q"])
+    def test_single_column_rejects_multiple_fields(self, results_file, command, selector):
+        from pathlib import Path
+        path = Path(results_file)
+        saved = json.loads(path.read_text())
+        saved["data"][0]["answer"]["q1"] = "second"
+        path.write_text(json.dumps(saved))
+        result = CliRunner().invoke(cli_module.app, ["results", command, results_file, "--column", selector])
+        assert result.exit_code == 2
+        err = json.loads(result.stdout)["error"]
+        assert err["code"] == "USAGE_ERROR"
+        assert "ep results select" in err["suggestion"]
+
+    @pytest.mark.parametrize("command", ["first", "values"])
+    def test_single_column_rejects_repeated_flags(self, results_file, command):
+        result = CliRunner().invoke(cli_module.app, [
+            "results", command, results_file, "--column", "agent.age", "--column", "answer.q0",
+        ])
+        assert result.exit_code == 2
+        err = json.loads(result.stdout)["error"]
+        assert err["code"] == "USAGE_ERROR"
+        assert "ep results select --file" in err["suggestion"]
+
+    @pytest.mark.parametrize("value", [None, 0, ["a", "b"]])
+    def test_first_distinguishes_empty_filter_from_matched_value(self, results_file, value):
+        path = Path(results_file)
+        contents = json.loads(path.read_text())
+        contents["data"][0]["answer"]["q0"] = value
+        path.write_text(json.dumps(contents))
+        runner = CliRunner()
+        args = ["results", "first", results_file, "--column", "q0"]
+        found = runner.invoke(cli_module.app, args)
+        assert found.exit_code == 0, found.output
+        data = json.loads(found.stdout)["data"]
+        assert data["found"] and data["value"] == value and data["row"] == {"answer.q0": value}
+        empty = runner.invoke(cli_module.app, [*args, "--filter", "agent.age == 99"])
+        assert empty.exit_code == 0, empty.output
+        data = json.loads(empty.stdout)["data"]
+        assert data["found"] is False and data["row"] is None and data["value"] is None
+
+    def test_empty_selection_preserves_columns(self, results_file, tmp_path):
+        runner = CliRunner()
+        flags = ["--column", "q0", "--filter", "agent.age == 99"]
+        values = runner.invoke(cli_module.app, ["results", "values", results_file, *flags])
+        assert values.exit_code == 0, values.output
+        data = json.loads(values.stdout)["data"]
+        assert data["count"] == 0 and data["values"] == []
+        select = ["results", "select", "--file", results_file]
+        table = runner.invoke(cli_module.app, [*select, *flags, "--csv"])
+        assert table.exit_code == 0, table.output
+        assert table.stdout.splitlines() == ["answer.q0"]
+        path = tmp_path / "empty.csv"
+        exported = runner.invoke(cli_module.app, ["results", "export", results_file, *flags, "-o", str(path)])
+        assert exported.exit_code == 0, exported.output
+        assert path.read_text().splitlines() == ["answer.q0"]
+        invalid = runner.invoke(cli_module.app, [*select, *flags, "--column", "answer.typo"])
+        assert invalid.exit_code != 0 and json.loads(invalid.stdout)["status"] == "error"
+
     def test_file_not_found(self):
         out = run_cli("results", "columns", "--file", "/nonexistent/file.json", expect_exit=3)
         assert out["status"] == "error"
