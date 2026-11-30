@@ -566,3 +566,7 @@ If the schema is invalid, Expected Parrot raises `HumanizeSchemaValidationError`
 You can also pass the schema to `survey.preview(humanize_schema=...)` to get a preview URL.
 
 Ensure your humanize schema matches the parameters above for each question type in your survey.
+
+### Check numerical slider answers
+
+Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.

@@ -3749,6 +3749,37 @@ class TestHumanizeCli:
         assert out["error"]["code"] == "USAGE_ERROR"
         assert "assets upload" in out["error"]["suggestion"]
 
+    def test_humanize_slider_warnings_use_selectable_values_and_enforced_bounds(self, tmp_path):
+        from edsl import QuestionNumerical, Survey
+
+        survey = Survey([
+            QuestionNumerical(question_name="meal", question_text="Meal?", min_value=5, max_value=45),
+            QuestionNumerical(question_name="fare", question_text="Fare?", min_value=0, max_value=0.3),
+            QuestionNumerical(question_name="notes", question_text="Estimate?", max_value=5, permissive=True),
+            QuestionNumerical(question_name="distance", question_text="Distance?"),
+        ])
+        source = tmp_path / "claims.ep"
+        schema = tmp_path / "settings.json"
+        survey.git.save(source, sync_coop=False)
+        runner = CliRunner()
+        args = ["humanize", "schema", "create", "--survey", str(source), "--output", str(schema)]
+        created = runner.invoke(cli_module.app, [
+            *args, "--slider", "meal:0:52:5", "--slider", "fare:0:0.39:0.1",
+            "--slider", "notes:0:10:1", "--slider", "distance:0:100:10",
+        ])
+        assert created.exit_code == 0, created.output
+        receipt = json.loads(created.output)
+        assert receipt["data"]["valid"] is True
+        low, high = receipt["warnings"]
+        assert "meal" in low and "offers 0" in low and "minimum of 5" in low
+        assert "meal" in high and "offers 50" in high and "maximum of 45" in high
+        checked = runner.invoke(cli_module.app, ["humanize", "schema", "validate", "--survey", str(source), "--schema", str(schema)])
+        assert checked.exit_code == 0, checked.output
+        assert json.loads(checked.output)["warnings"] == [low, high]
+        corrected = runner.invoke(cli_module.app, [*args, "--slider", "meal:10:40:5"])
+        assert corrected.exit_code == 0, corrected.output
+        assert json.loads(corrected.output)["warnings"] == []
+
     def test_humanize_schema_create_logo_requires_alt(self, tmp_path):
         survey_path = self._logo_survey_path(tmp_path)
 
