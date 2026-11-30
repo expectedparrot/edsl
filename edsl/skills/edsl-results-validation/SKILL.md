@@ -79,6 +79,8 @@ question being considered:
 | Sampling unit | Identify a human respondent, simulated agent, scenario/record, model, and iteration; determine which rows are independent. |
 | Subgroups and weights | Verify variables have the same definitions and coding on both sides; inspect missing and invalid weights. |
 
+To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. The saved task status, validation evidence, failure stage, and known provider-call count help distinguish a skip from a failure. Treat a blank with insufficient evidence as unknown. Use the recorded cause when deciding which respondents enter a denominator.
+
 Stop or narrow the analysis when a material mismatch remains. Explain the
 mismatch and either harmonize it with a documented rule, compare only the
 compatible questions, or ask the user how to proceed. Never silently equate
