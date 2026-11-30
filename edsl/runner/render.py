@@ -473,6 +473,7 @@ class RenderService:
         survey: "Survey",
         memory_plan: "MemoryPlan",
         current_answers: dict[str, Any],
+        remembered_question_texts: dict[str, str] | None = None,
     ) -> dict[str, str]:
         """Render prompts using pre-built EDSL objects (avoids redundant from_dict)."""
         import time as _t
@@ -489,6 +490,7 @@ class RenderService:
             survey=survey,
             model=model,
             current_answers=current_answers,
+            remembered_question_texts=remembered_question_texts,
             memory_plan=memory_plan,
             prompt_plan=PromptPlan(),
         )
@@ -968,6 +970,8 @@ class RenderWorker:
             {}
         )  # interview_id -> {question_name -> answer}
 
+        remembered_texts_by_interview: dict[str, dict[str, str]] = {}
+
         # Collect all dependency task IDs from tasks being rendered
         dep_task_ids_by_interview: dict[str, set[str]] = (
             {}
@@ -995,11 +999,17 @@ class RenderWorker:
                     job_id, interview_id, question_names
                 )
                 cache_entry = {}
+                remembered_texts = {}
                 for qn, a in answers.items():
+                    presentation = a.question_presentation or {}
+                    text = presentation.get("attributes", {}).get("question_text")
+                    if isinstance(text, str):
+                        remembered_texts[qn] = text
                     cache_entry[qn] = a.answer
                     if a.comment:
                         cache_entry[f"{qn}_comment"] = a.comment
                 answers_cache[interview_id] = cache_entry
+                remembered_texts_by_interview[interview_id] = remembered_texts
         _step_timings["step8_answer_cache"] = _time.time() - _t0
 
         if debug:
@@ -1231,6 +1241,7 @@ class RenderWorker:
                 task_def.question_id,
                 task_def.iteration,
                 _perm_key,  # None if no permutation, otherwise (qid, perm_tuple)
+                interview_id if current_answers else None,
                 answer_names,
                 shared_version,
             )
@@ -1245,6 +1256,9 @@ class RenderWorker:
                     survey=survey,
                     memory_plan=memory_plan,
                     current_answers=current_answers,
+                    remembered_question_texts=remembered_texts_by_interview.get(
+                        interview_id
+                    ),
                 )
                 _prompt_cache[prompt_key] = prompts
             _edsl_render_time += _time.time() - _t_edsl

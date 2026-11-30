@@ -230,7 +230,9 @@ class Selector:
                 data_type, key = self._parse_column(column)
                 self._process_column(data_type, key, to_fetch)
 
-        return to_fetch
+        # Overlapping selectors can repeat a column in the requested output.
+        # Fetch each source column once while preserving items_in_order.
+        return {kind: list(dict.fromkeys(keys)) for kind, keys in to_fetch.items()}
 
     def _find_matching_columns(self, partial_name: str) -> List[str]:
         """
