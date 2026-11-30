@@ -859,11 +859,17 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--question", "question_name", required=True, help="Question name to remove.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     def drop_question(survey_path: str, question_name: str, output_path: str | None):
-        """Remove one question from a Survey.
+        """Remove one question and update its group and randomization settings.
+
+        Keeps the draw size and removes the question from sampling, order blocks,
+        option shuffles and pins. If the remaining pool is too small, the command
+        returns a validation error before writing. Use --output to keep the source.
 
         Example:
-          ep surveys drop-question survey.ep --question q1
+          ep surveys drop-question survey.ep --question q1 --output revised.ep
         """
+        from edsl.surveys.exceptions import SurveyRoutingDependencyError, SurveySamplingCapacityError
+
         try:
             survey = _load_survey(survey_path)
             survey = survey.delete_question(question_name)
@@ -873,6 +879,21 @@ def register(surveys_group: click.Group) -> None:
             output(_survey_summary(survey, saved=saved))
         except SystemExit:
             raise
+        except SurveyRoutingDependencyError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Keep the routing question or revise the affected rules before removing it.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "affected_rules": exc.affected_rules}],
+            )
+        except SurveySamplingCapacityError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Use ep surveys set-question-sampling --help to revise the draw.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "remaining_eligible": exc.remaining,
+                          "sample_size": exc.sample_size}],
+            )
         except Exception as e:
             error(
                 "SURVEYS_DROP_QUESTION_ERROR",
@@ -883,19 +904,49 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("move-question")
     @click.argument("survey_path")
-    @click.option("--question", "question_name", required=True, help="Question name to move.")
-    @click.option("--index", required=True, type=int, help="New zero-based question index.")
-    @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def move_question(survey_path: str, question_name: str, index: int, output_path: str | None):
-        """Move one question in a Survey.
+    @click.option(
+        "--question", "question_name", required=True, help="Question name to move."
+    )
+    @click.option("--index", type=int, help="New zero-based question index.")
+    @click.option("--before", help="Place immediately before this question name.")
+    @click.option("--after", help="Place immediately after this question name.")
+    @click.option(
+        "--output",
+        "-o",
+        "output_path",
+        default=None,
+        help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.",
+    )
+    def move_question(survey_path, question_name, index, before, after, output_path):
+        """Move one question, preserving routing, memory, and group membership.
 
         Example:
-          ep surveys move-question survey.ep --question q2 --index 1
+          ep surveys move-question survey.ep --question closing --after rating --output revised.ep
         """
         try:
             survey = _load_survey(survey_path)
+            if sum(value is not None for value in (index, before, after)) != 1:
+                error(
+                    "USAGE_ERROR",
+                    "Choose exactly one of --index, --before or --after.",
+                    exit_code=EXIT_USAGE,
+                )
+            if index is None:
+                anchor = before if before is not None else after
+                if anchor == question_name or anchor not in survey.question_names:
+                    error(
+                        "USAGE_ERROR",
+                        f"Choose an existing question other than {question_name!r} as the anchor. Got {anchor!r}.",
+                        exit_code=EXIT_USAGE,
+                    )
+                others = [
+                    name for name in survey.question_names if name != question_name
+                ]
+                index = others.index(anchor) + int(after is not None)
             survey = survey.move_question(question_name, index)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = save_edsl_object(
+                survey, output_path or survey_path, object_type="Survey"
+            )
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -905,7 +956,7 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_MOVE_QUESTION_ERROR",
                 str(e),
-                suggestion="Check the survey path, question name, and index.",
+                suggestion="Use a zero-based index, keep groups together, and place prerequisites before the questions that use them.",
                 exit_code=EXIT_ERROR,
             )
 
