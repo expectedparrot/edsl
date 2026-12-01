@@ -23,7 +23,7 @@ To see what the agent does for you, follow the same library example by hand belo
 
 ## Create the library survey
 
-On the researcher’s computer, open a terminal in an empty folder. Check `ep surveys --help` for the offline commands. [EDSL offline survey PR](https://github.com/expectedparrot/edsl/pull/2847)
+On the researcher’s computer, open a terminal in an empty folder. This walkthrough uses an EDSL installation with `ep humanize field-link --help` and an EP server with hosted fieldwork enabled.
 
 First, create a survey with two questions. The second question uses the visitor’s first answer in its wording.
 
@@ -46,12 +46,37 @@ ep humanize create --survey library.ep --name "Library visitor survey"
 ep humanize field-link HUMAN_SURVEY_UUID
 ```
 
-Substitute the first command’s `data.uuid` for `HUMAN_SURVEY_UUID`. Check that the second command returns `"status": "ok"`. Send `data.fieldworker_url` to Alex, your interviewer. Save `data.responses_url` for viewing the interviews yourself.
+Use the Humanize deployment UUID from the first command’s `data.uuid` in the second command. Check for `"status": "ok"`. Send `data.fieldworker_url` to Alex, your interviewer. Keep `data.responses_url` to view the interviews as the researcher.
 
-1. On the iPhone, Alex opens the link while online, bookmarks it, and waits for **Ready for offline use**. Alex enters **Alex** as the fieldworker ID and turns on airplane mode.
-2. Alex starts an interview, chooses **Use a computer**, and taps **Next**. On the follow-up, Alex types **A keyboard with larger letters.** To try recovery, close the tab before tapping **Next**. Reopen the bookmarked link in the same browser, choose **Resume**, and finish the interview.
-3. Back online, Alex chooses **Sync completed interviews** and checks that the dashboard shows one synced interview. Alex can use the same link for the next visitor.
-4. On the researcher’s computer, run the command in `data.commands.results` in the receipt. It saves the completed interviews to `responses.ep`. Read Alex’s response with:
+You can also create the link from the survey dashboard. Choose **Create fieldworker link** beside **Copy link**, then copy the URL labeled **Fieldworker link**. Repeating this for the same questionnaire version returns the same link.
+
+![Library visitor survey dashboard with the Create fieldworker link action beside Copy link.](/images/offline-surveys/hosted-create-link.webp)
+
+### Prepare the phone
+
+While online, Alex opens the fieldworker link, bookmarks it, and waits for **Ready for offline use**. Enter **Alex** as the fieldworker ID. This can be a name or initials that help the researcher identify who collected the interview. Now turn on airplane mode and choose **Start new interview**.
+
+<img src="/images/offline-surveys/hosted-ready.webp" alt="Phone dashboard showing Ready for offline use, Alex as the fieldworker, and Start new interview." width="340" />
+
+### Collect and resume an interview offline
+
+Choose **Use a computer** and tap **Next**. The survey uses that answer in the follow-up question. Type **A keyboard with larger letters.** To try recovery, close the tab before tapping **Next**. Reopen the bookmarked link in the same browser and choose **Resume**. The draft is still there. Tap **Next** to finish.
+
+<img src="/images/offline-surveys/hosted-resume.webp" alt="Resumed follow-up question with the visitor’s original choice and the unfinished answer restored." width="340" />
+
+### Sync when connected
+
+Turn off airplane mode. On the dashboard, choose **Check connection** if needed, then **Sync completed interviews**. For this example the confirmation reads **1 synced · 0 completed awaiting sync**. Alex can start another interview with the same link. Unfinished interviews stay on the phone. Use **Export session archive** to back them up.
+
+<img src="/images/offline-surveys/hosted-sync.webp" alt="Sync panel confirming one interview synced and zero completed interviews awaiting sync." width="340" />
+
+### Read the synced response
+
+On the researcher’s computer, open `data.responses_url`. The survey’s **Responses** tab now has a completed row with Alex’s fieldworker ID and the visitor’s two answers. Online responses to the same deployment appear here too.
+
+![Completed response row showing Alex, Use a computer, and A keyboard with larger letters.](/images/offline-surveys/hosted-responses.webp)
+
+To save the same data locally, use the original Humanize UUID. The field-link receipt also contains this download command in `data.commands.results`.
 
 ```bash
 ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
@@ -59,7 +84,7 @@ ep results select --file responses.ep --column agent.fieldworker_id \
   --column answer.purpose --column answer.improvement
 ```
 
-The survey’s Responses tab and each download include synced field interviews alongside ordinary online responses. Interviews still in progress stay on Alex’s phone.
+The screenshots use example responses from a local Coopr build. The phone screens were captured in Playwright WebKit with an iPhone 13 profile. During the resume step, the server was offline.
 
 ## Export the HTML file
 

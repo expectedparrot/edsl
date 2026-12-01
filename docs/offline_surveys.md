@@ -1,3 +1,3 @@
 # Offline survey collection
 
-See the [EDSL guide to offline surveys](en/latest/offline_surveys.mdx) for export, fieldworker backups, local Results import, supported survey logic, and the session archive schema.
+Use the [illustrated fieldworker tutorial](en/latest/guides/first_offline_survey.mdx) to create a Humanize fieldworker link, collect an interview offline, sync it and read the response. The [offline survey reference](en/latest/offline_surveys.mdx) covers hosted links, standalone HTML export, backups, supported routing and the JSON session archive schema.

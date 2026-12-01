@@ -14,7 +14,7 @@ ep humanize create --survey household.ep --name "Household interviews"
 ep humanize field-link HUMAN_SURVEY_UUID
 ```
 
-Use the Humanize UUID in the create receipt (`data.uuid`). The owner can also choose **Create fieldworker link** on the survey dashboard. Share `data.fieldworker_url` only with your interviewers. Anyone holding the link can submit interviews. Each link freezes a questionnaire version. Asking again for the same version returns the same link. After editing the questionnaire, request a link for the new version. Both links send completed interviews to the same survey, with their original version and fieldworker label.
+Use the Humanize UUID in the create receipt (`data.uuid`). The owner can also choose **Create fieldworker link** on the survey dashboard. Coopr checks the deployed questionnaire before issuing a link. If, for example, the deployment requires sign-in or uses a scenario list, the command returns a validation error explaining which setting prevents offline interviews. Share `data.fieldworker_url` only with your interviewers. Anyone holding the link can submit interviews. Each link freezes a questionnaire version. Asking again for the same version returns the same link. After editing the questionnaire, request a link for the new version. Both links send completed interviews to the same survey, with their original version and fieldworker label.
 
 1. Open the link on the iPhone while online, in the browser you will use for fieldwork. Bookmark it and wait for **Ready for offline use**.
 2. Enter a fieldworker ID and start an interview. You can collect multiple interviews in airplane mode. To resume after closing the tab, reopen the same link in the same browser profile and choose **Resume**.
@@ -55,9 +55,9 @@ To continue another day, open the distributed HTML, import the latest archive, a
 
 Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup separately, open the same HTML in a different browser profile and import the archive.
 
-## Sync completed interviews to Expected Parrot
+## Optional sync for a standalone HTML file
 
-To create a sync-enabled HTML file, add `--sync` at export time. This uses your configured Expected Parrot account to register the snapshot and request upload access scoped to the survey ID and version.
+A hosted Humanize fieldworker link already includes sync. For a downloadable HTML file, `--sync` at export time requires an EP server that implements standalone upload grants. EDSL uses the researcher’s account to request a grant for the survey ID and version.
 
 ```bash
 ep surveys export-offline household.ep -o survey.html --sync
@@ -69,7 +69,7 @@ The paired dashboard checks the service on opening and when connectivity returns
 
 The dashboard counts a session as synced when the service confirms it was imported or already received. Conflicting IDs appear for review. After a dropped connection, click Sync again to retry unconfirmed interviews. Browser recovery remembers confirmations on this device. The complete JSON archive remains available for local import and backup, including drafts and abandoned interviews.
 
-The hosted service and export-time grant endpoint are tracked in [Coopr issue #4638](https://github.com/expectedparrot/coopr/issues/4638). Until the service is deployed, the sync button stays disabled and the file workflow below is available.
+If the server cannot issue a grant, the export command reports a pairing error. Omit `--sync` to create the HTML and use JSON archives for local import. [Standalone upload grant endpoint](https://github.com/expectedparrot/coopr/issues/4638)
 
 ## Local EDSL import
 
@@ -91,7 +91,7 @@ Point later imports at the same Results package. Exact duplicates are skipped, a
 
 ## Respondent screen
 
-Starting an interview opens Coopr’s default respondent controls, progress indicator and Next button. The dashboard contains the fieldworker ID, interview list and archive actions. Respondent-visible instructions authored in the survey still appear. The HTML embeds the renderer, Tailwind styling and Plus Jakarta Sans font at export. Both export and fieldwork can run offline.
+Starting an interview opens Coopr’s default respondent controls, progress indicator and Next button. The dashboard contains the fieldworker ID, interview list and archive actions. Respondent-visible instructions authored in the survey still appear. The HTML embeds the renderer, Tailwind styling and Plus Jakarta Sans font at export. The first export needs a connection to download the renderer. Once EDSL has cached that release, later exports can run offline.
 
 To regenerate the 26-question library example from the checkout, run `python -m examples.offline_question_gallery`. It writes `test-local-survey-v2.html`. Choose Yes on the prior-visit question to see every control.
 
