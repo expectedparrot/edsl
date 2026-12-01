@@ -1,4 +1,8 @@
+import gzip
+import hashlib
 import json
+import os
+from pathlib import Path
 from copy import deepcopy
 from uuid import uuid4
 
@@ -16,6 +20,68 @@ from edsl import (
 from edsl.__main__ import app
 from edsl.instructions import Instruction
 from edsl.surveys.offline.snapshot import read_html
+
+
+@pytest.fixture
+def renderer_release(tmp_path, monkeypatch):
+    """A small pinned release for non-browser export and cache tests."""
+    from edsl.surveys.offline import renderer
+
+    files = {
+        "app.respond.js.gz": gzip.compress(b"/* test renderer */"),
+        "app.respond.css.gz": gzip.compress(b"/* test styles */"),
+        "app.jakarta.ttf": b"test-font",
+        "app.jakarta.LICENSE": b"test-notice",
+    }
+    manifest = {
+        "release": renderer.RELEASE,
+        "renderer_contract": 2,
+        "archive_contract": 2,
+        "assets": {
+            name: {
+                "url": name,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+            for name, data in files.items()
+        },
+    }
+    files["manifest.json"] = json.dumps(manifest).encode()
+    monkeypatch.setattr(renderer, "cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        renderer, "MANIFEST_SHA256", hashlib.sha256(files["manifest.json"]).hexdigest()
+    )
+    monkeypatch.setattr(renderer, "_download", lambda name, limit: files[name])
+    return files
+
+
+@pytest.fixture(autouse=True)
+def local_renderer_for_unit_tests(request):
+    # Browser acceptance runs use the real pinned Coopr release.
+    if not os.environ.get("EDSL_OFFLINE_BROWSER"):
+        request.getfixturevalue("renderer_release")
+
+
+def test_renderer_cache_and_failed_download(tmp_path, renderer_release, monkeypatch):
+    from edsl.surveys.offline import renderer
+
+    output = tmp_path / "survey.html"
+    survey = instrument()
+    survey.to_offline_html(output)
+    original = output.read_bytes()
+    name = "app.respond.js.gz"
+    cached = Path(renderer.cache_dir) / "offline-renderers" / renderer.RELEASE / name
+    assert cached.read_bytes() == renderer_release[name]
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            renderer, "_download", lambda *args: pytest.fail("unexpected download")
+        )
+        survey.to_offline_html(tmp_path / "cached.html")
+    cached.write_bytes(b"bad cache")
+    renderer_release[name] = b"wrong download"
+    with pytest.raises(renderer.RendererError, match="SHA-256 mismatch"):
+        survey.to_offline_html(output)
+    assert output.read_bytes() == original
 
 
 def invoke(*args, code=0):

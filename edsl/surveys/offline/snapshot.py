@@ -385,6 +385,9 @@ def snapshot(
 
 def export_html(survey, filename, *, sync=False, **kwargs):
     spec = snapshot(survey, **kwargs)
+    from .renderer import load_renderer
+
+    renderer_assets = load_renderer()
     endpoint, token = "", ""
     if sync:
         from .pairing import pair_snapshot
@@ -392,12 +395,15 @@ def export_html(survey, filename, *, sync=False, **kwargs):
         endpoint, token = pair_snapshot(spec)
     with private_output(filename) as path:
         path.write_text(
-            render_html(spec, endpoint=endpoint, token=token), encoding="utf-8"
+            render_html(
+                spec, renderer_assets=renderer_assets, endpoint=endpoint, token=token
+            ),
+            encoding="utf-8",
         )
     return {key: spec[key] for key in ("survey_id", "survey_version", "title")}
 
 
-def render_html(spec, *, endpoint="", token="", hosted=False):
+def render_html(spec, *, renderer_assets, endpoint="", token="", hosted=False):
     """Build the page from a server-compiled snapshot and trusted renderer assets."""
     from .archive import Archive
 
@@ -445,10 +451,10 @@ def render_html(spec, *, endpoint="", token="", hosted=False):
     html = template.replace(
         "/* OFFLINE_RUNTIME */", (ASSETS / "app.js").read_text(encoding="utf-8")
     )
-    renderer = gzip.decompress((ASSETS / "app.respond.js.gz").read_bytes()).decode()
-    styles = gzip.decompress((ASSETS / "app.respond.css.gz").read_bytes()).decode()
-    font = base64.b64encode((ASSETS / "app.jakarta.ttf").read_bytes()).decode()
-    license_text = (ASSETS / "app.jakarta.LICENSE").read_text(encoding="utf-8")
+    renderer = gzip.decompress(renderer_assets["app.respond.js.gz"]).decode()
+    styles = gzip.decompress(renderer_assets["app.respond.css.gz"]).decode()
+    font = base64.b64encode(renderer_assets["app.jakarta.ttf"]).decode()
+    license_text = renderer_assets["app.jakarta.LICENSE"].decode("utf-8")
     styles += (
         f"/* {license_text} */\n@font-face{{font-family:'Plus Jakarta Sans';font-weight:200 800;"
         f"src:url(data:font/ttf;base64,{font}) format('truetype')}}"

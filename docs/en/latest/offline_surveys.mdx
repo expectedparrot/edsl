@@ -123,12 +123,6 @@ The archive count must match its session list. Each session must match the archi
 
 Run `ep skills show edsl-offline-surveys` for the collection and import workflow bundled with your installed EDSL version.
 
-## Rebuilding the vendored renderer
+## Where the respondent controls come from
 
-The bundled JavaScript and CSS were built from Coopr frontend revision `f399160a3c420933a32d77e680b6750475190337`. With the frontend dependencies installed from that checkout's lockfile, run this from the EDSL repository root.
-
-```bash
-node scripts/offline-respondent/build.cjs ../coopr/frontend
-```
-
-The build writes the compressed renderer assets under `edsl/surveys/offline/`. The Python wheel ships those files and the font. Normal survey exports require only EDSL. To exercise the respondent controls and the browser-to-Results round trip, run `EDSL_OFFLINE_BROWSER=chrome python -m pytest -q tests/test_cli_survey_offline.py` with Playwright and Chrome installed.
+Coopr builds the offline renderer from the React components used by its respondent interface. A hosted publication embeds a fixed release when the researcher publishes it. For a standalone HTML file, the first `ep surveys export-offline` on a computer needs access to the configured EP server. EDSL downloads only the public renderer assets, checks the pinned manifest and each asset’s size and SHA-256 digest, and caches them for subsequent exports. A verified cache lets you export again offline. The completed HTML includes the controls, styles, font, and license. Fieldworkers can open it without a connection.

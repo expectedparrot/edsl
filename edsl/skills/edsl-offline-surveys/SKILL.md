@@ -16,7 +16,7 @@ For an iPhone fieldworker link, run `ep surveys publish-offline survey.ep --titl
 ep surveys export-offline household.ep -o survey.html --title "Household survey"
 ```
 
-Distribute the **same HTML file** to all fieldworkers. Retain a copy with the archives to identify the exact survey version. A linked package supplies the survey ID. For an unlinked survey, pass `--survey-id household-2026` to keep the same project ID across exports. The exporter checks questions, piping, routing and randomization. If it reports an unsupported feature, inspect the validation error before changing the survey.
+The first standalone export downloads the pinned renderer from EP. Later exports can reuse the verified local cache offline. Distribute the **same HTML file** to all fieldworkers. Retain a copy with the archives to identify the exact survey version. A linked package supplies the survey ID. For an unlinked survey, pass `--survey-id household-2026` to keep the same project ID across exports. The exporter checks questions, piping, routing and randomization. If it reports an unsupported feature, inspect the validation error before changing the survey.
 
 ## Collect and back up interviews
 

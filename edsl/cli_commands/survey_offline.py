@@ -52,6 +52,7 @@ def export_offline(survey_path, destination, survey_id, title, sync):
     """Write a standalone offline fieldwork application from a local Survey."""
     from .surveys import _load_survey
     from edsl.surveys.offline.pairing import PairingAuthError, PairingError
+    from edsl.surveys.offline.renderer import RendererError
 
     _destination(destination, ".html", [survey_path])
     try:
@@ -63,6 +64,13 @@ def export_offline(survey_path, destination, survey_id, title, sync):
             sync=sync,
         )
         output({**info, "saved": {"path": str(destination), "format": "html"}})
+    except RendererError as exc:
+        error(
+            "REMOTE_ERROR",
+            str(exc),
+            suggestion="Use an EP server serving the pinned offline renderer, or reuse a verified export cache.",
+            exit_code=EXIT_REMOTE,
+        )
     except PairingAuthError as exc:
         error("AUTH_ERROR", str(exc), exit_code=EXIT_AUTH)
     except PairingError as exc:
