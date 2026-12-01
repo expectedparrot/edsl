@@ -817,12 +817,13 @@ ep run jobs.ep --background --wait \
 ## Collect interviews with an offline fieldworker link
 
 ```bash
-ep surveys publish-offline survey.ep --title "Field interviews"
-ep surveys offline-results PUBLICATION_UUID -o responses.ep
+ep humanize create --survey survey.ep --name "Field interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
 ep results select --file responses.ep --column agent.fieldworker_id --column 'answer.*'
 ```
 
-Publish while signed in to EP. Share the returned `data.fieldworker_url`. Fieldworkers open it online, wait for **Ready for offline use**, and can then reopen it and conduct interviews offline. Once they reconnect and choose **Sync completed interviews**, run the receipt’s `data.commands.results` to download their responses. It includes the publication UUID for the second command above. [Try the fieldworker link tutorial](/en/latest/guides/first_offline_survey#publish-a-fieldworker-link)
+Publish while signed in to EP. Share the returned `data.fieldworker_url`. Fieldworkers open it online, wait for **Ready for offline use**, and can then reopen it and conduct interviews offline. Once they reconnect and choose **Sync completed interviews**, run the receipt’s `data.commands.results` to download their responses. Use the same Humanize deployment UUID throughout. [Try the fieldworker link tutorial](/en/latest/guides/first_offline_survey#publish-a-fieldworker-link)
 
 ## Collect human responses
 

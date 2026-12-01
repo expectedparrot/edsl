@@ -39,13 +39,14 @@ ep surveys add-question library.ep --question-type free_text \
 
 ## Publish a fieldworker link
 
-From a signed-in EP account on a server with hosted fieldwork enabled, run the following command. Save its receipt so you can retrieve this publication’s responses later.
+Deploy the library survey with Humanize. If it already has a Humanize deployment, use that UUID.
 
 ```bash
-ep surveys publish-offline library.ep --title "Library visitor survey" > publication.json
+ep humanize create --survey library.ep --name "Library visitor survey"
+ep humanize field-link HUMAN_SURVEY_UUID
 ```
 
-Open `publication.json` and check for `"status": "ok"`. Send the URL in `data.fieldworker_url` to Alex, your interviewer. Keep the receipt on the researcher’s computer.
+Substitute the first command’s `data.uuid` for `HUMAN_SURVEY_UUID`. Check that the second command returns `"status": "ok"`. Send `data.fieldworker_url` to Alex, your interviewer. Save `data.responses_url` for viewing the interviews yourself.
 
 1. On the iPhone, Alex opens the link while online, bookmarks it, and waits for **Ready for offline use**. Alex enters **Alex** as the fieldworker ID and turns on airplane mode.
 2. Alex starts an interview, chooses **Use a computer**, and taps **Next**. On the follow-up, Alex types **A keyboard with larger letters.** To try recovery, close the tab before tapping **Next**. Reopen the bookmarked link in the same browser, choose **Resume**, and finish the interview.
@@ -53,11 +54,12 @@ Open `publication.json` and check for `"status": "ok"`. Send the URL in `data.fi
 4. On the researcher’s computer, run the command in `data.commands.results` in the receipt. It saves the completed interviews to `responses.ep`. Read Alex’s response with:
 
 ```bash
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
 ep results select --file responses.ep --column agent.fieldworker_id \
   --column answer.purpose --column answer.improvement
 ```
 
-Each later download includes all completed interviews synced to this publication. Choose a new output filename for that download. Interviews still in progress stay on Alex’s phone.
+The survey’s Responses tab and each download include synced field interviews alongside ordinary online responses. Interviews still in progress stay on Alex’s phone.
 
 ## Export the HTML file
 

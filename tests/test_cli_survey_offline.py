@@ -1061,30 +1061,67 @@ def test_number_choice_labels_and_legacy_snapshot(tmp_path):
     assert read_html(html)[1] == spec
 
 
-def test_hosted_publication_receipt_and_snapshot(tmp_path, monkeypatch):
-    from edsl.cli_commands import survey_offline
-    from edsl.surveys.offline.snapshot import validate_snapshot
+def test_humanize_field_link(monkeypatch):
+    from edsl.coop import Coop
+    from requests import Response
 
-    worker, publication = str(uuid4()), str(uuid4())
-    source = tmp_path / "household.json"
-    source.write_text(json.dumps(instrument().to_dict()))
-    received = {}
+    survey_id = str(uuid4())
+    receipt = {
+        "human_survey_uuid": survey_id,
+        "fieldworker_url": "https://example.org/field/",
+        "responses_url": "https://example.org/responses",
+        "survey_version": "abc",
+    }
+    response = Response()
+    response.status_code = 200
+    response._content = json.dumps(receipt).encode()
 
-    def register(method, path="", spec=None):
-        assert method == "POST" and path == ""
-        survey, checked = validate_snapshot(spec)
-        assert survey.question_names == instrument().question_names
-        received.update(checked)
-        return "https://api.expectedparrot.com", {
-            "worker_id": worker, "publication_id": publication,
-            "survey_id": checked["survey_id"], "survey_version": checked["survey_version"],
-        }
+    def request(self, uri, method):
+        assert not self.interactive
+        assert (method, uri) == ("POST", f"api/v0/human-surveys/{survey_id}/field-link")
+        return response
 
-    monkeypatch.setattr(survey_offline, "_fieldwork_request", register)
-    published = invoke("publish-offline", source, "--title", "Household interviews")
-    assert received["title"] == "Household interviews"
-    assert published["fieldworker_url"] == f"https://api.expectedparrot.com/api/v0/fieldwork/s/{worker}/"
-    assert published["publication_id"] == publication
-    assert published["commands"]["results"] == (
-        f"ep surveys offline-results {publication} -o responses.ep"
+    monkeypatch.setattr(Coop, "_send_server_request", request)
+    args = ["humanize", "field-link", survey_id]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert (
+        data.pop("commands")["results"]
+        == f"ep humanize responses {survey_id} --output responses.ep"
     )
+    assert data == receipt
+    response.status_code = 422
+    response._content = (
+        b'{"detail":"Unsupported offline Humanize settings: login_required"}'
+    )
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 5
+    assert "login_required" in json.loads(result.stdout)["error"]["message"]
+
+
+def test_fieldwork_results_keep_frozen_questions():
+    row = {
+        "response_uuid": str(uuid4()),
+        "response_json_string": json.dumps(
+            {"old_name": {"answer": "Quiet", "question_presented": True}}
+        ),
+        "fieldwork_question_attributes": {
+            "old_name": {
+                "question_text": "Original wording",
+                "question_type": "free_text",
+            }
+        },
+    }
+    survey = Survey(
+        [QuestionFreeText(question_name="new_name", question_text="New wording")]
+    )
+    rows = Results.from_human_responses(survey, [row, {"response_uuid": str(uuid4())}])
+    restored = Results.from_dict(rows.to_dict())
+    assert restored[0].answer == {"old_name": "Quiet"}
+    assert (
+        restored[0].data["question_to_attributes"]["old_name"]["question_text"]
+        == "Original wording"
+    )
+    assert restored[0].data["randomization"]["exposure_order"] == ["old_name"]
+    assert restored[1].answer == {"new_name": None}

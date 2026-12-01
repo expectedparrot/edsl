@@ -8,7 +8,7 @@ tags: [edsl, surveys, offline, html, fieldwork, results]
 
 ## Publish a hosted offline survey
 
-For an iPhone fieldworker link, run `ep surveys publish-offline survey.ep --title "Field interviews"`. Share the returned `data.fieldworker_url` with authorized fieldworkers and keep the `data.publication_id` for the researcher. Open the link once while connected, wait for **Ready for offline use**, and reopen that same URL in the same browser to continue offline. On reconnect choose **Sync completed interviews**. Fetch the researcher's standard Results with `ep surveys offline-results PUBLICATION_UUID -o responses.ep`. This workflow requires the hosted fieldwork routes on the configured EP server.
+For an iPhone fieldworker link, use the existing Humanize deployment or create one with `ep humanize create --survey survey.ep --name "Field interviews"`. Pass its UUID to `ep humanize field-link HUMAN_SURVEY_UUID`. Check status and share `data.fieldworker_url` with the interviewers. An incompatible survey returns a validation error explaining which features need changes. Fieldworkers open the URL while connected, wait for **Ready for offline use**, collect interviews in the same browser, then choose **Sync completed interviews** when connected. Read the ordinary Humanize Responses tab at `data.responses_url` or save the results with `ep humanize responses HUMAN_SURVEY_UUID --output responses.ep`. Repeating field-link for the same questionnaire returns the same URL. A changed questionnaire gets its own version and URL. Earlier links still sync to the same deployment.
 
 ## Export the survey
 

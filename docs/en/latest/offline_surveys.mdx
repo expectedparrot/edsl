@@ -7,21 +7,22 @@ For a worked example from first question to imported answers, try [Collect your 
 
 ## Publish a fieldworker link for iPhone
 
-Ask your research agent to publish your survey for offline fieldwork on Expected Parrot and give you the fieldworker link. To do it manually, use an EDSL version with `ep surveys publish-offline --help` and sign in to your EP account. Publishing requires a server with the hosted fieldwork routes. [Coopr implementation](https://github.com/expectedparrot/coopr/pull/4642)
+Ask your research agent for an offline fieldworker link to your Humanize survey. To do it manually, sign in to EP and deploy the survey once. If you already have a deployment, use its UUID and skip the first command.
 
 ```bash
-ep surveys publish-offline household.ep --title "Household interviews"
+ep humanize create --survey household.ep --name "Household interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
 ```
 
-Share `data.fieldworker_url` with your fieldworkers and keep `data.publication_id` for retrieving results. Anyone with the link can submit interviews to that publication. Each publication freezes the instrument and has a separate collection.
+Use the Humanize UUID in the create receipt (`data.uuid`). The owner can also choose **Create fieldworker link** on the survey dashboard. Share `data.fieldworker_url` only with your interviewers. Anyone holding the link can submit interviews. Each link freezes a questionnaire version. Asking again for the same version returns the same link. After editing the questionnaire, request a link for the new version. Both links send completed interviews to the same survey, with their original version and fieldworker label.
 
 1. Open the link on the iPhone while online, in the browser you will use for fieldwork. Bookmark it and wait for **Ready for offline use**.
 2. Enter a fieldworker ID and start an interview. You can collect multiple interviews in airplane mode. To resume after closing the tab, reopen the same link in the same browser profile and choose **Resume**.
 3. When connected again, choose **Sync completed interviews**. Check the synced count before clearing the phone. Drafts stay on the device. Clearing browser data or device storage eviction can remove unsynced work. A session archive provides an optional portable backup.
-4. As the publication owner, run `data.commands.results` from the publish receipt. It fills in the UUID in the example below. Use a fresh output filename for each download.
+4. View synced interviews alongside online responses in the survey’s **Responses** tab at `data.responses_url`, or download them using the same Humanize UUID.
 
 ```bash
-ep surveys offline-results PUBLICATION_UUID -o responses.ep
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
 ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
 ```
 

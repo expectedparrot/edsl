@@ -359,11 +359,12 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 
 ## Offline fieldwork
 
-Publish a saved Survey for fieldworkers to open on their phones. Keep the publication receipt. Share `data.fieldworker_url` and use `data.publication_id` when downloading synced interviews. The receipt’s `data.commands.results` contains the download command with that ID filled in.
+Deploy the survey once with Humanize. Use the deployment UUID from the create receipt for both subsequent commands. Share `data.fieldworker_url` with interviewers. Completed interviews appear in the survey’s Responses tab after sync.
 
 ```bash
-ep surveys publish-offline survey.ep --title "Field interviews"
-ep surveys offline-results PUBLICATION_UUID -o responses.ep
+ep humanize create --survey survey.ep --name "Field interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
 ```
 
 For file-based collection, export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
