@@ -1,0 +1,519 @@
+import json
+from copy import deepcopy
+from uuid import uuid4
+
+import pytest
+from click.testing import CliRunner
+
+from edsl import (
+    QuestionCheckBox,
+    QuestionFreeText,
+    QuestionMultipleChoice,
+    QuestionNumerical,
+    Results,
+    Survey,
+)
+from edsl.__main__ import app
+from edsl.instructions import Instruction
+from edsl.surveys.offline.snapshot import read_html
+
+
+def invoke(*args, code=0):
+    result = CliRunner().invoke(app, ["surveys", *map(str, args)])
+    assert result.exit_code == code, result.stdout or repr(result.exception)
+    return json.loads(result.stdout)["data" if code == 0 else "error"]
+
+
+def instrument():
+    survey = Survey(
+        [
+            Instruction(name="intro", text="Read each question aloud."),
+            QuestionMultipleChoice(
+                question_name="consent",
+                question_text="Participate?",
+                question_options=["Yes", "No"],
+            ),
+            QuestionNumerical(
+                question_name="age", question_text="Age?", min_value=0, max_value=120
+            ),
+            QuestionCheckBox(
+                question_name="pets",
+                question_text="Pets at age {{ age.answer }}?",
+                question_options=["Dog", "Cat", "Fish"],
+                min_selections=1,
+                max_selections=2,
+            ),
+            QuestionFreeText(question_name="note", question_text="Other notes?"),
+        ],
+        questions_to_randomize=["pets"],
+    )
+    survey.add_stop_rule("consent", "{{ consent.answer }} == 'No'")
+    survey.add_skip_rule("pets", "{{ age.answer }} < 18")
+    return survey
+
+
+@pytest.fixture
+def exported(tmp_path):
+    source = tmp_path / "household.ep"
+    html = tmp_path / "field.html"
+    instrument().git.save(source, sync_coop=False)
+    info = invoke("export-offline", source, "-o", html, "--survey-id", "household")
+    return html, {k: info[k] for k in ["survey_id", "survey_version"]}
+
+
+def collection(identity):
+    time = "2026-08-20T09:10:00.000Z"
+    session = {
+        **identity,
+        "session_id": str(uuid4()),
+        "fieldworker_id": "FW01",
+        "status": "completed",
+        "started_at": time,
+        "completed_at": time,
+        "answers": {"consent": "No"},
+        "current_question": None,
+        "draft": None,
+        "question_order": ["consent", "age", "pets", "note"],
+        "option_order": {"consent": ["Yes", "No"], "pets": ["Fish", "Cat", "Dog"]},
+    }
+    return {
+        **identity,
+        "format": "edsl.offline-archive",
+        "schema_version": 2,
+        "exported_at": time,
+        "fieldworker_id": "FW01",
+        "session_count": 1,
+        "sessions": [session],
+    }
+
+
+def test_html_round_trip_and_local_merge(exported, tmp_path):
+    html, identity = exported
+    restored = tmp_path / "restored.ep"
+    invoke("import-offline", html, "-o", restored)
+    assert Survey.git.load(restored, sync_coop=False) == instrument()
+    archive = tmp_path / "field.json"
+    data = collection(identity)
+    s = data["sessions"][0]
+    data["sessions"].append(
+        dict(
+            s,
+            session_id=str(uuid4()),
+            status="abandoned",
+            completed_at=None,
+            answers={},
+            current_question="consent",
+            draft="Yes",
+        )
+    )
+    data["session_count"] = len(data["sessions"])
+    archive.write_text(json.dumps(data))
+    destination = tmp_path / "results.ep"
+    args = ["import-offline", html, archive, "-o", destination]
+    assert invoke(*args, "--dry-run")["new"] == 1 and not destination.exists()
+    receipt = invoke(*args)
+    assert (receipt["imported"], receipt["unfinished"]) == (1, 1)
+    row = Results.git.load(destination, sync_coop=False)[0]
+    assert row.agent.name == s["session_id"]
+    assert row.agent.traits["fieldworker_id"] == "FW01"
+    assert row.metadata["started_at"] == s["started_at"]
+    assert row.answer["consent"] == "No" and row.answer["age"] is None
+    assert row["raw_model_response"]["age_question_presented"] is False
+    original = destination.read_bytes()
+    assert invoke(*args)["duplicates"] == 1
+    assert destination.read_bytes() == original
+
+    other = tmp_path / "second.json"
+    second = collection(identity)
+    second["sessions"][0].update(
+        fieldworker_id="FW02", answers={"consent": "Yes", "age": 13, "note": "Hello."}
+    )
+    other.write_text(json.dumps(second))
+    receipt = invoke("import-offline", html, archive, other, "-o", destination)
+    assert (receipt["result_count"], receipt["imported"], receipt["duplicates"]) == (
+        2,
+        1,
+        1,
+    )
+    assert (
+        Results.git.load(destination, sync_coop=False)[1].agent.traits["fieldworker_id"]
+        == "FW02"
+    )
+    original = destination.read_bytes()
+    second["sessions"][0]["answers"]["age"] = 15
+    other.write_text(json.dumps(second))
+    details = invoke("import-offline", html, other, "-o", destination, code=5)[
+        "details"
+    ][0]
+    assert details["conflicting_session_ids"] == [second["sessions"][0]["session_id"]]
+    assert destination.read_bytes() == original
+
+
+def test_invalid_archives_are_atomic(exported, tmp_path):
+    html, identity = exported
+    good = collection(identity)
+    pairs = [
+        ("survey_version", "0" * 64),
+        ("answers", {"consent": "Yes"}),
+        ("session_id", "oops"),
+        ("draft", "orphan"),
+        ("started_at", "2026-13-22T00:00:00.000Z"),
+        ("option_order", {"consent": ["No", "Yes"], "pets": ["Dog", "Cat", "Fish"]}),
+        ("answers", {"consent": "No", "age": 10}),
+        ("question_order", []),
+    ]
+    valid_path = tmp_path / "valid.json"
+    valid_path.write_text(json.dumps(good))
+    bad_path = tmp_path / "bad.json"
+    out = tmp_path / "results.ep"
+    for key, value in pairs:
+        bad = deepcopy(good)
+        bad["sessions"][0][key] = value
+        bad_path.write_text(json.dumps(bad))
+        detail = invoke(
+            "import-offline", html, valid_path, bad_path, "-o", out, code=5
+        )["details"][0]
+        assert detail["invalid_archives"] and not out.exists()
+    bad = deepcopy(good)
+    bad["schema_version"] = 99
+    bad_path.write_text(json.dumps(bad))
+    assert invoke("import-offline", html, bad_path, "-o", out, code=5)["details"][0][
+        "invalid_archives"
+    ]
+
+
+def test_compatibility_snapshot_and_script_escaping(tmp_path):
+    from edsl import QuestionInterview
+    from edsl.surveys.offline.snapshot import snapshot
+
+    survey = Survey(
+        [
+            QuestionInterview.example(),
+            QuestionFreeText(question_name="q", question_text="{{ scenario.name }}"),
+        ]
+    )
+    out = tmp_path / "field.html"
+    out.write_text("keep this")
+    with pytest.raises(ValueError, match="interview"):
+        survey.to_offline_html(out)
+    assert out.read_text() == "keep this"
+    q = QuestionFreeText(question_name="q", question_text="Literal </script> & <text>")
+    survey = Survey([q])
+    receipt = survey.to_offline_html(out, survey_id="stable")
+    assert "Literal </script>" not in out.read_text()
+    assert read_html(out)[0] == survey
+    assert (
+        snapshot(survey, survey_id="stable")["survey_version"]
+        == receipt["survey_version"]
+    )
+    assert (
+        snapshot(instrument(), survey_id="stable")["survey_version"]
+        != receipt["survey_version"]
+    )
+    out.write_text(out.read_text().replace("Literal ", "Changed "))
+    with pytest.raises(ValueError, match="does not match"):
+        read_html(out)
+    with pytest.raises(ValueError, match="templating"):
+        Survey(
+            [QuestionFreeText(question_name="q", question_text="{{ scenario.text }}")]
+        ).to_offline_html(out)
+    assert (
+        invoke("offline-archive-schema")["$defs"]["Session"]["additionalProperties"]
+        is False
+    )
+
+
+def test_browser_fieldwork(exported, tmp_path):
+    """Opt-in browser acceptance test. The browser opens only a local file."""
+    import csv
+    import os
+
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    html, identity = exported
+    archived = tmp_path / "archive.json"
+    final = tmp_path / "final.json"
+    csv_file = tmp_path / "answers.csv"
+    requests = []
+    errors = []
+
+    with playwright.sync_playwright() as p, p.chromium.launch(
+        channel=channel
+    ) as browser:
+
+        def open_file():
+            ctx = browser.new_context(offline=True)
+            page = ctx.new_page()
+            page.set_default_timeout(4000)
+            page.on("request", lambda req: requests.append(req.url))
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(html.as_uri())
+            return ctx, page
+
+        def download(page, label, path):
+            with page.expect_download() as pending:
+                page.get_by_role("button", name=label, exact=True).click()
+            pending.value.save_as(path)
+
+        ctx, page = open_file()
+        guide = page.locator("#import-guide")
+        guide.locator("summary").click()
+        assert page.locator("#preview-command").inner_text() == (
+            "ep surveys import-offline './field.html' './fieldworker_archive.json' -o responses.ep --dry-run"
+        )
+        page.get_by_label("Fieldworker ID").fill("FW01")
+        page.get_by_text("Start new interview", exact=True).click()
+        assert guide.is_hidden()
+        page.get_by_text("No", exact=True).click()
+        page.get_by_text("Next", exact=True).click()
+        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_text("Yes", exact=True).click()
+        page.get_by_text("Next", exact=True).click()
+        page.locator(".edsl-question input").fill("150")
+        page.get_by_text("Next", exact=True).click()
+        assert "120" in page.locator(".edsl-error").inner_text()
+        page.locator(".edsl-question input").fill("25")
+        page.go_back()
+        download(page, "Export session archive", archived)
+        assert "household_FW01_" in page.locator("#import-command").inner_text()
+        assert "verify" in page.locator("#backup-status").inner_text()
+        ctx.close()
+
+        ctx, page = open_file()
+        page.locator("#file").set_input_files(archived)
+        page.get_by_text("Imported 2, skipped 0, conflicting 0.", exact=True).wait_for()
+        page.locator("#file").set_input_files(archived)
+        page.get_by_text("Imported 0, skipped 2, conflicting 0.", exact=True).wait_for()
+        page.get_by_text("Resume", exact=True).click()
+        assert page.locator(".edsl-question input").input_value() == "25"
+        page.get_by_text("Next", exact=True).click()
+        assert page.get_by_text("Pets at age 25?", exact=True).is_visible()
+        page.get_by_text("Dog", exact=True).click()
+        page.get_by_text("Next", exact=True).click()
+        page.locator(".edsl-question textarea").fill('Visit, "again"\nsoon.')
+        page.get_by_text("Next", exact=True).click()
+        page.get_by_text("View responses", exact=True).first.click()
+        assert page.get_by_text('"No"', exact=True).is_visible()
+        page.get_by_text("Return to dashboard", exact=True).click()
+        page.get_by_label("Fieldworker ID").fill("FW02")
+        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_text("Yes", exact=True).click()
+        page.get_by_text("Next", exact=True).click()
+        page.locator(".edsl-question input").fill("17")
+        page.get_by_text("Next", exact=True).click()
+        page.locator(".edsl-question textarea").fill("Visit")
+        # The before-rule skips pets for a minor.
+        assert page.locator(".edsl-question textarea").is_visible()
+        page.get_by_text("Next", exact=True).click()
+        page.get_by_text("Start new interview", exact=True).click()
+        page.go_back()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_text("Abandon", exact=True).click()
+        download(page, "Export responses as CSV", csv_file)
+        download(page, "Export session archive", final)
+        page.locator("#file").set_input_files(archived)
+        page.get_by_text(
+            "Imported 0, skipped 1, conflicting 1.", exact=False
+        ).wait_for()
+        assert "4 total" in page.locator("#collection").inner_text()
+        ctx.close()
+    assert requests and all(url.startswith(("file:", "data:")) for url in requests)
+    assert not errors
+    with csv_file.open(newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 3 and rows[1]["note"] == 'Visit, "again"\nsoon.'
+    data = json.loads(final.read_text())
+    assert [s["status"] for s in data["sessions"]] == [
+        "completed",
+        "completed",
+        "completed",
+        "abandoned",
+    ]
+    assert data["sessions"][2]["fieldworker_id"] == "FW02"
+    output_file = tmp_path / "merged.ep"
+    receipt = invoke("import-offline", html, final, "-o", output_file)
+    assert (receipt["imported"], receipt["unfinished"]) == (3, 1)
+    assert Results.git.load(output_file, sync_coop=False)[1].answer["pets"] == ["Dog"]
+
+
+def test_permuted_block_and_scoped_instructions(tmp_path):
+    from edsl.instructions import ChangeInstruction
+    from edsl.surveys.offline.archive import Session, check_session
+
+    a, b, c = [
+        QuestionFreeText(question_name=n, question_text=n.upper()) for n in "abc"
+    ]
+    survey = Survey(
+        [
+            Instruction(name="intro", text="First only"),
+            a,
+            ChangeInstruction(drop=["intro"]),
+            b,
+            c,
+        ]
+    )
+    survey.randomize_question_order("pair", ["b", "c"])
+    html = tmp_path / "block.html"
+    identity = survey.to_offline_html(html)
+    restored, spec = read_html(html)
+    assert spec["plan"]["questions"]["a"]["instructions"] == ["First only"]
+    assert spec["plan"]["questions"]["b"]["instructions"] == []
+    data = collection({k: identity[k] for k in ["survey_id", "survey_version"]})
+    s = data["sessions"][0]
+    s.update(
+        question_order=["a", "c", "b"],
+        option_order={},
+        answers={"a": "A", "b": "B", "c": "C"},
+    )
+    check_session(Session(**s), spec)
+    archive = tmp_path / "sessions.json"
+    archive.write_text(json.dumps(data))
+    output_file = tmp_path / "block_results.ep"
+    invoke("import-offline", html, archive, "-o", output_file)
+    result = Results.git.load(output_file, sync_coop=False)
+    assert result.survey == restored and result[0]["randomization"][
+        "exposure_order"
+    ] == ["a", "c", "b"]
+    s.update(question_order=["b", "c", "a"])
+    with pytest.raises(ValueError, match="question block"):
+        check_session(Session(**s), spec)
+
+
+def test_forward_rules_match_edsl(tmp_path):
+    from edsl.surveys.offline.archive import Session, check_session
+    from edsl.surveys.base import EndOfSurvey
+
+    first, middle, last = [
+        QuestionFreeText(question_name=k, question_text=k)
+        for k in ("first", "middle", "last")
+    ]
+    survey = Survey([first, middle, last])
+    survey.add_rule("first", "{{ first.answer }} in ['jump', 'stop']", "last")
+    survey.add_stop_rule("first", "{{ first.answer }} == 'stop'")
+    html = tmp_path / "route.html"
+    survey.to_offline_html(html)
+    _, spec = read_html(html)
+    data = collection({k: spec[k] for k in ["survey_id", "survey_version"]})[
+        "sessions"
+    ][0]
+    for answer in ["jump", "stop", "continue"]:
+        item = survey.next_question("first", {"first.answer": answer})
+        cursor = None if item is EndOfSurvey else item.name
+        s = dict(
+            data,
+            answers={"first": answer},
+            question_order=survey.question_names,
+            option_order={},
+            current_question=cursor,
+            status="completed" if cursor is None else "in_progress",
+            completed_at=data["completed_at"] if cursor is None else None,
+        )
+        check_session(Session(**s), spec)
+
+
+def test_respondent_gallery_offline(tmp_path):
+    import os
+    from examples.offline_question_gallery import library_survey
+    from edsl.surveys.offline.snapshot import TYPE_FIELDS
+
+    html = tmp_path / "gallery.html"
+    library_survey().to_offline_html(html)
+    survey, _ = read_html(html)
+    assert {q.question_type for q in survey.questions} == set(TYPE_FIELDS)
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome for the respondent gallery.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p, p.chromium.launch(
+        channel=channel
+    ) as browser:
+        page = browser.new_page(offline=True)
+        page.set_default_timeout(3000)
+        errors, external = [], []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on(
+            "request",
+            lambda r: (
+                external.append(r.url)
+                if r.url.startswith(("https:", "http:"))
+                else None
+            ),
+        )
+        page.goto(html.as_uri())
+        page.get_by_label("Fieldworker ID").fill("tester")
+        page.locator("#start").click()
+        for q in survey.questions:
+            name, kind = q.name, q.question_type
+            area = page.locator(f'[data-question-name="{name}"]')
+            assert area.count() or not errors, errors
+            area.wait_for()
+            assert not page.locator("#fieldwork").is_visible()
+            assert not page.get_by_text("Save and exit", exact=True).is_visible()
+            if kind in {
+                "multiple_choice",
+                "likert_five",
+                "linear_scale",
+                "yes_no",
+                "multiple_choice_with_other",
+            }:
+                area.locator("label.edsl-option").nth(
+                    1 if kind == "yes_no" else 0
+                ).click()
+            elif kind in {"checkbox", "checkbox_with_other", "top_k"}:
+                area.locator("label.edsl-option").first.click()
+                if kind == "top_k":
+                    area.locator("label.edsl-option").nth(1).click()
+            elif kind == "dropdown":
+                area.get_by_placeholder("Type to search...").fill("Bookbinding")
+                page.get_by_role("option", name="Bookbinding").click()
+            elif kind in {"list", "free_text"}:
+                area.locator("textarea").fill("One\nTwo")
+            elif kind in {
+                "numerical",
+                "numerical_range",
+                "budget",
+                "dict",
+                "email",
+                "url",
+            }:
+                values = {
+                    "numerical": ["45"],
+                    "numerical_range": ["5", "20"],
+                    "budget": ["20", "30", "50"],
+                    "dict": ["Middlemarch", "3"],
+                    "email": ["test@example.org"],
+                    "url": ["example.org"],
+                }
+                for i, value in enumerate(values[kind]):
+                    area.locator("input:visible").nth(i).fill(value)
+            elif kind in {"matrix", "checkbox_matrix"}:
+                for row in area.locator("table:visible tbody tr").all():
+                    row.locator("label").first.click()
+            elif kind in {"date", "date_time"}:
+                area.locator(".edsl-date-trigger").click()
+                page.get_by_text("15", exact=True).last.click()
+                if kind == "date_time":
+                    area.locator("input[type=time]").fill("11:30")
+            page.get_by_role("button", name="Next", exact=True).click()
+            try:
+                area.wait_for(state="detached")
+            except playwright.TimeoutError:
+                pytest.fail(
+                    f"{kind} did not submit: {area.inner_text()}, {errors}, {page.locator('.edsl-error').all_text_contents()}"
+                )
+        file = tmp_path / "collection.json"
+        with page.expect_download() as dl:
+            page.get_by_role("button", name="Export session archive").click()
+        dl.value.save_as(file)
+        assert not errors and not external
+        page.locator("#file").set_input_files(file)
+        page.get_by_text("Imported 0, skipped 1, conflicting 0.", exact=True).wait_for()
+    destination = tmp_path / "gallery.ep"
+    assert invoke("import-offline", html, file, "-o", destination)["imported"] == 1
+    answers = Results.git.load(destination, sync_coop=False)[0].answer
+    assert answers["book"] == {"title": "Middlemarch", "copies": 3}
+    assert answers["ticket"] == {"min": 5, "max": 20}
+    assert answers["thanks"] == "continued"
+    assert len(answers) == len(TYPE_FIELDS)

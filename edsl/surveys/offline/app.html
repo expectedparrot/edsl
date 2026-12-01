@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline survey</title>
+<style>/* RESPONDENT_STYLES */</style>
+<style>
+@scope (#fieldwork) {
+:scope { color-scheme:light; font: 100%/1.5 system-ui,sans-serif; color:#17332f; background:#f4f6f2 }
+* {box-sizing:border-box} :scope {max-width:64rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header {border-bottom:2px solid #24594e;margin-bottom:1.5rem} h1 {font-size:clamp(1.6rem,4vw,2.5rem);margin:.3rem 0 1rem}
+h2,legend {font-size:1.3rem;font-weight:650} h2 {margin:.3rem 0 1rem}
+section,footer {background:white;border:1px solid #c9d4cc;border-radius:.5rem;padding:clamp(1rem,3vw,2rem);margin:1rem 0}
+label {display:block;margin:.5rem 0} input,textarea,button {font:inherit} textarea,input[type=text] {padding:.6rem;border:1px solid #73857c;border-radius:.3rem;width:min(100%,32rem)}
+textarea {display:block;min-height:7rem} button {padding:.55rem .85rem;border:1px solid #739388;border-radius:.3rem;color:#17332f;background:white;cursor:pointer;margin:.2rem .4rem .2rem 0}
+.primary {background:#24594e;color:white} button:hover {border-color:#183f35} :focus-visible {outline:3px solid #c18119;outline-offset:2px}
+fieldset {border:0;margin:0 0 1rem;padding:0} legend,p.wording {white-space:pre-wrap} article {border-top:1px solid #dae2db;padding:.8rem 0} article p {margin:.25rem 0;color:#455c54}
+#notice {font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere} #backup-status {color:#725008}
+#collection {margin:.75rem 0 1.25rem} pre {white-space:pre-wrap;overflow-wrap:anywhere} [hidden] {display:none!important}
+details {margin-top:1rem;border-top:1px solid #dae2db;padding-top:1rem} summary {cursor:pointer;font-weight:650}
+details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4f6f2}
+}
+</style>
+</head>
+<body>
+<div id="fieldwork">
+<header><h1 id="title"></h1></header>
+<main>
+<section id="dashboard">
+<h2>Interview collection</h2>
+<label for="worker">Fieldworker ID</label><input type="text" id="worker" autocomplete="off">
+<p id="collection"></p><button type="button" class="primary" id="start">Start new interview</button>
+<div id="list"></div>
+</section>
+<section id="interview" hidden></section>
+<p id="notice" role="status" aria-live="polite"></p>
+</main>
+<footer>
+<h2>Fieldwork files</h2>
+<p id="backup-status"></p>
+<button id="archive">Export session archive</button>
+<button id="restore">Import session archive</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="csv">Export responses as CSV</button>
+<p>Closing this tab or a browser crash loses changes since your last JSON backup. Export a session archive and open it with <strong>Import session archive</strong> to verify the backup. To resume later, reopen this HTML and import the archive. Store archives securely because they contain respondent data.</p>
+<details id="import-guide">
+<summary>Import completed interviews into EDSL with ep</summary>
+<p>On a computer with EDSL installed, put this HTML file and the exported JSON session archives in one folder. Open a terminal in that folder. Use your downloaded filenames and list any additional archives before <code>-o</code>.</p>
+<p>Preview the import and check the counts.</p>
+<pre><code id="preview-command"></code></pre>
+<p>Import the completed interviews, then inspect their answers.</p>
+<pre><code id="import-command"></code>
+<code>ep results select --file responses.ep --column 'answer.*'</code></pre>
+<p>Use the same <code>responses.ep</code> for later imports. EDSL skips identical sessions and reports conflicting records for review. Keep the JSON archives to resume unfinished interviews. The CSV export contains completed answers for analysis.</p>
+</details>
+</footer>
+</div>
+<main id="respondent" hidden></main>
+<script type="application/json" id="archive-schema">ARCHIVE_SCHEMA</script>
+<script type="application/json" id="edsl-survey">OFFLINE_SNAPSHOT</script>
+<script>/* RESPONDENT_RUNTIME */</script>
+<script>/* OFFLINE_RUNTIME */</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+---
+name: edsl-offline-surveys
+description: Export an offline survey as standalone HTML for fieldwork, back up interviews in JSON session archives, and import completed responses into local EDSL Results.
+tags: [edsl, surveys, offline, html, fieldwork, results]
+---
+
+# Collect interviews with an offline survey
+
+## Export the survey
+
+```bash
+ep surveys export-offline household.ep -o survey.html --title "Household survey"
+```
+
+Distribute the **same HTML file** to all fieldworkers. Retain a copy with the archives to identify the exact survey version. A linked package supplies the survey ID. For an unlinked survey, pass `--survey-id household-2026` to keep the same project ID across exports. The exporter checks questions, piping, routing and randomization. If it reports an unsupported feature, inspect the validation error before changing the survey.
+
+## Collect and back up interviews
+
+Open the HTML directly in Chrome, enter a fieldworker ID, and start an interview. Each new interview gets its own session ID. Browser Back returns to the dashboard with the current draft. **Resume** continues from that position.
+
+The open tab holds the working collection in memory. Closing it or a browser crash discards changes since the last JSON backup. Use **Export session archive**, then **Import session archive** with the downloaded file to verify the backup. To continue later, open the same HTML and import that JSON. Archives include completed, in-progress and abandoned sessions and contain plaintext respondent data. The CSV export is an analysis table of completed interviews.
+
+## Import completed interviews locally
+
+Put the HTML and one or more fieldworker JSON archives in the same directory. In that directory, run the preview, inspect the counts, then import to a local Results package.
+
+```bash
+ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep --dry-run
+ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep
+ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
+```
+
+Check the CLI envelope's `status` and `warnings`. The receipt counts new, imported, duplicate and unfinished sessions. Subsequent imports into the same package append new completed interviews and skip identical session IDs. A version mismatch, invalid archive or conflicting completed session aborts the batch. Inspect `error.details` for the affected archives or IDs and retain the originals for review.
+
+To recover the Survey definition alone, run `ep surveys import-offline survey.html -o restored-survey.ep`. To inspect the archive JSON Schema for this release, run `ep surveys offline-archive-schema`.

@@ -6,6 +6,8 @@ tags: [edsl, surveys]
 
 # Build an EDSL survey
 
+To collect human responses in a standalone HTML file and import fieldworker archives into local Results, use `ep skills show edsl-offline-surveys`.
+
 Web presentation and respondent navigation (pages, styling, the Back button) are configured in a Humanize schema. Use `ep humanize schema create --help` for local edits to those settings.
 
 Use this skill for EDSL API questions about survey construction and for implementing survey objects. Check installed-version help and schemas when CLI details may differ.

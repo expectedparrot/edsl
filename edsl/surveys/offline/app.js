@@ -1,0 +1,397 @@
+"use strict";
+(() => {
+  const el = id => document.getElementById(id);
+  const spec = JSON.parse(el("edsl-survey").textContent);
+  const schema = JSON.parse(el("archive-schema").textContent);
+  const {names, questions, blocks, shuffle} = spec.plan;
+  const identity = {survey_id: spec.survey_id, survey_version: spec.survey_version};
+  const sessions = new Map();
+  let dirty = false;
+  const now = () => new Date().toISOString();
+  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const tell = message => { el("notice").textContent = message; };
+  function node(tag, text, parent) {
+    const element = document.createElement(tag);
+    if (text !== null) element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  function button(parent, text, action, primary = false) {
+    const b = node("button", text, parent);
+    b.type = "button";
+    if (primary) b.className = "primary";
+    b.onclick = action;
+    return b;
+  }
+  function backupStatus(message) {
+    el("backup-status").textContent = message || (dirty
+      ? "Changes are in this tab. Export an archive before closing."
+      : "Open a saved archive to restore your collection.");
+  }
+  function changed() {
+    dirty = true;
+    backupStatus();
+  }
+  window.addEventListener("beforeunload", event => {
+    if (dirty) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+  function canonical(value) {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value !== null && typeof value === "object")
+      return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]));
+    return value;
+  }
+  const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  function permute(items) {
+    const copy = items.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+  function matches(condition, answers) {
+    if (own(condition, "always")) return condition.always;
+    if (!own(answers, condition.key)) return false;
+    const value = answers[condition.key], target = condition.value;
+    switch (condition.op) {
+      case "==": return value === target;
+      case "!=": return value !== target;
+      case "<": return value < target;
+      case "<=": return value <= target;
+      case ">": return value > target;
+      case ">=": return value >= target;
+      case "in": return target.includes(value);
+      case "not in": return !target.includes(value);
+    }
+    throw Error("Unknown rule operator.");
+  }
+  function next(order, answers, previous = null) {
+    let candidate = order[0];
+    if (previous !== null) {
+      const jump = questions[previous].after.find(r => matches(r.condition, answers));
+      candidate = jump ? jump.target : order[order.indexOf(previous) + 1];
+    }
+    while (candidate != null) {
+      const skip = questions[candidate].before.find(r => matches(r.condition, answers));
+      if (!skip) return candidate;
+      candidate = skip.target;
+    }
+    return null;
+  }
+  function move(session, previous) {
+    session.current_question = next(session.question_order, session.answers, previous);
+    session.draft = null;
+    if (session.current_question === null) {
+      session.status = "completed";
+      session.completed_at = now();
+    }
+  }
+  function start() {
+    const worker = el("worker").value.trim();
+    if (!worker) {
+      tell("Enter a fieldworker ID before starting an interview.");
+      el("worker").focus();
+      return;
+    }
+    const order = names.slice();
+    for (const block of blocks) order.splice(names.indexOf(block[0]), block.length, ...permute(block));
+    const options = {};
+    for (const name of names) {
+      const choices = questions[name].question_options;
+      if (choices) options[name] = shuffle.includes(name) ? permute(choices) : choices.slice();
+    }
+    const s = {...identity, session_id: crypto.randomUUID(), fieldworker_id: worker, started_at: now(),
+      completed_at: null, status: "in_progress", answers: {}, question_order: order, option_order: options};
+    move(s, null);
+    sessions.set(s.session_id, s);
+    changed();
+    if (s.current_question === null) dashboard();
+    else interview(s);
+  }
+  function dashboard(message = "") {
+    EDSLRespondent.close();
+    el("respondent").hidden = true;
+    el("fieldwork").hidden = false;
+    el("dashboard").hidden = false;
+    el("interview").hidden = true;
+    el("restore").disabled = false;
+    const list = el("list");
+    list.replaceChildren();
+    const counts = {in_progress: 0, completed: 0, abandoned: 0};
+    for (const s of sessions.values()) {
+      counts[s.status]++;
+      const row = node("article", null, list);
+      node("strong", s.status.replace("_", " ") + " · " + s.fieldworker_id, row);
+      node("p", s.session_id, row);
+      node("p", "Started " + s.started_at + (s.completed_at ? " · Completed " + s.completed_at : ""), row);
+      if (s.status === "in_progress") {
+        button(row, "Resume", () => interview(s));
+        button(row, "Abandon", () => {
+          if (!window.confirm("Abandon this interview? Its answers will remain in the archive.")) return;
+          s.status = "abandoned";
+          changed();
+          dashboard("Interview marked abandoned.");
+        });
+      } else {
+        button(row, "View responses", () => {
+          const panel = openPanel();
+          node("h2", "Interview responses", panel);
+          node("p", s.session_id, panel);
+          for (const name of s.question_order.filter(n => own(s.answers, n))) {
+            node("strong", name, panel);
+            node("pre", JSON.stringify(s.answers[name]), panel);
+          }
+          button(panel, "Return to dashboard", () => dashboard());
+        });
+      }
+    }
+    el("collection").textContent = sessions.size + " total · " + counts.completed + " completed · " +
+      counts.in_progress + " in progress · " + counts.abandoned + " abandoned";
+    tell(message);
+  }
+  function openPanel() {
+    el("dashboard").hidden = true;
+    el("restore").disabled = true;
+    el("interview").hidden = false;
+    el("interview").replaceChildren();
+    tell("");
+    return el("interview");
+  }
+  function valid(q, value, draft = false) {
+    if (!conforms(value, draft ? q.draft_schema : q.answer_schema)) return false;
+    if (draft) return true;
+    switch (q.question_type) {
+      case "numerical_range": return value.min <= value.max;
+      case "rank": {
+        const ranks = Object.values(value).sort((a, b) => a - b);
+        return ranks.length === (q.num_selections ?? q.question_options.length) && ranks.every((v, i) => v === i + 1);
+      }
+      case "budget": {
+        const amounts = Object.assign({}, ...value);
+        return Object.keys(amounts).length === value.length &&
+          Math.abs(Object.values(amounts).reduce((sum, v) => sum + v, 0) - q.budget_sum) < 1e-5;
+      }
+      case "distribution": return Math.abs(Object.values(value).reduce((sum, v) => sum + v, 0) - 1) <= q.tolerance;
+      case "date": {
+        const day = new Date(value);
+        return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value &&
+          (!q.min_date || q.min_date <= value) && (!q.max_date || value <= q.max_date);
+      }
+      case "date_time": {
+        const instant = Date.parse(value);
+        return /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(instant) &&
+          (!q.min_datetime || Date.parse(q.min_datetime) <= instant) && (!q.max_datetime || instant <= Date.parse(q.max_datetime));
+      }
+      case "email": return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+      case "url": return /^[a-z][a-z\d+.\-]*:\S/i.test(value);
+      default: return true;
+    }
+  }
+
+  function interview(s) {
+    if (history.state?.interview !== s.session_id) history.pushState({interview: s.session_id}, "");
+    el("fieldwork").hidden = true;
+    el("respondent").hidden = false;
+    const name = s.current_question, q = questions[name];
+    const pipe = text => text.replace(/{{\s*([a-zA-Z_]\w*)\.answer\s*}}/g, (_, key) =>
+      own(s.answers, key) ? String(s.answers[key]) : "");
+    const question = {...q, edsl_class_name: "QuestionBase", question_text: pipe(q.question_text),
+      instructions: q.instructions.map(pipe)};
+    const choices = s.option_order[name];
+    if (choices) question.question_options = choices;
+    const textChoices = ["multiple_choice", "checkbox"].includes(q.question_type);
+    if (textChoices) question.question_options = choices.map(String);
+    EDSLRespondent.show(el("respondent"), {
+      sessionId: s.session_id, question, draft: s.draft,
+      progress: s.question_order.indexOf(name) / s.question_order.length,
+      onDraft(value) {
+        if (s.current_question !== name || same(value, s.draft)) return;
+        s.draft = structuredClone(value);
+        changed();
+      },
+      onAnswer(value) {
+        if (s.current_question !== name) return;
+        const typed = v => choices.find(choice => String(choice) === String(v));
+        if (textChoices) value = Array.isArray(value) ? value.map(typed) : typed(value);
+        if (q.question_type === "matrix") value = Object.fromEntries(Object.entries(value).map(([k,v]) => [k, typed(v)]));
+        if (!valid(q, value)) return "Please enter a valid answer for this question.";
+        s.answers[name] = value;
+        move(s, name);
+        changed();
+        if (s.status === "completed") {
+          history.back();
+          dashboard("Interview completed.");
+        } else interview(s);
+      },
+    });
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("popstate", event => {
+    const s = sessions.get(event.state?.interview);
+    if (s?.status === "in_progress") interview(s);
+    else if (!el("respondent").hidden) dashboard();
+  });
+
+  // The structural schema comes from the Python archive model. Survey-specific
+  // invariants (routing and the realized order) are checked after the shape.
+  function conforms(value, shape) {
+    if (shape.$ref) return conforms(value, schema.$defs[shape.$ref.split("/").pop()]);
+    if (shape.anyOf) return shape.anyOf.some(s => conforms(value, s));
+    if (own(shape, "const") && value !== shape.const) return false;
+    if (shape.enum && !shape.enum.includes(value)) return false;
+    if (!shape.type) return true; // JsonValue, or an enum/const without a type.
+    if (typeof value === "number" && (value < (shape.minimum ?? -Infinity) || value > (shape.maximum ?? Infinity))) return false;
+    switch (shape.type) {
+      case "null": return value === null;
+      case "boolean": return typeof value === "boolean";
+      case "number": return Number.isFinite(value);
+      case "integer": return Number.isInteger(value);
+      case "string": return typeof value === "string" && value.length >= (shape.minLength || 0) &&
+        (!shape.pattern || new RegExp(shape.pattern).test(value));
+      case "array": return Array.isArray(value) && value.length >= (shape.minItems ?? 0) &&
+        value.length <= (shape.maxItems ?? Infinity) && (!shape.uniqueItems || new Set(value).size === value.length) &&
+        value.every(v => conforms(v, shape.items));
+      case "object":
+        if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+        if (shape.required && !shape.required.every(k => own(value, k))) return false;
+        return Object.keys(value).every(k => {
+          const child = shape.properties && own(shape.properties, k) ? shape.properties[k] : shape.additionalProperties;
+          return child && conforms(value[k], child);
+        });
+      default: return false;
+    }
+  }
+  function expect(value, message) { if (!value) throw Error(message); }
+  function checkIdentity(value) {
+    expect(value.survey_id === identity.survey_id && value.survey_version === identity.survey_version,
+      "Survey ID or version differs from this file.");
+  }
+  function timestamp(text) {
+    const d = new Date(text);
+    expect(Number.isFinite(d.getTime()) && d.toISOString() === text, "Invalid timestamp.");
+  }
+  function permutation(actual, expected) {
+    return actual.length === expected.length && new Set(actual).size === expected.length &&
+      actual.every(v => expected.includes(v));
+  }
+  function validateSession(s) {
+    checkIdentity(s);
+    timestamp(s.started_at);
+    const complete = s.status === "completed";
+    expect(complete === (s.completed_at !== null) && complete === (s.current_question === null), "Invalid completion state.");
+    if (complete) {
+      timestamp(s.completed_at);
+      expect(s.started_at <= s.completed_at, "Completion precedes start.");
+    }
+    const expected = names.slice();
+    for (const block of blocks) {
+      const i = names.indexOf(block[0]);
+      const actual = s.question_order.slice(i, i + block.length);
+      expect(permutation(actual, block), "Invalid randomized question order.");
+      expected.splice(i, block.length, ...actual);
+    }
+    expect(same(expected, s.question_order), "Invalid question order.");
+    const choices = names.filter(n => questions[n].question_options);
+    expect(Object.keys(s.option_order).length === choices.length, "Invalid displayed options.");
+    for (const n of choices) {
+      const opts = questions[n].question_options, actual = s.option_order[n];
+      expect(Array.isArray(actual) && (shuffle.includes(n) ? permutation(actual, opts) : same(actual, opts)),
+        "Invalid options for " + n + ".");
+    }
+    const accepted = {};
+    let current = next(expected, accepted);
+    while (current !== null && own(s.answers, current)) {
+      const value = s.answers[current];
+      expect(valid(questions[current], value), "Invalid answer for " + current + ".");
+      accepted[current] = value;
+      current = next(expected, accepted, current);
+    }
+    expect(current === s.current_question && same(accepted, s.answers), "Answers disagree with the survey route.");
+    expect(s.draft === null || (current !== null && valid(questions[current], s.draft, true)), "Invalid draft.");
+  }
+  function importArchive(data) {
+    expect(conforms(data, schema), "Invalid session archive structure or schema version.");
+    expect(data.sessions.length === data.session_count, "Archive session count differs from its contents.");
+    expect(data.schema_version === spec.runtime_version, "Incompatible archive schema version.");
+    checkIdentity(data);
+    timestamp(data.exported_at);
+    for (const s of data.sessions) validateSession(s);
+    const additions = new Map(), conflicts = new Set();
+    let skipped = 0;
+    for (const s of data.sessions) {
+      const prior = sessions.get(s.session_id) || additions.get(s.session_id);
+      if (!prior) additions.set(s.session_id, s);
+      else if (same(s, prior)) skipped++;
+      else conflicts.add(s.session_id);
+    }
+    for (const id of conflicts) additions.delete(id);
+    for (const [id, s] of additions) sessions.set(id, s);
+    if (!el("worker").value) el("worker").value = data.fieldworker_id;
+    const fullBackup = !conflicts.size && data.fieldworker_id === el("worker").value &&
+      new Set(data.sessions.map(s => s.session_id)).size === sessions.size;
+    if (fullBackup) {
+      dirty = false;
+      backupStatus("This collection matches the archive you opened.");
+    } else if (additions.size) changed();
+    dashboard("Imported " + additions.size + ", skipped " + skipped + ", conflicting " + conflicts.size + "." +
+      (conflicts.size ? " Review these session IDs in the source archives: " + Array.from(conflicts).join(", ") : ""));
+  }
+  function download(text, suffix, mime) {
+    const a = node("a", null, document.body);
+    a.href = URL.createObjectURL(new Blob([text], {type: mime}));
+    const prefix = (spec.title + "_" + el("worker").value).replace(/[^a-z0-9_-]+/gi, "_");
+    a.download = prefix + "_" + now().replace(/[:.]/g, "-") + suffix;
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return a.download;
+  }
+  function showImportCommands(archiveName = "fieldworker_archive.json") {
+    let htmlName = location.pathname.split("/").pop() || "survey.html";
+    try { htmlName = decodeURIComponent(htmlName); } catch (error) { /* Keep literal percent signs. */ }
+    // Quoted relative paths also handle filenames beginning with a dash.
+    const quotePath = name => "'./" + name.replaceAll("'", "'\\''") + "'";
+    const command = "ep surveys import-offline " + quotePath(htmlName) + " " + quotePath(archiveName) + " -o responses.ep";
+    el("preview-command").textContent = command + " --dry-run";
+    el("import-command").textContent = command;
+  }
+  function csvCell(value) {
+    let text = value !== null && typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
+    if (typeof value === "string" && /^\s*[=+@\x2d\t\r]/.test(value)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+  el("archive").onclick = () => {
+    const data = {...identity, format: "edsl.offline-archive", schema_version: spec.runtime_version, exported_at: now(),
+      fieldworker_id: el("worker").value, session_count: sessions.size, sessions: Array.from(sessions.values())};
+    const filename = download(JSON.stringify(data, null, 2), "_archive.json", "application/json");
+    showImportCommands(filename);
+    backupStatus("Archive download requested. Check the downloaded file. Import it to verify your backup.");
+  };
+  el("restore").onclick = () => el("file").click();
+  el("file").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try { importArchive(JSON.parse(await file.text())); }
+    catch (error) { tell("Import failed. " + error.message); }
+  };
+  el("csv").onclick = () => {
+    const headers = ["session_id", "fieldworker_id", "started_at", "completed_at"];
+    const rows = [[...headers.map(k => "session." + k), ...names]];
+    for (const s of sessions.values()) {
+      if (s.status === "completed") rows.push([...headers.map(k => s[k]), ...names.map(n => own(s.answers, n) ? s.answers[n] : null)]);
+    }
+    download(rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n", "_responses.csv", "text/csv;charset=utf-8");
+    tell("CSV download requested for " + (rows.length - 1) + " completed interviews.");
+  };
+  el("title").textContent = document.title = spec.title;
+  showImportCommands();
+  el("start").onclick = start;
+  el("worker").oninput = changed;
+  backupStatus();
+  dashboard();
+})();

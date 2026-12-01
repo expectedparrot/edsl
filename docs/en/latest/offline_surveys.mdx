@@ -1,0 +1,91 @@
+---
+title: "Offline surveys"
+description: "Collect interviews in a standalone HTML file and import fieldworkers’ session archives into local EDSL Results."
+---
+
+Export a saved EDSL Survey and distribute the **same HTML file** to every fieldworker. They can open it directly in their browser, enter a fieldworker ID, and start interviewing. The researcher needs EDSL for export and import. Fieldworkers need only the HTML and a browser. The tested desktop configuration for this release is Google Chrome 158 on macOS 15.5.
+
+```bash
+ep surveys export-offline household.ep -o survey.html --title "Household survey"
+```
+
+The file contains the authored EDSL definition, its execution plan, and all application code and styles. A linked package supplies its original survey UUID. For an unlinked survey, export generates a UUID. Pass a stable project identifier such as `--survey-id household-2026` to reuse its identity across independent exports. The survey version is a SHA-256 digest of the serialized survey, execution plan, and runtime contract version. Keep the distributed HTML alongside the archives from that version. Changing a title for display leaves the version intact.
+
+## Fieldworker storage workflow
+
+| File or action | What it keeps |
+| --- | --- |
+| Distributed HTML | The instrument and application. Opening a fresh tab starts an empty collection. |
+| Browser Back during an interview | Returns to the dashboard with the current draft, answers, and position in the open tab. Select Resume to continue. |
+| Export session archive | A local JSON backup of the entire collection, including paused and abandoned interviews. This is the authoritative fieldwork record. |
+| Import session archive | Restores or merges a backup into the open tab. Importing the downloaded file also verifies whether it contains the complete current collection. |
+| Export responses as CSV | An analysis table with one row per completed interview. Question columns use authored names. Session metadata columns have a `session.` prefix. |
+
+The open tab holds the only copy of changes since the last archive. Closing Chrome or a browser crash discards those changes, including completed interviews and the current draft. Before closing the tab, **export the session archive and import the downloaded file back into the dashboard**. The app confirms when the open collection matches that file. A download request alone cannot confirm that a browser wrote a file. A close/reload warning stays active while there are unverified changes. Each new change requires a new backup. Archive and CSV files contain respondent data in plaintext.
+
+To continue another day, open the distributed HTML, import the latest archive, and choose **Resume**. Each interview keeps the fieldworker ID it started with. Changing the dashboard ID applies to subsequent interviews. Marking an interview abandoned retains its draft and prior answers.
+
+Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup as a whole, open it in a fresh tab of the same survey.
+
+## Local EDSL import
+
+The dashboard’s **Import completed interviews into EDSL with ep** section shows commands you can copy. After an archive download, the example uses the suggested archive filename. Put the HTML and JSON files in the same directory and run the commands there.
+
+```bash
+# Recover the EDSL Survey from its HTML snapshot.
+ep surveys import-offline survey.html -o restored-survey.ep
+
+# Preview, then import one or more fieldworker archives.
+ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep --dry-run
+ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep
+ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
+```
+
+The HTML supplies the exact instrument used in the field. The CLI checks survey ID, version, answer types, displayed orders, and the route through the questionnaire. Completed sessions enter the standard EDSL human-response converter. The session UUID becomes the respondent's agent name. Session metadata retains the original start and completion times, fieldworker, survey ID, and version. Skipped questions have a null answer and a false presentation flag.
+
+Point later imports at the same Results package. Exact duplicates are skipped, and new responses are appended in a new local revision. If any archive is invalid or completed sessions conflict, the command reports the affected archives or IDs and leaves the destination unchanged. A batch containing only unfinished sessions creates no Results file. The CLI reads and writes local files throughout.
+
+## Respondent screen
+
+Starting an interview opens Coopr’s default respondent controls, progress indicator and Next button. The dashboard contains the fieldworker ID, interview list and archive actions. Respondent-visible instructions authored in the survey still appear. The HTML embeds the renderer, Tailwind styling and Plus Jakarta Sans font at export. Both export and fieldwork can run offline.
+
+To regenerate the 26-question library example from the checkout, run `python -m examples.offline_question_gallery`. It writes `test-local-survey-v2.html`. Choose Yes on the prior-visit question to see every control.
+
+## Offline compatibility
+
+| Feature | Supported in version 2 |
+| --- | --- |
+| Questions | Free text, edit, survey message, email, URL, list, numerical, numerical range, date, date/time, yes/no, multiple choice, multiple choice with other, checkbox, checkbox with other, dropdown, five-point Likert, linear scale, rank, top-k, matrix, checkbox matrix, budget, demand, distribution and dictionary. Option lists and matrix rows must be fixed at export. |
+| Instructions | Active named instructions and keep/drop changes are resolved for each question. Question and instruction text use Coopr’s Markdown renderer. |
+| Answer piping | `{{ age.answer }}` in wording or instructions inserts a prior scalar answer. A skipped source displays as empty text. |
+| Routing | Forward jumps, before-question skips, and early stops. Rules accept literal True/False, equality, inequality, scalar membership in a literal list or tuple, and ordered comparisons against a number for numerical answers. An unavailable answer makes its rule inapplicable. |
+| Randomization | Fixed option shuffles and contiguous question-order permutation blocks. Each session retains its realized orders through resume and import. Branching combined with question-order blocks is rejected. |
+
+For example, `{{ age.answer }} < 18` can skip a question before it appears, and `{{ consent.answer }} == 'No'` can finish an interview immediately after the consent question. Arbitrary Jinja filters, compound rule expressions, piping into choices, question sampling, grouped pages, pinned choices, embedded media, shared state, external API calls, and model-backed questions require capabilities outside this runtime. The exporter reports incompatible settings before writing the HTML.
+
+## Session archive schema
+
+`ep surveys offline-archive-schema` returns the machine-readable JSON Schema under `data` in the standard CLI envelope. The HTML embeds the same schema. The top-level object and each session require all their declared fields. Current exports use schema version 2. The local importer also accepts version 1 archives with their original HTML.
+
+| Record | Required fields |
+| --- | --- |
+| Archive | `format` = `edsl.offline-archive`, `schema_version` = `2`, `survey_id`, `survey_version`, `exported_at`, current `fieldworker_id`, `session_count`, and `sessions`. |
+| Session identity | `session_id` (UUID v4), `survey_id`, `survey_version`, and the originating `fieldworker_id`. |
+| Session lifecycle | `status` (`in_progress`, `completed`, or `abandoned`), `started_at`, and `completed_at`. Timestamps are UTC with millisecond precision. Only completed sessions have a completion timestamp. |
+| Interview state | `question_order` lists every question name in its assigned order. `option_order` maps every choice question to its displayed option values. `answers` maps submitted question names to their original typed values. `current_question` identifies the next question to submit. `draft` retains the current control value, including unfinished numeric text and structured form values. A completed session has a null cursor and draft. |
+
+The archive count must match its session list. Each session must match the archive identity and the distributed snapshot. The cursor and accepted answers must describe a reachable path in the saved order. JSON is the lossless interchange format. CSV quotes fields and prefixes spreadsheet formula-like strings with an apostrophe.
+
+## CLI skill
+
+Run `ep skills show edsl-offline-surveys` for the collection and import workflow bundled with your installed EDSL version.
+
+## Rebuilding the vendored renderer
+
+The bundled JavaScript and CSS were built from Coopr frontend revision `f399160a3c420933a32d77e680b6750475190337`. With the frontend dependencies installed from that checkout's lockfile, run this from the EDSL repository root.
+
+```bash
+node scripts/offline-respondent/build.cjs ../coopr/frontend
+```
+
+The build writes the compressed renderer assets under `edsl/surveys/offline/`. The Python wheel ships those files and the font. Normal survey exports require only EDSL. To exercise the respondent controls and the browser-to-Results round trip, run `EDSL_OFFLINE_BROWSER=chrome python -m pytest -q tests/test_cli_survey_offline.py` with Playwright and Chrome installed.
