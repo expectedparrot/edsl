@@ -1,4 +1,4 @@
-"""Count verified question-type gaps in a directory of QSFs without executing surveys."""
+"""Count flow-referenced QSF features in a directory of QSFs without executing surveys."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from edsl import QuestionCheckBox, QuestionMatrix, QuestionRank
 from edsl.questions.exceptions import QuestionAnswerValidationError
-from edsl.interop.qsf.capabilities import native_question_gaps
+from edsl.interop.qsf.choices import choice_definitions, flagged
 from edsl.surveys.qsf_parser import QSFParser
 
 
@@ -35,12 +35,21 @@ def inspect_questions(data):
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
-    return [
-        finding
-        for question in source.questions
-        if question.id in qids
-        for finding in native_question_gaps(question, raw[question.id])
-    ]
+    findings = []
+    for q in source.questions:
+        if q.id not in qids:
+            continue
+        item = raw[q.id]
+        choices = choice_definitions(item).values()
+        if item.get("QuestionType") == "RO" and any(
+            flagged(c.get("TextEntry")) for c in choices if isinstance(c, dict)
+        ):
+            findings.append(("RankChoiceTextEntry", q.id))
+        if q.type == "multi_choice" and any(
+            flagged(c.get("ExclusiveAnswer")) for c in choices if isinstance(c, dict)
+        ):
+            findings.append(("ExclusiveCheckboxChoice", q.id))
+    return findings
 
 
 def native_controls():
@@ -50,16 +59,18 @@ def native_controls():
         question_text="Select all that apply.",
         question_options=["A", "B", "None"],
         use_code=False,
+        exclusive_options=["None"],
     )
     rank = QuestionRank(
         question_name="rank",
         question_text="Rank the trips.",
         question_options=["X", "Y"],
+        choice_fields={"X": {"type": "number"}, "Y": {"type": "number"}},
         num_selections=2,
         use_code=False,
     )
     response = rank.response_model.model_validate(
-        {"answer": ["Y", "X"], "choice_values": {"X": 15, "Y": 30}}
+        {"answer": {"ranking": ["Y", "X"], "choice_values": {"X": 15, "Y": 30}}}
     ).model_dump()
     matrix = {}
     for mode, settings in [
@@ -86,10 +97,12 @@ def native_controls():
             except QuestionAnswerValidationError:
                 observations[kind] = "rejected"
         matrix[mode] = observations
+    try:
+        mixed = checkbox._validate_answer({"answer": ["A", "None"]})["answer"]
+    except QuestionAnswerValidationError:
+        mixed = "rejected"
     return {
-        "checkbox_answer": checkbox._validate_answer({"answer": ["A", "None"]})[
-            "answer"
-        ],
+        "checkbox_mixed_answer": mixed,
         "matrix_answers": matrix,
         "rank_response": response,
     }
@@ -119,13 +132,11 @@ def audit(directory):
             if len(failures) < 5:
                 failures.append([str(path.relative_to(directory)), str(error)])
             continue
-        instruments.update({finding.feature for finding in findings})
-        for finding in findings:
-            counts[finding.feature] += 1
-            if len(examples[finding.feature]) < 3:
-                examples[finding.feature].append(
-                    [str(path.relative_to(directory)), finding.source_id]
-                )
+        instruments.update({feature for feature, _ in findings})
+        for feature, source_id in findings:
+            counts[feature] += 1
+            if len(examples[feature]) < 3:
+                examples[feature].append([str(path.relative_to(directory)), source_id])
     return dict(
         native_controls=native_controls(),
         files=files,

@@ -15,8 +15,9 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
-from .questions import convert_item, display, make_name
-from .capabilities import QSFDiagnostic, native_question_gaps
+from .questions import convert_item, display, labels, make_name
+from .capabilities import QSFDiagnostic
+from .choices import CheckboxChoices
 from .rankings import RankColumns, shuffles_all_choices
 from .skips import install_block_skips, predicate
 from .treatment import (
@@ -44,6 +45,8 @@ class QSFImportResult:
     rankings: dict[str, RankColumns] = field(default_factory=dict)
     assignments: list[dict] = field(default_factory=list)
     skips: list[dict] = field(default_factory=list)
+
+    checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
 
     def as_survey(self, strict=False):
         if self.diagnostics:
@@ -96,6 +99,7 @@ class _Compiler:
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
         self.rankings = {}
+        self.checkboxes = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -180,6 +184,7 @@ class _Compiler:
             self.crosswalk,
             self.diagnostics,
             rankings=self.rankings,
+            checkboxes=self.checkboxes,
             assignments=self.assignments,
             skips=skips,
         )
@@ -409,8 +414,6 @@ class _Compiler:
         self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
 
     def question(self, q, raw):
-        gaps = list(native_question_gaps(q, raw))
-        self.diagnostics.extend(gaps)
         for key in (
             "SkipLogic",
             "QuestionJS",
@@ -452,14 +455,18 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
+        elif q.validation and q.validation.force_type == "RequestResponse":
+            self.report(
+                q.id,
+                "RequestResponse",
+                "Review the source reminder and the option to continue without answering",
+            )
         elif q.validation and (
             q.validation.force_response or q.validation.type not in (None, "None")
         ):
             self.report(
                 q.id, "Validation", "review input constraints and required responses"
             )
-        if any(gap.feature == "RankChoiceTextEntry" for gap in gaps):
-            return []
         content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if any(tag in display(content) for tag in ("{{", "{%", "{#")):
             self.report(
@@ -496,10 +503,23 @@ class _Compiler:
         for note in notes:
             self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
+            if item.question_type in ("checkbox", "checkbox_with_other"):
+                choices = {
+                    c.id: label for c, label in zip(q.choices, labels(q.choices))
+                }
+                write_in = getattr(item, "other_option_text", None)
+                self.checkboxes[name] = CheckboxChoices(
+                    choices,
+                    next(
+                        (cid for cid, label in choices.items() if label == write_in),
+                        None,
+                    ),
+                )
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(
                     {c.id: label for c, label in zip(q.choices, item.question_options)},
                     item.num_selections,
+                    item.choice_fields,
                 )
                 if shuffles_all_choices(raw):
                     self.shuffled_questions.append(name)

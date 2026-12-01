@@ -331,43 +331,12 @@ def test_ambiguous_rank_remains_a_converter_finding(bounds):
 
 
 @pytest.mark.parametrize(
-    "question_type,selector,subselector,source_choice,feature",
-    [
-        ("RO", "DND", "TX", {"TextEntry": True}, "RankChoiceTextEntry"),
-        ("MC", "MAVR", None, {"ExclusiveAnswer": True}, "ExclusiveCheckboxChoice"),
-    ],
-)
-def test_native_gaps_have_source_identity(
-    question_type, selector, subselector, source_choice, feature
-):
-    data = rank_instrument()
-    q = data["SurveyElements"][1]["Payload"]
-    q.update(
-        QuestionType=question_type,
-        Selector=selector,
-        SubSelector=subselector,
-        Answers={"1": {"Display": "Good"}, "2": {"Display": "Bad"}},
-        Validation={"Settings": {"ForceResponse": "OFF", "Type": "None"}},
-    )
-    q["Choices"]["19"].update(source_choice)
-    report = import_qsf(data)
-    (gap,) = [d for d in report.diagnostics if d.category == "native_gap"]
-    assert (gap.source_id, gap.feature) == ("QID1", feature)
-    if source_choice:
-        assert "19" in gap.message
-    if question_type == "RO":
-        assert not report.survey.questions
-    with pytest.raises(ValueError):
-        Survey.from_qsf(data, strict=True)
-
-
-@pytest.mark.parametrize(
     "settings,optional",
     [
         ({"ForceResponse": "OFF", "ForceResponseType": "ON", "Type": "None"}, True),
         ({"ForceResponse": "ON", "Type": "None"}, False),
-        ({"ForceResponse": "ON", "ForceResponseType": "RequestResponse"}, False),
-        ({"ForceResponse": "OFF", "ForceResponseType": "RequestResponse"}, False),
+        ({"ForceResponse": "ON", "ForceResponseType": "RequestResponse"}, True),
+        ({"ForceResponse": "OFF", "ForceResponseType": "RequestResponse"}, True),
         ({"ForceResponse": "OFF", "Type": "CustomValidation"}, False),
         ({"ForceResponse": "OFF", "CustomValidation": {"Logic": "example"}}, False),
         ({}, False),
@@ -388,7 +357,10 @@ def test_matrix_row_requirement_from_qsf(settings, optional):
     (matrix,) = report.survey.questions
     assert matrix.allow_partial is optional
     if optional:
-        assert report.diagnostics == []
+        if settings.get("ForceResponseType") == "RequestResponse":
+            assert any("reminder" in d.message for d in report.diagnostics)
+        else:
+            assert report.diagnostics == []
         assert matrix._validate_answer({"answer": {"Tea": "Low"}})["answer"] == {
             "Tea": "Low"
         }
@@ -446,3 +418,187 @@ def test_chou_matrix_source_columns():
             } == {col: record[col] for col in columns}
             counts["complete" if len(received) == len(rows) else "partial"] += 1
     assert counts == {"complete": 633, "partial": 25, "blank": 115}, counts
+
+
+def test_exclusive_checkbox_writein_uses_source_choice_ids(tmp_path):
+    from edsl import Results
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+    from edsl.coop.coop_humanize_schema import (
+        with_native_question_defaults,
+        validate_humanize_schema,
+    )
+
+    data = rank_instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        QuestionType="MC",
+        Selector="MAVR",
+        Validation={"Settings": {"ForceResponse": "OFF"}},
+    )
+    raw.pop("Randomization")
+    raw["Choices"]["19"]["ExclusiveAnswer"] = True
+    raw["Choices"]["8"]["TextEntry"] = True
+    report = import_qsf(data)
+    path = str(tmp_path / "checkbox.ep")
+    report.survey.save(path)
+    survey = Survey.load(path)
+    q = survey.questions[0]
+    assert q.exclusive_options == ["Tea"] and q.other_option_text == "Water"
+    schema = with_native_question_defaults(survey, None)
+    validate_humanize_schema(survey, schema)
+    assert schema["questions"][q.question_name] == {"exclusive_options": ["Tea"]}
+    q.use_code = True
+    reply = [q.question_options.index("Juice"), "Water: sparkling"]
+    run = survey.by(
+        Model("test", canned_response={q.question_name: json.dumps(reply)})
+    ).run(
+        cache=False,
+        disable_remote_cache=True,
+        disable_remote_inference=True,
+        progress_bar=False,
+    )
+    path = str(tmp_path / "result.ep")
+    run.save(path)
+    answer = Results.load(path)[0].answer[q.question_name]
+    assert answer == ["Juice", "Water: sparkling"]
+    assert report.checkboxes[q.question_name].encode(answer) == {
+        "selected": ["2", "8"],
+        "write_ins": {"8": "sparkling"},
+    }
+    mixed = {"answer": [q.question_options.index("Tea"), "Water: sparkling"]}
+    with pytest.raises(QuestionAnswerValidationError) as invalid:
+        q._validate_answer(mixed)
+    assert invalid.value.data == mixed
+    for _ in range(20):
+        q._validate_answer(q._simulate_answer(human_readable=False))
+
+
+def test_rank_attached_values_follow_labels_in_shuffled_interview(tmp_path):
+    from edsl import Results
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+    from unittest.mock import patch
+    import random
+
+    data = rank_instrument()
+    q = data["SurveyElements"][1]["Payload"]
+    q["Choices"]["2"].update(
+        TextEntry="true", TextEntryValidation="ValidNumber", TextEntryForceResponse=True
+    )
+    q["Choices"]["8"]["TextEntry"] = True
+    report = import_qsf(data)
+    survey = report.as_survey(strict=True)
+    path = str(tmp_path / "rank.ep")
+    survey.save(path)
+    survey = Survey.load(path)
+    with patch.object(
+        random, "sample", side_effect=lambda items, k: list(reversed(items))[:k]
+    ):
+        reply = {"ranking": [0, 2], "choice_values": {"Juice": 0, "Water": "sparkling"}}
+        results = survey.by(
+            Model("test", canned_response={"preference": json.dumps(reply)})
+        ).run(
+            cache=False,
+            disable_remote_cache=True,
+            disable_remote_inference=True,
+            progress_bar=False,
+        )
+    path = str(tmp_path / "rank-results.ep")
+    results.save(path)
+    result = Results.load(path)[0]
+    assert result.answer["preference"] == {
+        "ranking": ["Water", "Juice"],
+        "choice_values": reply["choice_values"],
+    }
+    assert "choice_values" in result["prompt"]["preference_user_prompt"].text
+    crosswalk = report.rankings["preference"]
+    cells = ({"2": "2", "19": "", "8": "1"}, {"2": "0", "8": "sparkling"})
+    assert crosswalk.encode_response(result.answer["preference"]) == cells
+    assert crosswalk.decode_response(*cells) == result.answer["preference"]
+    human = Results.from_human_responses(
+        survey,
+        [
+            {
+                "response_uuid": "human",
+                "response_json_string": json.dumps(
+                    {
+                        "preference": {
+                            "answer": result.answer["preference"],
+                            "question_presented": True,
+                        }
+                    }
+                ),
+            }
+        ],
+    )
+    human_path = str(tmp_path / "human.ep")
+    human.save(human_path)
+    assert (
+        crosswalk.encode_response(Results.load(human_path)[0].answer["preference"])
+        == cells
+    )
+    q = survey.questions[0]
+    for invalid in [
+        {"ranking": [0, 0], "choice_values": {"Juice": 0}},
+        {"ranking": [0, 1], "choice_values": {}},
+        {"ranking": [0, 1], "choice_values": {"Juice": 0, "Water": "unranked"}},
+        {"ranking": [0, 2], "choice_values": {"Juice": False}},
+    ]:
+        with pytest.raises(QuestionAnswerValidationError):
+            q._validate_answer({"answer": invalid})
+
+
+def test_osf_attached_rank_and_checkbox_examples():
+    import os
+    from pathlib import Path
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
+    if not os.environ.get("EDSL_QSF_CORPUS"):
+        pytest.skip("Set EDSL_QSF_CORPUS to the OSF downloads directory")
+    base = Path(os.environ["EDSL_QSF_CORPUS"])
+    for file_id, qid in [("ag57m", "QID6"), ("vefw8", "QID408"), ("2j54x", "QID125")]:
+        report = import_qsf(next(base.glob(f"*/{file_id}/*.qsf")))
+        (name,) = next(q["edsl_names"] for q in report.questions if q["qid"] == qid)
+        q = report.survey[name]
+        if qid == "QID125":
+            assert q.exclusive_options == ["None of the above"]
+            assert "social support" in q.other_option_text
+            assert q.other_option_text not in q.question_options
+            mapping = report.checkboxes[name]
+            assert mapping.encode(["None of the above"])["selected"] == ["7"]
+            assert mapping.encode([q.other_option_text + ": club"]) == {
+                "selected": ["8"],
+                "write_ins": {"8": "club"},
+            }
+            continue
+        columns = report.rankings[name]
+        cells = {cid: str(pos) for pos, cid in enumerate(columns.choices, start=1)}
+        if qid == "QID6":
+            assert len(q.choice_fields) == 10
+            values = dict.fromkeys(cells, "0")
+            assert all(
+                field["minimum"] == 0 and field["maximum"] == 500 and field["required"]
+                for field in q.choice_fields.values()
+            )
+            with pytest.raises(QuestionAnswerValidationError):
+                columns.decode_response(cells, dict(values, **{"1": "501"}))
+        else:
+            assert q.choice_fields == {"Other": {"type": "text"}}
+            values = {"5": ""}
+        assert columns.encode_response(columns.decode_response(cells, values)) == (
+            cells,
+            values,
+        )
+
+
+def test_unknown_attached_rank_validation_keeps_source_identity():
+    data = rank_instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["Choices"]["19"].update(TextEntry=True, TextEntryValidation="ValidEmailAddress")
+    report = import_qsf(data)
+    assert not report.rankings
+    assert any(
+        d.source_id == "QID1"
+        and "Choice 19" in d.message
+        and "ValidEmailAddress" in d.message
+        for d in report.diagnostics
+    )

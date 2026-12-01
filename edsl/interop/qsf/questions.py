@@ -18,7 +18,8 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
-from .rankings import fixed_rank_count
+from .choices import choice_definitions, flagged
+from .rankings import fixed_rank_count, rank_choice_fields
 
 
 def display(value):
@@ -106,12 +107,26 @@ def convert_item(q, raw, name, notes):
     if qtype == "RO" and raw.get("Selector") in ("DND", "VR") and opts and prompt:
         if raw.get("DynamicChoices") or raw.get("DynamicChoicesData"):
             raise ValueError("Dynamic rank choices require source-specific resolution")
+        names = {c.id: label for c, label in zip(q.choices, opts)}
+        fields = rank_choice_fields(q.id, raw, names, validation)
+        if (
+            fields
+            and validation.get("Type") in (None, "None", "CustomValidation")
+            and raw.get("Selector") == "DND"
+        ):
+            count = len(opts)
+            notes.append(
+                "Draft uses a full ranking. Verify required rank count and optional submission against source responses."
+            )
+        else:
+            count = fixed_rank_count(validation, len(opts))
         return [
             QuestionRank(
                 question_name=name,
                 question_text=prompt,
                 question_options=opts,
-                num_selections=fixed_rank_count(validation, len(opts)),
+                num_selections=count,
+                choice_fields=fields,
                 use_code=True,
             )
         ]
@@ -181,15 +196,24 @@ def convert_item(q, raw, name, notes):
                     question_name=name, question_text=opts[0], question_options=choices
                 )
             ]
+        force = validation.get("ForceResponse")
+        force_type = validation.get("ForceResponseType")
+        request = force == "RequestResponse" or force_type == "RequestResponse"
         allow_partial = (
             raw.get("Selector") == "Likert"
-            and raw.get("SubSelector") == "SingleAnswer"
+            and raw.get("SubSelector") in ("SingleAnswer", "DL")
             and set(raw.get("Validation") or {}) == {"Settings"}
-            and validation.get("ForceResponse") == "OFF"
+            and (force == "OFF" or (request and force in ("ON", "RequestResponse")))
             and validation.get("Type") in (None, "None")
-            and validation.get("ForceResponseType") in (None, "ON", "OFF")
+            and force_type in (None, "ON", "OFF", "RequestResponse")
             and not (set(validation) - {"ForceResponse", "ForceResponseType", "Type"})
         )
+        if request and allow_partial:
+            notes.append(
+                "Rows can be left blank. Review the Qualtrics request-response reminder before using a human runner."
+            )
+        if raw.get("SubSelector") == "DL":
+            notes.append("Dropdown matrix rendered as a single-choice grid")
         if not allow_partial:
             notes.append(
                 "Review missing or partially answered matrix rows against source validation"
@@ -212,9 +236,7 @@ def convert_item(q, raw, name, notes):
             )
             notes.append("Source has no separate question stem")
         cls = QuestionMultipleChoice if q.type == "single_choice" else QuestionCheckBox
-        values = raw["Choices"]
-        if isinstance(values, list):
-            values = {str(i): value for i, value in enumerate(values)}
+        values = choice_definitions(raw)
         entry = [
             i
             for i, c in enumerate(q.choices)
@@ -223,13 +245,27 @@ def convert_item(q, raw, name, notes):
         if len(entry) > 1:
             notes.append("Additional write-in choice fields require review")
         kwargs = {}
+        if q.type == "multi_choice":
+            kwargs["exclusive_options"] = [
+                label
+                for choice, label in zip(q.choices, opts)
+                if flagged(values.get(choice.id, {}).get("ExclusiveAnswer"))
+            ]
         if entry:
             cls = (
                 QuestionMultipleChoiceWithOther
                 if q.type == "single_choice"
                 else QuestionCheckBoxWithOther
             )
-            kwargs["other_option_text"] = opts[entry[0]]
+            other = opts[entry[0]]
+            kwargs["other_option_text"] = other
+            if q.type == "multi_choice" and len(opts) > 1:
+                if other in kwargs["exclusive_options"]:
+                    notes.append(
+                        "Exclusive write-in choice requires human-runner review"
+                    )
+                else:
+                    opts = [label for label in opts if label != other]
         return [
             cls(
                 question_name=name,

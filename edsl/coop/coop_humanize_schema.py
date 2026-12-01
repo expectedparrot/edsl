@@ -1721,6 +1721,32 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
+def with_native_question_defaults(survey, schema):
+    """Supply native settings that the human runner reads from its question config."""
+    defaults = {}
+    for question in survey.questions:
+        if question.question_type == "rank" and question.choice_fields:
+            raise HumanizeSchemaValidationError(
+                f"{question.question_name}: Humanize cannot collect per-choice rank values"
+            )
+        if (
+            question.question_type in ("checkbox", "checkbox_with_other")
+            and question.exclusive_options
+        ):
+            defaults[question.question_name] = {
+                "exclusive_options": question.exclusive_options
+            }
+        elif question.question_type == "matrix" and question.allow_partial:
+            defaults[question.question_name] = {"optional": True}
+    if not defaults:
+        return schema
+    schema = schema or {}
+    questions = dict(schema.get("questions") or {})
+    for name, fields in defaults.items():
+        questions[name] = {**fields, **questions.get(name, {})}
+    return {**schema, "questions": questions}
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
