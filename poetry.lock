@@ -1181,7 +1181,6 @@ files = [
     {file = "filelock-3.20.0-py3-none-any.whl", hash = "sha256:339b4732ffda5cd79b13f4e2711a31b0365ce445d95d243bb996273d072546a2"},
     {file = "filelock-3.20.0.tar.gz", hash = "sha256:711e943b4ec6be42e1d4e6690b48dc175c822967466bb31c0c293f34334c13f4"},
 ]
-markers = {main = "extra == \"hf\" or extra == \"agent-building\""}
 
 [[package]]
 name = "fonttools"
@@ -6929,4 +6928,4 @@ viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "f7ee2ac89405e10c3bc68d06a72d8ec02b13592d063a2ad24672c393dd41cdea"
+content-hash = "db61ebcc9b0df0d51148dea7d203ae0a9722de4150937dd07034f1cfa0ca5528"

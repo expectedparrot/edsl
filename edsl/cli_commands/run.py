@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from contextlib import redirect_stdout
 from io import StringIO
 from typing import Optional
 
 import click
 
+from edsl.cli_commands.jobs import _wait_for_remote_job
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -55,7 +55,7 @@ def register(app: click.Group) -> None:
     @click.option("--results_description", default=None, help="Description for the remote results object.")
     @click.option("--fresh", is_flag=True, default=False, help="Ignore cache.")
     @click.option("--n", "-n", "iterations", default=1, type=int, show_default=True, help="Number of iterations per question/scenario/agent/model combination.")
-    @click.option("--local", is_flag=True, default=False, help="Disable remote inference and run locally.")
+    @click.option("--local", is_flag=True, default=False, help="Run EDSL on this machine. Hosted models still call their providers.")
     @click.option("--allow-partial", is_flag=True, default=False, help="Save and return usable partial remote results.")
     @click.option("--max-concurrency", default=None, type=click.IntRange(min=1), help="Maximum concurrent local interviews.")
     @click.option("--api-timeout", default=None, type=click.FloatRange(min=0.001), help="Local model API timeout in seconds.")
@@ -68,6 +68,9 @@ def register(app: click.Group) -> None:
             remote_inference_results_visibility, results_description, fresh,
             iterations, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
         """Run question(s) and get results.
+
+        For a scripted rehearsal with local test models, use ep jobs test-case
+        JOB.ep --all --responses replies.json --output rehearsal.ep.
 
         \b
         Examples:
@@ -210,7 +213,9 @@ def register(app: click.Group) -> None:
                    suggestion="Use 'ep jobs results <job_uuid> --output results.ep' after the job completes.",
                    exit_code=EXIT_USAGE)
 
-        envelope_warnings = []
+        from .jobs import scenario_field_warnings
+
+        envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT
         try:
@@ -368,83 +373,21 @@ def register(app: click.Group) -> None:
             meta["failed_interview_count"] = failed_count
             meta["completed_interview_count"] = max(result_count - failed_count, 0)
             if failed_count:
-                envelope_warnings.append({
-                    "code": "PARTIAL_RESULTS",
-                    "message": f"{failed_count} of {result_count} interviews had unfixed exceptions.",
-                })
+                message = f"{failed_count}/{result_count} interviews failed."
+                if completion is not None:
+                    message = (
+                        f"Found answers in {completion['answered_interviews']}/{completion['row_count']} "
+                        f"result rows. {message}"
+                    )
+                warning = {"code": "PARTIAL_RESULTS", "message": message}
+                if local and job.models and all(getattr(m, "model", None) == "test" for m in job.models):
+                    warning["suggestion"] = (
+                        "For a local regression check, use ep jobs test-case JOB.ep "
+                        "--responses replies.json --expect answers.json. Supply a separate reply for each question."
+                    )
+                envelope_warnings.append(warning)
 
         output({"results": [], "meta": meta}, warnings=envelope_warnings)
-
-
-    def _wait_for_remote_job(
-        job_uuid: str,
-        poll_interval: float,
-        timeout: Optional[float],
-        output_path: Optional[str],
-    ) -> dict:
-        if not job_uuid:
-            error(
-                "RUN_ERROR",
-                "Background job did not return a job UUID.",
-                exit_code=EXIT_ERROR,
-            )
-
-        from edsl.coop import Coop
-
-        coop = Coop()
-        terminal_statuses = {
-            "completed",
-            "failed",
-            "partial_failed",
-            "partially_failed",
-            "cancelled",
-            "canceled",
-        }
-        started_at = time.monotonic()
-        polls = 0
-
-        while True:
-            status_data = coop.new_remote_inference_get(job_uuid=job_uuid)
-            polls += 1
-            last_status = status_data.get("status")
-            normalized_status = str(last_status or "").lower()
-            if normalized_status in terminal_statuses:
-                break
-            if timeout is not None and time.monotonic() - started_at >= timeout:
-                return {
-                    "completed": False,
-                    "timed_out": True,
-                    "polls": polls,
-                    "elapsed_seconds": round(time.monotonic() - started_at, 3),
-                    "last_status": last_status,
-                    "status": jsonable(status_data),
-                }
-            time.sleep(poll_interval)
-
-        data = {
-            "completed": normalized_status == "completed",
-            "timed_out": False,
-            "polls": polls,
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "last_status": last_status,
-            "status": jsonable(status_data),
-        }
-
-        results_uuid = status_data.get("results_uuid") if status_data else None
-        if normalized_status == "completed" and results_uuid:
-            results_obj = coop.pull(results_uuid, expected_object_type="results")
-            data["results_uuid"] = results_uuid
-            data["result_count"] = len(results_obj) if hasattr(results_obj, "__len__") else None
-            if output_path:
-                data["saved"] = save_results(results_obj, output_path)
-        elif normalized_status in {"failed", "partial_failed", "partially_failed"}:
-            data["commands"] = {
-                "errors": f"ep jobs errors {job_uuid} --output error.md",
-            }
-
-        return data
-
-
 
 
     def _remote_job_meta_from_results(results_obj) -> dict:

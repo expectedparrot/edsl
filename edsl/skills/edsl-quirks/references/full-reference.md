@@ -48,7 +48,7 @@ selection, export, costs, and deployment. Use Python for object construction and
 substantive analysis, such as statistics, reshaping, modeling, and plotting.
 
 Do not load a Results object in Python merely to discover columns, print rows,
-extract values, or export CSV. The CLI supports these inspection and export operations:
+extract values, or export CSV, JSON, or Excel workbooks. The CLI supports these inspection and export operations:
 
 ```bash
 ep results summary data/results.ep
@@ -59,6 +59,8 @@ ep results head data/results.ep \
   --rows 5
 ep results values data/results.ep --column answer.q1
 ep results export data/results.ep --format csv --output data/results.csv
+ep results export data/results.ep --column scenario.topic --column answer.q0 --output data/responses.xlsx
+ep results export data/results.ep --sheet-by scenario.branch --column answer.q0 --header answer.q0 Feedback --output data/branches.xlsx
 ```
 
 If a later analysis genuinely needs a `Results` object, load it at the start of

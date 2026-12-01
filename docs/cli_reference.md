@@ -224,6 +224,28 @@ edsl push prompt.json --alias research-brief --visibility private
 edsl inspect prompt.json
 ```
 
+## Rehearse a saved job
+
+A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.
+
+```bash
+ep jobs variants study.ep --group-by scenario.arm --unique-by agent.name --expect-interviews 16
+```
+
+Without `--group-by`, the command lists the assignment fields available throughout the schedule. Each group reports its assignment values, size and first interview index. Check the arm sizes against the design. Use `scenario.employee_id` when the respondent ID lives on the scenario. Repeat `--unique-by` for a composite key such as panelist and case. These checks cover the observed IDs. Confirm membership against the intended roster separately when required. Group on all fields that define the versions of interest.
+
+For example, if the short arm starts at interview 3 and the long arm at interview 0, check both prompts and both boundaries.
+
+```bash
+ep jobs preview-prompt study.ep count --interview-index 3 --expect-comments false --forbid-text "explain"
+ep jobs preview-prompt study.ep count --interview-index 0 --expect-comments false --forbid-text "explain"
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":4}' --expect '{"count":4}'
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":5}' --expect-rejection count
+ep jobs test-case study.ep --interview-index 0 --responses '{"count":5}' --expect '{"count":5}'
+```
+
+Use the expected answer type for your question. String labels on a multiple-choice count return a string. When only whole totals are valid, also try `--responses '{"count":2.5}' --expect-rejection count`. Answer repair can accept a reply by converting it to an allowed value. The rejection check requires an answer-validation failure on the named question. An accepted answer, skipped question, or unrelated interview error fails the check. The comment flag checks the question setting. Read the rendered prompts for custom wording and inspect retained raw responses when disclosure matters. These commands exercise local EDSL model interviews.
+
 ## Remote Jobs
 
 ```bash
@@ -337,11 +359,21 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 
 ## Results
 
+Use `ep results check-survey pilot.ep web.ep --against approved.ep` to compare archived instruments in one call. The reference can be a Survey, Jobs, or Results file. If any definitions differ, the command returns exit 5 and identifies every comparison by its source path in `error.details`, including files that match. Check the scenario or recorded prompt separately when a question uses templated wording.
+
 ```bash
-edsl results columns --file results.ep
-edsl results select --file results.ep --column "answer.*"
+ep results columns results.ep
+ep results select results.ep --column "answer.*"
 edsl results select --file results.json --column answer.q0 --limit 5
 ```
+
+To investigate a missing answer, run `ep results outcomes results.ep --question q0 --column scenario.visit`. Omit `--question` to see each question alongside its interview row. Repeat `--column` to include other answers or identifiers. The JSON reports the recorded answer, validation flag, task status, failure stage and code, and known provider-call count. Use `--limit` and `--offset` for additional records. Counts cover the full selection.
+
+Blocked outcomes include failures recorded elsewhere in the same interview. When several tasks failed, this list alone cannot identify the blocking dependency. A null provider-call count means the count is unknown. A skipped task has a saved skip status or a recognized historical EDSL skip marker without conflicting response evidence. A blank with insufficient evidence is unknown. A false validation flag alone is reported as unvalidated because older Results can also record that flag on skipped questions.
+
+Use `ep results exposure pilot.ep --question shade --question lights --column scenario.session` to check which question appeared first in each interview. The report compares recorded presentation start times. It groups simultaneous starts, lists explicit skips and unknown flags separately, and leaves the first question unknown if any selected question lacks presentation evidence or the earliest start is tied. Model answer completion and planned order appear in separately labeled fields when recorded. This command works on previously saved Results by reading their underlying events.
+
+Pass the Results file positionally or with `--file` to `columns`, `select`, `head`, `sample`, `summary`, `review`, `values`, `first`, `cost`, and `export`. For a row preview, `ep results head results.ep --limit 2` returns the first two rows. Both `head` and `sample` accept `--rows` and `--limit`. To save the first two matching rows, use `ep results export results.ep --limit 2 --output preview.csv`. A limit of zero writes just the CSV header or an empty JSON array.
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 
@@ -352,6 +384,28 @@ EDSL_RUN_LIVE_CLI_TESTS=1 EDSL_LIVE_HUMAN_SURVEY_UUID=<uuid> pytest -q tests/tes
 ```
 
 Live tests are read-only by default and use an existing human survey. The API does not currently support deleting human surveys through the client, so cleanup is not exposed as a CLI command.
+
+## Rate the items a respondent selected
+
+Given a checkbox named `used`, add a matrix with a row for every selection.
+
+```bash
+ep surveys add-question library.ep --question-type matrix --question-name ratings --question-text 'How was each service?' --param 'question_items={{ used.answer }}' --option Poor --option Fair --option Good --option Excellent
+```
+
+Use repeated `--question-item` for fixed row labels. If a saved matrix wraps the
+checkbox answer in a one-element list, `ep validate --file library.ep` returns
+a `NESTED_MATRIX_ROWS` warning. Pass the JSON object from the warning's `patch`
+field to `ep surveys update-question library.ep ratings --patch`.
+
+Rehearse two different ratings in a local test interview. The test checks the
+decoded answers and requires no provider calls.
+
+```bash
+ep jobs build --survey library.ep --output test-job.ep
+replies='{"used":["Printing","Story time"],"ratings":{"Printing":"Poor","Story time":"Excellent"}}'
+ep jobs test-case test-job.ep --responses "$replies" --expect "$replies"
+```
 
 ## Pagination
 

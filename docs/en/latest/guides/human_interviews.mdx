@@ -19,6 +19,17 @@ The interview occupies one position in the survey, but can contain multiple conv
 
 The schema selects text participation. See [Humanize schema](/en/latest/humanize_schema) for voice and other interview options.
 
+## Use an approved moderator guide
+
+If your team keeps its interview script in Markdown, you can copy the file's exact text into a saved survey. For an interview named `debrief`, these commands create a review copy, limit the interview to three interviewer turns, and show the saved guide alongside the participant-facing question.
+
+```bash
+ep surveys update-question study.ep debrief --interview-guide-file moderator.md --max-turns 3 --output review.ep
+ep surveys questions review.ep
+```
+
+`--interview-guide-file` also works when creating a survey with `ep surveys create` or adding an interview with `ep surveys add-question`. The guide travels with the saved survey.
+
 ## Personalize the interview guide
 
 Piping works inside `interview_guide` as well as `question_text`. In this example, `{{ export_frequency.answer }}` inserts the participant's answer to the earlier question. Someone who selects “Weekly” gives the interviewer the context “The participant exports reports Weekly.” The guide then directs the interviewer to explore how the experience fits that person's routine.

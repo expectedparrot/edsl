@@ -318,7 +318,6 @@ class TestSurvey(unittest.TestCase):
             drawn.questions[1].question_options, "{{ static.answer }}"
         )
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated after rename")
     def test_with_renamed_question_basic(self):
         """Test basic question renaming functionality."""
         s = self.gen_survey()
@@ -345,7 +344,6 @@ class TestSurvey(unittest.TestCase):
         with self.assertRaises(Exception):
             s_renamed.get("like_school")
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated after rename")
     def test_with_renamed_question_with_rules(self):
         """Test that rules are updated when questions are renamed."""
         from edsl.questions import QuestionFreeText
@@ -374,7 +372,6 @@ class TestSurvey(unittest.TestCase):
         rule_expressions_old = [rule.expression for rule in s_renamed.rule_collection if "{{ name.answer }}" in rule.expression]
         self.assertEqual(len(rule_expressions_old), 0)
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated after rename")
     def test_with_renamed_question_with_piping(self):
         """Test that piping references are updated when questions are renamed."""
         from edsl.questions import QuestionFreeText, QuestionMultipleChoice
@@ -407,7 +404,6 @@ class TestSurvey(unittest.TestCase):
         self.assertNotIn("{{ user_name.answer }}", s_renamed.get("likes_surveys").question_text)
         self.assertNotIn("{{ user_name.answer }}", s_renamed.get("explanation").question_text)
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated after rename")
     def test_with_renamed_question_with_memory_plan(self):
         """Test that memory plans are updated when questions are renamed."""
         s = self.gen_survey()
@@ -437,7 +433,6 @@ class TestSurvey(unittest.TestCase):
         self.assertIn("school_preference", memory_plan_final["preferred_subject"].data)
         self.assertNotIn("like_school", memory_plan_final["preferred_subject"].data)
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated after rename")
     def test_with_renamed_question_with_instructions(self):
         """Test that instructions are updated when questions are renamed."""
         from edsl.instructions import Instruction
@@ -463,7 +458,6 @@ class TestSurvey(unittest.TestCase):
         self.assertIn("{{ school_preference.answer }}", instruction_text_after)
         self.assertNotIn("{{ like_school.answer }}", instruction_text_after)
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated")
     def test_with_renamed_question_error_conditions(self):
         """Test error conditions for question renaming."""
         s = self.gen_survey()
@@ -488,7 +482,6 @@ class TestSurvey(unittest.TestCase):
             s.with_renamed_question("like_school", "invalid name")
         self.assertIn("not a valid Python identifier", str(context.exception))
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated")
     def test_with_renamed_question_preserves_survey_structure(self):
         """Test that renaming preserves overall survey structure."""
         s = self.gen_survey()
@@ -511,7 +504,6 @@ class TestSurvey(unittest.TestCase):
         next_q = s_renamed.next_question("school_preference", {"school_preference.answer": "yes"})
         self.assertEqual(next_q.question_name, "manual")
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated")
     def test_with_renamed_question_method_chaining(self):
         """Test that with_renamed_question can be chained with other methods."""
         s = self.gen_survey()
@@ -528,7 +520,6 @@ class TestSurvey(unittest.TestCase):
         for name in expected_names:
             self.assertIsNotNone(s_chained.get(name))
 
-    @unittest.skip("Pre-existing bug: question_name_to_index cache not invalidated")
     def test_with_renamed_question_complex_scenario(self):
         """Test renaming in a complex scenario with multiple interdependencies."""
         from edsl.questions import QuestionFreeText, QuestionMultipleChoice
@@ -630,6 +621,32 @@ class TestPinnedOptions(unittest.TestCase):
         d = survey.to_dict()
         s2 = Survey.from_dict(d)
         assert s2.options_to_pin == {"q1": ["C"]}
+
+
+@pytest.mark.parametrize("removed", ["a", "b", "c", "d", "e", "f", "g"])
+def test_delete_preserves_surviving_group_members(removed):
+    from edsl import QuestionFreeText
+
+    names = list("abcdefg")
+    survey = Survey(
+        [QuestionFreeText(question_name=n, question_text=n) for n in names],
+        question_groups={"first": (0, 0), "middle": (2, 4), "last": (6, 6)},
+    )
+    original_groups = {
+        group: names[start:end + 1] for group, (start, end) in survey.question_groups.items()
+    }
+    survey.delete_question(removed)
+    restored = Survey.from_dict(survey.to_dict())
+    expected = {
+        group: [name for name in members if name != removed]
+        for group, members in original_groups.items() if members != [removed]
+    }
+    assert all(0 <= start <= end < len(restored.questions)
+               for start, end in restored.question_groups.values())
+    assert {
+        group: restored.question_names[start:end + 1]
+        for group, (start, end) in restored.question_groups.items()
+    } == expected
 
 
 if __name__ == "__main__":

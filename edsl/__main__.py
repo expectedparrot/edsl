@@ -4,7 +4,6 @@ EDSL CLI — agent-friendly interface. Default output is JSON on stdout.
 Entry point: ep = "edsl.__main__:main" (pyproject.toml)
 """
 
-import sys
 
 import click
 
@@ -29,6 +28,7 @@ from edsl.cli_commands import research_agent as research_agent_commands
 from edsl.cli_commands import present as present_commands
 from edsl.cli_commands import report as report_commands
 from edsl.cli_commands import results as results_commands
+from edsl.cli_commands.results_assignments import check_assignments
 from edsl.cli_commands import run as run_commands
 from edsl.cli_commands import run_manifest as run_manifest_commands
 from edsl.cli_commands import schema as schema_commands
@@ -39,7 +39,7 @@ from edsl.cli_commands import study as study_commands
 from edsl.skills.cli import skills as skills_commands
 from edsl.cli_commands import validate as validate_commands
 from edsl.skills.cli import skills as skills_commands
-from ep_workflow import cli as workflow_commands
+from edsl.cli_commands.workflow_gates import cli as workflow_commands
 from edsl.cli_shared import (
     EXIT_AUTH,
     EXIT_ERROR,
@@ -201,18 +201,32 @@ def profiles(ctx):
 def results(ctx):
     """Query and extract data from Results files.
 
+    For model agreement or a model switch, results sql --pair answer.FIELD matches answers
+    by participant, scenario and iteration. It reports excluded pairs and can
+    export disagreements to CSV. Run ep results sql --help for the syntax.
+
     \b
     Examples:
+      ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
+      ep inspect source-results.json --save results.ep
       ep results summary results.ep
+      ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
+      ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
-      ep results export results.ep --column answer.q0 --format csv --output answers.csv
+      ep results export results.ep --column answer.q0 --output answers.csv
+      ep results export results.ep --field scenario.code id --field answer.q0 reply -o partner.ndjson
+      ep results export results.ep --column answer.q0 --header answer.q0 Rating --output answers.xlsx
+      ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
+      ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
+      ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
+      ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["columns", "select", "head", "sample", "values", "first", "export", "summary", "cost", "state"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep results <command> --help' for details.",
         })
 
@@ -235,7 +249,7 @@ def jobs(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["build", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
+            "commands": ["build", "edit", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
             "help": "Use 'ep jobs <command> --help' for details.",
         })
 
@@ -243,14 +257,17 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Create and inspect AgentList objects.
+    """Import or check respondent panels (AgentLists) and their invitation contacts.
 
     \b
     Examples:
+      ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
+      ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
       ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
+      ep agents check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep inspect agents.ep
       ep run --survey survey.ep --agent_list agents.ep --model gpt-4o
 
@@ -259,7 +276,7 @@ def agents(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["create"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep agents <command> --help' for details.",
         })
 
@@ -272,14 +289,17 @@ def scenarios(ctx):
     \b
     Examples:
       ep scenarios create --from-csv topics.csv --output scenarios.ep
+      ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
+      ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep
       ep run --survey survey.ep --scenario_list scenarios.ep --model gpt-4o
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["create"],
+            "commands": sorted(ctx.command.commands),
             "help": "Use 'ep scenarios <command> --help' for details.",
         })
 
@@ -287,23 +307,37 @@ def scenarios(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def surveys(ctx):
-    """Create and inspect Survey objects.
+    """Create, edit and inspect Survey objects.
+
+    Edit an existing question with ep surveys update-question. For an AI interview,
+    --interview-guide-file reads the moderator's text and --max-turns sets its
+    length. Use --output to save a separate revision. Reopen the saved settings
+    with ep surveys questions.
+
+    For web survey styling and respondent settings, use ep humanize schema create.
+    Use --base-schema approved.json --append-css designer.css to extend a theme.
+
+    In a simulated survey, quote a previous answer exactly with
+    {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
+
+    Web survey settings such as pages, styling, and the respondent Back button
+    live in a Humanize schema. Use ep humanize schema create --help to edit one locally.
 
     \b
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
       ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
+      ep surveys add-instruction survey.ep --name cue --text cue.txt --for-question rating --output revised.ep
       ep surveys questions survey.ep
+      ep surveys find-revisions survey.ep --question '{"question_text":"Why?"}'
+      ep surveys diff survey.ep
+      ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": [
-                "create", "add-question", "drop-question", "move-question",
-                "show", "questions", "add-skip-rule", "add-stop-rule",
-                "set-scale-direction-randomization",
-            ],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep surveys <command> --help' for details.",
         })
 
@@ -359,11 +393,13 @@ def gate(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def humanize(ctx):
-    """Create and manage human surveys.
+    """Field human surveys and check invitation rosters.
 
     \b
     Examples:
+      ep humanize schema create --survey survey.ep --base-schema approved.json --append-css designer.css -o pilot.json
       ep humanize create --survey survey.ep --name "Customer feedback"
+      ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
@@ -373,7 +409,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview",
+                "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "agent-access", "schema", "css", "custom-js-access",
@@ -428,6 +464,7 @@ profiles_commands.register(app, profiles)
 present_commands.register(app)
 report_commands.register(report)
 results_commands.register(results)
+results.add_command(check_assignments)
 state_commands.register(app, results)
 orchestration_commands.register(app)
 run_commands.register(app)
@@ -453,11 +490,18 @@ def main():
     try:
         app(standalone_mode=False)
     except click.exceptions.MissingParameter as e:
-        # Use the flag name (e.g. --type) not the Python variable name
-        flag = e.param.opts[0] if e.param and e.param.opts else f"--{e.param.name}"
-        _error("USAGE_ERROR", f"Missing required option: {flag}",
-               suggestion=f"Run 'ep {' '.join(sys.argv[1:])} --help' for usage.",
-               exit_code=EXIT_USAGE)
+        ctx = e.ctx
+        command = "ep"
+        if ctx is not None:
+            command += ctx.command_path.removeprefix(ctx.find_root().command_path)
+        hint = f"Run '{command} --help' for usage."
+        if isinstance(e.param, click.Option):
+            message = f"Missing required option: {e.param.opts[0]}"
+            if e.param.help:
+                hint = f"{e.param.help} {hint}"
+        else:
+            message = e.format_message()
+        _error("USAGE_ERROR", message, suggestion=hint, exit_code=EXIT_USAGE)
     except click.exceptions.BadParameter as e:
         _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
     except click.exceptions.UsageError as e:

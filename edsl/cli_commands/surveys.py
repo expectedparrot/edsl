@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import csv
 import json
+from pathlib import Path
 import webbrowser
+from pathlib import Path
 
 import click
+
+from .matrix_rows import matrix_row_warnings
 
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -13,14 +18,112 @@ from edsl.cli_shared import (
     EXIT_VALIDATION,
     error,
     load_any_object,
+    load_json_object,
+    load_survey_docx,
     markdown_page,
+    package_content_warning,
     output,
+    private_output,
     raw_output_written,
+    read_text_or_value,
     save_edsl_object,
 )
 
+from .option_order import review_option_order
+
+
+_WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
+
+
+class SurveyEditCommand(click.Command):
+    """Serialize in-place edits from load through save, across CLI processes."""
+
+    def invoke(self, ctx: click.Context):
+        from filelock import FileLock, Timeout
+
+        source = Path(ctx.params["survey_path"]).resolve()
+        output_path = ctx.params.get("output_path")
+        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
+            return super().invoke(ctx)
+
+        # The archive can be replaced during save. Lock a stable sibling path.
+        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
+        try:
+            with lock.acquire(timeout=30):
+                return super().invoke(ctx)
+        except Timeout:
+            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
+                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
+        except OSError as exc:
+            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
+
+
+def interview_options(command):
+    command = click.option(
+        "--interview-guide-file", type=click.Path(path_type=Path),
+        help="Use the exact UTF-8 text of a file as the interviewer's guide.",
+    )(command)
+    return click.option("--max-turns", type=click.IntRange(min=1),
+                        help="Maximum interviewer turns for an interview question.")(command)
+
+
+def apply_interview_options(fields, question_type, guide_file, max_turns):
+    if guide_file is None and max_turns is None:
+        return
+    if question_type != "interview":
+        error("USAGE_ERROR", "Interview options require a question of type interview.", exit_code=EXIT_USAGE)
+    for key, value in (("interview_guide", guide_file), ("max_turns", max_turns)):
+        if value is None:
+            continue
+        if key in fields:
+            error("USAGE_ERROR", f"{key} was specified twice.", exit_code=EXIT_USAGE)
+        if key == "interview_guide":
+            try:
+                value = guide_file.read_bytes().decode("utf-8")
+            except (OSError, UnicodeError) as exc:
+                error("USAGE_ERROR", f"Cannot read the UTF-8 interview guide {guide_file}: {exc}", exit_code=EXIT_USAGE)
+        fields[key] = value
+
+
+class SurveyEditCommand(click.Command):
+    """Serialize in-place edits from load through save, across CLI processes."""
+
+    def invoke(self, ctx: click.Context):
+        from filelock import FileLock, Timeout
+
+        source = Path(ctx.params["survey_path"]).resolve()
+        output_path = ctx.params.get("output_path", ctx.params.get("output"))
+        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
+            return super().invoke(ctx)
+
+        # The archive can be replaced during save. Lock a stable sibling path.
+        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
+        try:
+            with lock.acquire(timeout=30):
+                return super().invoke(ctx)
+        except Timeout:
+            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
+                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
+        except OSError as exc:
+            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
+
 
 def register(surveys_group: click.Group) -> None:
+    from .survey_diff import survey_diff
+    from .survey_history_search import find_revisions
+
+    surveys_group.add_command(survey_diff)
+    surveys_group.add_command(find_revisions)
+
+    from .survey_answers import check_answers, response_schema
+
+    surveys_group.add_command(check_answers)
+    surveys_group.add_command(response_schema)
+
+    from . import survey_edits
+
+    survey_edits.register(surveys_group)
+
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
     @click.option("--output", "output_path", required=True, type=click.Path(), help="Output .docx file.")
@@ -40,19 +143,58 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    @surveys_group.command("export-wording")
+    @click.argument("survey_path", type=click.Path(exists=True))
+    @click.option("--output", "-o", "destination", required=True,
+                  type=click.Path(dir_okay=False, path_type=Path), help="Translation worksheet (.csv).")
+    @click.option("--source-heading", default="Source", show_default=True, help="Heading for the original wording.")
+    @click.option("--translation-heading", default="Translation", show_default=True, help="Heading for the empty translation column.")
+    def export_wording(survey_path, destination, source_heading, translation_heading):
+        """Export survey wording to a blank translation worksheet in authored order.
+
+        Includes named instructions, stems, matrix items, text choices and
+        scale-point labels. Templates are copied as authored.
+        """
+        headers = ["ID", "Code", source_heading, translation_heading]
+        if not all(h.strip() for h in headers) or len({h.strip().casefold() for h in headers}) != len(headers):
+            error("USAGE_ERROR", "Choose distinct, nonblank headings including ID and Code.", exit_code=EXIT_USAGE)
+        source = Path(survey_path).resolve()
+        if destination.suffix.lower() != ".csv" or source == destination.resolve() or source in destination.resolve().parents:
+            error("USAGE_ERROR", "Choose a separate .csv outside the source survey.", exit_code=EXIT_USAGE)
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            warnings = []
+            count = 0
+            with private_output(destination) as path, path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                for name, code, text in _wording_rows(survey, warnings):
+                    writer.writerow([name, code, text, ""])
+                    count += 1
+            output({"path": str(destination), "row_count": count}, warnings=warnings)
+        except OSError as exc:
+            error("SURVEYS_WORDING_EXPORT_ERROR", str(exc), suggestion="Check the source and destination paths.",
+                  exit_code=EXIT_ERROR)
+        except (TypeError, ValueError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        except Exception as exc:
+            error("SURVEYS_WORDING_EXPORT_ERROR", str(exc), suggestion="Check that the input is a saved Survey.",
+                  exit_code=EXIT_ERROR)
+
     @surveys_group.command("import-docx")
     @click.argument("docx_path", type=click.Path(exists=True))
     @click.option("--output", "output_path", required=True, help="Output Survey .ep package, JSON file, or '-' for raw JSON stdout.")
     def import_docx(docx_path: str, output_path: str):
-        """Import a vendor-ready DOCX as a Survey."""
-        try:
-            from edsl.surveys import Survey
+        """Rebuild a Survey from an EDSL programming DOCX and its visible edits.
 
-            survey = Survey.from_docx(docx_path)
+        Check a proof before saving with ep validate --file proof.docx.
+        """
+        try:
+            survey = load_survey_docx(docx_path)
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -69,7 +211,14 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--port", default=8008, show_default=True, type=int, help="Port for the local review server.")
     @click.option("--browser/--no-browser", default=True, help="Open the review UI in a browser.")
     def review_survey(survey_path: str, host: str, port: int, browser: bool):
-        """Launch a local web UI for reviewing and commenting on a Survey package."""
+        """Serve a local UI for reading and commenting until interrupted.
+
+        --no-browser suppresses the browser launch and still runs the server.
+        To save the instrument for offline review and exit, use:
+
+        \b
+        ep open survey.ep --no-browser --output survey.html
+        """
         try:
             import uvicorn
 
@@ -93,17 +242,18 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_REVIEW_ERROR",
                 str(e),
-                suggestion="Install services extras with `pip install 'edsl[services]'` and check the survey path.",
+                suggestion="For offline HTML use ep open SURVEY --no-browser --output survey.html. For the interactive review server, install the services extra and check the survey path.",
                 exit_code=EXIT_ERROR,
             )
 
     @surveys_group.command("create")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @interview_options
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
-    @click.option("--question-text", required=True, help="Question text.")
+    @click.option("--question-text", required=True, help="Question wording. Use {{ prior.answer | verbatim }} to preserve literal template text in a quoted answer.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
     @click.option("--option-json", "json_options", multiple=True, help="Typed question option as JSON, e.g. 1, 1.5, or '{\"id\":1}'.")
-    @click.option("--question-item", "question_items", multiple=True, help="Matrix row/item. Repeat for matrix questions.")
+    @click.option("--question-item", "question_items", multiple=True, help="One matrix row. Repeat for fixed rows. For one row per selected item, use --param 'question_items={{ used.answer }}'.")
     @click.option("--answer-key", "answer_keys", multiple=True, help="Answer key. Repeat for dict questions.")
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
@@ -126,7 +276,7 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--param", "params", multiple=True, help="Escape hatch: extra constructor param as KEY=JSON.")
     @click.option("--question-json", default=None, help="Question spec JSON string or path. Merged after direct flags.")
     @click.option("--output", "-o", "output_path", required=True, help="Output .ep package, serialized file, or '-' for raw JSON stdout.")
-    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], question_json: str | None, output_path: str):
+    def create_survey(question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, output_path: str):
         """Create a Survey with one question.
 
         \b
@@ -166,13 +316,15 @@ def register(surveys_group: click.Group) -> None:
                 answering_instructions=answering_instructions,
                 question_presentation=question_presentation,
                 params=params,
+                interview_guide_file=interview_guide_file,
+                max_turns=max_turns,
                 question_json=question_json,
             )
             survey = Survey(questions=[question])
             saved = save_edsl_object(survey, output_path, object_type="Survey")
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -183,14 +335,15 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-question")
+    @surveys_group.command("add-question", cls=SurveyEditCommand)
+    @interview_options
     @click.argument("survey_path")
-    @click.option("--question-type", required=True, help="Question type, e.g. free_text or multiple_choice.")
+    @click.option("--question-type", required=True, help="Registered question type. See ep schema list for descriptions or use ep schema list --search WORD.")
     @click.option("--question-name", required=True, help="Question name.")
-    @click.option("--question-text", required=True, help="Question text.")
+    @click.option("--question-text", required=True, help="Question wording. Use {{ prior.answer | verbatim }} to preserve literal template text in a quoted answer.")
     @click.option("--option", "options", multiple=True, help="Question option. Repeat for multiple-choice, checkbox, scale, or similar questions.")
     @click.option("--option-json", "json_options", multiple=True, help="Typed question option as JSON, e.g. 1, 1.5, or '{\"id\":1}'.")
-    @click.option("--question-item", "question_items", multiple=True, help="Matrix row/item. Repeat for matrix questions.")
+    @click.option("--question-item", "question_items", multiple=True, help="One matrix row. Repeat for fixed rows. For one row per selected item, use --param 'question_items={{ used.answer }}'.")
     @click.option("--answer-key", "answer_keys", multiple=True, help="Answer key. Repeat for dict questions.")
     @click.option("--value-type", "value_types", multiple=True, help="Value type for dict answer keys. Repeat in answer-key order.")
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
@@ -215,16 +368,23 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--index", default=None, type=int, help="Insert question at this zero-based index. Defaults to append.")
     @click.option("--replace", is_flag=True, default=False, help="Replace an existing question with the same --question-name.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], question_json: str | None, index: int | None, replace: bool, output_path: str | None):
+    def add_question(survey_path: str, question_type: str, question_name: str, question_text: str, options: tuple[str, ...], json_options: tuple[str, ...], question_items: tuple[str, ...], answer_keys: tuple[str, ...], value_types: tuple[str, ...], value_descriptions: tuple[str, ...], answer_template: str | None, option_labels: tuple[str, ...], min_value: float | None, max_value: float | None, num_selections: int | None, min_selections: int | None, max_selections: int | None, budget_sum: int | None, min_list_items: int | None, max_list_items: int | None, top_k: int | None, permissive: bool | None, use_code: bool | None, include_comment: bool | None, answering_instructions: str | None, question_presentation: str | None, params: tuple[str, ...], interview_guide_file: Path | None, max_turns: int | None, question_json: str | None, index: int | None, replace: bool, output_path: str | None):
         """Add one question to an existing Survey.
 
         \b
         Examples:
           ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
+          ep surveys add-question survey.ep --question-type interview --question-name followup --question-text "Tell us about your experience." --question-json '{"interview_guide":"Ask why they chose {{ rating.answer }}."}'
           ep surveys add-question survey.ep --question-type top_k --question-name top --question-text "Top two?" --option A --option B --option C --min-selections 2 --max-selections 2
+
+        \b
+        Offer only the choices selected earlier and verify the reopened survey:
+          ep surveys create --question-type checkbox --question-name priorities --question-text "Which two matter most?" --option Lighting --option Signage --option Cleanliness --min-selections 2 --max-selections 2 --output priorities.ep
+          ep surveys add-question priorities.ep --question-type multiple_choice --question-name favorite --question-text "Which is your favorite?" --question-json '{"question_options":"{{ priorities.answer }}"}'
+          python -c "from edsl import Survey; q = Survey.git.load('priorities.ep', sync_coop=False).get('favorite'); selected = ['Lighting', 'Signage']; assert q.render({'priorities': {'answer': selected}}).question_options == selected"
         """
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             question = _build_question_from_fields(
                 question_type=question_type,
                 question_name=question_name,
@@ -252,24 +412,28 @@ def register(surveys_group: click.Group) -> None:
                 answering_instructions=answering_instructions,
                 question_presentation=question_presentation,
                 params=params,
+                interview_guide_file=interview_guide_file,
+                max_turns=max_turns,
                 question_json=question_json,
             )
-            if replace and question_name in survey.question_names:
+            if replace:
+                if question_name not in survey.question_names:
+                    error(
+                        "QUESTION_NOT_FOUND",
+                        f"Cannot replace missing question: {question_name}",
+                        suggestion="Use add-question without --replace to add a new question.",
+                        exit_code=EXIT_USAGE,
+                    )
                 existing_index = survey.question_name_to_index[question_name]
-                survey = survey.delete_question(question_name)
-                index = existing_index if index is None else index
-            elif replace:
-                error(
-                    "QUESTION_NOT_FOUND",
-                    f"Cannot replace missing question: {question_name}",
-                    suggestion="Use add-question without --replace to add a new question.",
-                    exit_code=EXIT_USAGE,
-                )
-            survey = survey.add_question(question, index=index)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+                survey = survey_edits.replace_question(survey, question_name, question)
+                if index is not None and index != existing_index:
+                    survey = survey.move_question(question_name, index)
+            else:
+                survey = survey.add_question(question, index=index)
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_output(survey, saved))
+            _output_saved_survey(survey, saved)
         except SystemExit:
             raise
         except Exception as e:
@@ -280,27 +444,54 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-instruction")
+    @surveys_group.command("add-instruction", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--name", required=True, help="Instruction name.")
     @click.option("--text", required=True, help="Instruction text or path to a text file.")
     @click.option("--preamble", default="You were given the following instructions:", show_default=True, help="Instruction preamble.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def add_instruction(survey_path: str, name: str, text: str, preamble: str, output_path: str | None):
-        """Add an Instruction object to a Survey.
+    @click.option("--before", metavar="QUESTION", help="Insert immediately before this question. Defaults to appending the instruction.")
+    @click.option("--for-question", "target_questions", multiple=True, metavar="QUESTION",
+                  help="Show the instruction only at these named questions. Repeat for more questions.")
+    def add_instruction(survey_path: str, name: str, text: str, preamble: str, output_path: str | None,
+                        before: str | None, target_questions: tuple[str, ...]):
+        """Add a reminder to selected questions or a survey section.
 
         Example:
           ep surveys add-instruction survey.ep --name intro --text instructions.txt
+          ep surveys add-instruction survey.ep --name cue --text cue.txt --for-question first --for-question revised
         """
         try:
             from edsl.instructions import Instruction
 
-            survey = _load_survey(survey_path)
-            survey = survey.add_instruction(Instruction(name=name, text=_read_text_or_value(text), preamble=preamble))
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            survey = _load_survey(survey_path, preview=True)
+            instruction = Instruction(name=name, text=read_text_or_value(text), preamble=preamble)
+            if name in survey.question_names or name in survey._instruction_names_to_instructions:
+                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.", exit_code=EXIT_VALIDATION)
+            if target_questions:
+                if before is not None:
+                    error("USAGE_ERROR", "Choose --for-question or --before.", exit_code=EXIT_USAGE)
+                survey = _scoped_instruction(survey, instruction, target_questions)
+            elif before is None:
+                survey.add_instruction(instruction)
+            else:
+                if before not in survey.question_names:
+                    error("VALIDATION_ERROR", f"Unknown question {before!r}.", exit_code=EXIT_VALIDATION)
+                data = survey.to_dict()
+                items = data["questions"]
+                index = next(i for i, item in enumerate(items) if item.get("question_name") == before)
+                items.insert(index, instruction.to_dict())
+                survey = type(survey).from_dict(data)
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            summary = _survey_summary(survey, saved=saved)
+            if target_questions:
+                summary["instruction_questions"] = [
+                    q for q in survey.question_names
+                    if any(i.name == name for i in survey._relevant_instructions(q))
+                ]
+            output(summary)
         except SystemExit:
             raise
         except Exception as e:
@@ -311,29 +502,49 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("set-memory")
+    @surveys_group.command("set-memory", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--full", "full_memory", is_flag=True, default=False, help="Remember all prior questions for each later question.")
     @click.option("--target", "targeted_memory", multiple=True, help="Targeted memory as FOCAL=PRIOR. Repeat for multiple prior questions.")
+    @click.option("--clear-for", "clear_for", multiple=True, metavar="FOCAL", help="Clear all prior answers recalled by this question. Repeat for other questions.")
+    @click.option("--forget", multiple=True, metavar="FOCAL=PRIOR", help="Remove just this prior answer from the focal question's memory. Repeat as needed.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def set_memory(survey_path: str, full_memory: bool, targeted_memory: tuple[str, ...], output_path: str | None):
-        """Configure Survey memory.
+    def set_memory(
+        survey_path: str,
+        full_memory: bool,
+        targeted_memory: tuple[str, ...],
+        clear_for: tuple[str, ...],
+        forget: tuple[str, ...],
+        output_path: str | None,
+    ):
+        """Configure which prior answers each simulated respondent sees.
+
+        Apply --full first, then --clear-for, --forget, and finally --target.
+        Explicit answer piping in question text is independent of memory.
 
         \b
         Examples:
           ep surveys set-memory survey.ep --full
           ep surveys set-memory survey.ep --target q2=q0 --target q2=q1
+          ep surveys set-memory survey.ep --clear-for q1 --forget q2=q0 --output revised.ep
         """
-        if not full_memory and not targeted_memory:
-            error("USAGE_ERROR", "Provide --full or at least one --target FOCAL=PRIOR.", exit_code=EXIT_USAGE)
+        if not any((full_memory, targeted_memory, clear_for, forget)):
+            error("USAGE_ERROR", "Provide --full, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             if full_memory:
-                survey = survey.set_full_memory_mode()
-            for focal_question, prior_question in _parse_pairs(targeted_memory).items():
-                for prior in prior_question:
-                    survey = survey.add_targeted_memory(focal_question, prior)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+                survey.memory_plan.clear()
+                survey.set_full_memory_mode()
+            for focal_question in clear_for:
+                survey.memory_plan.clear_memory_for(focal_question)
+            for focal_question, prior_questions in _parse_pairs(forget).items():
+                for prior in prior_questions:
+                    survey.memory_plan.forget_prior_answer(focal_question, prior)
+            for focal_question, prior_questions in _parse_pairs(targeted_memory).items():
+                for prior in prior_questions:
+                    if prior not in survey.memory_plan.get(focal_question, ()):
+                        survey.add_targeted_memory(focal_question, prior)
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -347,7 +558,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("set-option-randomization")
+    @surveys_group.command("set-option-randomization", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option(
         "--question",
@@ -361,6 +572,7 @@ def register(surveys_group: click.Group) -> None:
         default=None,
         help="JSON object (or path to one) mapping question names to option values kept in their original positions.",
     )
+    @click.option("--add", is_flag=True, help="Add shuffle targets and pins while retaining the existing policy. The default replaces the policy.")
     @click.option("--clear", is_flag=True, help="Clear option randomization and pinned options.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     def set_option_randomization(
@@ -368,6 +580,7 @@ def register(surveys_group: click.Group) -> None:
         question_names: tuple[str, ...],
         pin_options_json: str | None,
         clear: bool,
+        add: bool,
         output_path: str | None,
     ):
         """Configure per-interview answer-option randomization.
@@ -376,17 +589,22 @@ def register(surveys_group: click.Group) -> None:
         Examples:
           ep surveys set-option-randomization survey.ep --question q0
           ep surveys set-option-randomization survey.ep --question q0 --pin-options '{"q0":["Other"]}'
+          ep surveys set-option-randomization survey.ep --add --question stall --pin-options '{"stall":["No preference"]}'
           ep surveys set-option-randomization survey.ep --clear
         """
-        if clear and (question_names or pin_options_json):
-            error("USAGE_ERROR", "--clear cannot be combined with --question or --pin-options.", exit_code=EXIT_USAGE)
+        if clear and (add or question_names or pin_options_json):
+            error("USAGE_ERROR", "--clear cannot be combined with --add, --question or --pin-options.", exit_code=EXIT_USAGE)
         if not clear and not question_names:
             error("USAGE_ERROR", "Provide at least one --question or use --clear.", exit_code=EXIT_USAGE)
         if len(set(question_names)) != len(question_names):
             error("USAGE_ERROR", "Each --question may be provided only once.", exit_code=EXIT_USAGE)
 
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
+            previous_questions = list(survey.questions_to_randomize or [])
+            previous_pins = dict(survey.options_to_pin or {})
+            warnings = []
+            pin_options = {}
             if clear:
                 survey.questions_to_randomize = []
                 survey.options_to_pin = {}
@@ -399,20 +617,46 @@ def register(surveys_group: click.Group) -> None:
                     if not hasattr(question, "question_options"):
                         error("INVALID_RANDOMIZATION_TARGET", f"Question {question_name!r} has no answer options to randomize.", exit_code=EXIT_VALIDATION)
 
-                pin_options = _load_json_object(pin_options_json) if pin_options_json else {}
+                pin_options = load_json_object(pin_options_json) if pin_options_json else {}
                 for question_name, values in pin_options.items():
                     if question_name not in question_names:
                         error("INVALID_PINNED_OPTIONS", f"Pinned options were supplied for {question_name!r}, but it is not listed with --question.", exit_code=EXIT_VALIDATION)
                     if not isinstance(values, list):
                         error("INVALID_PINNED_OPTIONS", f"Pinned options for {question_name!r} must be a JSON list.", exit_code=EXIT_VALIDATION)
 
-                survey.questions_to_randomize = list(question_names)
-                survey.options_to_pin = pin_options
+                if add:
+                    survey.questions_to_randomize = list(dict.fromkeys([*previous_questions, *question_names]))
+                    combined = {name: list(values) for name, values in previous_pins.items()}
+                    for name, values in pin_options.items():
+                        pins = combined.setdefault(name, [])
+                        for value in values:
+                            if value not in pins:
+                                pins.append(value)
+                    survey.options_to_pin = combined
+                else:
+                    removed = [q for q in previous_questions if q not in question_names]
+                    unpinned = [q for q, values in previous_pins.items()
+                                if any(v not in pin_options.get(q, []) for v in values)]
+                    if removed or unpinned:
+                        warnings.append(
+                            f"Replaced the option-order policy. Removed shuffle targets: {removed}. "
+                            f"Removed pinned options from: {unpinned}. "
+                            "Use --add on the original survey to retain existing targets and pins."
+                        )
+                    survey.questions_to_randomize = list(question_names)
+                    survey.options_to_pin = pin_options
 
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            option_scope, option_findings = review_option_order(survey)
+            invalid = [f for f in option_findings if f["code"] == "UNKNOWN_PINNED_OPTION"
+                       and f["label"] in pin_options.get(f["question"], [])]
+            if invalid:
+                error("INVALID_PINNED_OPTIONS", "Some requested pins match no fixed choice.",
+                      suggestion="Use the exact current choice values shown in the error details.",
+                      details=invalid, exit_code=EXIT_VALIDATION)
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            output({**_survey_summary(survey, saved=saved), "option_order_check": option_scope}, warnings=[*warnings, *option_findings])
         except SystemExit:
             raise
         except Exception as e:
@@ -423,7 +667,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("set-question-sampling")
+    @surveys_group.command("set-question-sampling", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option(
         "--eligible-question",
@@ -451,15 +695,13 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Configure exact-count sampling without replacement for survey questions."""
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             survey.sample_questions(
                 list(eligible_questions),
                 sample_size,
                 required_questions=list(required_questions),
             )
-            saved = save_edsl_object(
-                survey, output_path or survey_path, object_type="Survey"
-            )
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -476,7 +718,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-question-group")
+    @surveys_group.command("add-question-group", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--name", "group_name", required=True, help="Question group name.")
     @click.option("--start", "start_question", required=True, help="First question in the group.")
@@ -489,9 +731,9 @@ def register(surveys_group: click.Group) -> None:
           ep surveys add-question-group survey.ep --name demographics --start age --end income
         """
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             survey = survey.add_question_group(start_question, end_question, group_name)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -505,7 +747,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-question-order-block")
+    @surveys_group.command("add-question-order-block", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option(
         "--name", "block_name", required=True, help="Stable name for this randomization block."
@@ -531,11 +773,9 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Declare a contiguous block of independent questions to permute per interview."""
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             survey.randomize_question_order(block_name, list(questions))
-            saved = save_edsl_object(
-                survey, output_path or survey_path, object_type="Survey"
-            )
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -592,12 +832,14 @@ def register(surveys_group: click.Group) -> None:
         page: int | None,
         page_size: int | None,
     ):
-        """Summarize a Survey.
+        """Read questions and routing from a local Survey, Jobs, or Results object, or a shared owner/alias.
 
         \b
         Examples:
           ep surveys show survey.ep
+          ep surveys show owner/alias
           ep surveys show survey.ep --markdown
+          ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
         """
         try:
@@ -610,7 +852,7 @@ def register(surveys_group: click.Group) -> None:
                     "Questionnaire display options require --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            survey = _load_survey(survey_path, preview=markdown)
+            source, survey = _read_stored_survey(survey_path)
             if markdown:
                 flags = dict(
                     with_question_names=with_question_names,
@@ -623,7 +865,28 @@ def register(surveys_group: click.Group) -> None:
                     rendered = survey.to_markdown(style="questionnaire", **flags)
                 click.echo(rendered)
                 return
-            output(_survey_summary(survey))
+            mismatch = package_content_warning(source, survey_path)
+            data = {"source_object_type": type(source).__name__}
+            if source is survey and survey.question_groups and Path(survey_path).is_file():
+                from shlex import join
+
+                path = f"./{survey_path}" if survey_path.startswith("-") else survey_path
+                data["grouped_presentation"] = {
+                    "group_count": len(survey.question_groups),
+                    "description": "With grouped web presentation, each visible group is one screen. "
+                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "command_template": join([
+                        "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
+                        "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
+                    ]),
+                }
+            from .routing_labels import review_routing_labels
+
+            scope, findings = review_routing_labels(survey, source=survey_path)
+            option_scope, option_findings = review_option_order(survey)
+            summary = {**data, "routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}
+            summary["commands"] = _WORDING_COMMANDS
+            output(summary, warnings=[*findings, *option_findings, *([mismatch] if mismatch else [])])
         except SystemExit:
             raise
         except Exception as e:
@@ -634,7 +897,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("set-scale-direction-randomization")
+    @surveys_group.command("set-scale-direction-randomization", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option(
         "--question",
@@ -665,14 +928,12 @@ def register(surveys_group: click.Group) -> None:
                     "Provide one or more --question options, or use --clear.",
                     exit_code=EXIT_USAGE,
                 )
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             if clear_policy:
                 survey.clear_scale_direction_randomization()
             else:
                 survey.randomize_scale_direction(*question_names)
-            saved = save_edsl_object(
-                survey, output_path or survey_path, object_type="Survey"
-            )
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -688,20 +949,43 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("questions")
     @click.argument("survey_path")
-    def survey_questions(survey_path: str):
-        """List Survey questions.
+    @click.option("--ref", "--commit", help="Read the questions at a local package revision from ep log.")
+    @click.option("--question", "names", multiple=True, help="Show the full saved definition of this question. Repeat for several names.")
+    @click.option("--full", is_flag=True, help="Show the full saved definitions of all listed questions.")
+    def survey_questions(survey_path: str, ref: str | None, names: tuple[str, ...], full: bool):
+        """List questions from a Survey or the instrument saved inside Jobs or Results.
 
         Example:
           ep surveys questions survey.ep
+          ep surveys questions survey.ep --question day_passes
+          ep surveys questions survey.ep --full
         """
         try:
-            survey = _load_survey(survey_path)
+            source, survey = _read_stored_survey(survey_path, ref=ref)
+            mismatch = package_content_warning(source, survey_path, ref=ref)
+            requested = set(names)
+            unknown = requested.difference(survey.question_names)
+            if unknown:
+                error(
+                    "UNKNOWN_QUESTION",
+                    "Unknown survey question(s): " + ", ".join(sorted(unknown)),
+                    suggestion="Available questions: " + ", ".join(survey.question_names),
+                    exit_code=EXIT_VALIDATION,
+                )
+            questions = [q for q in survey.questions if not requested or q.question_name in requested]
             output(
                 {
                     "object_type": "Survey",
-                    "question_count": len(survey.questions),
-                    "questions": [_question_summary(q) for q in survey.questions],
-                }
+                    "commands": _WORDING_COMMANDS,
+                    "source_object_type": type(source).__name__,
+                    **({"commit": source.git.commit} if ref is not None else {}),
+                    "question_count": len(questions),
+                    "questions": [
+                        q.to_dict(add_edsl_version=False) if full or names else _question_summary(q)
+                        for q in questions
+                    ],
+                },
+                warnings=[mismatch] if mismatch else None,
             )
         except SystemExit:
             raise
@@ -713,7 +997,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-skip-rule")
+    @surveys_group.command("add-skip-rule", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--question", "question_name", required=True, help="Question name where the rule is evaluated.")
     @click.option("--expression", required=True, help="Expression that triggers the rule.")
@@ -724,9 +1008,12 @@ def register(surveys_group: click.Group) -> None:
 
         Example:
           ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'no'"
+
+        When several destination rules match the same question, the last added wins.
+        Make fallback conditions disjoint and check cutoffs on the reopened survey.
         """
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             if next_question is None:
                 survey = survey.add_skip_rule(question_name, expression)
             else:
@@ -736,7 +1023,7 @@ def register(surveys_group: click.Group) -> None:
                     _parse_next_question(next_question),
                     before_rule=True,
                 )
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -750,7 +1037,7 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("add-stop-rule")
+    @surveys_group.command("add-stop-rule", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--question", "question_name", required=True, help="Question name where the rule is evaluated.")
     @click.option("--expression", required=True, help="Expression that ends the survey when true.")
@@ -762,9 +1049,9 @@ def register(surveys_group: click.Group) -> None:
           ep surveys add-stop-rule survey.ep --question q0 --expression "{{ q0.answer }} == 'no'"
         """
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             survey = survey.add_stop_rule(question_name, expression)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -778,25 +1065,46 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("drop-question")
+    @surveys_group.command("drop-question", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--question", "question_name", required=True, help="Question name to remove.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
     def drop_question(survey_path: str, question_name: str, output_path: str | None):
-        """Remove one question from a Survey.
+        """Remove one question and update its group and randomization settings.
+
+        Keeps the draw size and removes the question from sampling, order blocks,
+        option shuffles and pins. If the remaining pool is too small, the command
+        returns a validation error before writing. Use --output to keep the source.
 
         Example:
-          ep surveys drop-question survey.ep --question q1
+          ep surveys drop-question survey.ep --question q1 --output revised.ep
         """
+        from edsl.surveys.exceptions import SurveyRoutingDependencyError, SurveySamplingCapacityError
+
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
             survey = survey.delete_question(question_name)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
         except SystemExit:
             raise
+        except SurveyRoutingDependencyError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Keep the routing question or revise the affected rules before removing it.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "affected_rules": exc.affected_rules}],
+            )
+        except SurveySamplingCapacityError as exc:
+            error(
+                "VALIDATION_ERROR", str(exc),
+                suggestion="Use ep surveys set-question-sampling --help to revise the draw.",
+                exit_code=EXIT_VALIDATION,
+                details=[{"question": exc.question_name, "remaining_eligible": exc.remaining,
+                          "sample_size": exc.sample_size}],
+            )
         except Exception as e:
             error(
                 "SURVEYS_DROP_QUESTION_ERROR",
@@ -805,21 +1113,49 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-    @surveys_group.command("move-question")
+    @surveys_group.command("move-question", cls=SurveyEditCommand)
     @click.argument("survey_path")
-    @click.option("--question", "question_name", required=True, help="Question name to move.")
-    @click.option("--index", required=True, type=int, help="New zero-based question index.")
-    @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
-    def move_question(survey_path: str, question_name: str, index: int, output_path: str | None):
-        """Move one question in a Survey.
+    @click.option(
+        "--question", "question_name", required=True, help="Question name to move."
+    )
+    @click.option("--index", type=int, help="New zero-based question index.")
+    @click.option("--before", help="Place immediately before this question name.")
+    @click.option("--after", help="Place immediately after this question name.")
+    @click.option(
+        "--output",
+        "-o",
+        "output_path",
+        default=None,
+        help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.",
+    )
+    def move_question(survey_path, question_name, index, before, after, output_path):
+        """Move one question, preserving routing, memory, and group membership.
 
         Example:
-          ep surveys move-question survey.ep --question q2 --index 1
+          ep surveys move-question survey.ep --question closing --after rating --output revised.ep
         """
         try:
-            survey = _load_survey(survey_path)
+            survey = _load_survey(survey_path, preview=True)
+            if sum(value is not None for value in (index, before, after)) != 1:
+                error(
+                    "USAGE_ERROR",
+                    "Choose exactly one of --index, --before or --after.",
+                    exit_code=EXIT_USAGE,
+                )
+            if index is None:
+                anchor = before if before is not None else after
+                if anchor == question_name or anchor not in survey.question_names:
+                    error(
+                        "USAGE_ERROR",
+                        f"Choose an existing question other than {question_name!r} as the anchor. Got {anchor!r}.",
+                        exit_code=EXIT_USAGE,
+                    )
+                others = [
+                    name for name in survey.question_names if name != question_name
+                ]
+                index = others.index(anchor) + int(after is not None)
             survey = survey.move_question(question_name, index)
-            saved = save_edsl_object(survey, output_path or survey_path, object_type="Survey")
+            saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
             output(_survey_summary(survey, saved=saved))
@@ -829,7 +1165,7 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_MOVE_QUESTION_ERROR",
                 str(e),
-                suggestion="Check the survey path, question name, and index.",
+                suggestion="Use a zero-based index, keep groups together, and place prerequisites before the questions that use them.",
                 exit_code=EXIT_ERROR,
             )
 
@@ -861,6 +1197,8 @@ def _build_question_from_fields(
     answering_instructions: str | None = None,
     question_presentation: str | None = None,
     params: tuple[str, ...] = (),
+    interview_guide_file: Path | None = None,
+    max_turns: int | None = None,
     question_json: str | None = None,
 ):
     spec = {
@@ -896,12 +1234,17 @@ def _build_question_from_fields(
     )
     spec.update(_parse_json_params(params))
     if question_json:
-        spec.update(_load_json_object(question_json))
+        spec.update(load_json_object(question_json))
+    apply_interview_options(spec, spec.get("type") or spec["question_type"], interview_guide_file, max_turns)
     return _build_question(spec)
 
 
-def _survey_output(survey, saved: dict) -> dict:
-    return {
+def _save_survey_edit(survey, path: str) -> dict:
+    return save_edsl_object(survey, path, object_type="Survey", sync_coop=False)
+
+
+def _output_saved_survey(survey, saved: dict) -> None:
+    data = {
         "object_type": "Survey",
         "question_count": len(survey.questions),
         "questions": [
@@ -913,6 +1256,20 @@ def _survey_output(survey, saved: dict) -> dict:
         ],
         "saved": saved,
     }
+    output(data, warnings=matrix_row_warnings(survey))
+
+
+def _read_stored_survey(path: str, *, ref=None):
+    """Load the read-only source and the questionnaire it actually contains."""
+    from shlex import quote
+    from edsl import Jobs, Results, Survey
+
+    source = load_any_object(path, preview=True, ref=ref)
+    survey = source.survey if isinstance(source, (Jobs, Results)) else source
+    if not isinstance(survey, Survey):
+        error("UNSUPPORTED_OBJECT", f"No saved survey found in {type(source).__name__}.",
+              suggestion=f"Use ep inspect {quote(path)} to review the source object.", exit_code=EXIT_USAGE)
+    return source, survey
 
 
 def _load_survey(path: str, *, preview=False):
@@ -920,27 +1277,42 @@ def _load_survey(path: str, *, preview=False):
 
     survey = load_any_object(path, preview=preview)
     if not isinstance(survey, Survey):
+        from edsl.jobs import Jobs
+        from shlex import quote
+
+        suggestion = f"Use ep inspect {quote(str(path))} to review this object's contents."
+        if isinstance(survey, Jobs):
+            error(
+                "UNSUPPORTED_OBJECT",
+                "This file contains a Jobs object with an embedded survey.",
+                suggestion=suggestion + " Use ep jobs preview-prompt to inspect an assigned interview.",
+                details=[survey.assignment_summary()], exit_code=EXIT_USAGE,
+            )
         error(
             "UNSUPPORTED_OBJECT",
             f"Expected a Survey object, got {type(survey).__name__}.",
+            suggestion=suggestion,
             exit_code=EXIT_USAGE,
         )
     return survey
 
 
 def _survey_summary(survey, saved: dict | None = None) -> dict:
+    from edsl.surveys.revision_diff import sampling_assignment
+
     rules = _non_default_rules(survey)
     data = {
         "object_type": "Survey",
         "question_count": len(survey.questions),
         "question_names": survey.question_names,
         "questions": [_question_summary(q) for q in survey.questions],
+        "item_order": [item.name for item in survey.recombined_questions_and_instructions()],
         "rule_count": len(rules),
-        "rules": [_rule_summary(rule) for rule in rules],
+        "rules": [_rule_summary(rule, survey.question_names) for rule in rules],
         "question_groups": getattr(survey, "question_groups", {}),
         "questions_to_randomize": getattr(survey, "questions_to_randomize", []),
         "options_to_pin": getattr(survey, "options_to_pin", {}),
-"scale_direction_randomization": getattr(
+        "scale_direction_randomization": getattr(
             survey, "scale_direction_randomization", None
         ),
         "question_sampling": survey.question_sampling,
@@ -948,27 +1320,54 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if survey.question_sampling:
+        data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
         data["saved"] = saved
     return data
 
 
 def _question_summary(question) -> dict:
+    from edsl.coop.coop_humanize_schema import _is_background_question
+
     data = {
         "question_name": question.question_name,
         "question_type": question.question_type,
         "question_text": question.question_text,
     }
+    if _is_background_question(question):
+        data["humanize_visibility"] = "background"
+    if question.question_type == "interview":
+        data.update(interview_guide=question.interview_guide, max_turns=question.max_turns)
+    if getattr(question, "_is_thinking_question", False):
+        from .survey_question_model import model_override
+
+        data["model_override"] = model_override(question)
     if hasattr(question, "question_options"):
         data["question_options"] = getattr(question, "question_options")
-    for attr in ("min_value", "max_value", "question_items", "num_selections", "min_selections", "max_selections"):
+    if getattr(question, "option_labels", None):
+        data["option_labels"] = question.option_labels
+    for attr in (
+        "min_value", "max_value", "question_items",
+        "num_selections", "min_selections", "max_selections",
+        "budget_sum", "prices", "answer_keys", "value_types", "permissive",
+    ):
         if hasattr(question, attr):
             data[attr] = getattr(question, attr)
     return data
 
 
-def _rule_summary(rule) -> dict:
+def _rule_summary(rule, question_names) -> dict:
+    question = question_names[rule.current_q] if rule.current_q in range(len(question_names)) else None
+    target = rule.next_q
+    if isinstance(target, int) and 0 <= target < len(question_names):
+        next_name = question_names[target]
+        effect = f"Skip {question} and continue at {next_name}" if rule.before_rule else f"Continue at {next_name}"
+    else:
+        effect = f"Skip {question} and end the survey" if rule.before_rule else "End the survey"
     return {
+        "question": question,
+        "when_true": effect,
         "current_q": rule.current_q,
         "expression": rule.expression,
         "next_q": rule.next_q,
@@ -1038,7 +1437,7 @@ def _apply_direct_question_flags(
     if value_descriptions:
         spec["value_descriptions"] = list(value_descriptions)
     if answer_template:
-        spec["answer_template"] = _load_json_object(answer_template)
+        spec["answer_template"] = load_json_object(answer_template)
     if option_labels:
         spec["option_labels"] = _parse_option_labels(option_labels, spec.get("question_options", []))
     scalar_flags = {
@@ -1059,9 +1458,9 @@ def _apply_direct_question_flags(
         if value is not None:
             spec[key] = value
     if answering_instructions:
-        spec["answering_instructions"] = _read_text_or_value(answering_instructions)
+        spec["answering_instructions"] = read_text_or_value(answering_instructions)
     if question_presentation:
-        spec["question_presentation"] = _read_text_or_value(question_presentation)
+        spec["question_presentation"] = read_text_or_value(question_presentation)
 
 
 def _parse_option_labels(items: tuple[str, ...], question_options: list | None = None) -> dict:
@@ -1088,24 +1487,6 @@ def _parse_json_value(value: str):
         error("INVALID_JSON", f"Failed to parse option JSON {value!r}: {e}", exit_code=EXIT_USAGE)
 
 
-def _load_json_object(value: str) -> dict:
-    from pathlib import Path
-
-    path = Path(value)
-    try:
-        is_file = path.is_file()
-    except OSError:
-        is_file = False
-    raw = path.read_text(encoding="utf-8") if is_file else value
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as e:
-        error("INVALID_JSON", f"Failed to parse JSON: {e}", exit_code=EXIT_USAGE)
-    if not isinstance(data, dict):
-        error("USAGE_ERROR", "JSON input must be an object.", exit_code=EXIT_USAGE)
-    return data
-
-
 def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
     pairs: dict[str, list[str]] = {}
     for item in items:
@@ -1114,6 +1495,56 @@ def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
         key, value = item.split("=", 1)
         pairs.setdefault(key, []).append(value)
     return pairs
+
+
+def _scoped_instruction(survey, instruction, target_questions):
+    from edsl.instructions import ChangeInstruction
+
+    selected = set(target_questions)
+    unknown = selected.difference(survey.question_names)
+    if unknown:
+        error(
+            "VALIDATION_ERROR",
+            f"Unknown question(s): {', '.join(sorted(unknown))}.",
+            suggestion="Use the names from ep surveys questions.",
+            exit_code=EXIT_VALIDATION,
+        )
+
+    data = survey.to_dict()
+    items = []
+    introduced = False
+    active = False
+    for item in data["questions"]:
+        name = item.get("question_name")
+        if name is not None and (name in selected) != active:
+            active = name in selected
+            if not introduced:
+                marker = instruction
+                introduced = True
+            elif active:
+                marker = ChangeInstruction(keep=[instruction.name])
+            else:
+                marker = ChangeInstruction(drop=[instruction.name])
+            items.append(marker.to_dict())
+        items.append(item)
+    if active:
+        items.append(ChangeInstruction(drop=[instruction.name]).to_dict())
+    # ChangeInstruction names are assigned in sequence on deserialization.
+    # A new marker must not replace an existing named instruction or question.
+    marker_count = sum(
+        item.get("edsl_class_name") == "ChangeInstruction" for item in items
+    )
+    named_items = {item.get("question_name") or item.get("name") for item in items}
+    conflicts = {f"change_instruction_{i}" for i in range(marker_count)} & named_items
+    if conflicts:
+        error(
+            "VALIDATION_ERROR",
+            f"Instruction marker name already in use: {', '.join(sorted(conflicts))}.",
+            suggestion="Choose distinct names for questions and instructions.",
+            exit_code=EXIT_VALIDATION,
+        )
+    data["questions"] = items
+    return type(survey).from_dict(data)
 
 
 def _memory_plan_summary(survey) -> dict:
@@ -1129,21 +1560,61 @@ def _memory_plan_summary(survey) -> dict:
         return str(memory_plan)
 
 
+def _wording_rows(survey, warnings):
+    from edsl.instructions import ChangeInstruction, Instruction
+
+    for item in survey.recombined_questions_and_instructions():
+        if isinstance(item, ChangeInstruction):
+            continue
+        if isinstance(item, Instruction):
+            yield item.name, "", item.text
+            continue
+
+        name = item.question_name
+        yield name, "", item.question_text
+        for field in ("question_items", "question_options"):
+            values = getattr(item, field, None)
+            if isinstance(values, dict) and isinstance(values.get("from"), str):
+                warnings.append(f"{name}.{field} is dynamic. Its template and saved additions are included; runtime choices are unavailable.")
+                yield name, "", values["from"]
+                values = values.get("add", [])
+            if isinstance(values, str):
+                warnings.append(f"{name}.{field} is dynamic. Its template is included; runtime choices are unavailable.")
+                yield name, "", values
+            elif isinstance(values, (list, tuple)):
+                for value in values:
+                    if isinstance(value, str):
+                        yield name, "", value
+            elif values is not None:
+                warnings.append(f"{name}.{field} has structured values. Review the question separately.")
+        other = getattr(item, "other_option_text", None)
+        saved_options = getattr(item, "question_options", None) or []
+        if isinstance(saved_options, dict):
+            saved_options = saved_options.get("add", [])
+        if other and other not in saved_options:
+            yield name, "", other
+        labels = getattr(item, "option_labels", None) or {}
+        if isinstance(labels, str):
+            warnings.append(f"{name}.option_labels is dynamic. Its template is included; runtime labels are unavailable.")
+            yield name, "", labels
+        elif labels:
+            # Saved matrix keys may be strings even when their option codes are numbers.
+            options = getattr(item, "question_options", None)
+            codes = options if isinstance(options, (list, tuple)) else labels
+            for code in codes:
+                label = labels.get(code, labels.get(str(code)))
+                if label is not None:
+                    yield name, code, label
+
+
 def _instruction_summary(survey) -> list[dict]:
-    instructions = getattr(survey, "_instruction_names_to_instructions", {}) or {}
+    from edsl.instructions import ChangeInstruction
+
     return [
-        {"name": name, "text": getattr(instruction, "text", str(instruction))}
-        for name, instruction in instructions.items()
+        {"name": name, "keep": item.keep, "drop": item.drop}
+        if isinstance(item, ChangeInstruction) else {"name": name, "text": item.text}
+        for name, item in survey._instruction_names_to_instructions.items()
     ]
-
-
-def _read_text_or_value(value: str) -> str:
-    from pathlib import Path
-
-    path = Path(value)
-    if path.exists() and path.is_file():
-        return path.read_text(encoding="utf-8")
-    return value
 
 
 def _build_question(spec: dict):
@@ -1169,7 +1640,7 @@ def _build_question(spec: dict):
         error(
             "UNKNOWN_QUESTION_TYPE",
             f"Unknown question type: {question_type}",
-            suggestion=f"Known types include: {', '.join(sorted(type_map)[:20])}",
+            suggestion="Run ep schema list for every registered type and its purpose. Use ep schema list --search WORD to filter the catalog.",
             exit_code=EXIT_USAGE,
         )
 
