@@ -83,6 +83,7 @@ def register(app: click.Group) -> None:
           ep inspect results.ep --sample 10
           ep inspect owner/alias --type Survey --sample 5
           ep inspect owner/alias --type Survey --markdown
+          ep results check-assignments results.ep --against jobs.ep --iterations 2
           ep inspect <uuid> --type Survey
           ep inspect <uuid> --type AgentList --save agents.ep
           ep inspect agents.ep --markdown --page 2 --page-size 5
@@ -297,6 +298,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         "object_type": class_name,
         "length": len(obj) if hasattr(obj, "__len__") else None,
     }
+
+    if class_name in {"Jobs", "Results"}:
+        data["assignment_coverage_command"] = "ep results check-assignments RESULTS_FILE --against JOBS_FILE --iterations N"
 
     if class_name == "Survey":
         from .surveys import _non_default_rules, _question_summary
