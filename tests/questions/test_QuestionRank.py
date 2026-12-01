@@ -332,3 +332,18 @@ def test_rank_choice_fields_required_text_numeric_bounds_and_simulation():
         QuestionRank(
             "bad", "Rank both.", ["X", "Y"], choice_fields={"Z": {"type": "number"}}
         )
+
+
+def test_render_rank_choice_fields_with_option_labels():
+    option = "{{ scenario.trip }}"
+    fields = {option: {"type": "text", "required": True}}
+    q = QuestionRank(
+        "destinations", "Rank your trips.", [option, "Rome"],
+        use_code=False, choice_fields=fields,
+    )
+    rendered = q.render({"scenario": {"trip": "Paris"}})
+    assert rendered.question_options == ["Paris", "Rome"]
+    assert rendered.choice_fields == {"Paris": fields[option]}
+    answer = {"ranking": ["Rome", "Paris"], "choice_values": {"Paris": "Museums"}}
+    assert rendered._validate_answer({"answer": answer})["answer"] == answer
+    assert q.choice_fields == fields

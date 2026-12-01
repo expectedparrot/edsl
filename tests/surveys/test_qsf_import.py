@@ -669,3 +669,41 @@ def test_movie_vacuum_source_draws():
         d.feature == "Randomization" and d.source_id in names
         for d in report.diagnostics
     )
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+@pytest.mark.parametrize(
+    "settings,checks",
+    [
+        ({"TextEntryForceResponse": "ON"}, ["TextEntryForceResponse"]),
+        ({"TextEntryValidation": "ValidNumber"}, ["TextEntryValidation", "ValidNumber"]),
+        ({"TextEntryValidation": "None", "TextEntryForceResponse": "OFF"}, []),
+        (
+            {"TextEntryForceResponse": True, "TextEntryValidation": "ValidNumber"},
+            ["TextEntryForceResponse", "ValidNumber"],
+        ),
+    ],
+)
+def test_mc_write_in_checks_in_strict_import(selector, settings, checks):
+    data = rank_instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        QuestionType="MC",
+        Selector=selector,
+        Validation={"Settings": {"ForceResponse": "OFF"}},
+    )
+    raw.pop("Randomization")
+    raw["Choices"]["8"].update(TextEntry=True, **settings)
+    report = import_qsf(data)
+    assert report.survey.questions[0].other_option_text == "Water"
+    if checks:
+        assert any(
+            d.source_id == "QID1"
+            and "Choice 8 (Water)" in d.message
+            and all(check in d.message for check in checks)
+            for d in report.diagnostics
+        )
+        with pytest.raises(ValueError, match="write-in checks"):
+            report.as_survey(strict=True)
+    else:
+        report.as_survey(strict=True)

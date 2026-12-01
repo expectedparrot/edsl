@@ -240,8 +240,22 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
         entry = [
             i
             for i, c in enumerate(q.choices)
-            if values.get(c.id, {}).get("TextEntry") in (True, "true", "on", "ON")
+            if flagged(values.get(c.id, {}).get("TextEntry"))
         ]
+        for i in entry:
+            cid = q.choices[i].id
+            choice = values[cid]
+            checks = []
+            if flagged(choice.get("TextEntryForceResponse")):
+                checks.append("TextEntryForceResponse")
+            rule = choice.get("TextEntryValidation")
+            if rule not in (None, "", "None"):
+                checks.append(f"TextEntryValidation={rule!r}")
+            if checks:
+                notes.append(
+                    f"Choice {cid} ({opts[i]}): write-in checks require review "
+                    f"({', '.join(checks)})"
+                )
         if len(entry) > 1:
             notes.append("Additional write-in choice fields require review")
         kwargs = (

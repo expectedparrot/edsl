@@ -568,7 +568,7 @@ class QuestionBaseGenMixin:
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
         for key, value in d.items():
-            if key in exclude_components or key == "permissive":
+            if key in exclude_components or key in ("permissive", "choice_fields"):
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():
@@ -580,6 +580,15 @@ class QuestionBaseGenMixin:
                 d[key] = value
                 continue
             d[key] = func(value)
+        if "choice_fields" in d and "choice_fields" not in exclude_components:
+            # The rules belong to options. Reuse each transformed label, including
+            # when the template itself draws a random value.
+            fields = d["choice_fields"]
+            d["choice_fields"] = {
+                label: fields[original]
+                for original, label in zip(self.question_options, d["question_options"])
+                if original in fields
+            }
         return d
 
 
