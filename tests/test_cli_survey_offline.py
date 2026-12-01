@@ -1019,3 +1019,6 @@ def test_hosted_publication_receipt_and_snapshot(tmp_path, monkeypatch):
     assert received["title"] == "Household interviews"
     assert published["fieldworker_url"] == f"https://api.expectedparrot.com/api/v0/fieldwork/s/{worker}/"
     assert published["publication_id"] == publication
+    assert published["commands"]["results"] == (
+        f"ep surveys offline-results {publication} -o responses.ep"
+    )

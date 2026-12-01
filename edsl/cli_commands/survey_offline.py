@@ -284,7 +284,14 @@ def _fieldwork_request(method, path="", spec=None):
 @click.argument("survey_path", type=click.Path(exists=True, path_type=Path))
 @click.option("--title", help="Title displayed on the phone.")
 def publish_offline(survey_path, title):
-    """Publish an immutable survey on EP and return its offline-capable fieldworker link."""
+    """Publish a saved Survey on EP for offline fieldwork.
+
+    Share data.fieldworker_url with interviewers. Open it while connected and
+    wait for "Ready for offline use" before leaving coverage. After interviewers
+    reconnect and sync, run data.commands.results as the publication owner.
+
+    Example: ep surveys publish-offline library.ep --title "Library visits"
+    """
     from uuid import UUID
     from .surveys import _load_survey
     from edsl.surveys.offline.snapshot import snapshot
@@ -309,6 +316,9 @@ def publish_offline(survey_path, title):
     output(
         {
             "publication_id": str(publication_id),
+            "commands": {
+                "results": f"ep surveys offline-results {publication_id} -o responses.ep"
+            },
             "fieldworker_url": f"{origin}/api/v0/fieldwork/s/{worker_id}/",
             "survey_id": spec["survey_id"],
             "survey_version": spec["survey_version"],
@@ -322,7 +332,14 @@ def publish_offline(survey_path, title):
     "-o", "--output", "destination", required=True, type=click.Path(path_type=Path)
 )
 def offline_results(publication_id, destination):
-    """Save a publication's synced completed interviews as native EDSL Results."""
+    """Download synced, completed interviews from a hosted offline survey.
+
+    Use the publication_id from publish-offline and sign in as its owner.
+    Choose a new .ep path for each download. The receipt reports the number
+    of interviews and the path to the saved Results.
+
+    Example: ep surveys offline-results PUBLICATION_UUID -o responses.ep
+    """
     from edsl.results import Results
 
     _destination(destination, ".ep", [])

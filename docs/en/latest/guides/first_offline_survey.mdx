@@ -5,7 +5,11 @@ description: "Try a two-question library survey, pause an interview, and bring t
 
 ## Start with your coding or research agent
 
-The easiest way to run an offline survey is to tell your coding agent or research agent what you want to learn, who you’ll interview, and where you’ll collect the answers. An agent with access to EDSL can create the survey and export the HTML for you. EDSL includes an offline survey skill that gives the agent the commands it needs. You can ask in plain language.
+The easiest way to start is to tell your coding or research agent what you want to learn, where you’ll interview people, and how you want the answers back. For fieldwork on an iPhone, ask for an EP link.
+
+> Publish my library visitor survey on Expected Parrot for offline fieldwork. Give me the link to send to the interviewers. After they sync, download the completed interviews and show me each visitor’s answers and the fieldworker ID.
+
+If you plan to hand out a downloadable HTML file, tell the agent that when you describe the survey. EDSL’s offline survey skill covers both workflows.
 
 > I’m interviewing visitors at a library where the Wi-Fi is unreliable. Ask whether they came to borrow a book or use a computer. Then ask what would make that activity easier next time. Give me one HTML file I can open in Chrome and reuse for each visitor.
 
@@ -15,11 +19,11 @@ Take that HTML file to the welcome desk. The interviewer can collect responses o
 
 ## Try the workflow manually
 
-To see what the agent does for you, follow the same library example by hand below. You’ll make the HTML, finish one interview, pause a second, and import the answers. **Already have the example `library.html`?** You can start in the browser. [Interview two visitors](#interview-two-visitors)
+To see what the agent does for you, follow the same library example by hand below. Create the two-question survey, then follow either **Publish a fieldworker link** or **Export the HTML file**. **Already have the example `library.html`?** You can start in the browser. [Interview two visitors](#interview-two-visitors)
 
-## Make the survey file
+## Create the library survey
 
-On the researcher's computer, open a terminal in an empty folder. Run `ep surveys export-offline --help` to check that your installed version includes offline export. If you’re trying the feature before release, that command is available on the [offline survey PR](https://github.com/expectedparrot/edsl/pull/2847).
+On the researcher’s computer, open a terminal in an empty folder. Check `ep surveys --help` for the offline commands. [EDSL offline survey PR](https://github.com/expectedparrot/edsl/pull/2847)
 
 First, create a survey with two questions. The second question uses the visitor’s first answer in its wording.
 
@@ -33,7 +37,31 @@ ep surveys add-question library.ep --question-type free_text \
   --question-text 'You chose “{{ purpose.answer }}”. What would make that easier next time?'
 ```
 
-Now turn the saved survey into the file you’ll hand to the interviewer.
+## Publish a fieldworker link
+
+From a signed-in EP account on a server with hosted fieldwork enabled, run the following command. Save its receipt so you can retrieve this publication’s responses later.
+
+```bash
+ep surveys publish-offline library.ep --title "Library visitor survey" > publication.json
+```
+
+Open `publication.json` and check for `"status": "ok"`. Send the URL in `data.fieldworker_url` to Alex, your interviewer. Keep the receipt on the researcher’s computer.
+
+1. On the iPhone, Alex opens the link while online, bookmarks it, and waits for **Ready for offline use**. Alex enters **Alex** as the fieldworker ID and turns on airplane mode.
+2. Alex starts an interview, chooses **Use a computer**, and taps **Next**. On the follow-up, Alex types **A keyboard with larger letters.** To try recovery, close the tab before tapping **Next**. Reopen the bookmarked link in the same browser, choose **Resume**, and finish the interview.
+3. Back online, Alex chooses **Sync completed interviews** and checks that the dashboard shows one synced interview. Alex can use the same link for the next visitor.
+4. On the researcher’s computer, run the command in `data.commands.results` in the receipt. It saves the completed interviews to `responses.ep`. Read Alex’s response with:
+
+```bash
+ep results select --file responses.ep --column agent.fieldworker_id \
+  --column answer.purpose --column answer.improvement
+```
+
+Each later download includes all completed interviews synced to this publication. Choose a new output filename for that download. Interviews still in progress stay on Alex’s phone.
+
+## Export the HTML file
+
+For fieldworkers collecting with a downloadable file, turn the saved survey into the HTML you’ll hand to the interviewer.
 
 ```bash
 ep surveys export-offline library.ep -o library.html --title "Library visitor survey"

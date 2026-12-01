@@ -1,9 +1,31 @@
 ---
 title: "Offline surveys"
-description: "Collect interviews in a standalone HTML file and import fieldworkers’ session archives into local EDSL Results."
+description: "Publish an EP link for offline interviews on a phone or distribute a standalone HTML survey. Retrieve completed interviews as EDSL Results."
 ---
 
 For a worked example from first question to imported answers, try [Collect your first offline interviews](/en/latest/guides/first_offline_survey).
+
+## Publish a fieldworker link for iPhone
+
+Ask your research agent to publish your survey for offline fieldwork on Expected Parrot and give you the fieldworker link. To do it manually, use an EDSL version with `ep surveys publish-offline --help` and sign in to your EP account. Publishing requires a server with the hosted fieldwork routes. [Coopr implementation](https://github.com/expectedparrot/coopr/pull/4642)
+
+```bash
+ep surveys publish-offline household.ep --title "Household interviews"
+```
+
+Share `data.fieldworker_url` with your fieldworkers and keep `data.publication_id` for retrieving results. Anyone with the link can submit interviews to that publication. Each publication freezes the instrument and has a separate collection.
+
+1. Open the link on the iPhone while online, in the browser you will use for fieldwork. Bookmark it and wait for **Ready for offline use**.
+2. Enter a fieldworker ID and start an interview. You can collect multiple interviews in airplane mode. To resume after closing the tab, reopen the same link in the same browser profile and choose **Resume**.
+3. When connected again, choose **Sync completed interviews**. Check the synced count before clearing the phone. Drafts stay on the device. Clearing browser data or device storage eviction can remove unsynced work. A session archive provides an optional portable backup.
+4. As the publication owner, run `data.commands.results` from the publish receipt. It fills in the UUID in the example below. Use a fresh output filename for each download.
+
+```bash
+ep surveys offline-results PUBLICATION_UUID -o responses.ep
+ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
+```
+
+## Distribute a standalone HTML file
 
 Export a saved EDSL Survey and distribute the **same HTML file** to every fieldworker. They can open it directly in their browser, enter a fieldworker ID, and start interviewing. The researcher needs EDSL for export and import. Fieldworkers need only the HTML and a browser. The tested desktop configuration for this release is Google Chrome 158 on macOS 15.5.
 
@@ -13,27 +35,7 @@ ep surveys export-offline household.ep -o survey.html --title "Household survey"
 
 The file contains the authored EDSL definition, its execution plan, and all application code and styles. A linked package supplies its original survey UUID. For an unlinked survey, export generates a UUID. Pass a stable project identifier such as `--survey-id household-2026` to reuse its identity across independent exports. The survey version is a SHA-256 digest of the serialized survey, execution plan, and runtime contract version. Keep the distributed HTML alongside the archives from that version. Changing a title for display leaves the version intact.
 
-## Publish a fieldworker link for iPhone
-
-Ask your research agent to publish your survey for offline fieldwork on Expected Parrot and give you the fieldworker link. To do it manually, sign in to EP and run:
-
-```bash
-ep surveys publish-offline household.ep --title "Household interviews"
-```
-
-Share the returned `fieldworker_url` with your fieldworkers and keep the `publication_id` for retrieving results. Anyone with the link can submit interviews to that publication. Each publication freezes the instrument and has a separate collection.
-
-1. Open the link on the iPhone while online, in the browser you will use for fieldwork. Bookmark it and wait for **Ready for offline use**.
-2. Enter a fieldworker ID and start an interview. You can collect multiple interviews in airplane mode. To resume after closing the tab, reopen the same link in the same browser profile and choose **Resume**.
-3. When connected again, choose **Sync completed interviews**. Check the synced count before clearing the phone. Drafts stay on the device. Clearing browser data or device storage eviction can remove unsynced work. A session archive provides an optional portable backup.
-4. As the researcher, download a fresh Results package using the publication ID:
-
-```bash
-ep surveys offline-results PUBLICATION_UUID -o responses.ep
-ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id
-```
-
-## Fieldworker storage workflow
+## Storage for the standalone HTML survey
 
 | File or action | What it keeps |
 | --- | --- |

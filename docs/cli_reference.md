@@ -359,7 +359,14 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 
 ## Offline fieldwork
 
-Export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
+Publish a saved Survey for fieldworkers to open on their phones. Keep the publication receipt. Share `data.fieldworker_url` and use `data.publication_id` when downloading synced interviews. The receipt’s `data.commands.results` contains the download command with that ID filled in.
+
+```bash
+ep surveys publish-offline survey.ep --title "Field interviews"
+ep surveys offline-results PUBLICATION_UUID -o responses.ep
+```
+
+For file-based collection, export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
 
 ```bash
 ep surveys export-offline survey.ep -o survey.html

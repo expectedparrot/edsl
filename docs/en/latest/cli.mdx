@@ -814,6 +814,16 @@ ep run jobs.ep --background --wait \
 
 `--background` alone returns before responses are ready. Do not combine `--background` with `--output` unless you also use `--wait`.
 
+## Collect interviews with an offline fieldworker link
+
+```bash
+ep surveys publish-offline survey.ep --title "Field interviews"
+ep surveys offline-results PUBLICATION_UUID -o responses.ep
+ep results select --file responses.ep --column agent.fieldworker_id --column 'answer.*'
+```
+
+Publish while signed in to EP. Share the returned `data.fieldworker_url`. Fieldworkers open it online, wait for **Ready for offline use**, and can then reopen it and conduct interviews offline. Once they reconnect and choose **Sync completed interviews**, run the receipt’s `data.commands.results` to download their responses. It includes the publication UUID for the second command above. [Try the fieldworker link tutorial](/en/latest/guides/first_offline_survey#publish-a-fieldworker-link)
+
 ## Collect human responses
 
 After configuring Expected Parrot authentication, you can publish the saved survey for human participants:
