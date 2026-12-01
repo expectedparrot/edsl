@@ -140,7 +140,7 @@ class DistributionResponseValidator(ResponseValidatorABC):
 
 
 class QuestionDistribution(QuestionBase):
-    """Allocate probability mass across categories, explicit bins, or sized bins.
+    """Allocate probabilities totaling one across categories or numeric bins.
 
     Supply exactly one of ``question_options``, ``bins``, or the combination
     ``min_value``, ``max_value``, ``bucket_size``. Answers are dictionaries of

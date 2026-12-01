@@ -1,0 +1,101 @@
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from edsl import AgentList, ScenarioList
+from edsl.__main__ import app
+from edsl.scenarios.exceptions import ScenarioError
+
+pd = pytest.importorskip("pandas")
+openpyxl = pytest.importorskip("openpyxl")
+
+
+@pytest.fixture
+def workbook(tmp_path):
+    path = tmp_path / "dispatch.xlsx"
+    book = openpyxl.Workbook()
+    book.active.title = "Archive"
+    book.active.append(["old"])
+    sheet = book.create_sheet("Approved")
+    sheet.append(["badge", "depot", "hours", "visit", "comment"])
+    sheet.append(["07", "NA", 7.5, 1, None])
+    sheet.append(["007", "N/A", 0, 2, "NA"])
+    sheet["D2"].number_format = "000"
+    book.save(path)
+    return path
+
+
+@pytest.mark.parametrize("command,cls", [("agents", AgentList), ("scenarios", ScenarioList)])
+def test_cli_xlsx_preserves_source_cells_in_saved_objects(workbook, tmp_path, command, cls):
+    path = tmp_path / f"{command}.ep"
+    args = [command, "create", "--from-xlsx", str(workbook), "--sheet", "approved", "--output", str(path)]
+    if command == "agents":
+        args.extend(["--name-field", "badge"])
+    reply = CliRunner().invoke(app, args)
+    assert reply.exit_code == 0, reply.output
+    assert json.loads(reply.output)["status"] == "ok"
+    rows = cls.git.load(path, sync_coop=False)
+    if command == "agents":
+        assert [row.name for row in rows] == ["07", "007"]
+        rows = [row.traits for row in rows]
+    else:
+        assert [row["badge"] for row in rows] == ["07", "007"]
+    assert [row["depot"] for row in rows] == ["NA", "N/A"]
+    assert [row["hours"] for row in rows] == [7.5, 0]
+    assert rows[0]["visit"] == 1
+    assert pd.isna(rows[0]["comment"])
+    assert rows[1]["comment"] == "NA"
+
+
+def test_explicit_pandas_options_and_codebook(workbook):
+    rows = ScenarioList.from_source(
+        "excel", str(workbook), sheet_name="Approved", use_codebook=True,
+        dtype={"badge": int}, keep_default_na=True, skip_rows=[1],
+    )
+    assert len(rows) == 1
+    assert rows.codebook["col_0"] == "badge"
+    assert rows[0]["col_0"] == 7
+    assert pd.isna(rows[0]["col_1"])
+
+
+@pytest.mark.parametrize("requested", [None, "missing"])
+def test_ambiguous_or_missing_sheet_names_are_actionable(workbook, requested):
+    with pytest.raises(ScenarioError, match="Available sheets: 'Archive', 'Approved'"):
+        ScenarioList.from_source("excel", str(workbook), sheet_name=requested)
+
+
+def test_inspect_source_before_import(workbook):
+    runner = CliRunner()
+
+    def inspect(*options):
+        reply = runner.invoke(app, ["inspect", str(workbook), *options])
+        assert reply.exit_code == 0, reply.output
+        return json.loads(reply.output)["data"]
+
+    data = inspect()
+    assert data["sheet_names"] == ["Archive", "Approved"]
+    assert data["sheets"][0]["sample"] == []
+    selected, = inspect("--sheet", "approved", "--sample", "1")["sheets"]
+    assert selected["name"] == "Approved"
+    assert selected["headers"] == ["badge", "depot", "hours", "visit", "comment"]
+    assert selected["sample"] == [["07", "NA", 7.5, 1, None]]
+    assert all(sheet["sample"] == [] for sheet in inspect("--sample", "0")["sheets"])
+    error = runner.invoke(app, ["inspect", str(workbook), "--sheet", "other"])
+    assert error.exit_code == 2
+    assert json.loads(error.output)["error"]["details"][0]["sheet_names"] == data["sheet_names"]
+
+
+def test_preview_lists_every_worksheet_and_can_select_beyond_the_default_page(tmp_path):
+    book = openpyxl.Workbook()
+    for index in range(11):
+        book.create_sheet(f"Stop {index}")
+    book["Stop 10"].append(["late"])
+    path = tmp_path / "many.xlsx"
+    book.save(path)
+    args = ["inspect", str(path)]
+    preview = json.loads(CliRunner().invoke(app, args).output)["data"]
+    assert len(preview["sheet_names"]) == 12
+    assert len(preview["sheets"]) == 10
+    selected = json.loads(CliRunner().invoke(app, args + ["--sheet", "Stop 10"]).output)["data"]
+    assert selected["sheets"] == [{"name": "Stop 10", "headers": ["late"], "sample": []}]

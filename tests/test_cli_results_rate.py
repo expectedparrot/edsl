@@ -1,0 +1,265 @@
+import csv
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from edsl import Results
+from edsl.__main__ import app
+
+
+def saved(tmp_path, rows, weights=None):
+    data = Results.example().to_dict()
+    records = []
+    for idx, (group, value) in enumerate(rows):
+        row = dict(data["data"][0])
+        row["scenario"] = {**row["scenario"], "site": group}
+        if weights is not None:
+            row["scenario"]["w"] = weights[idx]
+        row["answer"] = {"choice": value}
+        records.append(row)
+    data["data"] = records
+    path = tmp_path / "study.ep"
+    Results.from_dict(data).git.save(path)
+    return path
+
+
+def run(path, *args, success=True):
+    result = CliRunner().invoke(
+        app,
+        ["results", "rate", str(path), "--column", "answer.choice", *map(str, args)],
+    )
+    assert (result.exit_code == 0) == success, result.output
+    return json.loads(result.output)
+
+
+def test_csv_rates_include_unanswered_and_preserve_codes(tmp_path):
+    path = saved(
+        tmp_path, [("01", None), ("1", "No"), ("07", "Yes"), ("07", "No"), ("07", None)]
+    )
+    out = tmp_path / "report.csv"
+    original = path.read_bytes()
+    receipt = run(
+        path, "--value", "Yes", "--group-by", "scenario.site", "--output", out
+    )["data"]
+    assert receipt["group_count"] == 3
+    with out.open(newline="") as source:
+        assert list(csv.reader(source)) == [
+            ["scenario.site", "total", "answered", "matched", "percent"],
+            ["01", "1", "0", "0", ""],
+            ["1", "1", "1", "0", "0.0"],
+            ["07", "3", "2", "1", "50.0"],
+        ]
+    assert path.read_bytes() == original
+    previous = out.read_bytes()
+    result = run(
+        path, "--value", "Yes", "--group-by", "scenario.oops", "-o", out, success=False
+    )
+    assert (
+        "scenario.oops" in result["error"]["message"] and out.read_bytes() == previous
+    )
+
+
+@pytest.mark.parametrize(
+    ("flags", "matched"),
+    [(("--value", "01"), 1), (("--value-json", "1"), 2), (("--value-json", "true"), 1)],
+)
+def test_checkbox_duplicates_nulls_and_value_types(tmp_path, flags, matched):
+    path = saved(
+        tmp_path, [("A", [1, 1]), ("A", ["01", True]), ("A", None), ("A", []), ("A", 1)]
+    )
+    (row,) = run(path, *flags)["data"]["rows"]
+    assert row == {
+        "total": 5,
+        "answered": 4,
+        "matched": matched,
+        "percent": 25 * matched,
+    }
+    assert (
+        run(
+            path,
+            *flags,
+            "--filter",
+            "scenario.site == 'absent'",
+            "--group-by",
+            "scenario.site"
+        )["data"]["rows"]
+        == []
+    )
+
+
+def test_results_discovery_includes_rates():
+    runner = CliRunner()
+    inventory = runner.invoke(app, ["results"])
+    assert "rate" in json.loads(inventory.output)["data"]["commands"]
+    help_text = runner.invoke(app, ["results", "--help"]).output
+    assert "ep results rate results.ep" in help_text
+
+
+def test_select_and_label_report_columns(tmp_path):
+    path = saved(tmp_path, [("01", None), ("02", "Yes")])
+    out = tmp_path / "rates.csv"
+    args = ("--value", "Yes", "--group-by", "scenario.site", "--output", out)
+    run(
+        path,
+        *args,
+        "--report-column",
+        "percent",
+        "Yes (%)",
+        "--report-column",
+        "scenario.site",
+        "Site code"
+    )
+    with out.open(newline="") as f:
+        assert list(csv.reader(f)) == [
+            ["Yes (%)", "Site code"],
+            ["", "01"],
+            ["100.0", "02"],
+        ]
+    before = out.read_bytes()
+    run(path, *args, "--report-column", "oops", "Site", success=False)
+    run(
+        path,
+        *args,
+        "--report-column",
+        "percent",
+        "Same",
+        "--report-column",
+        "answered",
+        "Same",
+        success=False
+    )
+    assert out.read_bytes() == before
+
+
+def test_nonfinite_target_cannot_produce_invalid_json(tmp_path):
+    path = saved(tmp_path, [("1", 1)])
+    for value in ("NaN", "1e999"):
+        assert (
+            run(path, "--value-json", value, success=False)["error"]["code"]
+            == "USAGE_ERROR"
+        )
+
+
+def test_weighted_checkbox_rates_preserve_raw_counts_and_empty_groups(tmp_path):
+    path = saved(
+        tmp_path,
+        [
+            ("01", ["A", "A"]),
+            ("01", []),
+            ("01", None),
+            ("01", ["B"]),
+            ("02", ["A"]),
+            ("03", None),
+            ("04", []),
+        ],
+        weights=["1.5", 0.5, None, 0, 0, None, 2],
+    )
+    args = ("--value", "A", "--group-by", "scenario.site", "--weight", "scenario.w")
+    data = run(path, *args)["data"]
+    assert data["weight"] == "scenario.w"
+    assert [
+        (
+            r["total"],
+            r["answered"],
+            r["matched"],
+            r["answered_weight"],
+            r["matched_weight"],
+            r["percent"],
+        )
+        for r in data["rows"]
+    ] == [
+        (4, 3, 1, 2, 1.5, 75),
+        (1, 1, 1, 0, 0, None),
+        (1, 0, 0, 0, 0, None),
+        (1, 1, 0, 2, 0, 0),
+    ]
+    out = tmp_path / "weighted.csv"
+    run(
+        path,
+        *args,
+        "-o",
+        out,
+        "--report-column",
+        "answered_weight",
+        "Base",
+        "--report-column",
+        "percent",
+        "Share"
+    )
+    assert out.read_text().splitlines() == [
+        "Base,Share",
+        "2.0,75.0",
+        "0.0,",
+        "0.0,",
+        "2.0,0.0",
+    ]
+
+
+@pytest.mark.parametrize("bad", [None, True, -1, " ", "bad", "NaN", "1e500", [], {}])
+def test_weight_validation_respects_filter_and_preserves_output(tmp_path, bad):
+    path = saved(tmp_path, [("A", "Yes"), ("B", "No")], weights=[1, bad])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    out = tmp_path / "prior.csv"
+    out.write_text("previous report")
+    error = run(path, *args, "-o", out, success=False)["error"]
+    assert error["code"] == "VALIDATION_ERROR" and "scenario.w" in error["message"]
+    assert "row 2" in error["message"]
+    assert out.read_text() == "previous report"
+    (row,) = run(path, *args, "--filter", "scenario.site == 'A'")["data"]["rows"]
+    assert row["percent"] == 100
+
+
+def test_weighted_rate_handles_very_large_weights(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("A", "No")], weights=[1e308, 1e308])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    error = run(path, *args, success=False)["error"]
+    assert "range" in error["message"]
+    (row,) = run(path, *args, "--filter", "answer.choice == 'Yes'")["data"]["rows"]
+    assert row["percent"] == 100
+
+
+def test_missing_rate_target_links_to_exact_overall_counts(tmp_path):
+    import shlex
+
+    path = saved(tmp_path, [("01", "Yes")]).rename(tmp_path / "this study.ep")
+    error = run(path, "--group-by", "scenario.site", success=False)["error"]
+    assert error["code"] == "USAGE_ERROR"
+    assert "--value LABEL" in error["suggestion"]
+    prefix, command = error["suggestion"].split("run ")
+    assert "overall" in prefix
+    args = shlex.split(command.removesuffix("."))
+    assert args == ["ep", "results", "review", str(path), "--column", "answer.choice"]
+    review = CliRunner().invoke(app, args[1:])
+    assert json.loads(review.output)["data"]["answer_distributions"][0]["unique"] == 1
+    for flags in (("--filter", "scenario.site == '01'"), ("--weight", "scenario.w")):
+        assert (
+            "results review"
+            not in run(path, *flags, success=False)["error"]["suggestion"]
+        )
+
+
+def test_repeated_rate_targets_share_the_base_and_keep_zero_cells(tmp_path):
+    path = saved(tmp_path, [("01", ["A", "A", "B"]), ("01", []), ("01", None),
+                            ("02", None)], weights=[3, 1, None, None])
+    args = ["--group-by", "scenario.site", "--value", "B", "--value", "A",
+            "--value", "C", "--weight", "scenario.w"]
+    data = run(path, *args)["data"]
+    assert data["group_count"] == 2 and data["values"] == ["B", "A", "C"]
+    assert [(r["scenario.site"], r["value"], r["answered"], r["matched"], r["percent"])
+            for r in data["rows"]] == [
+        ("01", "B", 2, 1, 75), ("01", "A", 2, 1, 75), ("01", "C", 2, 0, 0),
+        ("02", "B", 0, 0, None), ("02", "A", 0, 0, None), ("02", "C", 0, 0, None)]
+    dest = tmp_path / "options.csv"
+    receipt = run(path, *args, "-o", dest, "--report-column", "value", "Improvement",
+                  "--report-column", "percent", "Percent")["data"]
+    assert (receipt["row_count"], receipt["result_rows"], receipt["answered_rows"]) == (6, 4, 2)
+    assert dest.read_text().splitlines() == ["Improvement,Percent", "B,75.0", "A,75.0",
+                                            "C,0.0", "B,", "A,", "C,"]
+
+
+def test_repeated_typed_targets_distinguish_boolean_and_number(tmp_path):
+    path = saved(tmp_path, [("a", [1]), ("b", ["1"]), ("c", [True]), ("d", [True, True])])
+    rows = run(path, "--value-json", "1", "--value-json", "true", "--value-json", '"1"')["data"]["rows"]
+    assert [(r["value"], r["matched"]) for r in rows] == [(1, 1), (True, 2), ("1", 1)]
+    assert run(path, "--value-json", "1", "--value-json", "1.0", success=False)["error"]["code"] == "USAGE_ERROR"
