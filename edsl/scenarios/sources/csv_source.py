@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import csv
+import math
 import warnings
 from io import StringIO
 from urllib.parse import urlparse
@@ -15,6 +16,13 @@ from ..exceptions import ScenarioError
 
 if TYPE_CHECKING:
     pass
+
+
+COLUMN_TYPES = {"str": str, "int": int, "float": float}
+
+
+class ColumnTypeError(ScenarioError):
+    """A requested column or its CSV value does not match the import schema."""
 
 
 class CSVRecordError(ValueError):
@@ -53,6 +61,7 @@ class DelimitedFileSource(Source):
         delimiter: str = ",",
         has_header: bool = True,
         encoding: str = "utf-8",
+        column_types: dict[str, str] | None = None,
         validate_rows: bool = False,
         **kwargs,
     ):
@@ -64,6 +73,7 @@ class DelimitedFileSource(Source):
             delimiter: The delimiter character used in the file (default is ',').
             has_header: Whether the file has a header row (default is True).
             encoding: The file encoding to use (default is 'utf-8').
+            column_types: Optional types keyed by CSV header before snakification.
             validate_rows: Reject incomplete or surplus records with their source line numbers.
             **kwargs: Additional parameters for csv reader.
         """
@@ -71,6 +81,7 @@ class DelimitedFileSource(Source):
         self.delimiter = delimiter
         self.has_header = has_header
         self.encoding = encoding
+        self.column_types = column_types or {}
         self.validate_rows = validate_rows
         self.kwargs = kwargs
 
@@ -217,6 +228,8 @@ class DelimitedFileSource(Source):
         from ..scenario_list import ScenarioList
 
         header, data_rows = self.read_table()
+        if not header and self.column_types:
+            raise ColumnTypeError("Cannot type columns in a CSV without a header.")
         header_counts = defaultdict(lambda: 0)
         new_header = []
         for h in header:
@@ -231,7 +244,31 @@ class DelimitedFileSource(Source):
 
         assert len(new_header) == len(set(new_header))
 
-        return ScenarioList([Scenario(dict(zip(new_header, row))) for row in data_rows])
+        converters = {}
+        for column, kind in self.column_types.items():
+            if column not in new_header:
+                raise ColumnTypeError(f"Unknown CSV column {column!r}. Available columns: {new_header}.")
+            if kind not in COLUMN_TYPES:
+                raise ColumnTypeError(f"Unsupported type {kind!r} for column {column!r}. Choose str, int or float.")
+            converters[column] = COLUMN_TYPES[kind]
+
+        scenarios = []
+        for record_number, row in enumerate(data_rows, start=2 if self.has_header else 1):
+            scenario_dict = dict(zip(new_header, row))
+            for column, convert in converters.items():
+                value = scenario_dict[column]
+                try:
+                    converted = convert(value)
+                    if convert is float and not math.isfinite(converted):
+                        raise ValueError("Non-finite float")
+                except ValueError as exc:
+                    raise ColumnTypeError(
+                        f"CSV row {record_number}, column {column!r}: cannot convert {value!r} to {convert.__name__}."
+                    ) from exc
+                scenario_dict[column] = converted
+            scenarios.append(Scenario(scenario_dict))
+
+        return ScenarioList(scenarios)
 
 
 class CSVSource(DelimitedFileSource):
