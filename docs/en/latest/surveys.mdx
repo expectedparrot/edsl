@@ -13,6 +13,26 @@ To transform a survey into structured population-level response estimates, see [
 
 For [data labeling](/en/latest/guides/data_labeling), a survey might ask about each item's topic, sentiment, and urgency; the answers become its labels. An exploratory survey can also help you discover useful categories before you construct a structured labeling survey.
 
+## Import a Qualtrics survey file
+
+Use `edsl.interop.qsf.import_qsf` to inspect a local QSF before running it. The report contains the draft survey, a mapping from each source occurrence to its EDSL question names, and diagnostics keyed by the source question, block or flow ID.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf("study.qsf")
+for finding in report.diagnostics:
+    print(finding.source_id, finding.category, finding.feature, finding.message)
+
+survey = report.as_survey(strict=True)
+survey.save("study.ep")
+```
+
+`Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
+
+`native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
+
+
 ## Assemble questions
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.

@@ -1,0 +1,31 @@
+# QSF import and native feature gaps
+
+The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
+
+## What the OSF corpus shows
+
+Run the audit from the repository root with an EDSL development environment:
+
+```sh
+python -m scripts.audit_qsf_capabilities /path/to/osf/downloads
+```
+
+The audit deduplicates files by SHA-256, parses the survey definition, and examines each question referenced by a block in survey flow once per file. Branches count as potentially reachable. These counts measure authored configurations. They cannot establish which pages a respondent saw. The command also runs small hand-authored questions against the EDSL answer validators, independently of QSF import.
+
+The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those, 3,597 parsed. The two remaining files were empty or HTML. Parsing is only the first stage of an executable migration.
+
+| Source configuration | Distinct files | Questions | Native behavior observed |
+| --- | ---: | ---: | --- |
+| Multiple-row, single-answer Likert matrix with force response explicitly off and no custom validation | 570 | 3,457 | Standard and permissive `QuestionMatrix` both accept a complete answer and reject the same answer with one row missing. |
+| Checkbox with an exclusive choice | 36 | 135 | `QuestionCheckBox` accepts an exclusive label together with another selection. The Humanize schema has an `exclusive_options` field. The gap concerns native question validation for model interviews. |
+| Rank item with per-choice text entry | 4 | 4 | `QuestionRank` stores the ordered answer. Its response schema has no per-choice amount or write-in field. The importer identifies the affected choice IDs and omits the incomplete item from the draft. |
+
+- **Partial matrices.** In the Chou study, QID10 has 20 rows. Using the CSV machine header to identify those rows gave 633 complete matrices, 25 partial and 115 blank. A one-question control reproduces the native validation gap without any import code. [Source survey](https://osf.io/3f49d/) · [Coded responses](https://osf.io/3h7a8/) · [EDSL #2814](https://github.com/expectedparrot/edsl/issues/2814)
+- **Exclusive checkbox.** In QID125 of the longitudinal diet survey, source choice 7 is exclusive and reads “None of the above”. A native checkbox accepts the corresponding combination of a substantive answer and “None”. [Source survey](https://osf.io/2j54x/)
+- **Rank with attached values.** QID6 in the travel pilot asks for ten rankings and an amount for each trip. Translating only the ranks would discard ten measurements. A separate question per amount is a possible redesign and changes the interaction. [Source survey](https://osf.io/ag57m/) · [EDSL #2835](https://github.com/expectedparrot/edsl/issues/2835)
+
+## A limitation resolved in the converter
+
+Exact top-three and top-five ranks already work in `QuestionRank`. The importer reads equal consecutive-choice bounds, applies simple all-choice shuffling per interview, and maps the ordered labels to source IDs. Unequal or missing bounds need review. For source CSVs, associate the columns with the original choice IDs before calling `report.rankings[name].decode(cells)`; specify `blank="NA"` for an export that uses that sentinel.
+
+For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)
