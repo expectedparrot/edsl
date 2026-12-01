@@ -438,11 +438,12 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "Collection":
+        data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
     elif class_name == "Prompt":
         data.update(_prompt_summary(obj))
     else:
-        path = Path(str(obj))
-        data["repr"] = str(path) if path.exists() else repr(obj)
+        data["repr"] = str(obj) if isinstance(obj, Path) else repr(obj)
 
     if class_name in {"Jobs", "Results"}:
         survey = getattr(obj, "survey", None)

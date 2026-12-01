@@ -24,7 +24,7 @@ CSV imports preserve text, including leading zeroes in IDs. To import numeric fi
 
 A CSV record with missing or extra fields stops the import before anything is saved. The error reports the record, its source lines, and the expected and actual field counts. Check the layout first with `ep inspect FILE.csv`.
 
-A scenario value must be used in question text where required by EDSL jobs compatibility checks. `ScenarioList` supports normal mutable-sequence operations, including `.append()`. Save durable artifacts with `.git.save(...)`.
+Use scenario rows for the situations respondents evaluate. Pipe each detail needed for a decision into the corresponding question; other columns can serve as identifiers or analysis metadata. When a row describes the simulated respondent making the decision, import it as an `AgentList` (see `edsl:edsl-agent-lists`). `ScenarioList` supports normal mutable-sequence operations, including `.append()`. Save durable artifacts with `.git.save(...)`.
 
 See the [detailed construction patterns](references/detailed-guide.md). Related bundles: `edsl:edsl-file-store`, `edsl:edsl-study-files`.
 

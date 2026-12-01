@@ -64,6 +64,22 @@ ep schema list
 
 `ep info` reports version and configuration diagnostics and redacts credentials.
 
+## Use EDSL Skills And Package Guidance
+
+Before relying on remembered EDSL APIs, discover guidance from the installed,
+version-matched skill catalog:
+
+```bash
+ep skills search "<task topic>" --snippets
+ep skills show <skill-name>
+```
+
+Parse the JSON response and inspect `status` and `warnings`. Load only skills
+relevant to the task. For harness setup and the `edsl-harness` routing skill, see
+[`harnesses/README.md`](harnesses/README.md). For work requiring a specialized
+Expected Parrot package, use the [package directory](https://github.com/expectedparrot/directory),
+then follow that package repository's own README and agent guidance.
+
 ## Command Inventory
 
 Top-level commands available in the CLI:
@@ -94,7 +110,8 @@ Top-level commands available in the CLI:
 | `run` | Run jobs/questions. |
 | `scenarios` | Create or transform `ScenarioList` objects. |
 | `schema` | Introspect object and question schemas. |
-| `search` | Search shared Expected Parrot objects. |
+| `search` | Discover skills, packages, playbooks and objects with positional search terms. Use `--query` for object-only search. |
+| `search-sources` | Inspect or replace the collections and playbooks used for discovery. |
 | `settings` | Show remote EDSL settings and rate-limit diagnostics. |
 | `share` | Share an object with a user. |
 | `shared` | List users an object is shared with. |
@@ -124,7 +141,7 @@ ep workflow status
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,
 and clearing an earlier gate invalidates passed downstream gates.
 
-Many remote object commands are available both at top level and under `ep objects`, for example `ep search` and `ep objects search`.
+For research discovery, run `ep search "<research decision>"` and follow the relevant `data.results[].next_command`. Use `ep search-sources` to inspect the default sources and `ep search-sources --help` to configure them. For object-only search, `ep search --query TEXT` and `ep objects search --query TEXT` return the same paginated envelope.
 
 ## Schemas And Validation
 

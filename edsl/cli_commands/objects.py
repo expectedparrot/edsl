@@ -23,6 +23,16 @@ from edsl.cli_shared import (
 )
 
 
+def object_search_options(command):
+    command = click.option("--page_size", default=10, type=int, help="Results per page (max 100).")(command)
+    command = click.option("--page", default=1, type=int, help="Page number.")(command)
+    command = click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")(command)
+    command = click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")(command)
+    command = click.option("--type", "obj_type", default=None, help="Filter by object type.")(command)
+    command = click.option("--query", "-q", default=None, help="Search by description.")(command)
+    return command
+
+
 def register(app: click.Group) -> None:
     @app.command("clone")
     @click.argument("identifier")
@@ -756,16 +766,11 @@ objects that have no package format, such as prompts. Other regular files
 
     @app.command("search")
     @click.argument("terms", nargs=-1)
-    @click.option("--query", "-q", default=None, help="Search by description.")
-    @click.option("--type", "obj_type", default=None, help="Filter by object type.")
-    @click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")
-    @click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")
-    @click.option("--page", default=1, type=int, help="Page number.")
-    @click.option("--page_size", default=10, type=int, help="Results per page (max 100).")
+    @object_search_options
     def search(terms, query, obj_type, visibility, community, page, page_size):
         """Search descriptions of objects you own or that were shared with you.
 
-        For the public library, use ep search "research topic" --community.
+        For the public library, use ep objects search "research topic" --community.
         """
         if terms:
             if query is not None:

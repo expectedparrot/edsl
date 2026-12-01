@@ -2851,7 +2851,7 @@ class TestModels:
 class TestSearch:
     @pytest.mark.parametrize("search_args", [
         ["search", "--query", "economic policy"],
-        ["search", "economic policy"],
+        ["objects", "search", "economic policy"],
         ["objects", "search", "economic", "policy"],
     ])
     def test_search_lists_shared_objects(self, monkeypatch, search_args):
@@ -2935,14 +2935,14 @@ class TestSearch:
                 raise getattr(requests.exceptions, exc_name)("unreachable")
 
         monkeypatch.setattr(edsl.coop, "Coop", OfflineCoop)
-        result = CliRunner().invoke(cli_module.app, ["search", "survey", "--community"])
+        result = CliRunner().invoke(cli_module.app, ["objects", "search", "survey", "--community"])
         assert result.exit_code == 6
         payload = json.loads(result.output)
         assert payload["error"]["code"] == "SEARCH_ERROR"
         assert "network access" in payload["error"]["suggestion"]
 
     def test_rejects_duplicate_query(self):
-        result = CliRunner().invoke(cli_module.app, ["search", "a", "-q", "b"])
+        result = CliRunner().invoke(cli_module.app, ["objects", "search", "a", "-q", "b"])
         assert result.exit_code == 2
         assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
 
