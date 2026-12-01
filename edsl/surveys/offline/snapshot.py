@@ -14,7 +14,7 @@ from uuid import uuid4
 from edsl.cli_shared import private_output
 
 ASSETS = Path(__file__).parent
-from .answer_schema import contracts
+from .answer_schema import choice_texts, contracts
 
 TYPE_FIELDS = {
     "free_text": (),
@@ -158,6 +158,8 @@ def _check_definition(data):
                 issues.append(
                     f"{name}: choices must be distinct, fixed strings or numbers."
                 )
+            elif len(set(choice_texts(opts))) != len(opts):
+                issues.append(f"{name}: choices must have distinct respondent labels.")
         for field in ("answer_keys", "question_items", "question_options_details"):
             if field in q and not (
                 isinstance(q[field], list)
@@ -336,10 +338,18 @@ def compile_plan(survey, runtime_version):
     }
 
 
-def snapshot(survey, *, survey_id=None, title=None, runtime_version=2):
+def snapshot(
+    survey, *, survey_id=None, title=None, runtime_version=2, _legacy_choices=False
+):
     definition = survey.to_dict(add_edsl_version=False)
     _check_definition(definition)
     plan = compile_plan(survey, runtime_version)
+    if runtime_version >= 2 and not _legacy_choices:
+        for question in plan["questions"].values():
+            options = question.get("question_options", [])
+            # JSON numbers lose the distinction between authored 1 and 1.0 in JS.
+            if any(isinstance(value, float) for value in options):
+                question["choice_texts"] = choice_texts(options)
     # JSON object keys (in particular numeric scale labels) are strings on disk.
     definition, plan = json.loads(json.dumps([definition, plan], allow_nan=False))
     # Tie compatibility to the interview contract as well as authored content.
@@ -467,6 +477,10 @@ def read_html(path):
         survey_id=spec["survey_id"],
         title=spec["title"],
         runtime_version=spec["runtime_version"],
+        # Previously distributed snapshots predate explicit floating-point labels.
+        _legacy_choices=not any(
+            "choice_texts" in q for q in spec["plan"]["questions"].values()
+        ),
     )
     if checked != spec:
         raise ValueError(

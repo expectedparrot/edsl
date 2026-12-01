@@ -211,10 +211,22 @@
       instructions: q.instructions.map(pipe)};
     const choices = s.option_order[name];
     if (choices) question.question_options = choices;
-    const textChoices = ["multiple_choice", "checkbox"].includes(q.question_type);
-    if (textChoices) question.question_options = choices.map(String);
+    const formUsesText = ["multiple_choice", "checkbox", "linear_scale", "matrix", "checkbox_matrix"].includes(q.question_type);
+    const optionsByLabel = new Map();
+    let draft = s.draft;
+    if (formUsesText) {
+      const labelsByOption = new Map(q.question_options.map((option, i) => {
+        const label = q.choice_texts?.[i] ?? String(option);
+        optionsByLabel.set(label, option);
+        return [option, label];
+      }));
+      question.question_options = choices.map(option => labelsByOption.get(option));
+      // Older matrix drafts may hold the selected number itself.
+      if (q.question_type === "matrix" && draft) draft = Object.fromEntries(
+        Object.entries(draft).map(([row, v]) => [row, typeof v === "number" ? labelsByOption.get(v) : v]));
+    }
     EDSLRespondent.show(el("respondent"), {
-      sessionId: s.session_id, question, draft: s.draft,
+      sessionId: s.session_id, question, draft,
       progress: s.question_order.indexOf(name) / s.question_order.length,
       onDraft(value) {
         if (s.current_question !== name || same(value, s.draft)) return;
@@ -223,9 +235,13 @@
       },
       onAnswer(value) {
         if (s.current_question !== name) return;
-        const typed = v => choices.find(choice => String(choice) === String(v));
-        if (textChoices) value = Array.isArray(value) ? value.map(typed) : typed(value);
-        if (q.question_type === "matrix") value = Object.fromEntries(Object.entries(value).map(([k,v]) => [k, typed(v)]));
+        const typed = label => optionsByLabel.get(label);
+        if (q.question_type === "multiple_choice") value = typed(value);
+        if (q.question_type === "checkbox") value = value.map(typed);
+        if (q.question_type === "matrix" || q.question_type === "checkbox_matrix") {
+          value = Object.fromEntries(Object.entries(value).map(([row, v]) =>
+            [row, Array.isArray(v) ? v.map(typed) : typed(v)]));
+        }
         if (!valid(q, value)) return "Please enter a valid answer for this question.";
         s.answers[name] = value;
         move(s, name);

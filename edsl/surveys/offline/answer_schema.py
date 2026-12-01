@@ -21,11 +21,16 @@ def fields(properties, *, partial=False):
     }
 
 
+def choice_texts(options):
+    """Labels used both by respondent controls and by their draft schema."""
+    return [str(value) for value in options]
+
+
 def contracts(q):
     kind = q["question_type"]
     opts = q.get("question_options", [])
     option = {"enum": opts}
-    text_option = {"enum": [str(v) for v in opts]}
+    text_option = {"enum": choice_texts(opts)}
     count = {
         "minItems": q.get("min_selections", 0),
         "maxItems": q.get("max_selections", len(opts)),

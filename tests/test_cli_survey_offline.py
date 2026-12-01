@@ -647,7 +647,9 @@ def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
             page.get_by_text("Next", exact=True).click()
             assert "1 completed" in page.locator("#collection").inner_text()
             with page.expect_download():
-                page.get_by_role("button", name="Export session archive", exact=True).click()
+                page.get_by_role(
+                    "button", name="Export session archive", exact=True
+                ).click()
             if corrupt:
                 assert (
                     page.evaluate("localStorage.getItem(localStorage.key(0))")
@@ -870,3 +872,124 @@ def test_dashboard_sync_receipts_and_file_fallback(
         expect(page.locator("#sync-send")).to_be_disabled()
         expect(page.locator("#archive")).to_be_enabled()
         ctx.close()
+
+
+@pytest.mark.parametrize(
+    "kind", ["multiple_choice", "checkbox", "matrix", "checkbox_matrix", "linear_scale"]
+)
+def test_numeric_choice_archive_round_trip(kind, tmp_path, offline_chrome):
+    from edsl import Question
+    from playwright.sync_api import expect
+
+    is_matrix = kind in {"matrix", "checkbox_matrix"}
+    options = [1.0, 2.0] if kind == "linear_scale" else [1.0, "1", 1e-7]
+    survey = Survey(
+        [
+            Question(
+                kind,
+                question_name="q",
+                question_text="Pick one.",
+                question_options=options,
+                **({"question_items": ["Row A", "Row B"]} if is_matrix else {}),
+            )
+        ],
+        questions_to_randomize=["q"] if kind in {"multiple_choice", "checkbox"} else [],
+    )
+    html = tmp_path / "numbers.html"
+    survey.to_offline_html(html)
+    chromium, channel = offline_chrome
+    archive = tmp_path / "numbers.json"
+
+    def select(page, text):
+        if is_matrix:
+            page.locator("table:visible tbody tr").first.wait_for()
+            for row in page.locator("table:visible tbody tr").all():
+                row.locator("label").nth(["1.0", "1", "1e-07"].index(text)).click()
+        else:
+            page.locator("#respondent").get_by_text(text, exact=True).click()
+
+    with chromium.launch(channel=channel) as browser:
+        page = browser.new_page(offline=True)
+        page.goto(html.as_uri())
+        page.get_by_label("Fieldworker ID").fill("A")
+        page.locator("#start").click()
+        select(page, "1.0" if kind == "linear_scale" else "1")
+        page.get_by_role("button", name="Next").click()
+        page.locator("#start").click()
+        selected = "1.0" if kind in {"multiple_choice", "linear_scale"} else "1e-07"
+        select(page, selected)
+        page.go_back()
+        with page.expect_download() as dl:
+            page.locator("#archive").click()
+        dl.value.save_as(archive)
+        page.close()
+        result_path = tmp_path / "responses.ep"
+        receipt = invoke("import-offline", html, archive, "-o", result_path)
+        assert (receipt["imported"], receipt["unfinished"]) == (1, 1)
+        page = browser.new_page(offline=True)
+        page.goto(html.as_uri())
+        page.locator("#file").set_input_files(archive)
+        expect(page.locator("#notice")).to_contain_text("Imported 2")
+        page.get_by_role("button", name="Resume").click()
+        # Submit the recovered draft as-is.
+        page.get_by_role("button", name="Next").click()
+        expect(page.locator("#collection")).to_contain_text("2 completed")
+        with page.expect_download() as dl:
+            page.locator("#archive").click()
+        dl.value.save_as(archive)
+        assert (
+            invoke("import-offline", html, archive, "-o", result_path)["imported"] == 1
+        )
+
+    def answer(value):
+        if kind in {"checkbox", "checkbox_matrix"}:
+            value = [value]
+        return {"Row A": value, "Row B": value} if is_matrix else value
+
+    results = Results.git.load(result_path, sync_coop=False)
+    assert [r.answer["q"] for r in results] == [
+        answer(1 if kind == "linear_scale" else "1"),
+        answer(float(selected)),
+    ]
+
+
+def test_number_choice_labels_and_legacy_snapshot(tmp_path):
+    from edsl.surveys.offline.snapshot import _check_definition, digest
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="q",
+                question_text="Choose.",
+                question_options=[1.0, "1", 1e-7],
+            )
+        ]
+    )
+    html = tmp_path / "float-options.html"
+    survey.to_offline_html(html)
+    _, spec = read_html(html)
+    question = spec["plan"]["questions"]["q"]
+    assert (
+        question["choice_texts"]
+        == question["draft_schema"]["anyOf"][0]["enum"]
+        == ["1.0", "1", "1e-07"]
+    )
+
+    ambiguous = deepcopy(spec["definition"])
+    ambiguous["questions"][0]["question_options"] = [1, "1"]
+    with pytest.raises(ValueError, match="distinct respondent labels"):
+        _check_definition(ambiguous)
+
+    # Older HTML files have a version computed without the new renderer metadata.
+    del question["choice_texts"]
+    old_version = digest(
+        {k: spec[k] for k in ("runtime_version", "definition", "plan")}
+    )
+    assert old_version != spec["survey_version"]
+    spec["survey_version"] = old_version
+    html.write_text(
+        '<script type="application/json" id="edsl-survey">'
+        + json.dumps(spec)
+        + "</script>"
+    )
+    assert read_html(html)[1] == spec
