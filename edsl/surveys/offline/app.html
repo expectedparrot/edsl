@@ -21,6 +21,7 @@ fieldset {border:0;margin:0 0 1rem;padding:0} legend,p.wording {white-space:pre-
 #collection {margin:.75rem 0 1.25rem} pre {white-space:pre-wrap;overflow-wrap:anywhere} [hidden] {display:none!important}
 details {margin-top:1rem;border-top:1px solid #dae2db;padding-top:1rem} summary {cursor:pointer;font-weight:650}
 details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4f6f2}
+details h3 {font-weight:650;margin:1.25rem 0 .25rem}
 .brand {display:inline-flex;align-items:center;gap:.5rem;color:#17332f;font-weight:650;text-decoration:none}
 .brand img {width:4rem;height:auto}
 button:disabled, input:disabled {background:#e5e7e6;color:#646865;border-color:#c3c8c4;cursor:not-allowed}
@@ -70,14 +71,22 @@ button:disabled, input:disabled {background:#e5e7e6;color:#646865;border-color:#
 <button id="clear-local" hidden>Clear local collection</button>
 <p>For crash recovery, reopen this file in the same browser profile. For a portable backup, export a session archive and open it with <strong>Import session archive</strong> to verify it. Browser storage and archives contain respondent data. On a shared device, clear the local collection after verifying your backup.</p>
 <details id="import-guide">
-<summary>Import completed interviews into EDSL with ep</summary>
-<p>On a computer with EDSL installed, put this HTML file and the exported JSON session archives in one folder. Open a terminal in that folder. Use your downloaded filenames and list any additional archives before <code>-o</code>.</p>
-<p>Preview the import and check the counts.</p>
+<summary>How this survey was made and how to import responses with ep</summary>
+<h3>1. Export the survey to HTML</h3>
+<p>This file contains a snapshot of an EDSL survey. To make a copy like this one, open a terminal in the folder containing the original survey and run the export command below. Replace <code>survey.ep</code> with the name of your saved survey. The filename after <code>-o</code> is the HTML file to give to fieldworkers.</p>
+<pre><code id="export-command"></code></pre>
+<h3>2. Collect interviews and download the archive</h3>
+<p>Open the HTML in Chrome, enter your fieldworker ID, and choose <strong>Start new interview</strong> for each respondent. On the dashboard, choose <strong>Export session archive</strong> to download a JSON file containing all your interviews. Keep the original HTML and the downloaded JSON together.</p>
+<h3>3. Import completed interviews into EDSL</h3>
+<p>On a computer with EDSL installed, open a terminal in that folder. The HTML identifies the survey version and the JSON supplies the interviews. The example starts with <code>fieldworker_archive.json</code> and updates when you export or open an archive. If you rename the download, use its new filename here. To combine several fieldworkers’ archives, list each JSON filename before <code>-o</code>.</p>
+<p>Preview the import with <code>--dry-run</code> and check the counts.</p>
 <pre><code id="preview-command"></code></pre>
-<p>Import the completed interviews, then inspect their answers.</p>
-<pre><code id="import-command"></code>
-<code>ep results select --file responses.ep --column 'answer.*'</code></pre>
-<p>Use the same <code>responses.ep</code> for later imports. EDSL skips identical sessions and reports conflicting records for review. Keep the JSON archives to resume unfinished interviews. The CSV export contains completed answers for analysis.</p>
+<p>Run the import to save completed interviews in <code>responses.ep</code>. Use the same Results file for later imports. EDSL skips identical sessions and reports conflicts for review.</p>
+<pre><code id="import-command"></code></pre>
+<p>Read the answers and see who collected each interview.</p>
+<pre><code>ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id</code></pre>
+<p>Keep the JSON archive to resume unfinished interviews or restore the collection. If you also need the original survey definition, recover it from this HTML with the following command.</p>
+<pre><code id="restore-command"></code></pre>
 </details>
 </footer>
 </div>

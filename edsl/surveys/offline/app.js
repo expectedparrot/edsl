@@ -365,12 +365,18 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return a.download;
   }
-  function showImportCommands(archiveName = "fieldworker_archive.json") {
-    let htmlName = location.pathname.split("/").pop() || "survey.html";
+  function showTutorialCommands(archiveName = "fieldworker_archive.json") {
+    let htmlName = location.pathname.split("/").pop();
     try { htmlName = decodeURIComponent(htmlName); } catch (error) { /* Keep literal percent signs. */ }
+    if (!/\.html$/i.test(htmlName)) htmlName = "survey.html";
     // Quoted relative paths also handle filenames beginning with a dash.
-    const quotePath = name => "'./" + name.replaceAll("'", "'\\''") + "'";
-    const command = "ep surveys import-offline " + quotePath(htmlName) + " " + quotePath(archiveName) + " -o responses.ep";
+    const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+    const htmlPath = quote("./" + htmlName);
+    const syncFlag = el("sync-panel").dataset.uploadToken ? " --sync" : "";
+    el("export-command").textContent = "ep surveys export-offline survey.ep -o " + htmlPath +
+      " --title " + quote(spec.title) + " --survey-id " + quote(spec.survey_id) + syncFlag;
+    el("restore-command").textContent = "ep surveys import-offline " + htmlPath + " -o restored-survey.ep";
+    const command = "ep surveys import-offline " + htmlPath + " " + quote("./" + archiveName) + " -o responses.ep";
     el("preview-command").textContent = command + " --dry-run";
     el("import-command").textContent = command;
   }
@@ -385,7 +391,7 @@
   }
   el("archive").onclick = () => {
     const filename = download(JSON.stringify(archiveData(), null, 2), "_archive.json", "application/json");
-    showImportCommands(filename);
+    showTutorialCommands(filename);
     backupStatus("Archive download requested. Check the downloaded file. Import it to verify your backup.");
   };
   el("restore").onclick = () => el("file").click();
@@ -393,7 +399,10 @@
     const file = event.target.files[0];
     event.target.value = "";
     if (!file) return;
-    try { importArchive(JSON.parse(await file.text())); }
+    try {
+      importArchive(JSON.parse(await file.text()));
+      showTutorialCommands(file.name);
+    }
     catch (error) { tell("Import failed. " + error.message); }
   };
   el("csv").onclick = () => {
@@ -410,7 +419,7 @@
   el("question-count").textContent = names.length;
   el("survey-version").textContent = spec.survey_version.slice(0, 12);
   el("survey-version").title = spec.survey_version;
-  showImportCommands();
+  showTutorialCommands();
   el("start").onclick = start;
   el("worker").oninput = changed;
   function recoveryStatus(message, failed = false) {

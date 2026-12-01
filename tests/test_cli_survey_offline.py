@@ -260,15 +260,21 @@ def test_browser_fieldwork(exported, tmp_path):
         ctx, page = open_file()
         guide = page.locator("#import-guide")
         guide.locator("summary").click()
+        assert page.locator("#export-command").inner_text() == (
+            "ep surveys export-offline survey.ep -o './field.html' --title 'household' --survey-id 'household'"
+        )
+        assert page.locator("#restore-command").inner_text() == (
+            "ep surveys import-offline './field.html' -o restored-survey.ep"
+        )
         assert page.locator("#preview-command").inner_text() == (
             "ep surveys import-offline './field.html' './fieldworker_archive.json' -o responses.ep --dry-run"
         )
         page.get_by_label("Fieldworker ID").fill("FW01")
-        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_role("button", name="Start new interview", exact=True).click()
         assert guide.is_hidden()
         page.get_by_text("No", exact=True).click()
         page.get_by_text("Next", exact=True).click()
-        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_role("button", name="Start new interview", exact=True).click()
         page.get_by_text("Yes", exact=True).click()
         page.get_by_text("Next", exact=True).click()
         page.locator(".edsl-question input").fill("150")
@@ -284,6 +290,7 @@ def test_browser_fieldwork(exported, tmp_path):
         ctx, page = open_file()
         page.locator("#file").set_input_files(archived)
         page.get_by_text("Imported 2, skipped 0, conflicting 0.", exact=True).wait_for()
+        assert "'./archive.json'" in page.locator("#import-command").text_content()
         page.locator("#file").set_input_files(archived)
         page.get_by_text("Imported 0, skipped 2, conflicting 0.", exact=True).wait_for()
         page.get_by_text("Resume", exact=True).click()
@@ -298,7 +305,7 @@ def test_browser_fieldwork(exported, tmp_path):
         assert page.get_by_text('"No"', exact=True).is_visible()
         page.get_by_text("Return to dashboard", exact=True).click()
         page.get_by_label("Fieldworker ID").fill("FW02")
-        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_role("button", name="Start new interview", exact=True).click()
         page.get_by_text("Yes", exact=True).click()
         page.get_by_text("Next", exact=True).click()
         page.locator(".edsl-question input").fill("17")
@@ -307,7 +314,7 @@ def test_browser_fieldwork(exported, tmp_path):
         # The before-rule skips pets for a minor.
         assert page.locator(".edsl-question textarea").is_visible()
         page.get_by_text("Next", exact=True).click()
-        page.get_by_text("Start new interview", exact=True).click()
+        page.get_by_role("button", name="Start new interview", exact=True).click()
         page.go_back()
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_text("Abandon", exact=True).click()
@@ -549,10 +556,10 @@ def test_browser_crash_recovery(exported, tmp_path, offline_chrome):
 
     context, page = reopen()
     page.get_by_label("Fieldworker ID").fill("FW13")
-    page.get_by_text("Start new interview", exact=True).click()
+    page.get_by_role("button", name="Start new interview", exact=True).click()
     page.get_by_text("No", exact=True).click()
     page.get_by_text("Next", exact=True).click()
-    page.get_by_text("Start new interview", exact=True).click()
+    page.get_by_role("button", name="Start new interview", exact=True).click()
     page.get_by_text("Yes", exact=True).click()
     page.get_by_text("Next", exact=True).click()
     page.locator(".edsl-question input").fill("42")
@@ -595,7 +602,7 @@ def test_browser_crash_recovery(exported, tmp_path, offline_chrome):
     page.go_back()
     archive = tmp_path / "current.json"
     with page.expect_download() as download:
-        page.get_by_text("Export session archive", exact=True).click()
+        page.get_by_role("button", name="Export session archive", exact=True).click()
     download.value.save_as(archive)
     assert json.loads(archive.read_text())["sessions"][1]["draft"] == "43"
     context.close()
@@ -635,12 +642,12 @@ def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
                 "Browser recovery could not be opened.", exact=False
             ).first.wait_for()
             page.get_by_label("Fieldworker ID").fill("FW")
-            page.get_by_text("Start new interview", exact=True).click()
+            page.get_by_role("button", name="Start new interview", exact=True).click()
             page.get_by_text("No", exact=True).click()
             page.get_by_text("Next", exact=True).click()
             assert "1 completed" in page.locator("#collection").inner_text()
             with page.expect_download():
-                page.get_by_text("Export session archive", exact=True).click()
+                page.get_by_role("button", name="Export session archive", exact=True).click()
             if corrupt:
                 assert (
                     page.evaluate("localStorage.getItem(localStorage.key(0))")
