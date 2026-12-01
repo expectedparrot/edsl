@@ -24,28 +24,36 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 .brand {display:inline-flex;align-items:center;gap:.5rem;color:#17332f;font-weight:650;text-decoration:none}
 .brand img {width:4rem;height:auto}
 button:disabled, input:disabled {background:#e5e7e6;color:#646865;border-color:#c3c8c4;cursor:not-allowed}
-#sync-key {padding:.55rem;border:1px solid #73857c;border-radius:.3rem;width:min(100%,24rem)}
+.survey-details {border-collapse:collapse;width:100%;margin:.5rem 0 1.25rem}
+.survey-details th,.survey-details td {padding:.45rem .6rem;border-top:1px solid #d4dcd6;text-align:left;overflow-wrap:anywhere}
+.survey-details th {width:9rem;font-weight:600}
+#worker-help {margin:.25rem 0 .5rem;color:#455c54}
 #sync-result {overflow-wrap:anywhere}
 }
 </style>
 </head>
 <body>
 <div id="fieldwork" inert>
-<header><a class="brand" href="https://www.expectedparrot.com/" target="_blank" rel="noopener noreferrer"><img src="data:image/png;base64,EP_LOGO_DATA" alt="" width="100" height="56">Expected Parrot</a><h1 id="title"></h1></header>
+<header><a class="brand" href="https://www.expectedparrot.com/" target="_blank" rel="noopener noreferrer"><img src="data:image/png;base64,EP_LOGO_DATA" alt="" width="100" height="56">Expected Parrot</a><h1>Offline Survey</h1>
+<table class="survey-details" aria-label="Survey details"><tbody>
+<tr><th scope="row">Survey title</th><td id="title"></td></tr>
+<tr><th scope="row">Questions</th><td id="question-count"></td></tr>
+<tr><th scope="row">Version</th><td><code id="survey-version"></code></td></tr>
+</tbody></table></header>
 <main>
 <section id="dashboard">
 <h2>Interview collection</h2>
-<label for="worker">Fieldworker ID</label><input type="text" id="worker" autocomplete="off">
+<label for="worker">Fieldworker ID</label>
+<p id="worker-help">Choose a name, initials, or a label for yourself. It will be saved with each interview you start so the researcher can see who collected it.</p>
+<input type="text" id="worker" autocomplete="off" aria-describedby="worker-help" placeholder="e.g. Alex R.">
 <p id="collection"></p><button type="button" class="primary" id="start">Start new interview</button>
 <div id="list"></div>
 </section>
 <section id="interview" hidden></section>
 <p id="notice" role="status" aria-live="polite"></p>
-<section id="sync-panel" data-endpoint="SYNC_ENDPOINT">
+<section id="sync-panel" data-endpoint="SYNC_ENDPOINT" data-upload-token="SYNC_UPLOAD_TOKEN">
 <h2>Sync with Expected Parrot</h2>
 <p id="sync-status" role="status">Checking connection…</p>
-<label for="sync-key">Survey upload code</label>
-<input id="sync-key" type="password" autocomplete="off" spellcheck="false" disabled>
 <button id="sync-send" class="primary" disabled>Sync completed interviews</button>
 <button id="sync-check" type="button">Check connection</button>
 <p id="sync-count"></p><p id="sync-result" role="status"></p>

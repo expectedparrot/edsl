@@ -6,6 +6,8 @@ import click
 from filelock import FileLock
 
 from edsl.cli_shared import (
+    EXIT_AUTH,
+    EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
@@ -41,9 +43,15 @@ def _destination(path, suffix, sources):
     help="Stable project ID for an unlinked survey. Defaults to the package UUID or a new UUID.",
 )
 @click.option("--title", help="Title displayed to the fieldworker.")
-def export_offline(survey_path, destination, survey_id, title):
+@click.option(
+    "--sync",
+    is_flag=True,
+    help="Register this snapshot with Coopr and embed upload-only access in the HTML.",
+)
+def export_offline(survey_path, destination, survey_id, title, sync):
     """Write a standalone offline fieldwork application from a local Survey."""
     from .surveys import _load_survey
+    from edsl.surveys.offline.pairing import PairingAuthError, PairingError
 
     _destination(destination, ".html", [survey_path])
     try:
@@ -52,8 +60,18 @@ def export_offline(survey_path, destination, survey_id, title):
             destination,
             survey_id=survey_id,
             title=title or survey.name or survey_path.stem,
+            sync=sync,
         )
         output({**info, "saved": {"path": str(destination), "format": "html"}})
+    except PairingAuthError as exc:
+        error("AUTH_ERROR", str(exc), exit_code=EXIT_AUTH)
+    except PairingError as exc:
+        error(
+            "REMOTE_ERROR",
+            str(exc),
+            suggestion="Retry pairing or omit --sync for a local-only file.",
+            exit_code=EXIT_REMOTE,
+        )
     except ValueError as exc:
         error(
             "VALIDATION_ERROR",

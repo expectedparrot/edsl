@@ -649,10 +649,77 @@ def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
             context.close()
 
 
-def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_chrome):
+@pytest.fixture
+def paired_export(exported, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from edsl.surveys.offline import pairing
+
+    local_html, identity = exported
+    _, spec = read_html(local_html)
+    researcher_key = "researcher-test-key"
+    token = "ep_offline_" + "a" * 40
+    origin = "https://api.expectedparrot.com"
+    headers = {"Authorization": "Bearer " + researcher_key}
+    client = Mock(
+        api_url=origin, api_key=researcher_key, has_api_key=True, headers=headers
+    )
+    monkeypatch.setattr(pairing, "Coop", lambda **kw: client)
+    response = Mock(status_code=201)
+    response.json.return_value = {
+        "protocol": "edsl.offline-sync.v1",
+        **identity,
+        "upload_token": token,
+    }
+    post = Mock(return_value=response)
+    monkeypatch.setattr(pairing.requests, "post", post)
+    html = tmp_path / "paired.html"
+    info = invoke(
+        "export-offline",
+        tmp_path / "household.ep",
+        "-o",
+        html,
+        "--sync",
+        "--survey-id",
+        "household",
+    )
+    post.assert_called_once_with(
+        origin + "/api/v0/offline-survey-sync/grants",
+        headers=headers,
+        json=spec,
+        timeout=30,
+        allow_redirects=False,
+    )
+    assert read_html(html)[1] == spec
+    assert token in html.read_text() and researcher_key not in html.read_text()
+    assert token not in str(info) and token not in local_html.read_text()
+    return html, identity, token, response
+
+
+def test_export_pairing_failure_preserves_file(paired_export, tmp_path):
+    html, identity, token, response = paired_export
+    before = html.read_bytes()
+    args = [
+        "export-offline",
+        tmp_path / "household.ep",
+        "-o",
+        html,
+        "--sync",
+        "--survey-id",
+        "household",
+    ]
+    response.json.return_value["survey_version"] = "different"
+    assert invoke(*args, code=6)["code"] == "REMOTE_ERROR"
+    response.status_code = 403
+    assert invoke(*args, code=4)["code"] == "AUTH_ERROR"
+    assert html.read_bytes() == before
+
+
+def test_dashboard_sync_receipts_and_file_fallback(
+    paired_export, tmp_path, offline_chrome
+):
     from playwright.sync_api import expect
 
-    html, identity = exported
+    html, identity, code, _ = paired_export
     archive = collection(identity)
     first = archive["sessions"][0]
     second = dict(first, session_id=str(uuid4()))
@@ -679,7 +746,7 @@ def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_c
     }
     available = False
     uploads = []
-    code = "test-survey-upload-code"
+    revoked = False
 
     def service(route):
         req = route.request
@@ -691,7 +758,7 @@ def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_c
                 json={"protocol": protocol if available else "other"}, headers=cors
             )
         assert req.method == "POST"
-        if req.headers["authorization"] == "Bearer expired":
+        if revoked:
             return route.fulfill(status=403, headers=cors)
         assert req.headers["authorization"] == "Bearer " + code
         batch = req.post_data_json
@@ -740,12 +807,16 @@ def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_c
         page.get_by_text("Check connection", exact=True).click()
         expect(page.locator("#sync-status")).to_contain_text("Connected")
         send = page.get_by_role("button", name="Sync completed interviews")
-        expect(send).to_be_disabled()
-        page.get_by_label("Survey upload code").fill("expired")
-        send.click()
-        expect(page.locator("#sync-result")).to_contain_text("Check the upload code")
-        expect(page.locator("#sync-key")).to_have_value("")
-        page.get_by_label("Survey upload code").fill(code)
+        expect(send).to_be_enabled()
+        expect(page.get_by_label("Survey upload code")).to_have_count(0)
+        expect(page.get_by_role("heading", name="Offline Survey")).to_be_visible()
+        expect(page.get_by_role("table", name="Survey details")).to_contain_text(
+            "household"
+        )
+        expect(page.locator("#question-count")).to_have_text("4")
+        expect(page.get_by_label("Fieldworker ID")).to_have_attribute(
+            "aria-describedby", "worker-help"
+        )
         assert not uploads
         send.click()
         expect(page.locator("#sync-result")).to_contain_text("Unconfirmed interviews")
@@ -766,8 +837,6 @@ def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_c
         expect(page.locator("#sync-count")).to_have_text(
             "1 synced · 1 completed awaiting sync"
         )
-        expect(page.locator("#sync-key")).to_have_value("")
-        page.get_by_label("Survey upload code").fill(code)
         send.click()
         expect(page.locator("#sync-count")).to_have_text(
             "2 synced · 0 completed awaiting sync"
@@ -782,4 +851,15 @@ def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_c
         downloaded.value.save_as(output)
         assert json.loads(output.read_text())["sessions"] == archive["sessions"]
         assert code not in output.read_text()
+        ctx.close()
+        revoked = True
+        ctx = browser.new_context()
+        ctx.route(endpoint, service)
+        page = ctx.new_page()
+        page.goto(html.as_uri())
+        page.locator("#file").set_input_files(source)
+        page.locator("#sync-send").click()
+        expect(page.locator("#sync-status")).to_contain_text("newly paired survey file")
+        expect(page.locator("#sync-send")).to_be_disabled()
+        expect(page.locator("#archive")).to_be_enabled()
         ctx.close()

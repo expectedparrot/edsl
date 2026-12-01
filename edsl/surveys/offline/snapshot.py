@@ -373,7 +373,7 @@ def snapshot(survey, *, survey_id=None, title=None, runtime_version=2):
     }
 
 
-def export_html(survey, filename, **kwargs):
+def export_html(survey, filename, *, sync=False, **kwargs):
     from .archive import Archive
 
     spec = snapshot(survey, **kwargs)
@@ -381,13 +381,22 @@ def export_html(survey, filename, **kwargs):
         "<", r"\u003c"
     )
     template = (ASSETS / "app.html").read_text(encoding="utf-8")
-    template = template.replace(
-        "SYNC_ENDPOINT", "https://api.expectedparrot.com/api/v0/offline-survey-sync"
-    ).replace(
-        "EP_LOGO_DATA",
-        base64.b64encode(
-            (ASSETS.parent / "assets/expected_parrot_logo.png").read_bytes()
-        ).decode(),
+    endpoint, token = "", ""
+    if sync:
+        from .pairing import pair_snapshot
+
+        endpoint, token = pair_snapshot(spec)
+    template = (
+        template.replace(
+            "connect-src SYNC_ENDPOINT", "connect-src " + (endpoint or "'none'")
+        )
+        .replace("SYNC_ENDPOINT", endpoint)
+        .replace(
+            "EP_LOGO_DATA",
+            base64.b64encode(
+                (ASSETS.parent / "assets/expected_parrot_logo.png").read_bytes()
+            ).decode(),
+        )
     )
     template = template.replace(
         "/* SYNC_RUNTIME */", (ASSETS / "app.sync.js").read_text(encoding="utf-8")
@@ -410,7 +419,11 @@ def export_html(survey, filename, **kwargs):
     )
     html = html.replace("ARCHIVE_SCHEMA", json.dumps(Archive.model_json_schema()))
     with private_output(filename) as path:
-        path.write_text(html.replace("OFFLINE_SNAPSHOT", payload), encoding="utf-8")
+        before, after = html.split("OFFLINE_SNAPSHOT")
+        path.write_text(
+            before.replace("SYNC_UPLOAD_TOKEN", token, 1) + payload + after,
+            encoding="utf-8",
+        )
     return {key: spec[key] for key in ("survey_id", "survey_version", "title")}
 
 

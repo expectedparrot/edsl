@@ -405,7 +405,11 @@
     download(rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n", "_responses.csv", "text/csv;charset=utf-8");
     tell("CSV download requested for " + (rows.length - 1) + " completed interviews.");
   };
-  el("title").textContent = document.title = spec.title;
+  el("title").textContent = spec.title;
+  document.title = spec.title + " · Offline Survey";
+  el("question-count").textContent = names.length;
+  el("survey-version").textContent = spec.survey_version.slice(0, 12);
+  el("survey-version").title = spec.survey_version;
   showImportCommands();
   el("start").onclick = start;
   el("worker").oninput = changed;
@@ -417,7 +421,8 @@
   function saveRecovery() {
     if (!recoveryStorage) return;
     try {
-      recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty, synced: [...acknowledged]}));
+      recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty,
+        sync_endpoint: el("sync-panel").dataset.endpoint, synced: [...acknowledged]}));
       el("clear-local").hidden = false;
       recoveryStatus("Current collection saved in this browser.");
     } catch {
@@ -432,11 +437,11 @@
       const raw = storage.getItem(recoveryKey);
       if (raw !== null) {
         el("clear-local").hidden = false;
-        const {archive, verified, synced} = JSON.parse(raw);
+        const {archive, verified, synced, sync_endpoint} = JSON.parse(raw);
         validateArchive(archive);
         expect(typeof verified === "boolean" && new Set(archive.sessions.map(s => s.session_id)).size === archive.session_count, "Invalid recovery record.");
         for (const s of archive.sessions) sessions.set(s.session_id, s);
-        if (Array.isArray(synced)) {
+        if (Array.isArray(synced) && sync_endpoint === el("sync-panel").dataset.endpoint) {
           for (const id of synced) if (sessions.get(id)?.status === "completed") acknowledged.add(id);
         }
         el("worker").value = archive.fieldworker_id;
@@ -466,7 +471,6 @@
     }
     sessions.clear();
     acknowledged.clear();
-    el("sync-key").value = "";
     el("sync-result").textContent = "";
     el("worker").value = "";
     el("clear-local").hidden = true;

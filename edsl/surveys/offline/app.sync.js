@@ -4,6 +4,8 @@
 function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
   const el = id => document.getElementById(id);
   const endpoint = el("sync-panel").dataset.endpoint;
+  const uploadToken = el("sync-panel").dataset.uploadToken;
+  let authorized = Boolean(uploadToken);
   const protocol = "edsl.offline-sync.v1";
   let connected = false, checking = false, sending = false;
   let probeNumber = 0, lastProbe = 0;
@@ -13,9 +15,8 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
   }
   function refresh() {
     const count = pending().length;
-    el("sync-key").disabled = !connected || sending;
-    el("sync-send").disabled = !connected || sending || !count || !el("sync-key").value.trim();
-    el("sync-check").disabled = checking || sending;
+    el("sync-send").disabled = !authorized || !connected || sending || !count;
+    el("sync-check").disabled = !authorized || checking || sending;
     el("clear-local").disabled = sending;
     el("sync-count").textContent = acknowledged.size + " synced · " + count + " completed awaiting sync";
   }
@@ -24,7 +25,7 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
       referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(timeout)});
   }
   async function check() {
-    if (sending || el("fieldwork").hidden || document.hidden) return;
+    if (!authorized || sending || el("fieldwork").hidden || document.hidden) return;
     const attempt = ++probeNumber;
     lastProbe = Date.now();
     checking = true;
@@ -41,7 +42,7 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
     checking = false;
     connected = available && navigator.onLine;
     el("sync-status").textContent = connected
-      ? "Connected. Use the upload code for this survey version."
+      ? "Connected to Expected Parrot."
       : "Sync service unavailable. You can still collect interviews and export files.";
     refresh();
   }
@@ -58,7 +59,6 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
   async function send() {
     if (el("sync-send").disabled) return;
     const queue = pending();
-    const code = el("sync-key").value.trim();
     sending = true;
     const conflicts = [];
     let retryProbe = false;
@@ -69,10 +69,12 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
       for (let start = 0; start < queue.length; start += 50) {
         const archive = archiveData(queue.slice(start, start + 50));
         const response = await request({method: "POST", headers: {"Content-Type": "application/json",
-          Authorization: "Bearer " + code}, body: JSON.stringify(archive)}, 30000);
+          Authorization: "Bearer " + uploadToken}, body: JSON.stringify(archive)}, 30000);
         if (response.status === 401 || response.status === 403) {
-          el("sync-key").value = "";
-          throw Error("Check the upload code for this survey version.");
+          authorized = false;
+          ++probeNumber;
+          el("sync-status").textContent = "Sync authorization expired or was revoked. Ask the researcher for a newly paired survey file.";
+          throw Error("This file is no longer authorized to upload.");
         }
         if (!response.ok) throw Error("The service returned HTTP " + response.status + ".");
         const receipt = await response.json();
@@ -98,12 +100,18 @@ function setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery}) {
     }
   }
   function offline() {
+    if (!authorized) return;
     ++probeNumber;
     connected = checking = false;
     el("sync-status").textContent = "Offline. You can still collect interviews and export files.";
     refresh();
   }
-  el("sync-key").addEventListener("input", refresh);
+  if (!authorized) {
+    el("sync-status").textContent = "This file was exported for local collection. Transfer responses with a session archive.";
+    el("sync-check").hidden = true;
+    refresh();
+    return refresh;
+  }
   el("sync-send").addEventListener("click", send);
   el("sync-check").addEventListener("click", check);
   window.addEventListener("offline", offline);

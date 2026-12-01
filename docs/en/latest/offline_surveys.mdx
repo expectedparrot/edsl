@@ -32,13 +32,19 @@ Browser imports compare records by session UUID. Identical records are skipped. 
 
 ## Sync completed interviews to Expected Parrot
 
-When you open the dashboard, it checks whether the Expected Parrot sync service supports this survey app's upload protocol. The check sends no survey ID, fieldworker ID or answers. The dashboard repeats it when connectivity returns. Choose **Check connection** to retry immediately.
+To create a sync-enabled HTML file, add `--sync` at export time. This uses your configured Expected Parrot account to register the snapshot and request upload access scoped to the survey ID and version.
 
-Once connected, enter the survey-specific upload code from the researcher. **Sync completed interviews** becomes available when at least one completed interview is awaiting sync. Upload is manual. The app keeps the code in the open tab and clears it on reload. The researcher must pair the original survey snapshot with the destination on Expected Parrot to issue a code.
+```bash
+ep surveys export-offline household.ep -o survey.html --sync
+```
+
+The Python equivalent is `survey.to_offline_html("survey.html", sync=True)`. Export with sync requires a connection. The HTML carries the upload credential, so distribute it only to people who should be able to submit interviews. Your researcher API key stays on the export machine. A fieldworker can open the file and collect interviews offline.
+
+The paired dashboard checks the service on opening and when connectivity returns. Once connected, a fieldworker with completed interviews can choose **Sync completed interviews** directly. If access expires, re-export with a fresh grant for the same survey ID and version. A local-only export uses JSON archives and makes no sync requests.
 
 The dashboard counts a session as synced when the service confirms it was imported or already received. Conflicting IDs appear for review. After a dropped connection, click Sync again to retry unconfirmed interviews. Browser recovery remembers confirmations on this device. The complete JSON archive remains available for local import and backup, including drafts and abandoned interviews.
 
-The hosted service and upload-code workflow are tracked in [Coopr issue #4638](https://github.com/expectedparrot/coopr/issues/4638). Until the service is deployed, the sync button stays disabled and the file workflow below is available.
+The hosted service and export-time grant endpoint are tracked in [Coopr issue #4638](https://github.com/expectedparrot/coopr/issues/4638). Until the service is deployed, the sync button stays disabled and the file workflow below is available.
 
 ## Local EDSL import
 
