@@ -517,3 +517,133 @@ def test_respondent_gallery_offline(tmp_path):
     assert answers["ticket"] == {"min": 5, "max": 20}
     assert answers["thanks"] == "continued"
     assert len(answers) == len(TYPE_FIELDS)
+
+
+@pytest.fixture
+def offline_chrome():
+    import os
+
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        yield p.chromium, channel
+
+
+def test_browser_crash_recovery(exported, tmp_path, offline_chrome):
+    from playwright.sync_api import Error
+
+    html, _ = exported
+    chromium, channel = offline_chrome
+    profile = tmp_path / "browser-profile"
+
+    def reopen():
+        context = chromium.launch_persistent_context(
+            profile, channel=channel, offline=True
+        )
+        page = context.pages[0]
+        page.goto(html.as_uri())
+        page.wait_for_selector("#fieldwork:not([inert])")
+        return context, page
+
+    context, page = reopen()
+    page.get_by_label("Fieldworker ID").fill("FW13")
+    page.get_by_text("Start new interview", exact=True).click()
+    page.get_by_text("No", exact=True).click()
+    page.get_by_text("Next", exact=True).click()
+    page.get_by_text("Start new interview", exact=True).click()
+    page.get_by_text("Yes", exact=True).click()
+    page.get_by_text("Next", exact=True).click()
+    page.locator(".edsl-question input").fill("42")
+
+    # A second tab cannot replace the first tab's local copy.
+    other = context.new_page()
+    other.goto(html.as_uri())
+    other.get_by_text(
+        "Browser recovery is unavailable in this tab.", exact=False
+    ).first.wait_for()
+    other.get_by_label("Fieldworker ID").fill("OTHER")
+    other.close()
+
+    # Crash the renderer without running the survey's navigation or unload handlers.
+    with page.expect_event("crash"):
+        try:
+            context.new_cdp_session(page).send(
+                "Page.navigate", {"url": "chrome://crash"}
+            )
+        except Error:
+            pass
+    context.close()
+
+    context, page = reopen()
+    assert page.get_by_label("Fieldworker ID").input_value() == "FW13"
+    assert (
+        "2 total · 1 completed · 1 in progress"
+        in page.locator("#collection").inner_text()
+    )
+    assert "last verified JSON backup" in page.locator("#backup-status").inner_text()
+    page.get_by_text("Resume", exact=True).click()
+    assert page.locator(".edsl-question input").input_value() == "42"
+
+    # A full cache preserves its last successful save. JSON still captures newer work.
+    page.evaluate(
+        """() => { Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); }; }"""
+    )
+    page.locator(".edsl-question input").fill("43")
+    assert page.locator("#recovery-alert").is_visible()
+    page.go_back()
+    archive = tmp_path / "current.json"
+    with page.expect_download() as download:
+        page.get_by_text("Export session archive", exact=True).click()
+    download.value.save_as(archive)
+    assert json.loads(archive.read_text())["sessions"][1]["draft"] == "43"
+    context.close()
+
+    context, page = reopen()
+    page.get_by_text("Resume", exact=True).click()
+    assert page.locator(".edsl-question input").input_value() == "42"
+    page.go_back()
+    page.once("dialog", lambda d: d.accept())
+    page.get_by_text("Clear local collection", exact=True).click()
+    context.close()
+    context, page = reopen()
+    assert "0 total" in page.locator("#collection").inner_text()
+    assert page.get_by_label("Fieldworker ID").input_value() == ""
+    context.close()
+
+
+def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
+    html, _ = exported
+    chromium, channel = offline_chrome
+    with chromium.launch(channel=channel) as browser:
+        for corrupt in [False, True]:
+            context = browser.new_context(offline=True)
+            if not corrupt:
+                context.add_init_script(
+                    """Object.defineProperty(window, 'localStorage', {
+                    get() { throw new DOMException('Denied', 'SecurityError'); }
+                });"""
+                )
+            page = context.new_page()
+            page.goto(html.as_uri())
+            if corrupt:
+                page.get_by_label("Fieldworker ID").fill("original")
+                page.evaluate("localStorage.setItem(localStorage.key(0), 'bad json')")
+                page.reload()
+            page.get_by_text(
+                "Browser recovery could not be opened.", exact=False
+            ).first.wait_for()
+            page.get_by_label("Fieldworker ID").fill("FW")
+            page.get_by_text("Start new interview", exact=True).click()
+            page.get_by_text("No", exact=True).click()
+            page.get_by_text("Next", exact=True).click()
+            assert "1 completed" in page.locator("#collection").inner_text()
+            with page.expect_download():
+                page.get_by_text("Export session archive", exact=True).click()
+            if corrupt:
+                assert (
+                    page.evaluate("localStorage.getItem(localStorage.key(0))")
+                    == "bad json"
+                )
+            context.close()

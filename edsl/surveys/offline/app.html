@@ -25,7 +25,7 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 </style>
 </head>
 <body>
-<div id="fieldwork">
+<div id="fieldwork" inert>
 <header><h1 id="title"></h1></header>
 <main>
 <section id="dashboard">
@@ -39,12 +39,14 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 </main>
 <footer>
 <h2>Fieldwork files</h2>
+<p id="recovery-status" role="status">Checking browser recovery…</p>
 <p id="backup-status"></p>
 <button id="archive">Export session archive</button>
 <button id="restore">Import session archive</button>
 <input type="file" id="file" accept=".json,application/json" hidden>
 <button id="csv">Export responses as CSV</button>
-<p>Closing this tab or a browser crash loses changes since your last JSON backup. Export a session archive and open it with <strong>Import session archive</strong> to verify the backup. To resume later, reopen this HTML and import the archive. Store archives securely because they contain respondent data.</p>
+<button id="clear-local" hidden>Clear local collection</button>
+<p>For crash recovery, reopen this file in the same browser profile. For a portable backup, export a session archive and open it with <strong>Import session archive</strong> to verify it. Browser storage and archives contain respondent data. On a shared device, clear the local collection after verifying your backup.</p>
 <details id="import-guide">
 <summary>Import completed interviews into EDSL with ep</summary>
 <p>On a computer with EDSL installed, put this HTML file and the exported JSON session archives in one folder. Open a terminal in that folder. Use your downloaded filenames and list any additional archives before <code>-o</code>.</p>
@@ -57,6 +59,7 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 </details>
 </footer>
 </div>
+<p id="recovery-alert" role="alert" hidden></p>
 <main id="respondent" hidden></main>
 <script type="application/json" id="archive-schema">ARCHIVE_SCHEMA</script>
 <script type="application/json" id="edsl-survey">OFFLINE_SNAPSHOT</script>

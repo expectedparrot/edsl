@@ -7,6 +7,8 @@
   const identity = {survey_id: spec.survey_id, survey_version: spec.survey_version};
   const sessions = new Map();
   let dirty = false;
+  const recoveryKey = "edsl.offline.recovery:" + JSON.stringify([location.pathname, identity.survey_id, identity.survey_version]);
+  let recoveryStorage;
   const now = () => new Date().toISOString();
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const tell = message => { el("notice").textContent = message; };
@@ -25,12 +27,13 @@
   }
   function backupStatus(message) {
     el("backup-status").textContent = message || (dirty
-      ? "Changes are in this tab. Export an archive before closing."
+      ? "Changes since the last verified JSON backup. Export a session archive."
       : "Open a saved archive to restore your collection.");
   }
   function changed() {
     dirty = true;
     backupStatus();
+    saveRecovery();
   }
   window.addEventListener("beforeunload", event => {
     if (dirty) {
@@ -115,6 +118,7 @@
   function dashboard(message = "") {
     EDSLRespondent.close();
     el("respondent").hidden = true;
+    el("recovery-alert").hidden = true;
     el("fieldwork").hidden = false;
     el("dashboard").hidden = false;
     el("interview").hidden = true;
@@ -196,6 +200,7 @@
     if (history.state?.interview !== s.session_id) history.pushState({interview: s.session_id}, "");
     el("fieldwork").hidden = true;
     el("respondent").hidden = false;
+    el("recovery-alert").hidden = !el("recovery-alert").textContent;
     const name = s.current_question, q = questions[name];
     const pipe = text => text.replace(/{{\s*([a-zA-Z_]\w*)\.answer\s*}}/g, (_, key) =>
       own(s.answers, key) ? String(s.answers[key]) : "");
@@ -313,13 +318,16 @@
     expect(current === s.current_question && same(accepted, s.answers), "Answers disagree with the survey route.");
     expect(s.draft === null || (current !== null && valid(questions[current], s.draft, true)), "Invalid draft.");
   }
-  function importArchive(data) {
+  function validateArchive(data) {
     expect(conforms(data, schema), "Invalid session archive structure or schema version.");
     expect(data.sessions.length === data.session_count, "Archive session count differs from its contents.");
     expect(data.schema_version === spec.runtime_version, "Incompatible archive schema version.");
     checkIdentity(data);
     timestamp(data.exported_at);
     for (const s of data.sessions) validateSession(s);
+  }
+  function importArchive(data) {
+    validateArchive(data);
     const additions = new Map(), conflicts = new Set();
     let skipped = 0;
     for (const s of data.sessions) {
@@ -336,7 +344,11 @@
     if (fullBackup) {
       dirty = false;
       backupStatus("This collection matches the archive you opened.");
-    } else if (additions.size) changed();
+    } else if (additions.size) {
+      dirty = true;
+      backupStatus();
+    }
+    saveRecovery();
     dashboard("Imported " + additions.size + ", skipped " + skipped + ", conflicting " + conflicts.size + "." +
       (conflicts.size ? " Review these session IDs in the source archives: " + Array.from(conflicts).join(", ") : ""));
   }
@@ -364,10 +376,12 @@
     if (typeof value === "string" && /^\s*[=+@\x2d\t\r]/.test(value)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   }
-  el("archive").onclick = () => {
-    const data = {...identity, format: "edsl.offline-archive", schema_version: spec.runtime_version, exported_at: now(),
+  function archiveData() {
+    return {...identity, format: "edsl.offline-archive", schema_version: spec.runtime_version, exported_at: now(),
       fieldworker_id: el("worker").value, session_count: sessions.size, sessions: Array.from(sessions.values())};
-    const filename = download(JSON.stringify(data, null, 2), "_archive.json", "application/json");
+  }
+  el("archive").onclick = () => {
+    const filename = download(JSON.stringify(archiveData(), null, 2), "_archive.json", "application/json");
     showImportCommands(filename);
     backupStatus("Archive download requested. Check the downloaded file. Import it to verify your backup.");
   };
@@ -392,6 +406,71 @@
   showImportCommands();
   el("start").onclick = start;
   el("worker").oninput = changed;
-  backupStatus();
-  dashboard();
+  function recoveryStatus(message, failed = false) {
+    el("recovery-status").textContent = message;
+    el("recovery-alert").textContent = failed ? message : "";
+    el("recovery-alert").hidden = !failed || el("respondent").hidden;
+  }
+  function saveRecovery() {
+    if (!recoveryStorage) return;
+    try {
+      recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty}));
+      el("clear-local").hidden = false;
+      recoveryStatus("Current collection saved in this browser.");
+    } catch {
+      recoveryStatus("The browser could not save the latest changes. Export a JSON archive from the dashboard.", true);
+    }
+  }
+  function openCollection(lock) {
+    let message = "";
+    try {
+      if (!lock) throw Error("Browser recovery is unavailable in this tab. Use JSON archives for backups.");
+      const storage = window.localStorage;
+      const raw = storage.getItem(recoveryKey);
+      if (raw !== null) {
+        el("clear-local").hidden = false;
+        const {archive, verified} = JSON.parse(raw);
+        validateArchive(archive);
+        expect(typeof verified === "boolean" && new Set(archive.sessions.map(s => s.session_id)).size === archive.session_count, "Invalid recovery record.");
+        for (const s of archive.sessions) sessions.set(s.session_id, s);
+        el("worker").value = archive.fieldworker_id;
+        dirty = !verified;
+        if (verified) backupStatus("This collection matches your last verified JSON backup.");
+        message = "Recovered the local collection. Select Resume to continue an unfinished interview.";
+      }
+      recoveryStorage = storage;
+      recoveryStatus(raw === null ? "Browser recovery will save changes on this device." : "Collection restored from this browser.");
+    } catch {
+      recoveryStatus(lock ? "Browser recovery could not be opened. Any previous copy is preserved. Use a JSON archive to restore and back up this tab." :
+        "Browser recovery is unavailable in this tab. If this survey is open in another tab, use that tab. Otherwise, export JSON backups while collecting.", true);
+    }
+    if (!el("backup-status").textContent) backupStatus();
+    dashboard(message);
+    el("fieldwork").inert = false;
+  }
+  el("clear-local").onclick = () => {
+    if (!window.confirm("Clear every interview and the fieldworker ID from this tab and its browser recovery copy? Keep a verified JSON archive to restore them.")) return;
+    try {
+      const storage = window.localStorage;
+      storage.removeItem(recoveryKey);
+      recoveryStorage = storage;
+    } catch {
+      recoveryStatus("The browser could not clear its recovery copy.", true);
+      return;
+    }
+    sessions.clear();
+    el("worker").value = "";
+    el("clear-local").hidden = true;
+    dirty = false;
+    backupStatus();
+    recoveryStatus("Local collection cleared. New interviews will be saved on this device.");
+    dashboard();
+  };
+  // Only one tab may replace this snapshot. Chrome releases its lock on close or crash.
+  if (navigator.locks) {
+    navigator.locks.request(recoveryKey, {ifAvailable: true}, async lock => {
+      openCollection(lock);
+      if (lock) await new Promise(() => {});
+    }).catch(() => openCollection(null));
+  } else openCollection(null);
 })();

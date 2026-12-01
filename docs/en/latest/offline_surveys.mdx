@@ -15,17 +15,20 @@ The file contains the authored EDSL definition, its execution plan, and all appl
 
 | File or action | What it keeps |
 | --- | --- |
-| Distributed HTML | The instrument and application. Opening a fresh tab starts an empty collection. |
+| Distributed HTML | The instrument and application. Reopening the same file in the same browser profile restores its available recovery copy. |
+| Browser recovery | A local copy of the fieldworker ID, all sessions, the current question, and the current form draft. Chrome updates it as the collection changes. |
 | Browser Back during an interview | Returns to the dashboard with the current draft, answers, and position in the open tab. Select Resume to continue. |
 | Export session archive | A local JSON backup of the entire collection, including paused and abandoned interviews. This is the authoritative fieldwork record. |
 | Import session archive | Restores or merges a backup into the open tab. Importing the downloaded file also verifies whether it contains the complete current collection. |
 | Export responses as CSV | An analysis table with one row per completed interview. Question columns use authored names. Session metadata columns have a `session.` prefix. |
 
-The open tab holds the only copy of changes since the last archive. Closing Chrome or a browser crash discards those changes, including completed interviews and the current draft. Before closing the tab, **export the session archive and import the downloaded file back into the dashboard**. The app confirms when the open collection matches that file. A download request alone cannot confirm that a browser wrote a file. A close/reload warning stays active while there are unverified changes. Each new change requires a new backup. Archive and CSV files contain respondent data in plaintext.
+After a tab closes or Chrome crashes, reopen the same HTML at the same path in the same browser profile. The dashboard restores the last successful browser save. Select **Resume** for the interrupted interview. Browser storage for local files depends on browser settings, space, and profile. Private browsing, moving the HTML, or clearing browser data can make the recovery copy unavailable. Only one tab at a time can write the recovery copy. If a save fails, the page displays a warning and you can still export the open collection.
+
+For a portable backup, **export the session archive and import the downloaded file back into the dashboard**. The app confirms when the open collection matches that file. A download request alone cannot confirm that a browser wrote a file. A close/reload warning stays active while there are unverified changes. Each new change requires a new backup. The browser profile, JSON archives, and CSV exports contain plaintext respondent data. On a shared device, verify the JSON backup, then select **Clear local collection** to remove the interviews from the tab and its recovery storage.
 
 To continue another day, open the distributed HTML, import the latest archive, and choose **Resume**. Each interview keeps the fieldworker ID it started with. Changing the dashboard ID applies to subsequent interviews. Marking an interview abandoned retains its draft and prior answers.
 
-Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup as a whole, open it in a fresh tab of the same survey.
+Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup separately, open the same HTML in a different browser profile and import the archive.
 
 ## Local EDSL import
 

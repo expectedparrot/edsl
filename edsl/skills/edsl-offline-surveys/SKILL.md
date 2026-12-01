@@ -18,7 +18,7 @@ Distribute the **same HTML file** to all fieldworkers. Retain a copy with the ar
 
 Open the HTML directly in Chrome, enter a fieldworker ID, and start an interview. Each new interview gets its own session ID. Browser Back returns to the dashboard with the current draft. **Resume** continues from that position.
 
-The open tab holds the working collection in memory. Closing it or a browser crash discards changes since the last JSON backup. Use **Export session archive**, then **Import session archive** with the downloaded file to verify the backup. To continue later, open the same HTML and import that JSON. Archives include completed, in-progress and abandoned sessions and contain plaintext respondent data. The CSV export is an analysis table of completed interviews.
+Chrome saves the collection and current form draft to local storage as they change. After a crash, reopen the same file at the same path in the same browser profile and select **Resume**. If the dashboard reports browser recovery is unavailable or full, back up the open collection to JSON. Use **Export session archive**, then **Import session archive** with the downloaded file to verify the backup. To continue later, open the same HTML and import that JSON. Archives include completed, in-progress and abandoned sessions. Browser recovery and exported files contain plaintext respondent data. On a shared device, verify the JSON backup before selecting **Clear local collection**. The CSV export is an analysis table of completed interviews.
 
 ## Import completed interviews locally
 
