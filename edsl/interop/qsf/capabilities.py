@@ -13,22 +13,6 @@ class QSFDiagnostic:
 
 def native_question_gaps(question, raw):
     """Report question-level limitations even when several apply to the same source."""
-    if question.type == "matrix_single" and raw.get("Selector") == "Likert":
-        settings = question.validation.raw if question.validation else {}
-        if (
-            len(question.choices) > 1
-            and isinstance(settings, dict)
-            and settings.get("Type") in (None, "None")
-            and str(settings.get("ForceResponse")).upper() == "OFF"
-        ):
-            yield QSFDiagnostic(
-                question.id,
-                "OptionalMatrixRows",
-                "The source permits unanswered rows. Native QuestionMatrix requires "
-                "all row keys, including in permissive mode.",
-                "native_gap",
-            )
-
     if raw.get("QuestionType") == "RO":
         flag = "TextEntry"
         feature = "RankChoiceTextEntry"

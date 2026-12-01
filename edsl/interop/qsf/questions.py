@@ -181,15 +181,26 @@ def convert_item(q, raw, name, notes):
                     question_name=name, question_text=opts[0], question_options=choices
                 )
             ]
-        notes.append(
-            "Review missing or partially answered matrix rows against source validation"
+        allow_partial = (
+            raw.get("Selector") == "Likert"
+            and raw.get("SubSelector") == "SingleAnswer"
+            and set(raw.get("Validation") or {}) == {"Settings"}
+            and validation.get("ForceResponse") == "OFF"
+            and validation.get("Type") in (None, "None")
+            and validation.get("ForceResponseType") in (None, "ON", "OFF")
+            and not (set(validation) - {"ForceResponse", "ForceResponseType", "Type"})
         )
+        if not allow_partial:
+            notes.append(
+                "Review missing or partially answered matrix rows against source validation"
+            )
         return [
             QuestionMatrix(
                 question_name=name,
                 question_text=prompt or "Rate each item.",
                 question_items=opts,
                 question_options=choices,
+                allow_partial=allow_partial,
             )
         ]
     if q.type in ("single_choice", "multi_choice"):

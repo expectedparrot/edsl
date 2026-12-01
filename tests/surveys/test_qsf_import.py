@@ -335,7 +335,6 @@ def test_ambiguous_rank_remains_a_converter_finding(bounds):
     [
         ("RO", "DND", "TX", {"TextEntry": True}, "RankChoiceTextEntry"),
         ("MC", "MAVR", None, {"ExclusiveAnswer": True}, "ExclusiveCheckboxChoice"),
-        ("Matrix", "Likert", "SingleAnswer", {}, "OptionalMatrixRows"),
     ],
 )
 def test_native_gaps_have_source_identity(
@@ -360,3 +359,90 @@ def test_native_gaps_have_source_identity(
         assert not report.survey.questions
     with pytest.raises(ValueError):
         Survey.from_qsf(data, strict=True)
+
+
+@pytest.mark.parametrize(
+    "settings,optional",
+    [
+        ({"ForceResponse": "OFF", "ForceResponseType": "ON", "Type": "None"}, True),
+        ({"ForceResponse": "ON", "Type": "None"}, False),
+        ({"ForceResponse": "ON", "ForceResponseType": "RequestResponse"}, False),
+        ({"ForceResponse": "OFF", "ForceResponseType": "RequestResponse"}, False),
+        ({"ForceResponse": "OFF", "Type": "CustomValidation"}, False),
+        ({"ForceResponse": "OFF", "CustomValidation": {"Logic": "example"}}, False),
+        ({}, False),
+    ],
+)
+def test_matrix_row_requirement_from_qsf(settings, optional):
+    data = rank_instrument()
+    source = data["SurveyElements"][1]["Payload"]
+    source.pop("Randomization")
+    source.update(
+        QuestionType="Matrix",
+        Selector="Likert",
+        SubSelector="SingleAnswer",
+        Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+        Validation={"Settings": settings},
+    )
+    report = import_qsf(data)
+    (matrix,) = report.survey.questions
+    assert matrix.allow_partial is optional
+    if optional:
+        assert report.diagnostics == []
+        assert matrix._validate_answer({"answer": {"Tea": "Low"}})["answer"] == {
+            "Tea": "Low"
+        }
+    else:
+        assert any(d.source_id == "QID1" for d in report.diagnostics)
+
+
+def test_chou_matrix_source_columns():
+    """Replay the original 20 coded cells when the OSF corpus is installed."""
+    import csv
+    import os
+    from collections import Counter
+    from pathlib import Path
+
+    directory = os.environ.get("EDSL_QSF_CORPUS")
+    if not directory:
+        pytest.skip("Set EDSL_QSF_CORPUS to the OSF downloads directory")
+    base = Path(directory)
+    report = import_qsf(base / "d73z5/3f49d/Chou_et_al_2016_-_Study_3.qsf")
+    src = next(q for q in report.source.questions if q.id == "QID10")
+    (name,) = next(q["edsl_names"] for q in report.questions if q["qid"] == src.id)
+    matrix = report.survey[name]
+    assert matrix.allow_partial
+    rows = {c.id: label for c, label in zip(src.choices, matrix.question_items)}
+    scale = {
+        c.recode or c.id: label for c, label in zip(src.scale, matrix.question_options)
+    }
+    codes = {v: k for k, v in scale.items()}
+    counts = Counter()
+    with (base / "microdata/3h7a8/chou raw - coded responses.csv").open(
+        encoding="utf-8-sig"
+    ) as f:
+        reader = csv.DictReader(f)
+        next(reader)
+        import_ids = {
+            key: json.loads(v)["ImportId"]
+            for key, v in next(reader).items()
+            if "QID10_" in v
+        }
+        columns = {key: rows[v.removeprefix("QID10_")] for key, v in import_ids.items()}
+        assert len(set(columns.values())) == len(rows) == len(columns) == 20
+        for record in reader:
+            sparse = {
+                label: scale[record[col]]
+                for col, label in columns.items()
+                if record[col]
+            }
+            if not sparse:
+                counts["blank"] += 1
+                continue
+            received = matrix._validate_answer({"answer": sparse})["answer"]
+            assert {
+                col: codes[received[label]] if label in received else ""
+                for col, label in columns.items()
+            } == {col: record[col] for col in columns}
+            counts["complete" if len(received) == len(rows) else "partial"] += 1
+    assert counts == {"complete": 633, "partial": 25, "blank": 115}, counts

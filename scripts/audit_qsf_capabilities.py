@@ -62,13 +62,17 @@ def native_controls():
         {"answer": ["Y", "X"], "choice_values": {"X": 15, "Y": 30}}
     ).model_dump()
     matrix = {}
-    for permissive in (False, True):
+    for mode, settings in [
+        ("standard", {}),
+        ("permissive", {"permissive": True}),
+        ("optional_rows", {"allow_partial": True}),
+    ]:
         question = QuestionMatrix(
             question_name="rating",
             question_text="Rate each row.",
             question_items=["X", "Y"],
             question_options=["A", "B"],
-            permissive=permissive,
+            **settings,
         )
         observations = {}
         for kind, value in [
@@ -81,7 +85,7 @@ def native_controls():
                 ]
             except QuestionAnswerValidationError:
                 observations[kind] = "rejected"
-        matrix["permissive" if permissive else "standard"] = observations
+        matrix[mode] = observations
     return {
         "checkbox_answer": checkbox._validate_answer({"answer": ["A", "None"]})[
             "answer"
