@@ -438,9 +438,11 @@ class QuestionOptionsDescriptor(BaseDescriptor):
                     f"You asked for {self.num_choices} selections, but provided {len(value)} options."
                 )
         if self.linear_scale:
-            if sorted(value) != value:
+            # Either direction is a scale; only a shuffled one is not. The declared
+            # order is the order shown.
+            if value != sorted(value) and value != sorted(value, reverse=True):
                 raise QuestionCreationValidationError(
-                    f"LinearScale.question_options must be in ascending order (got {value})."
+                    f"LinearScale.question_options must be in ascending or descending order (got {value})."
                 )
 
 
