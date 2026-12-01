@@ -367,6 +367,16 @@ renamed.codebook()
 
 For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
 
+### Apply a reminder to selected simulated questions
+
+To show the same budget cue at two price ratings and keep an intervening taste rating blind, save the approved sentence in `budget.txt` and run:
+
+```sh
+ep surveys add-instruction menu.ep --name budget --text budget.txt --for-question price_first --for-question price_revised --output pilot.ep
+```
+
+The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
+
 ## Prepare a translation worksheet
 
 To give a translator a blank worksheet from a saved survey, run the following command.

@@ -212,6 +212,161 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+### Edit a saved survey locally
+
+Use `ep surveys` to revise a local file from the terminal. Each successful in-place edit to a `.ep` package records a revision when its contents change. Pass `--output` to write a separate file. These edits work offline.
+
+```bash
+ep surveys update-question travel.ep mode --option Walk --option Bus --option Train --option Other --output revised.ep
+ep surveys update-question revised.ep mode --question-text "How do you usually get to work?"
+ep surveys rename-question revised.ep mode commute_mode
+ep surveys show revised.ep --markdown --with-question-names
+```
+
+Repeated `--option` flags supply the complete ordered choice list. For typed values or other question fields, pass a JSON object or filename with `--patch`. Renaming updates references inside the survey, including answer piping, memory, and skip rules. Review any separate settings files or scripts that refer to the old name.
+
+For a survey with questions named `channel`, `receipt`, and `notes`, this example shows the receipt page only to in-store respondents. It carries existing browser settings into a new local file.
+
+```bash
+ep surveys add-skip-rule checkout.ep --question receipt --expression "{{ channel.answer }} == 'Online'"
+ep surveys set-groups checkout.ep --groups '{"start":["channel"],"details":["receipt"],"finish":["notes"]}'
+ep humanize schema create --survey checkout.ep --base-schema settings.json --presentation group --optional receipt --output revised-settings.json
+ep humanize schema create --survey checkout.ep --base-schema settings.json --append-css designer.css --output pilot.json
+ep humanize schema create --survey feedback.ep --inline-options recommend --output feedback-web.json
+ep surveys check-paths checkout.ep --schema revised-settings.json --paths paths.json
+```
+
+Each path in `paths.json` lists the expected pages in order. Include the answers that affect routing. The command checks the end of the survey and exits with a validation error at the first mismatch.
+
+```json
+{
+  "store": [
+    {"page": ["channel"], "answers": {"channel": "Store"}},
+    {"page": ["receipt"]},
+    {"page": ["notes"]}
+  ],
+  "online": [
+    {"page": ["channel"], "answers": {"channel": "Online"}},
+    {"page": ["notes"]}
+  ]
+}
+```
+
+To find out which screens a visitor would see, supply sample answers with `--routes`. You can give the command a file or inline JSON. For the checkout survey above, the store route visits three pages and the online route visits two.
+
+```bash
+ep surveys check-paths checkout.ep --schema revised-settings.json --routes '{"store":{"channel":"Store"},"online":{"channel":"Online"}}' --page-csv screens.csv
+```
+
+The CSV has one row per visible screen, with columns `route,page,items`. Each route starts at page 1. The items include messages and page instructions in display order. The JSON response also lists the background steps reached on each route. If a staff-only model question controls a branch, supply its hypothetical answer alongside the visitor’s answers. A background-only group consumes no screen number. To assert pages with `--paths` in this situation, give the route an object with `background_answers` and the usual `pages` list.
+
+This is a local rehearsal of a single pass through a fixed-order survey. It uses the saved groups and rules. Deployment, inference, and collection of human responses are separate operations.
+
+To change a question's type while keeping its name, position, routing and group membership, supply a full replacement definition. For example, convert a rating stored as text choices to a scale with numeric options.
+
+```bash
+ep surveys replace-question intake.ep trip_score --question-json '{"type":"linear_scale","options":[1,2,3,4,5]}' -o revised.ep
+```
+
+The existing wording carries over if you omit it. Supply the new type's question-specific settings. Check any downstream expressions that compare answers against the old options.
+
+### Place page directions and preview an independent judge
+
+For a grouped human survey, put directions immediately before the first question on the relevant page. Inspect the saved item's position in `data.item_order`.
+
+```bash
+ep surveys add-instruction care.ep --name visit_directions --text "Count visits during the past month." --before clinic_visits
+ep surveys show care.ep
+```
+
+For a simulated study, a single question can use a different model and system prompt while keeping its type and answer options. Here a respondent chooses an application type and an independent reviewer evaluates it. Render a sample prompt locally to verify that the auditor receives that choice.
+
+```bash
+ep surveys create --question-type multiple_choice --question-name application --question-text "Which application type?" --option New --option Renewal -o eligibility.ep
+ep surveys add-question eligibility.ep --question-type multiple_choice --question-name audit --question-text 'Review this application type: {{ application.answer }}' --option Pass --option Review
+ep surveys set-question-model eligibility.ep audit --service openai --model gpt-4o-mini --system-prompt "Apply the eligibility criteria."
+ep surveys preview-prompt eligibility.ep audit --answers '{"application":"Renewal"}'
+```
+
+The preview returns the model override and rendered user and system prompts without calling a provider. Use `--traits` and `--scenario` to supply additional sample inputs as JSON. For a question that inherits the job's model, the preview uses the test model. Use `ep surveys set-question-model eligibility.ep audit --clear` to restore the job's model and agent persona.
+
+To revise which prior answers a simulated respondent sees, inspect the survey's
+`memory_plan` with `ep surveys show`. Here the first tasting note becomes blind,
+and the comparison still recalls its tasting notes while dropping the panel ID.
+
+```bash
+ep surveys set-memory tasting.ep --clear-for first_note --forget comparison=panel_id --output revised.ep
+```
+
+Use `--clear-for` with repeated `--target FOCAL=PRIOR` to replace all memories
+for one question. Edits apply in the order `--full`, `--clear-for`, `--forget`,
+then `--target`. Question text can still pipe answers explicitly. Use
+`ep surveys preview-prompt` with sample answers to check what the model sees.
+The following check fails if the note is missing or the ID appears in either prompt.
+
+```bash
+ep surveys preview-prompt revised.ep comparison --answers '{"first_note":"floral","panel_id":"PRIVATE_390"}' --expect-text floral --forbid-text PRIVATE_390
+```
+
+To check several respondents at once, save named cases in a JSON file. Each case
+can include `scenario`, `traits`, and the full `answers` history. Only earlier
+answers are visible at each question in the survey's saved order.
+
+```json
+{"cases":[{"name":"morning","answers":{"first_note":"floral","panel_id":"PRIVATE_390"},"checks":[{"question":"first_note","forbid_text":["PRIVATE_390"]},{"question":"comparison","expect_text":["floral"],"forbid_text":["PRIVATE_390"]}]}]}
+```
+
+```bash
+ep surveys check-prompts revised.ep --cases cases.json --output results.csv
+```
+
+Put earlier answers in `answers`, keyed by the survey question names. For example, a source column called `first_impression` can supply the answer for a question called `opening`. Each check lists `unprovided_prior_answers` when its memory or templates reference an earlier question whose value was omitted. Conditional wording and skipped questions can make omissions intentional.
+
+The command renders locally without inference. A check can specify `scope` as
+`user`, `system`, or `either` (the default). Expectation failures return exit
+code 5, with all verdicts in the JSON details and the requested CSV.
+
+If the examples come from a table that changes each week, use field references
+in the same cases file. For example, the template below uses the CSV's visit ID
+as the case name and looks for that visitor's own tasting note in the comparison.
+
+```json
+{"cases":[{"name":{"$field":"visit_id"},"answers":{"first_note":{"$field":"note"}},"checks":[{"question":"comparison","expect_text":[{"$field":"note"}]}]}]}
+```
+
+```bash
+ep surveys check-prompts tasting.ep --cases template.json --rows visits.csv --output report.csv
+```
+
+To write a joinable CSV directly, add `--column case=visit_id --column question --column result`. The `result` field contains `pass` or `fail`. Optional `missing_text` and `forbidden_text_found` fields record the literals behind a failure.
+
+CSV preserves strings including leading zeros. A JSON array of records or a
+saved ScenarioList can supply typed values such as a list of checkbox answers.
+
+### Edit the inputs to a simulation
+
+Use `edit-item` with a local agent, scenario, or model list. Positions start at zero. A patch merges nested fields, so changing one trait or model parameter preserves its siblings. Insert without an index to append, or use `--remove --index N` to delete an item. Pass `--output` to write a separate list.
+
+```bash
+ep agents show people.ep --name 007
+ep agents edit-item people.ep --name 007 --patch '{"traits":{"depot":"East Quay"}}' --output revised.ep
+ep agents edit-item people.ep --index 0 --patch '{"traits":{"city":"Boston"}}'
+ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
+ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
+```
+
+The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.
+
+Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
+
+With a ScenarioList, `ep jobs build` returns a JSON warning when a field has no direct reference in the survey's question or instruction templates. For example, a question that uses `{{ product }}` with scenario columns `product` and `record_id` returns a warning with `"code": "UNREFERENCED_SCENARIO_FIELDS"` and `"fields": ["record_id"]`. The job is still saved. An ID used to join results can stay as metadata. A characteristic meant to influence an answer should reach the relevant question. The same advisory appears in the JSON from `ep jobs edit` and `ep run`. Analysis skips dynamic access to the whole scenario and functional questions, where the fields used can depend on runtime data.
+
+To check the saved price card, allocation total or dictionary answer fields, run
+`ep surveys questions pilot.ep`. For a question's complete stored settings, run
+`ep surveys questions pilot.ep --question day_passes`. Repeat `--question` for
+multiple items, or use `--full` for the whole questionnaire. The same commands
+read the questionnaire embedded in a Jobs or Results package.
+
 ### Enrich scenarios from a lookup table
 
 For a study where each visit needs the correct site's rate for the period, attach it before building the job. Each combination of the repeated `--on` fields must identify a single lookup row.
@@ -240,7 +395,12 @@ To read a survey in the terminal, print its Markdown questionnaire or save it fo
 ```bash
 ep surveys show survey.ep --markdown
 ep surveys show survey.ep --markdown --with-question-names --with-question-types > questionnaire.md
+ep surveys show results.ep --markdown --with-question-names --expand-options > appendix.md
 ```
+
+With JSON output, each routing rule includes its condition (`expression`) and
+its effect (`when_true`). For example, `Skip entry_method and continue at next_visit`
+means a matching respondent bypasses the locker-entry question.
 
 Use either heading flag independently. With both flags, a heading reads
 `3. [age] “What is your age?” (numerical)`. By default it reads `3. “What is your age?”`.
@@ -261,6 +421,38 @@ For example, a Yes/No question can display `○ No → Go to question 3`. The sk
 condition above the answer choices, even on a page by itself. More complex
 conditions appear at the question where they are evaluated. The flag writes Markdown
 directly to stdout on success. Omit it for the normal JSON summary.
+
+### Check routing against example interviews
+
+Write examples from the research brief before implementing its skip or stop rules. Each `expected_path` lists every question this respondent should see, in order, through the end. For a survey with consent and two follow-up routes, save a file named `paths.json`:
+
+```json
+{
+  "cases": [
+    {"name": "declines", "answers": {"consent": "No"}, "expected_path": ["consent"]},
+    {"name": "needs help", "answers": {"consent": "Yes", "rating": 0}, "expected_path": ["consent", "rating", "urgent", "closing"]},
+    {"name": "just above cutoff", "answers": {"consent": "Yes", "rating": 3.5}, "expected_path": ["consent", "rating", "routine", "closing"]}
+  ]
+}
+```
+
+```bash
+ep surveys check-paths survey.ep --cases paths.json
+```
+
+Supply answers for visited questions used in routing rules. Other answers are optional. Optional `scenario` and `agent` objects provide values for context-dependent rules. The checker uses only answers from questions reached so far and verifies the end of the interview. A mismatch returns exit code 5 and the first divergence for each failing case in `error.details`. For example, a broad fallback might send the “needs help” respondent from `rating` to `routine` when the brief requires `urgent`. Correct the rule and rerun the cases.
+
+To repair a checkbox follow-up, change the existing skip condition on the write-in question. This example shows the write-in whenever the respondent selected Other, including alongside another choice.
+
+```bash
+ep surveys show draft.ep
+ep surveys replace-rule draft.ep --question write_in --expression "'Other' not in {{ amenities.answer }}" --output final.ep
+ep surveys check-paths final.ep --cases paths.json
+```
+
+The edit preserves the rule’s priority, evaluation phase, and destination. If the question has several custom rules, select one using `--when before|after`, `--priority`, or `--match-expression` with the exact old condition. For an after-answer rule, `--next` can change the destination to another question or `EndOfSurvey`. Omit `--output` to update the source package.
+
+The check walks local, question-level skip and stop rules without inference. It compares question names in the survey’s fixed order. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.
 
 Set answer-option randomization on a survey with `set-option-randomization`. Repeat `--question` for each question; use `--pin-options` with a JSON object or a path to one when some options should stay in their original positions. This works for static choices and whole option lists resolved from scenarios or prior answers:
 
@@ -284,6 +476,51 @@ each scale; use `--clear` to remove the policy:
 ep surveys set-scale-direction-randomization survey.ep --question satisfaction
 ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
+```
+
+### Assign scenarios to their designated agents
+
+When each scenario has an owner, match its field to an agent trait. For example,
+a set of claims can have several rows assigned to one reviewer and none to another.
+
+```bash
+ep jobs build --survey intake.ep --agents reviewers.ep --scenarios claims.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
+```
+
+The agent field comes first. Use `agent.name` to match by the saved agent name.
+Each scenario must match exactly one agent. Text codes such as `07` and `007`
+are distinct. The job retains the original component lists and schedules the
+matches in scenario order, once per model. The JSON receipt reports the number
+of used and unused agents. On a missing or ambiguous match the error details
+identify the scenario rows, available ID fields and competing agent names.
+
+### Export the planned interview schedule
+
+For a saved local job, `ep inspect pilot.ep` returns two ready-to-run commands. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
+
+Use `ep jobs variants assigned.ep` to list the fields available across the saved
+schedule. To hand off a run sheet, select one column per piece of information
+the coordinator needs:
+
+```bash
+ep jobs variants assigned.ep --csv run-sheet.csv --column scenario.claim_id --column agent.name --column model.model
+```
+
+The CSV contains a row per planned interview in assignment order, including
+intentional repeats. Include `model.inference_service` when a model name is
+available through multiple providers. Use the same fields with `--group-by`
+to count combinations or `--unique-by` to reject duplicates. If a requested
+check fails, the command preserves any previous export. It runs locally.
+
+For a crossover study, include `iteration` (zero-based) and `treatment.condition`
+(the assigned name from the saved treatment policy). A blinded scenario may only
+contain a code. Read the round from the exported column because schedule order
+can group rows by scenario. To check a protocol that requires each participant
+to see each condition once on each model, run:
+
+```bash
+ep jobs variants tasting.ep --csv schedule.csv --column agent.name --column model.model --column iteration --column treatment.condition --column scenario.cup_code
+ep jobs variants tasting.ep --unique-by agent.name --unique-by model.model --unique-by treatment.condition
 ```
 
 ### Review saved survey revisions
@@ -462,6 +699,24 @@ Use `ep inspect survey.ep --markdown` for the same quick, paged look you would g
 any study object. Use `ep surveys show survey.ep --markdown` to read or export the
 whole questionnaire, or to include question names, types, or all dropdown choices.
 
+## Rehearse a saved job with scripted responses
+
+A rehearsal exercises routing, option order, answer decoding and validation using a local test model. Give each question that will be asked a scripted reply. For example, if `station` is a coded multiple-choice question and `reason` is free text, save this as `replies.json`.
+
+```json
+{"station": 1, "reason": "Step-free route"}
+```
+
+Check the second interview's decoded station against the study brief, or run the same replies over every assignment and save the actual prompts and answers.
+
+```bash
+ep jobs test-case jobs.ep --interview-index 1 --responses replies.json --expect '{"station":"Creek"}'
+ep jobs test-case jobs.ep --all --iterations 2 --responses replies.json --output rehearsal.ep
+ep results select --file rehearsal.ep --column scenario.line --column answer.station
+```
+
+The rehearsal substitutes test models for both job and per-question models. A skipped question can omit its reply. A failed check identifies the interview, question and mismatch, exits with code 5 and preserves any existing output. Omit `--iterations` to use the job's saved treatment schedule.
+
 ## Run with language models
 
 For hosted execution, configure an Expected Parrot account and API key as described in [Managing Keys](/en/latest/api_keys). Check authentication and connectivity:
@@ -614,6 +869,7 @@ The draw samples roster entries without replacement within each joint cell and s
 Use results commands on saved files:
 
 ```bash
+ep results check-assignments results.ep --against study.ep -n 2 --by agent.name --by scenario.site --by model.model -o assignment-exceptions.csv
 ep results columns --file results.ep
 ep results select --file results.ep \
   --column answer.feedback --column model.model --limit 5

@@ -9,6 +9,7 @@ import shlex
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import UUID
+from shlex import quote
 
 import click
 
@@ -20,6 +21,7 @@ from edsl.cli_shared import (
     load_any_object,
     load_git_object,
     markdown_page,
+    package_content_warning,
     output,
     raw_output_written,
     save_edsl_object,
@@ -31,6 +33,7 @@ def register(app: click.Group) -> None:
     @click.argument("target")
     @click.option(
         "--ref",
+        "--commit",
         help="Inspect a saved revision of a local .ep file (commit, tag or HEAD~1). Use ep log to list commits. With --save, write a fresh copy.",
     )
     @click.option(
@@ -78,6 +81,7 @@ def register(app: click.Group) -> None:
         \b
         Examples:
           ep inspect survey.ep
+          ep inspect survey.ep --ref HEAD~1 --markdown
           ep inspect survey.ep --ref HEAD~1 --save pilot.ep
           ep inspect agents.ep --sample 5
           ep inspect results.ep --sample 10
@@ -143,12 +147,40 @@ def register(app: click.Group) -> None:
                     )
                 obj = load_git_object(source, ref=ref, sync_coop=False)
             if markdown:
+                from edsl.jobs import Jobs
+
                 rendered = markdown_page(obj, page, page_size)
+                if isinstance(obj, Jobs) and ref is None and Path(target).exists():
+                    rendered += (
+                        "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
+                        "list the assignment fields:\n\n    "
+                        + _list_schedule_fields(target)
+                    )
                 if save_path:
                     _save_inspected(obj, save_path, ref)
                 click.echo(rendered)
                 return
             data = _summary(obj, sample=sample, target=target)
+            local_file = ref is None and target != "-" and Path(target).exists()
+            if data["object_type"] == "Jobs" and local_file:
+                data["commands"] = {
+                    **data.get("commands", {}),
+                    **_schedule_commands(obj, target, data["assignment_mode"]),
+                }
+            if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
+                source = quote(target)
+                data = {
+                    "commands": {
+                        "show_by_name": f"ep agents show {source} --name NAME",
+                        "edit_by_name": f"ep agents edit-item {source} --name NAME --patch PATCH_JSON --output OUTPUT.ep",
+                        **data.pop("commands", {}),
+                    },
+                    **data,
+                }
+            if local_file and isinstance(data.get("stored_survey"), dict) and data["object_type"] == "Results":
+                data["stored_survey"]["compare_command"] = (
+                    f"ep results check-survey {quote(target)} --against JOB_OR_SURVEY"
+                )
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
                 review = f"ep results review {shlex.quote(local_target)}"
@@ -174,7 +206,13 @@ def register(app: click.Group) -> None:
                     }
             from edsl.language_models.output_token_policy import token_limit_warnings
 
-            model_warnings = token_limit_warnings(getattr(obj, "models", []))
+            warnings = [
+                {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
+                for message in token_limit_warnings(getattr(obj, "models", []))
+            ]
+            mismatch = package_content_warning(obj, target, ref=ref)
+            if mismatch:
+                warnings.append(mismatch)
             if ref is not None:
                 data["revision"] = {
                     "ref": ref,
@@ -187,13 +225,7 @@ def register(app: click.Group) -> None:
                 data["saved"] = _save_inspected(obj, save_path, ref)
                 if raw_output_written(data["saved"]):
                     return
-            output(
-                data,
-                warnings=[
-                    {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
-                    for message in model_warnings
-                ],
-            )
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -366,11 +398,20 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "agent_count": _safe_len(getattr(obj, "agents", None)),
                 "scenario_count": _safe_len(getattr(obj, "scenarios", None)),
                 "model_count": _safe_len(getattr(obj, "models", None)),
+                **obj.assignment_summary(),
+                "rehearsal_command": "ep jobs variants JOBS_FILE --help",
                 "output_token_policies": [
                     model_token_policy(model) for model in obj.models
                 ],
             }
         )
+    elif class_name == "Evaluation":
+        data.update({
+            "question_names": list(obj.survey.question_names),
+            "scenario_count": len(obj.scenarios), "agent_count": len(obj.agents),
+            "models": [{"service": model.service_name, "model": model.model} for model in obj.models],
+            "scenario_fields": sorted({key for scenario in obj.scenarios for key in scenario}),
+        })
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
         answers = [c for c in columns if c.startswith("answer.")]
@@ -403,6 +444,16 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         path = Path(str(obj))
         data["repr"] = str(path) if path.exists() else repr(obj)
 
+    if class_name in {"Jobs", "Results"}:
+        survey = getattr(obj, "survey", None)
+        if survey is not None:
+            data["stored_survey"] = {
+                "question_count": len(survey.questions),
+                "sample_questions": [
+                    {"question_name": q.question_name, "question_type": q.question_type,
+                     "question_text": q.question_text} for q in survey.questions[:sample]
+                ],
+            }
     return data
 
 
@@ -448,6 +499,32 @@ def _agent_summary(agent) -> dict:
         "instruction": agent.instruction,
         "instruction_source": "explicit" if agent.set_instructions else "default",
         "codebook": jsonable(agent.codebook or {}),
+    }
+
+
+def _list_schedule_fields(path: str) -> str:
+    return f"ep jobs variants -- {quote(path)}"
+
+
+def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
+    """Suggest an ordered schedule export using identifiers present across the roster."""
+    columns = []
+    if assignment_mode != "stored_interviews":
+        if job.scenarios:
+            for key in sorted(k for k in job.scenarios[0] if isinstance(k, str)):
+                if (key == "id" or key.endswith("_id")) and all(
+                    scenario.get(key) is not None for scenario in job.scenarios
+                ):
+                    columns.append(f"scenario.{key}")
+        if job.agents and all(agent.name is not None for agent in job.agents):
+            columns.append("agent.name")
+    columns.append("model.model")
+    if assignment_mode == "treatment_schedule":
+        columns.extend(("iteration", "treatment.condition"))
+    flags = " ".join(f"--column {quote(field)}" for field in columns)
+    return {
+        "list_schedule_fields": _list_schedule_fields(path),
+        "export_schedule_csv": f"ep jobs variants --csv schedule.csv {flags} -- {quote(path)}",
     }
 
 

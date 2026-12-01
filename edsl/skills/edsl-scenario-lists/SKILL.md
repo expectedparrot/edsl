@@ -6,6 +6,14 @@ tags: [edsl, reference]
 
 # EDSL ScenarioList
 
+For a custom sampling or analysis script, export the records with `ep scenarios show frame.ep --limit 0 -o rows.json`. Work with the JSON array, then write the selected records through `ep scenarios create --from-json selected.json -o selected.ep`. Reopen the output with `ep validate --file selected.ep --type scenario_list`. In Python, use `ScenarioList.git.load(path, sync_coop=False)` and `ScenarioList(rows).git.save(output_path, sync_coop=False)` when the script needs native EDSL types.
+
+To revise one item in a saved list, run `ep scenarios edit-item scenarios.ep --index 0 --patch '{"city":"Boston"}'`. Use `--insert` to append or insert an item and `--remove --index N` to delete one. Add `--output revised.ep` to keep the original.
+
+To verify a saved dataset against arithmetic or eligibility rules, run `ep scenarios check-rows data.ep --require bounds "0 <= low <= high <= eligible"`. Repeat `--require NAME EXPRESSION` for each independent check. When a rule applies only to some records, use `--require-if NAME WHEN EXPRESSION`, for example `--require-if stock "active" "units > 0"`. The report counts skipped rows for each rule. Add `--id-field` when a reviewer needs record identifiers. The CLI checks every row. For a complete audit file, pass `--limit 0`. Otherwise the report lists up to 20 failed rows and sets `truncated` when there are more.
+
+For an analyst handoff, select the fields to release with `ep scenarios transform source.ep --select participant_code --select score --fresh-package -o partner.ep`. This writes the selected rows with their original types into a single-revision file, excluding the codebook and earlier drafts. Inspect the rows and run `ep log partner.ep` before sharing.
+
 For portable document inputs, run `ep scenarios create --from-file A.pdf --from-file B.pdf --file-key artwork -o proofs.ep`. If a CSV or XLSX already assigns files to records, use `ep scenarios create --from-csv handoff/placements.csv --file-column artwork -o placements.ep`. Add `--id-field placement` to identify every missing reference by record. Run `ep scenarios files placements.ep --id-field placement --limit 0` to verify the embedded bytes by row, field and SHA-256. Each named cell holds a path relative to the table's folder. The saved scenario contains the original file bytes. Reference `{{ scenario.artwork }}` in each question that uses it.
 
 For newline-delimited records such as a downloaded event log, use `ep scenarios create --from-jsonl events.jsonl -o events.ep`. To keep a subset at import, add `--filter "not is_preview"` when the input includes that boolean field. The command reports how many rows it kept and excluded.

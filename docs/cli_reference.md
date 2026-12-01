@@ -221,6 +221,28 @@ edsl push prompt.json --alias research-brief --visibility private
 edsl inspect prompt.json
 ```
 
+## Rehearse a saved job
+
+A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.
+
+```bash
+ep jobs variants study.ep --group-by scenario.arm --unique-by agent.name --expect-interviews 16
+```
+
+Without `--group-by`, the command lists the assignment fields available throughout the schedule. Each group reports its assignment values, size and first interview index. Check the arm sizes against the design. Use `scenario.employee_id` when the respondent ID lives on the scenario. Repeat `--unique-by` for a composite key such as panelist and case. These checks cover the observed IDs. Confirm membership against the intended roster separately when required. Group on all fields that define the versions of interest.
+
+For example, if the short arm starts at interview 3 and the long arm at interview 0, check both prompts and both boundaries.
+
+```bash
+ep jobs preview-prompt study.ep count --interview-index 3 --expect-comments false --forbid-text "explain"
+ep jobs preview-prompt study.ep count --interview-index 0 --expect-comments false --forbid-text "explain"
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":4}' --expect '{"count":4}'
+ep jobs test-case study.ep --interview-index 3 --responses '{"count":5}' --expect-rejection count
+ep jobs test-case study.ep --interview-index 0 --responses '{"count":5}' --expect '{"count":5}'
+```
+
+Use the expected answer type for your question. String labels on a multiple-choice count return a string. When only whole totals are valid, also try `--responses '{"count":2.5}' --expect-rejection count`. Answer repair can accept a reply by converting it to an allowed value. The rejection check requires an answer-validation failure on the named question. An accepted answer, skipped question, or unrelated interview error fails the check. The comment flag checks the question setting. Read the rendered prompts for custom wording and inspect retained raw responses when disclosure matters. These commands exercise local EDSL model interviews.
+
 ## Remote Jobs
 
 ```bash
@@ -334,6 +356,8 @@ Session listing returns one page at a time (50 by default, up to 200). Its respo
 
 ## Results
 
+Use `ep results check-survey pilot.ep web.ep --against approved.ep` to compare archived instruments in one call. The reference can be a Survey, Jobs, or Results file. If any definitions differ, the command returns exit 5 and identifies every comparison by its source path in `error.details`, including files that match. Check the scenario or recorded prompt separately when a question uses templated wording.
+
 ```bash
 ep results columns results.ep
 ep results select results.ep --column "answer.*"
@@ -357,6 +381,28 @@ EDSL_RUN_LIVE_CLI_TESTS=1 EDSL_LIVE_HUMAN_SURVEY_UUID=<uuid> pytest -q tests/tes
 ```
 
 Live tests are read-only by default and use an existing human survey. The API does not currently support deleting human surveys through the client, so cleanup is not exposed as a CLI command.
+
+## Rate the items a respondent selected
+
+Given a checkbox named `used`, add a matrix with a row for every selection.
+
+```bash
+ep surveys add-question library.ep --question-type matrix --question-name ratings --question-text 'How was each service?' --param 'question_items={{ used.answer }}' --option Poor --option Fair --option Good --option Excellent
+```
+
+Use repeated `--question-item` for fixed row labels. If a saved matrix wraps the
+checkbox answer in a one-element list, `ep validate --file library.ep` returns
+a `NESTED_MATRIX_ROWS` warning. Pass the JSON object from the warning's `patch`
+field to `ep surveys update-question library.ep ratings --patch`.
+
+Rehearse two different ratings in a local test interview. The test checks the
+decoded answers and requires no provider calls.
+
+```bash
+ep jobs build --survey library.ep --output test-job.ep
+replies='{"used":["Printing","Story time"],"ratings":{"Printing":"Poor","Story time":"Excellent"}}'
+ep jobs test-case test-job.ep --responses "$replies" --expect "$replies"
+```
 
 ## Pagination
 

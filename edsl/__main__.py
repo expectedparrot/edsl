@@ -205,6 +205,7 @@ def results(ctx):
 
     \b
     Examples:
+      ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
@@ -246,7 +247,7 @@ def jobs(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["build", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
+            "commands": ["build", "edit", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
             "help": "Use 'ep jobs <command> --help' for details.",
         })
 
@@ -304,7 +305,15 @@ def scenarios(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def surveys(ctx):
-    """Create and inspect Survey objects.
+    """Create, edit and inspect Survey objects.
+
+    Edit an existing question with ep surveys update-question. For an AI interview,
+    --interview-guide-file reads the moderator's text and --max-turns sets its
+    length. Use --output to save a separate revision. Reopen the saved settings
+    with ep surveys questions.
+
+    For web survey styling and respondent settings, use ep humanize schema create.
+    Use --base-schema approved.json --append-css designer.css to extend a theme.
 
     In a simulated survey, quote a previous answer exactly with
     {{ prior.answer | verbatim }}. An ordinary pipe allows nested Jinja expansion.
@@ -316,6 +325,7 @@ def surveys(ctx):
     Examples:
       ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
       ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
+      ep surveys add-instruction survey.ep --name cue --text cue.txt --for-question rating --output revised.ep
       ep surveys questions survey.ep
       ep surveys find-revisions survey.ep --question '{"question_text":"Why?"}'
       ep surveys diff survey.ep
@@ -385,6 +395,7 @@ def humanize(ctx):
 
     \b
     Examples:
+      ep humanize schema create --survey survey.ep --base-schema approved.json --append-css designer.css -o pilot.json
       ep humanize create --survey survey.ep --name "Customer feedback"
       ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email
       ep humanize list

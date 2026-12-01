@@ -1,4 +1,5 @@
 import json
+import shlex
 
 import pytest
 from click.testing import CliRunner
@@ -7,6 +8,7 @@ from edsl import (
     Agent,
     AgentList,
     Collection,
+    JudgmentModel,
     Jobs,
     Model,
     ModelList,
@@ -89,6 +91,7 @@ def test_all_package_types_and_prompt(tmp_path):
         job.scenarios,
         job.survey,
         collection,
+        job.survey.to_evaluation().by(JudgmentModel()),
         Results.example(),
     ]
     assert {type(obj).__name__ for obj in objects} == set(GIT_OBJECT_MODULES)
@@ -101,7 +104,12 @@ def test_all_package_types_and_prompt(tmp_path):
         for file in (package, serialized):
             result = inspect(file, "--page-size", "2")
             assert result.exit_code == 0, result.output
-            assert result.output.rstrip() == object_markdown(obj, page_size=2)
+            body = result.output.rstrip()
+            if isinstance(obj, Jobs):
+                body, marker, footer = body.partition("\n\nTo audit the planned interviews")
+                assert marker
+                assert shlex.split(footer.splitlines()[-1]) == ["ep", "jobs", "variants", "--", str(file)]
+            assert body == object_markdown(obj, page_size=2)
     assert "**Answers**" in objects[-1].to_markdown()
     assert "12345678-1111-2222-3333-123456789abc" in collection.to_markdown()
     assert "**Service**" in job.models.to_markdown()

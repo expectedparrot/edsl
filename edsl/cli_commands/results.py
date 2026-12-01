@@ -10,7 +10,7 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_results_object, output, private_output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
 
 
 def _validate_sheet_name(name):
@@ -246,7 +246,9 @@ def _review(
         for row in rows[:max_rows]
     ]
     try:
-        cost = _bounded(results_obj.compute_job_cost(), text_chars)
+        from edsl.results.cost_reconciliation import recorded_costs
+
+        cost = recorded_costs(results_obj)["actual_cost_usd"]
     except Exception:
         cost = None
     return {
@@ -265,6 +267,59 @@ def _review(
             "max_rows": max_rows, "max_columns": max_columns,
             "max_values": max_values, "text_chars": text_chars,
         },
+    }
+
+
+def _survey_differences(expected, recorded):
+    # Compare their JSON representation: e.g. serialized page bounds can be lists
+    # or tuples depending on which file format carried the identical instrument.
+    expected_data, recorded_data = (
+        json.loads(json.dumps(survey.to_dict(add_edsl_version=False)))
+        for survey in (expected, recorded)
+    )
+
+    # Job and Results archives may restore Pydantic model properties in different
+    # orders. JSON Schema treats the list of required property names as a set.
+    for data in (expected_data, recorded_data):
+        for question in data["questions"]:
+            schema = question.get("pydantic_model_schema")
+            if isinstance(schema, dict) and isinstance(schema.get("required"), list):
+                schema["required"].sort()
+
+    def changed_fields(a, b):
+        return sorted(
+            key for key in a.keys() | b.keys()
+            if key not in a or key not in b
+            or json.dumps(a[key], sort_keys=True) != json.dumps(b[key], sort_keys=True)
+        )
+
+    sections = changed_fields(expected_data, recorded_data)
+    if not sections:
+        return {}
+    wanted, found = (
+        {q["question_name"]: q for q in data["questions"] if "question_name" in q}
+        for data in (expected_data, recorded_data)
+    )
+    changed = []
+    for name in sorted(wanted.keys() & found.keys()):
+        fields = changed_fields(wanted[name], found[name])
+        if fields:
+            changed.append({
+                "question": name,
+                "differences": {
+                    field: {
+                        side: _bounded(question[field], 600)
+                        for side, question in (("expected", wanted[name]), ("recorded", found[name]))
+                        if field in question
+                    }
+                    for field in fields
+                },
+            })
+    return {
+        "different_survey_fields": sections,
+        "missing_questions": sorted(wanted.keys() - found.keys()),
+        "extra_questions": sorted(found.keys() - wanted.keys()),
+        "changed_questions": changed,
     }
 
 
@@ -315,6 +370,65 @@ def register(results_group: click.Group) -> None:
     from .results_sql import results_sql
 
     results_group.add_command(results_sql)
+
+    from .results_assignments import check_assignments
+
+    results_group.add_command(check_assignments)
+
+    @results_group.command("check-survey")
+    @click.argument("results_paths", metavar="RESULTS_FILE...", required=True, nargs=-1,
+                    type=click.Path(exists=True))
+    @click.option("--against", required=True, type=click.Path(exists=True),
+                  help="Expected instrument in a local Survey, Jobs, or Results file.")
+    def check_survey(results_paths, against):
+        """Compare the recorded survey in each Results file with one reference.
+
+        ep results check-survey pilot.ep web.ep --against approved.ep
+
+        Compare stored definitions, including questions, instructions, rules and
+        memory. For templated questions, inspect the accompanying scenario values
+        or recorded prompts to establish the actual offer in each study.
+        """
+        from edsl import Jobs, Results, Survey
+
+        try:
+            reference = load_any_object(against, preview=True)
+            expected = reference.survey if isinstance(reference, (Jobs, Results)) else reference
+            if expected is None and isinstance(reference, (Jobs, Results)):
+                error("MISSING_SURVEY", f"{against} has no stored survey definition.",
+                      suggestion="Choose a reference file with a saved questionnaire.", exit_code=EXIT_VALIDATION)
+            if not isinstance(expected, Survey):
+                error("UNSUPPORTED_OBJECT", f"Expected a Survey, Jobs, or Results reference in {against}.",
+                      exit_code=EXIT_USAGE)
+
+            comparisons = []
+            for path in results_paths:
+                recorded = load_any_object(path, preview=True)
+                if not isinstance(recorded, Results):
+                    error("UNSUPPORTED_OBJECT", f"Expected Results in {path}.", exit_code=EXIT_USAGE)
+                if recorded.survey is None:
+                    error("MISSING_SURVEY", f"{path} has no stored survey definition.",
+                          suggestion="Inspect saved question_text columns or prompts for individual records.",
+                          exit_code=EXIT_VALIDATION)
+                differences = _survey_differences(expected, recorded.survey)
+                comparisons.append({
+                    "results_path": path, "expected_path": against, "survey_matches": not differences,
+                    **(differences or {"question_count": len(recorded.survey.questions)}),
+                })
+
+            mismatches = sum(not comparison["survey_matches"] for comparison in comparisons)
+            if mismatches:
+                message = (f"The survey in {results_paths[0]} differs from the instrument in {against}."
+                           if len(comparisons) == 1 else
+                           f"{mismatches} of {len(comparisons)} recorded surveys differ from {against}.")
+                error("SURVEY_MISMATCH", message, details=comparisons, exit_code=EXIT_VALIDATION,
+                      suggestion="Use each results_path and survey_matches value to identify the matching files. Review changed questions before comparing responses.")
+            if len(comparisons) == 1:
+                output(comparisons[0])
+            else:
+                output({"expected_path": against, "survey_matches": True, "comparisons": comparisons})
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     @results_group.command("columns")
     @_results_input(check_exists=False)
@@ -709,19 +823,35 @@ def register(results_group: click.Group) -> None:
         """
         try:
             import math
+            from edsl.results.cost_reconciliation import recorded_costs
             from edsl.results.job_cost_calculator import JobCostCalculator
 
             results_obj = load_results_object(file_path, sync_coop=False)
             evidence = JobCostCalculator(results_obj).recorded_cost_evidence(issue_limit)
+            report = recorded_costs(results_obj)
             cost = results_obj.compute_job_cost()
-            warnings = []
+            messages = []
+            if report["actual_cost_usd"] is None:
+                message = "The saved responses establish only a subtotal. Consult the original run accounting for a total."
+                if report["unknown_cache_status_calls"]:
+                    message = (
+                        f"{report['unknown_cache_status_calls']} responses lack a cache-hit flag. "
+                        f"Their recorded prices total ${report['known_value_unknown_cache_status_usd']:.6f} "
+                        f"with {report['unpriced_unknown_cache_status_calls']} unpriced. "
+                        "Those amounts cannot be assigned to cache hits or new charges from this file. "
+                        "Leave the actual total unknown."
+                    )
+                messages.append(message)
             if evidence["issue_count"] or evidence["rows_without_evidence"]:
-                warnings.append(
-                    "Incomplete response cost evidence. The legacy cost field assumes missing "
-                    "cache flags are fresh and sums numeric prices. Use by_cache_status for "
-                    "amounts supported by the saved records. A missing price is unknown, including for a cache hit."
+                messages.append(
+                    "The legacy cost field assumes missing cache flags are fresh and sums numeric prices. "
+                    "Use by_cache_status for amounts supported by the saved records. "
+                    "A missing price is unknown, including for a cache hit."
                 )
-            output({"cost": cost if math.isfinite(cost) else None, **evidence}, warnings=warnings)
+            warnings = (
+                [{"code": "INCOMPLETE_COST_METADATA", "message": " ".join(messages)}] if messages else []
+            )
+            output({"cost": cost if math.isfinite(cost) else None, **evidence, **report}, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:

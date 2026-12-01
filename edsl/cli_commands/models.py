@@ -298,6 +298,10 @@ def register(app: click.Group) -> None:
             warnings=warnings,
         )
 
+    from . import list_edits
+
+    list_edits.register(models, "ModelList")
+
     @models.command("export")
     @click.argument("file_path", type=click.Path(exists=True))
     @click.option("--column", multiple=True, help="Column to include, in order. Repeat to select several.")
