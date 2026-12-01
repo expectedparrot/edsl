@@ -16,6 +16,35 @@ def flagged(value):
     return str(value).lower() in ("true", "on", "1", "yes")
 
 
+def simple_choice_draw(q, raw):
+    """Return (shuffle all, subset size) for a static single-answer MC layout."""
+    policy = raw.get("Randomization")
+    if (
+        q.type != "single_choice"
+        or not isinstance(policy, dict)
+        or set(policy) - {"Type", "Advanced", "TotalRandSubset"}
+        or policy.get("Advanced")
+        or any(
+            raw.get(k)
+            for k in ("DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic")
+        )
+        or any(flagged(c.get("TextEntry")) for c in choice_definitions(raw).values())
+    ):
+        return False, None
+    count = policy.get("TotalRandSubset")
+    if policy.get("Type") == "All" and count in (None, ""):
+        return True, None
+    if (
+        policy.get("Type") == "SubSet"
+        and str(count).isascii()
+        and str(count).isdecimal()
+    ):
+        size = int(count)
+        if 1 <= size <= len(q.choices):
+            return False, size
+    return False, None
+
+
 @dataclass
 class CheckboxChoices:
     choices: dict[str, str]

@@ -17,7 +17,7 @@ from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
 from .questions import convert_item, display, labels, make_name
 from .capabilities import QSFDiagnostic
-from .choices import CheckboxChoices
+from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
 from .skips import install_block_skips, predicate
 from .treatment import (
@@ -414,6 +414,7 @@ class _Compiler:
         self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
 
     def question(self, q, raw):
+        shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",
             "QuestionJS",
@@ -427,7 +428,9 @@ class _Compiler:
             "DefaultChoices",
             "ChoiceDisplayLogic",
         ):
-            if key == "Randomization" and shuffles_all_choices(raw):
+            if key == "Randomization" and (
+                shuffle or sample_size or shuffles_all_choices(raw)
+            ):
                 continue
             if raw.get(key):
                 self.report(q.id, key, "source question setting requires review")
@@ -492,7 +495,7 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            items = convert_item(q, raw, name, notes)
+            items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
@@ -503,6 +506,8 @@ class _Compiler:
         for note in notes:
             self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
+            if shuffle:
+                self.shuffled_questions.append(item.question_name)
             if item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {
                     c.id: label for c, label in zip(q.choices, labels(q.choices))

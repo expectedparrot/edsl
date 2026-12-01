@@ -79,7 +79,7 @@ def labels(choices):
     ]
 
 
-def convert_item(q, raw, name, notes):
+def convert_item(q, raw, name, notes, *, option_sample_size=None):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
     qtype = raw.get("QuestionType")
@@ -244,7 +244,9 @@ def convert_item(q, raw, name, notes):
         ]
         if len(entry) > 1:
             notes.append("Additional write-in choice fields require review")
-        kwargs = {}
+        kwargs = (
+            {"option_sample_size": option_sample_size} if option_sample_size else {}
+        )
         if q.type == "multi_choice":
             kwargs["exclusive_options"] = [
                 label

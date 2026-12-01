@@ -24,6 +24,19 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 - **Exclusive checkbox.** In QID125 of the longitudinal diet survey, source choice 7 is exclusive and reads “None of the above”. The local model validator rejects this choice together with another answer. `report.checkboxes[name].encode(answer)` recovers selected source IDs and write-in text, including QID125’s choice 8. [Source survey](https://osf.io/2j54x/) · [EDSL #2843](https://github.com/expectedparrot/edsl/issues/2843)
 - **Rank with attached values.** QID6 in the travel pilot asks for ten rankings and an amount for each trip. The native answer carries an ordered `ranking` and a `choice_values` dictionary keyed by option label. The importer reads the ten numeric bounds (0 through 500). Use `report.rankings[name].decode_response(rank_cells, value_cells)` and `encode_response(answer)` with original choice IDs for both column sets. Humanize currently has no per-choice rank input. [Source survey](https://osf.io/ag57m/) · [EDSL #2844](https://github.com/expectedparrot/edsl/issues/2844)
 
+## Choice sampling and routed question order
+
+The importer maps simple `All` and `SubSet` layouts on static single-answer
+choice questions. In the movie/vacuum study the local model runner shows all 30
+options for QID4 and QID6 and draws three from 30 for QID5 and QID7. Results
+retain the displayed labels. Each label maps to its choice ID and recode in the
+normalized source. The enclosing balanced flow still needs review.
+[Source QSF](https://osf.io/rjefs/) · [Randomization inventory](https://github.com/expectedparrot/edsl/issues/2845)
+
+Native EDSL also supports routing before and after a permuted block of independent
+questions. QSF block-randomization settings still produce an import diagnostic.
+[PreventCure design and validation cases](https://github.com/expectedparrot/edsl/issues/2823)
+
 ## A limitation resolved in the converter
 
 Exact top-three and top-five ranks already work in `QuestionRank`. The importer reads equal consecutive-choice bounds, applies simple all-choice shuffling per interview, and maps the ordered labels to source IDs. Unequal or missing bounds need review. For source CSVs, associate the columns with the original choice IDs before calling `report.rankings[name].decode(cells)`; specify `blank="NA"` for an export that uses that sentinel.

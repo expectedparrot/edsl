@@ -651,7 +651,11 @@ ep surveys show survey.ep
 ep validate --file survey.ep
 ```
 Required questions count toward `--sample-size`; questions outside the eligible pool are always asked. Each respondent/scenario/iteration gets one sample shared across model variants. Results expose sampled and omitted questions under `randomization.*`.
-Question-order blocks contain at least two contiguous, independent questions in declared order. Custom branching, internal piping or memory dependencies, and instructions inside a block are not supported. `questions_to_randomize` continues to randomize answer options. Humanize currently reports a capability error for surveys with question-order blocks or question sampling.
+Question-order blocks contain at least two contiguous, independent questions in
+declared order. A rule can stop before the block, bypass the whole block, or
+branch on its named answers at the exit. An exit rule belongs to the declared
+last slot. Jumps into the middle, internal piping or memory dependencies, and
+instructions inside a block are rejected. `questions_to_randomize` continues to randomize answer options. Humanize currently reports a capability error for surveys with question-order blocks or question sampling.
 
 If validation fails, correct the reported problem before running the object.
 

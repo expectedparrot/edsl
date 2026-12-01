@@ -602,3 +602,70 @@ def test_unknown_attached_rank_validation_keeps_source_identity():
         and "ValidEmailAddress" in d.message
         for d in report.diagnostics
     )
+
+
+@pytest.mark.parametrize(
+    "policy,expected",
+    [
+        ({"Type": "SubSet", "TotalRandSubset": "1"}, 1),
+        ({"Type": "SubSet", "TotalRandSubset": "3"}, None),
+        ({"Type": "SubSet", "TotalRandSubset": "1", "Advanced": {"Fixed": [7]}}, None),
+    ],
+)
+def test_simple_single_choice_subset_and_unsupported_variants(policy, expected):
+    data = instrument()
+    data["SurveyElements"][1]["Payload"]["Randomization"] = policy
+    report = import_qsf(data)
+    question = report.survey["consent"]
+    assert question.option_sample_size == expected
+    assert question.question_options == ["Oui", "Non"]
+    assert any(d.feature == "Randomization" for d in report.diagnostics) == (
+        expected is None
+    )
+
+
+def test_movie_vacuum_source_draws():
+    from pathlib import Path
+    import os
+
+    directory = os.environ.get("EDSL_QSF_CORPUS")
+    if not directory:
+        pytest.skip("Set EDSL_QSF_CORPUS to the OSF downloads directory")
+    report = import_qsf(
+        Path(directory) / "3tmb6/rjefs/Choice_Self_Expression_Study_3.qsf"
+    )
+    sources = {q.id: q for q in report.source.questions}
+    names = {q["qid"]: q["edsl_names"][0] for q in report.questions if q["edsl_names"]}
+    for qid, size in (("QID4", 30), ("QID5", 3), ("QID6", 30), ("QID7", 3)):
+        question = report.survey[names[qid]]
+        assert len(question.question_options) == 30
+        assert question.option_sample_size == (3 if size == 3 else None)
+        assert (question.question_name in report.survey.questions_to_randomize) == (
+            size == 30
+        )
+        source_ids = {
+            label: choice.id
+            for label, choice in zip(question.question_options, sources[qid].choices)
+        }
+        assert len(set(source_ids.values())) == 30
+        # Run the arm in isolation. Balanced assignment to arms is a separate flow policy.
+        arm = report.survey.subset(question.question_name)
+
+        def first_option(user_prompt, system_prompt, files_list):
+            return json.dumps(
+                min((s for s in source_ids if s in user_prompt), key=user_prompt.index)
+            )
+
+        row = arm.by(Model("test", func=first_option)).run(
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            cache=False,
+            stop_on_exception=True,
+        )[0]
+        shown = row["randomization"]["option_orders"][question.question_name]
+        assert len({source_ids[label] for label in shown}) == size
+        assert source_ids[row.answer[question.question_name]] == source_ids[shown[0]]
+    assert not any(
+        d.feature == "Randomization" and d.source_id in names
+        for d in report.diagnostics
+    )

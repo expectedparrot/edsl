@@ -248,3 +248,69 @@ def test_randomized_question_order_runs_with_local_test_models():
         assert result["randomization"]["exposure_order"] == orders[0]
         assert set(result.answer) == set(orders[0])
         assert set(result.answer.values()) == {"local answer"}
+
+
+def test_routed_order_block_in_native_interviews(tmp_path, monkeypatch):
+    import itertools
+    import random
+
+    names = ["consent", "natural", "rating", "menu_a", "menu_b", "done"]
+    survey = Survey([QuestionFreeText(question_name=n, question_text=n) for n in names])
+    survey.add_stop_rule("consent", "{{ consent.answer }} == 'no'")
+    survey.add_rule("consent", "{{ consent.answer }} == 'bypass'", "done")
+    survey.add_rule(
+        "rating",
+        "{{ natural.answer }} == 'yes' and {{ rating.answer }} == 'high'",
+        "menu_b",
+    )
+    survey.add_rule("menu_a", "True", "done")
+    survey.randomize_question_order("filters", ["natural", "rating"])
+    path = tmp_path / "routed.ep"
+    survey.git.save(path)
+    survey = Survey.git.load(path)
+
+    seeds = itertools.cycle([0, 1])
+    monkeypatch.setattr(random, "getrandbits", lambda bits: next(seeds))
+    for consent, rating, menu in [
+        ("no", "high", None),
+        ("bypass", "high", None),
+        ("yes", "high", "menu_b"),
+        ("yes", "low", "menu_a"),
+    ]:
+        replies = dict.fromkeys(names, "ok")
+        replies.update(consent=consent, natural="yes", rating=rating)
+        results = survey.by(Model("test", canned_response=replies)).run(
+            n=2,
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exception=True,
+        )
+        orders = set()
+        for row in results:
+            history = row["randomization"]
+            order = history["planned_question_order"][1:3]
+            expected = ["consent"]
+            if menu:
+                expected += order + [menu]
+                orders.add(tuple(order))
+                assert row.answer["natural"] == "yes" and row.answer["rating"] == rating
+            if consent != "no":
+                expected.append("done")
+            assert history["exposure_order"] == expected
+            assert {q for q in names if row.answer.get(q) is not None} == set(expected)
+        if menu:
+            assert orders == {("natural", "rating"), ("rating", "natural")}
+
+
+def test_rule_cannot_enter_middle_of_permutation():
+    survey = make_survey().add_rule("intro", "True", "fairness")
+    with pytest.raises(SurveyError, match="jumps into the middle"):
+        survey.randomize_question_order("attitudes", ["trust", "fairness"])
+
+
+def test_before_rule_cannot_read_its_own_answer():
+    survey = make_survey().add_skip_rule("age", "{{ age.answer }} == 'skip'")
+    with pytest.raises(SurveyError, match="before delivery"):
+        survey.randomize_question_order("attitudes", ["trust", "fairness"])

@@ -2281,11 +2281,29 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
-        if plan["blocks"] and self.rule_collection.non_default_rules:
-            raise SurveyError(
-                "Question-order blocks do not yet support custom skip, stop, "
-                "or jump rules."
-            )
+            first = self.question_names.index(members[0])
+            last = self.question_names.index(members[-1])
+            for rule in self.rule_collection.non_default_rules:
+                if rule.before_rule and rule.current_q in rule.named_questions_by_index:
+                    raise SurveyError(
+                        f"A before-rule on {self.question_names[rule.current_q]!r} "
+                        "reads its own answer before delivery."
+                    )
+                if first <= rule.current_q <= last:
+                    # An after-rule on the declared last slot is an exit rule.
+                    # Navigation only consults it for tasks downstream of the block.
+                    if rule.current_q == last and not rule.before_rule:
+                        continue
+                    raise SurveyError(
+                        f"A custom skip or branch inside question-order block {name!r} "
+                        "could run before its answers are available. Route around "
+                        "the whole block or branch at its exit."
+                    )
+
+                if rule.next_q is not EndOfSurvey and first < rule.next_q <= last:
+                    raise SurveyError(
+                        f"Rule jumps into the middle of question-order block {name!r}."
+                    )
 
         # A permutation is valid only when no member depends on another member.
         names_by_index = {i: q.question_name for i, q in enumerate(self.questions)}
@@ -2294,31 +2312,31 @@ class Survey(Base):
             for index, name in enumerate(sequence_names)
             if name is not None
         }
-        dependencies = self.dag()
-        for child_index, parents in dependencies.items():
+        block_by_member = {
+            member: block for block in plan["blocks"] for member in block["questions"]
+        }
+        for child_index, parents in self.dag().items():
             child = names_by_index.get(child_index)
+            block = block_by_member.get(child)
+            if not block:
+                continue
+            members = block["questions"]
             for parent_index in parents:
                 parent = names_by_index.get(parent_index)
-                if child in claimed and parent in claimed:
+                if parent in members:
                     raise SurveyError(
                         "Question-order block cannot be permuted because "
                         f"{child!r} depends on {parent!r}."
                     )
-                if child in claimed and parent in position_by_name:
-                    block = next(
-                        item
-                        for item in plan["blocks"]
-                        if child in item["questions"]
+                if (
+                    parent in position_by_name
+                    and position_by_name[parent] > position_by_name[members[-1]]
+                ):
+                    raise SurveyError(
+                        f"Question-order block {block['name']!r} cannot be "
+                        f"permuted because {child!r} depends on later "
+                        f"question {parent!r}."
                     )
-                    block_positions = [
-                        position_by_name[name] for name in block["questions"]
-                    ]
-                    if position_by_name[parent] > max(block_positions):
-                        raise SurveyError(
-                            f"Question-order block {block['name']!r} cannot be "
-                            f"permuted because {child!r} depends on later fixed "
-                            f"question {parent!r}."
-                        )
 
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""

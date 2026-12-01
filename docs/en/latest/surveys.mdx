@@ -247,6 +247,37 @@ remote job offload and Humanize deployments do not support it; a survey with
 the policy is rejected before either unsupported path starts. The local runner
 can still use an API proxy for model calls.
 
+## Show a random subset of answer choices
+
+Use `option_sample_size` on a multiple-choice question to draw from its answer
+choices when the model reaches it. For example, to show three movies from a list
+supplied by the scenario:
+
+```python
+from edsl import QuestionMultipleChoice
+
+pick = QuestionMultipleChoice(
+    question_name="pick",
+    question_text="Which movie would you watch?",
+    question_options="{{ scenario.movies }}",
+    option_sample_size=3,
+    use_code=True,
+)
+```
+
+The local runner samples uniformly without replacement after resolving the
+list. A static list or a prior list answer also works. The pool must contain at
+least the requested number of distinct choices. Sampling and pinning choices
+cannot be combined. Each interview stores a seed so repeated renders reproduce
+the same choices in the same order. Code zero selects the first displayed
+choice. Results record the list under `question_options.pick` and
+`randomization.option_orders`. A skipped question has no displayed order.
+
+To set the same policy from the CLI, pass `--param option_sample_size=3` to
+`ep surveys create` or `ep surveys add-question`. Sampling currently requires
+local model execution. To rehearse either option sampling or a routed question-order
+block, use the local runner with a test model.
+
 ## Sample questions per respondent
 Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
 ```python
@@ -269,7 +300,13 @@ survey.randomize_question_order(
 )
 ```
 
-V1 preserves the named memory plan and rejects internal piping or memory dependencies, custom skip/stop/jump rules, and instructions between block members. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
+A consent rule can end the interview before the block. A forward jump can enter
+the first slot or bypass the whole block. An after-rule on the declared last
+slot runs at block exit and can use every member’s named answer, regardless of
+which question was presented last. For example, a follow-up can check both
+`trust.answer` and `fairness.answer`. Rules originating inside the block at
+any other slot, jumps into its middle, internal piping or memory dependencies,
+and instructions between block members are rejected. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
 
 ## Prepare a run

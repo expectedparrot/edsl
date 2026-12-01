@@ -1783,17 +1783,24 @@ class Jobs(MarkdownPreviewMixin, Base):
             self._logger.info("offload_execution=True - using full remote execution")
 
         if (
-            getattr(self.survey, "scale_direction_randomization", None) is not None
-            and self.run_config.parameters.offload_execution
+            self.run_config.parameters.offload_execution
             and not self.run_config.parameters.disable_remote_inference
         ):
             from .exceptions import JobsRunError
 
-            raise JobsRunError(
-                "Scale-direction randomization is not supported by full remote job "
-                "offload yet. Run locally with disable_remote_inference=True or "
-                "offload_execution=False."
-            )
+            local_policy = None
+            if getattr(self.survey, "scale_direction_randomization", None) is not None:
+                local_policy = "Scale-direction randomization"
+            elif any(
+                getattr(q, "option_sample_size", None) for q in self.survey.questions
+            ):
+                local_policy = "Option sampling"
+            if local_policy:
+                raise JobsRunError(
+                    f"{local_policy} is not supported by full remote job "
+                    "offload yet. Run locally with disable_remote_inference=True or "
+                    "offload_execution=False."
+                )
 
         # Use new parameter (use_api_proxy) to determine if we should enable proxy mode
         if self.run_config.parameters.use_api_proxy:
