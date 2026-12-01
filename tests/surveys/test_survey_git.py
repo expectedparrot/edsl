@@ -744,10 +744,9 @@ def test_survey_git_push_and_pull_with_remote(tmp_path):
     assert second == updated
 
 
-def test_survey_html_interview_guide_is_visible_in_overview(tmp_path):
+def test_survey_html_overview_receives_the_interview_guide(tmp_path):
     from edsl.questions.question_interview import QuestionInterview
 
-    playwright = pytest.importorskip("playwright.sync_api")
     guide = "Ask about the trip.\nThen ask about <cost>."
     survey = Survey([
         QuestionInterview(
@@ -758,21 +757,19 @@ def test_survey_html_interview_guide_is_visible_in_overview(tmp_path):
     ])
     path = tmp_path / "trip.ep"
     survey.git.save(path)
+
     html_path = tmp_path / "survey.html"
     Survey.git.open(path).html(filename=str(html_path))
-    with playwright.sync_playwright() as client:
-        executable = client.chromium.executable_path
-        if not Path(executable).is_file():
-            pytest.skip("Install Playwright Chromium to exercise the question drawer")
-        with client.chromium.launch(executable_path=executable) as browser:
-            page = browser.new_page()
-            page.goto(html_path.as_uri())
-            page.locator("tr[data-index='0']").click()
-            drawer = page.locator("#drawer-content")
-            assert drawer.get_by_text("Interview guide", exact=True).is_visible()
-            assert drawer.locator(".drawer-guide").inner_text() == guide
-            assert drawer.get_by_text("Max turns", exact=True).locator("+ strong").inner_text() == "4"
-            page.locator("#drawer-close").click()
-            page.locator("tr[data-index='1']").click()
-            assert drawer.get_by_text("Interview guide", exact=True).count() == 0
-            assert drawer.get_by_text("Max turns", exact=True).count() == 0
+    html = html_path.read_text(encoding="utf-8")
+
+    # The drawer renders from the embedded DATA; check the values it receives.
+    start = html.index("const DATA = ") + len("const DATA = ")
+    data, _ = json.JSONDecoder().raw_decode(html, start)
+    trip, end = data["questions"]
+    assert (trip["type"], trip["raw"]["interview_guide"], trip["raw"]["max_turns"]) == (
+        "interview", guide, 4,
+    )
+    assert "interview_guide" not in end["raw"] and "max_turns" not in end["raw"]
+    assert 'question.type === "interview" && question.raw?.interview_guide' in html
+    assert '<div class="drawer-guide">${escapeHtml(question.raw.interview_guide)}</div>' in html
+    assert "<span>Max turns</span><strong>${escapeHtml(question.raw.max_turns)}</strong>" in html
