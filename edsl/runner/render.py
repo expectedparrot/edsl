@@ -453,15 +453,7 @@ class RenderService:
     def _resolved_question(prompt_constructor: PromptConstructor) -> dict[str, Any]:
         """Serialize the exact runtime-resolved question used for the prompt."""
 
-        from ..invigilators.question_template_replacements_builder import (
-            QuestionTemplateReplacementsBuilder,
-        )
-
-        builder = QuestionTemplateReplacementsBuilder.from_prompt_constructor(
-            prompt_constructor
-        )
-        replacements = builder.build_replacement_dict(prompt_constructor.question.data)
-        rendered = prompt_constructor.question.render(replacements, return_dict=True)
+        rendered = prompt_constructor.question_instruction_builder.render_question()
         return _question_from_data_with_presentation_order(rendered).to_dict()
 
     def _render_with_objects(
