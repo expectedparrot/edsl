@@ -139,9 +139,10 @@ If an assignment unit includes iterations, `planned_iterations` must match the r
 
 ## Randomize a linear scale's direction
 
-`QuestionLinearScale` displays options in their declared order. For a model-run
-experiment, you can randomize whether each selected scale appears in that order
-or in reverse. The numeric values and their labels stay together: if `1` means
+`QuestionLinearScale` displays options in their declared order, which may run
+low to high or high to low. For a model run or a [human survey](#in-a-human-survey),
+you can randomize whether each selected scale appears in that order or in
+reverse. The numeric values and their labels stay together: if `1` means
 "Very dissatisfied", it still means that when the display starts at `5`. This
 changes presentation order; it does not reverse-score responses.
 
@@ -203,6 +204,33 @@ agent/scenario/iteration assignment. `scale_direction_seeds` records the draw
 seeds for audit. The ordinary interview `randomization.assignment_id` remains
 unique to each model interview.
 
+### In a human survey
+
+Publish the survey with the policy as usual (see [Humanize](/en/latest/humanize)).
+Each response gets its own draw: a respondent who leaves and comes back sees
+the same directions, and a respondent who takes the survey again gets a new
+draw. A preview draws again each time it opens, so you can check both
+directions. Scales answered by a model inside the survey follow the policy too.
+
+Responses you retrieve record the draw in the same columns as a model run:
+
+```python
+results = coop.get_human_survey_responses("your-human-survey-uuid")
+results.select(
+    "agent.response_uuid",
+    "answer.satisfaction",
+    "randomization.scale_directions",
+    "randomization.scale_direction_seeds",
+    "randomization.scale_direction_assignment_id",
+    "question_options.satisfaction_question_options",
+)
+```
+
+Each result row is one response. `scale_direction_assignment_id` is the
+response's ID, because nothing else shares its draw.
+`question_options.satisfaction_question_options` shows the values in the order
+the respondent saw them.
+
 ### Save or edit the policy with the CLI
 
 The survey policy is serialized with JSON and `.ep` surveys. Set it on a saved
@@ -222,10 +250,9 @@ Remove the policy with `--clear`:
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
-This policy currently applies to model runs through the local runner. Full
-remote job offload and Humanize deployments do not support it; a survey with
-the policy is rejected before either unsupported path starts. The local runner
-can still use an API proxy for model calls.
+Model runs apply this policy through the local runner. Full remote job offload
+does not support it, and a job whose survey has the policy is rejected before
+offload starts. The local runner can still use an API proxy for model calls.
 
 ## Sample questions per respondent
 Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
