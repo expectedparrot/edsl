@@ -282,6 +282,8 @@ class PromptConstructor:
         current_answers: dict,
         memory_plan: "MemoryPlan",
         prompt_plan: Optional["PromptPlan"] = None,
+        *,
+        remembered_question_texts: Optional[dict[str, str]] = None,
     ):
         """
         Initialize a new PromptConstructor with all necessary components.
@@ -315,6 +317,7 @@ class PromptConstructor:
         self.model = model
         self.current_answers = current_answers
         self.memory_plan = memory_plan
+        self.remembered_question_texts = remembered_question_texts or {}
         self.prompt_plan = prompt_plan or PromptPlan()
 
         # Storage for variables captured during template processing
@@ -720,19 +723,26 @@ class PromptConstructor:
         if self._is_cost_estimation_mode():
             return Prompt(text="")
 
-        memory_prompt = Prompt(text="")
-        if self.memory_plan is not None:
-            # Create memory prompt
-            memory_template = self.create_memory_prompt(self.question.question_name)
+        if self.memory_plan is None:
+            return Prompt(text="")
+        return self.create_memory_prompt(self.question.question_name)
 
-            # Get render data
-            render_data = self.scenario | self.prior_answers_dict()
+    def _remembered_question_text(self, name: str, template: str) -> str:
+        """Use the recorded wording, or reconstruct it for answers without a snapshot."""
+        if name in self.remembered_question_texts:
+            return self.remembered_question_texts[name]
 
-            # Render the prompt
-            rendered_memory = memory_template.render(render_data)
-            memory_prompt += rendered_memory
+        from ..prompts import Prompt
 
-        return memory_prompt
+        if not any(marker in template for marker in ("{{", "{%", "{#")):
+            return Prompt(template).render({}).text
+        question = self.survey.question_names_to_questions().get(name, self.question)
+        builder = QuestionTemplateReplacementsBuilder(
+            self.scenario, question, self.prior_answers_dict(), self.agent
+        )
+        return (
+            Prompt(template).render(builder.build_replacement_dict(question.data)).text
+        )
 
     def _is_cost_estimation_mode(self) -> bool:
         """
@@ -781,7 +791,9 @@ class PromptConstructor:
             'Before the question you are now answering, you already answered the following question(s):          Question: Do you like school?  Answer: Prior answer'
         """
         result = self.memory_plan.get_memory_prompt_fragment(
-            question_name, self.current_answers
+            question_name,
+            self.current_answers,
+            resolve_text=self._remembered_question_text,
         )
 
         return result

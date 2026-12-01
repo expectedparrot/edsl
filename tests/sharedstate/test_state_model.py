@@ -177,3 +177,21 @@ def test_results_shared_state_round_trip():
     }
     restored = Results.from_dict(results.to_dict())
     assert restored.shared_state == results.shared_state
+
+
+def test_move_keeps_state_write_after_its_answer():
+    from edsl import QuestionFreeText
+    from edsl.sharedstate.exceptions import SharedStateAuthoringError
+
+    poll = SharedStateMap(SharedState(poll=activity_poll())).by("family").poll
+    choice = QuestionMultipleChoice(
+        question_name="activity", question_text="Which activity?", question_options=list(ACTIVITIES)
+    )
+    confirm = QuestionFreeText(question_name="confirm", question_text="Any comments?")
+    survey = Survey([
+        choice, confirm, poll.vote(voter="respondent", activity=choice.answer)
+    ])
+    before = survey.to_dict()
+    with pytest.raises(SharedStateAuthoringError, match="unavailable answers"):
+        survey.move_question("confirm", 0)
+    assert survey.to_dict() == before

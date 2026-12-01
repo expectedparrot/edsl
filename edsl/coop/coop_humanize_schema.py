@@ -1688,12 +1688,49 @@ def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
     }
 
 
+def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> list[str]:
+    """Report actual selectable values outside static, enforced numerical bounds."""
+    from fractions import Fraction
+    from math import isfinite
+
+    if question.permissive:
+        return []
+    if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
+        return [f"{question.question_name}: specify finite slider endpoints and step."]
+    # The browser's range input starts its grid at min. A displayed maximum
+    # between grid points is not an answer the respondent can select.
+    first, limit, step = (Fraction(str(v)) for v in (slider.min, slider.max, slider.step))
+    last = first + ((limit - first) // step) * step
+    messages = []
+    for endpoint, bound, side in (
+        (first, question.min_value, "minimum"),
+        (last, question.max_value, "maximum"),
+    ):
+        # Templated bounds depend on the respondent's scenario or earlier answers.
+        if not isinstance(bound, (int, float)) or (isinstance(bound, float) and not isfinite(bound)):
+            continue
+        threshold = bound if isinstance(bound, int) else Fraction(str(bound))
+        outside = endpoint < threshold if side == "minimum" else endpoint > threshold
+        if outside:
+            value = int(endpoint) if endpoint.denominator == 1 else float(endpoint)
+            messages.append(
+                f"{question.question_name}: the slider offers {value}, outside the "
+                f"question's {side} of {bound}. Adjust the slider {side} or review "
+                "the questionnaire's answer bounds."
+            )
+    return messages
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
+    *,
+    warnings: Optional[list[str]] = None,
 ) -> None:
     """
     Validate a humanize schema against the survey.
+
+    Pass a list to collect advisory diagnostics about selectable slider answers.
 
     Validates overall structure with HumanizeSchema, then for each question in
     the schema validates that entry with the humanize model class for that
@@ -1714,9 +1751,13 @@ def validate_humanize_schema(
     # FreeTextHumanizeSchema).
     for question_name in validated_schema.questions:
         if question_name not in questions:
+            names = survey.question_names
+            available = ", ".join(names[:12]) or "(none)"
+            if len(names) > 12:
+                available += f", … ({len(names)} total)"
             raise HumanizeSchemaValidationError(
                 f"Humanize schema references question {question_name!r}, "
-                "which is not in the survey."
+                f"which is not in the survey. Available question names: {available}."
             )
         q: QuestionType = questions[question_name]
         if not isinstance(q, QuestionBase):
@@ -1741,6 +1782,9 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
+            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+                warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     # Paging by group is a claim about the survey's structure, not about any one
     # question, so it is checked once at the end with the whole survey in hand.

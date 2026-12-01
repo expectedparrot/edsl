@@ -268,11 +268,13 @@ class ResultsSerializer:
 
         # Result rows
         for result in self.results.data:
-            # An older archive may have no cache evidence at all. Keep its
-            # immutable payload stable when reopened and saved again.
-            yield json.dumps(result.to_dict(
-                add_edsl_version=True, include_cache_info=bool(result.get("cache_used_dict"))
-            ))
+            # The package and JSONL readers restore these flags from each row.
+            # Keep legacy rows without cache evidence byte-compatible.
+            row = result.to_dict(
+                add_edsl_version=True,
+                include_cache_info=bool(result.get("cache_used_dict")),
+            )
+            yield json.dumps(row)
 
     def to_jsonl(
         self,

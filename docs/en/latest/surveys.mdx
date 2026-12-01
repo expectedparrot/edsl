@@ -358,7 +358,7 @@ renamed.codebook()
 
 | Task | Method and behavior |
 | --- | --- |
-| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. |
+| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
 | Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
 | Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
 | Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders a flow diagram and may require Graphviz. |
@@ -376,6 +376,16 @@ ep surveys add-instruction menu.ep --name budget --text budget.txt --for-questio
 ```
 
 The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
+
+## Prepare a translation worksheet
+
+To give a translator a blank worksheet from a saved survey, run the following command.
+
+```bash
+ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
+```
+
+Each row carries the saved question or instruction ID, an optional scale-point code, the original wording and an empty translation cell. The worksheet follows the authored question and instruction order and includes stems, text choices, matrix rows and scale anchors. It preserves line breaks and template expressions such as `{{ city }}`. The command reports dynamic choice templates that need review with actual study data. Messages configured separately on a human survey deployment live in the deployment settings.
 
 ## Import, save, and reuse
 

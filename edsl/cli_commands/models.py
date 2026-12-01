@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 import click
 from platformdirs import user_cache_path
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_REMOTE, EXIT_USAGE, error, output, raw_output_written, save_edsl_object
+from edsl.cli_shared import EXIT_ERROR, EXIT_REMOTE, EXIT_USAGE, error, load_any_object, output, private_output, raw_output_written, save_edsl_object
 
 
 MODEL_CATALOG_CACHE_TTL_SECONDS = 3600
@@ -131,6 +132,32 @@ def _working_models(coop, *, refresh: bool, ttl_seconds: int) -> tuple[list[dict
     }
 
 
+def _inspection_parameters(value):
+    """Keep generation settings visible while masking authentication overrides."""
+    if isinstance(value, list):
+        return [_inspection_parameters(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            normalized = str(key).lower().replace("-", "_")
+            sensitive = normalized in {"authorization", "token", "cookie", "headers", "extra_headers"}
+            sensitive = sensitive or normalized.endswith(
+                ("api_key", "apikey", "auth_token", "access_token", "refresh_token", "password", "secret")
+            )
+            result[key] = "***" if sensitive else _inspection_parameters(item)
+        return result
+    return value
+
+
+def saved_model_settings(model) -> dict:
+    saved = model.to_dict(add_edsl_version=False)
+    return {
+        "model_name": saved["model"],
+        "service_name": saved["inference_service"] if "inference_service" in saved else saved["service_name"],
+        "parameters": _inspection_parameters(saved["parameters"]),
+    }
+
+
 def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
     # ep models
@@ -146,7 +173,7 @@ def register(app: click.Group) -> None:
     @click.option("--limit", type=click.IntRange(1, 100), default=None, help="Return at most this many models.")
     @click.option("--refresh", is_flag=True, help="Bypass the one-hour model-catalog cache.")
     def models(ctx, service, search, works_with_text, works_with_images, sort_by, limit, refresh):
-        """List and create model lists.
+        """List available models, create model lists, or export saved settings.
 
         \b
         Examples:
@@ -155,6 +182,7 @@ def register(app: click.Group) -> None:
           ep models --search gpt --text --sort input-price --limit 10
           ep models --vision --sort name
           ep models create --model gpt-4o --output models.ep
+          ep models export models.ep --output lineup.csv
         """
         if ctx.invoked_subcommand and ctx.invoked_subcommand != "*":
             return
@@ -273,6 +301,55 @@ def register(app: click.Group) -> None:
     from . import list_edits
 
     list_edits.register(models, "ModelList")
+
+    @models.command("export")
+    @click.argument("file_path", type=click.Path(exists=True))
+    @click.option("--column", multiple=True, help="Column to include, in order. Repeat to select several.")
+    @click.option("--output", "-o", "output_path", type=click.Path(path_type=Path), required=True)
+    def models_export(file_path, column, output_path):
+        """Write a CSV of saved ModelList settings in lineup order.
+
+        Include model_name, service_name, and all saved generation parameters
+        by default. A parameter absent from one model has an empty cell.
+
+        \b
+        Examples:
+          ep models export models.ep --output lineup.csv
+          ep models export models.ep --column model_name --column temperature --output temperatures.csv
+        """
+        from edsl.language_models import ModelList
+
+        if Path(file_path).resolve() == output_path.resolve():
+            error("USAGE_ERROR", "Choose a different output path from the source ModelList.", exit_code=EXIT_USAGE)
+        try:
+            models = load_any_object(file_path, preview=True)
+            if not isinstance(models, ModelList):
+                error("USAGE_ERROR", f"Expected a ModelList, found {type(models).__name__}.", exit_code=EXIT_USAGE)
+            identity = ("model_name", "service_name")
+            available = dict.fromkeys(identity)
+            rows = []
+            for model in models:
+                settings = saved_model_settings(model)
+                row = {key: settings[key] for key in identity}
+                for key, value in settings["parameters"].items():
+                    # Escape reserved names and the escape prefix itself.
+                    name = f"parameters.{key}" if key in identity or key.startswith("parameters.") else key
+                    row[name] = json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
+                    available.setdefault(name)
+                rows.append(row)
+            unknown = [key for key in column if key not in available]
+            if unknown:
+                error("USAGE_ERROR", f"Unknown columns: {', '.join(unknown)}.",
+                      suggestion=f"Choose from {', '.join(available)}.", exit_code=EXIT_USAGE)
+            fields = list(column or available)
+            with private_output(output_path) as temporary:
+                with temporary.open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+                    writer.writeheader()
+                    writer.writerows(rows)
+            output({"path": str(output_path), "format": "csv", "columns": fields, "row_count": len(rows)})
+        except Exception as exc:
+            error("EXPORT_ERROR", f"Could not export model settings: {exc}", exit_code=EXIT_ERROR)
 
     @models.command("create")
     @click.option("--model", "models", multiple=True, help="Model name. Repeat for multiple models.")

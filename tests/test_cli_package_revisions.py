@@ -21,7 +21,7 @@ def test_inspect_and_list_questions_at_an_earlier_commit(tmp_path):
         result = runner.invoke(app, [*command, str(path), "--ref", sha[:9]])
         assert result.exit_code == 0, result.output
         info = json.loads(result.output)["data"]
-        assert info["commit"] == sha
+        assert info.get("revision", info)["commit"] == sha
         assert info[key][0]["question_text"] == "Approved wording"
     md = runner.invoke(app, ["inspect", str(path), "--commit", "HEAD~1", "--markdown"])
     assert md.exit_code == 0 and "Approved wording" in md.output

@@ -144,16 +144,20 @@ class QuestionInstructionPromptBuilder:
         base_prompt = self._create_base_prompt()
         _t1 = _time.time()
 
-        # Enrich with options
+        # Option templates are rendered before the outer question prompt.
+        # Keep their literal fragments protected until both stages finish.
+        from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+        fragments = VerbatimFragments()
         enriched_prompt = self._enrich_with_question_options(
             prompt_data=base_prompt,
             scenario=self.scenario,
-            prior_answers_dict=self.prior_answers_dict,
+            prior_answers_dict={**self.prior_answers_dict, CONTEXT_KEY: fragments},
         )
         _t2 = _time.time()
 
         # Render prompt
-        rendered_prompt = self._render_prompt(enriched_prompt)
+        rendered_prompt = self._render_prompt(enriched_prompt, fragments)
         _t3 = _time.time()
 
         # Validate template variables
@@ -293,7 +297,7 @@ class QuestionInstructionPromptBuilder:
 
         return prompt_data
 
-    def _render_prompt(self, prompt_data: Dict) -> "Prompt":
+    def _render_prompt(self, prompt_data: Dict, fragments=None) -> "Prompt":
         """Renders the prompt using the replacement dictionary.
 
         Args:
@@ -320,6 +324,11 @@ class QuestionInstructionPromptBuilder:
                 replacement_dict[name] = local
         _t1 = _time.time()
 
+        # Render with dict
+        if fragments is not None:
+            from ..utilities.verbatim import CONTEXT_KEY
+
+            replacement_dict[CONTEXT_KEY] = fragments
         rendered_prompt = prompt_data["prompt"].render(replacement_dict)
         rendered_prompt, self.rendered_files = files.resolve(rendered_prompt)
         _t2 = _time.time()
