@@ -647,3 +647,139 @@ def test_browser_storage_denied_or_corrupt(exported, offline_chrome):
                     == "bad json"
                 )
             context.close()
+
+
+def test_dashboard_sync_receipts_and_file_fallback(exported, tmp_path, offline_chrome):
+    from playwright.sync_api import expect
+
+    html, identity = exported
+    archive = collection(identity)
+    first = archive["sessions"][0]
+    second = dict(first, session_id=str(uuid4()))
+    unfinished = dict(
+        first,
+        session_id=str(uuid4()),
+        status="in_progress",
+        answers={},
+        current_question="consent",
+        draft="Yes",
+        completed_at=None,
+    )
+    archive["sessions"].extend([second, unfinished])
+    archive["session_count"] = 3
+    source = tmp_path / "field.json"
+    source.write_text(json.dumps(archive))
+
+    protocol = "edsl.offline-sync.v1"
+    endpoint = "https://api.expectedparrot.com/api/v0/offline-survey-sync"
+    cors = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "authorization, content-type",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    }
+    available = False
+    uploads = []
+    code = "test-survey-upload-code"
+
+    def service(route):
+        req = route.request
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=cors)
+        if req.method == "GET":
+            assert req.url == endpoint and "authorization" not in req.headers
+            return route.fulfill(
+                json={"protocol": protocol if available else "other"}, headers=cors
+            )
+        assert req.method == "POST"
+        if req.headers["authorization"] == "Bearer expired":
+            return route.fulfill(status=403, headers=cors)
+        assert req.headers["authorization"] == "Bearer " + code
+        batch = req.post_data_json
+        assert batch["survey_id"] == identity["survey_id"]
+        assert all(s["status"] == "completed" for s in batch["sessions"])
+        ids = [s["session_id"] for s in batch["sessions"]]
+        assert len(ids) == batch["session_count"]
+        uploads.append(ids)
+        receipt = {
+            "protocol": protocol,
+            **identity,
+            "imported": [],
+            "duplicates": [],
+            "conflicts": [],
+        }
+        if len(uploads) == 1:
+            return route.abort("connectionreset")
+        elif len(uploads) == 2:
+            # A partial receipt must leave the entire batch pending.
+            receipt["imported"] = ids[:1]
+        elif len(uploads) == 3:
+            receipt.update(duplicates=ids[:1], conflicts=ids[1:])
+        else:
+            receipt["imported"] = ids
+        route.fulfill(json=receipt, headers=cors)
+
+    chromium, channel = offline_chrome
+    with chromium.launch(channel=channel) as browser:
+        ctx = browser.new_context()
+        ctx.route(endpoint, service)
+        page = ctx.new_page()
+        page.goto(html.as_uri())
+        expect(page.locator("#sync-status")).to_contain_text("unavailable")
+        expect(page.locator("#sync-send")).to_be_disabled()
+        expect(page.locator("#archive")).to_be_enabled()
+        assert (
+            page.get_by_role("link", name="Expected Parrot").get_attribute("href")
+            == "https://www.expectedparrot.com/"
+        )
+        assert page.locator(".brand img").evaluate(
+            "img => img.complete && img.naturalWidth > 0"
+        )
+        page.locator("#file").set_input_files(source)
+        expect(page.locator("#sync-count")).to_contain_text("2 completed awaiting sync")
+        available = True
+        page.get_by_text("Check connection", exact=True).click()
+        expect(page.locator("#sync-status")).to_contain_text("Connected")
+        send = page.get_by_role("button", name="Sync completed interviews")
+        expect(send).to_be_disabled()
+        page.get_by_label("Survey upload code").fill("expired")
+        send.click()
+        expect(page.locator("#sync-result")).to_contain_text("Check the upload code")
+        expect(page.locator("#sync-key")).to_have_value("")
+        page.get_by_label("Survey upload code").fill(code)
+        assert not uploads
+        send.click()
+        expect(page.locator("#sync-result")).to_contain_text("Unconfirmed interviews")
+        expect(page.locator("#sync-count")).to_have_text(
+            "0 synced · 2 completed awaiting sync"
+        )
+        send.click()
+        expect(page.locator("#sync-result")).to_contain_text("missing session IDs")
+        expect(page.locator("#sync-count")).to_have_text(
+            "0 synced · 2 completed awaiting sync"
+        )
+        send.click()
+        expect(page.locator("#sync-result")).to_contain_text(second["session_id"])
+        expect(page.locator("#sync-count")).to_have_text(
+            "1 synced · 1 completed awaiting sync"
+        )
+        page.reload()
+        expect(page.locator("#sync-count")).to_have_text(
+            "1 synced · 1 completed awaiting sync"
+        )
+        expect(page.locator("#sync-key")).to_have_value("")
+        page.get_by_label("Survey upload code").fill(code)
+        send.click()
+        expect(page.locator("#sync-count")).to_have_text(
+            "2 synced · 0 completed awaiting sync"
+        )
+        assert uploads == [[first["session_id"], second["session_id"]]] * 3 + [
+            [second["session_id"]]
+        ]
+        assert code not in page.evaluate("JSON.stringify(localStorage)")
+        with page.expect_download() as downloaded:
+            page.locator("#archive").click()
+        output = tmp_path / "after-sync.json"
+        downloaded.value.save_as(output)
+        assert json.loads(output.read_text())["sessions"] == archive["sessions"]
+        assert code not in output.read_text()
+        ctx.close()

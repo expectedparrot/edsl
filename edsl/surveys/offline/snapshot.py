@@ -381,6 +381,17 @@ def export_html(survey, filename, **kwargs):
         "<", r"\u003c"
     )
     template = (ASSETS / "app.html").read_text(encoding="utf-8")
+    template = template.replace(
+        "SYNC_ENDPOINT", "https://api.expectedparrot.com/api/v0/offline-survey-sync"
+    ).replace(
+        "EP_LOGO_DATA",
+        base64.b64encode(
+            (ASSETS.parent / "assets/expected_parrot_logo.png").read_bytes()
+        ).decode(),
+    )
+    template = template.replace(
+        "/* SYNC_RUNTIME */", (ASSETS / "app.sync.js").read_text(encoding="utf-8")
+    )
     html = template.replace(
         "/* OFFLINE_RUNTIME */", (ASSETS / "app.js").read_text(encoding="utf-8")
     )

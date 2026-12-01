@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src SYNC_ENDPOINT; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Offline survey</title>
 <style>/* RESPONDENT_STYLES */</style>
@@ -21,12 +21,17 @@ fieldset {border:0;margin:0 0 1rem;padding:0} legend,p.wording {white-space:pre-
 #collection {margin:.75rem 0 1.25rem} pre {white-space:pre-wrap;overflow-wrap:anywhere} [hidden] {display:none!important}
 details {margin-top:1rem;border-top:1px solid #dae2db;padding-top:1rem} summary {cursor:pointer;font-weight:650}
 details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4f6f2}
+.brand {display:inline-flex;align-items:center;gap:.5rem;color:#17332f;font-weight:650;text-decoration:none}
+.brand img {width:4rem;height:auto}
+button:disabled, input:disabled {background:#e5e7e6;color:#646865;border-color:#c3c8c4;cursor:not-allowed}
+#sync-key {padding:.55rem;border:1px solid #73857c;border-radius:.3rem;width:min(100%,24rem)}
+#sync-result {overflow-wrap:anywhere}
 }
 </style>
 </head>
 <body>
 <div id="fieldwork" inert>
-<header><h1 id="title"></h1></header>
+<header><a class="brand" href="https://www.expectedparrot.com/" target="_blank" rel="noopener noreferrer"><img src="data:image/png;base64,EP_LOGO_DATA" alt="" width="100" height="56">Expected Parrot</a><h1 id="title"></h1></header>
 <main>
 <section id="dashboard">
 <h2>Interview collection</h2>
@@ -36,6 +41,15 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 </section>
 <section id="interview" hidden></section>
 <p id="notice" role="status" aria-live="polite"></p>
+<section id="sync-panel" data-endpoint="SYNC_ENDPOINT">
+<h2>Sync with Expected Parrot</h2>
+<p id="sync-status" role="status">Checking connection…</p>
+<label for="sync-key">Survey upload code</label>
+<input id="sync-key" type="password" autocomplete="off" spellcheck="false" disabled>
+<button id="sync-send" class="primary" disabled>Sync completed interviews</button>
+<button id="sync-check" type="button">Check connection</button>
+<p id="sync-count"></p><p id="sync-result" role="status"></p>
+</section>
 </main>
 <footer>
 <h2>Fieldwork files</h2>
@@ -64,6 +78,7 @@ details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4
 <script type="application/json" id="archive-schema">ARCHIVE_SCHEMA</script>
 <script type="application/json" id="edsl-survey">OFFLINE_SNAPSHOT</script>
 <script>/* RESPONDENT_RUNTIME */</script>
+<script>/* SYNC_RUNTIME */</script>
 <script>/* OFFLINE_RUNTIME */</script>
 </body>
 </html>

@@ -33,3 +33,7 @@ ep results select --file responses.ep --column 'answer.*' --column agent.fieldwo
 Check the CLI envelope's `status` and `warnings`. The receipt counts new, imported, duplicate and unfinished sessions. Subsequent imports into the same package append new completed interviews and skip identical session IDs. A version mismatch, invalid archive or conflicting completed session aborts the batch. Inspect `error.details` for the affected archives or IDs and retain the originals for review.
 
 To recover the Survey definition alone, run `ep surveys import-offline survey.html -o restored-survey.ep`. To inspect the archive JSON Schema for this release, run `ep surveys offline-archive-schema`.
+
+## Optional dashboard sync
+
+The dashboard checks for a compatible Expected Parrot sync endpoint. When it is available, enter a survey-specific upload code and choose **Sync completed interviews**. An acknowledged duplicate counts as synced. Conflicting IDs need review. Retrying an interrupted upload uses the original session IDs. If sync is disabled or the researcher has no upload code, use the JSON archive and local import commands above. All interviews remain in the archive after a sync.

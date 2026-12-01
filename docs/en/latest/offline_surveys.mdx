@@ -30,6 +30,16 @@ To continue another day, open the distributed HTML, import the latest archive, a
 
 Browser imports compare records by session UUID. Identical records are skipped. Different records with the same UUID are reported for review. The existing record stays in place. When two conflicting records are both new, that ID is withheld. Keep the original archives when reviewing conflicts. To restore a newer backup separately, open the same HTML in a different browser profile and import the archive.
 
+## Sync completed interviews to Expected Parrot
+
+When you open the dashboard, it checks whether the Expected Parrot sync service supports this survey app's upload protocol. The check sends no survey ID, fieldworker ID or answers. The dashboard repeats it when connectivity returns. Choose **Check connection** to retry immediately.
+
+Once connected, enter the survey-specific upload code from the researcher. **Sync completed interviews** becomes available when at least one completed interview is awaiting sync. Upload is manual. The app keeps the code in the open tab and clears it on reload. The researcher must pair the original survey snapshot with the destination on Expected Parrot to issue a code.
+
+The dashboard counts a session as synced when the service confirms it was imported or already received. Conflicting IDs appear for review. After a dropped connection, click Sync again to retry unconfirmed interviews. Browser recovery remembers confirmations on this device. The complete JSON archive remains available for local import and backup, including drafts and abandoned interviews.
+
+The hosted service and upload-code workflow are tracked in [Coopr issue #4638](https://github.com/expectedparrot/coopr/issues/4638). Until the service is deployed, the sync button stays disabled and the file workflow below is available.
+
 ## Local EDSL import
 
 The dashboard’s **Import completed interviews into EDSL with ep** section shows commands you can copy. After an archive download, the example uses the suggested archive filename. Put the HTML and JSON files in the same directory and run the commands there.

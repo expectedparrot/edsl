@@ -6,12 +6,14 @@
   const {names, questions, blocks, shuffle} = spec.plan;
   const identity = {survey_id: spec.survey_id, survey_version: spec.survey_version};
   const sessions = new Map();
+  const acknowledged = new Set();
   let dirty = false;
   const recoveryKey = "edsl.offline.recovery:" + JSON.stringify([location.pathname, identity.survey_id, identity.survey_version]);
   let recoveryStorage;
   const now = () => new Date().toISOString();
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const tell = message => { el("notice").textContent = message; };
+  const refreshSync = setupOfflineSync({sessions, acknowledged, archiveData, saveRecovery});
   function node(tag, text, parent) {
     const element = document.createElement(tag);
     if (text !== null) element.textContent = text;
@@ -156,6 +158,7 @@
     el("collection").textContent = sessions.size + " total · " + counts.completed + " completed · " +
       counts.in_progress + " in progress · " + counts.abandoned + " abandoned";
     tell(message);
+    refreshSync();
   }
   function openPanel() {
     el("dashboard").hidden = true;
@@ -376,9 +379,9 @@
     if (typeof value === "string" && /^\s*[=+@\x2d\t\r]/.test(value)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   }
-  function archiveData() {
+  function archiveData(records = Array.from(sessions.values())) {
     return {...identity, format: "edsl.offline-archive", schema_version: spec.runtime_version, exported_at: now(),
-      fieldworker_id: el("worker").value, session_count: sessions.size, sessions: Array.from(sessions.values())};
+      fieldworker_id: el("worker").value, session_count: records.length, sessions: records};
   }
   el("archive").onclick = () => {
     const filename = download(JSON.stringify(archiveData(), null, 2), "_archive.json", "application/json");
@@ -414,7 +417,7 @@
   function saveRecovery() {
     if (!recoveryStorage) return;
     try {
-      recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty}));
+      recoveryStorage.setItem(recoveryKey, JSON.stringify({archive: archiveData(), verified: !dirty, synced: [...acknowledged]}));
       el("clear-local").hidden = false;
       recoveryStatus("Current collection saved in this browser.");
     } catch {
@@ -429,10 +432,13 @@
       const raw = storage.getItem(recoveryKey);
       if (raw !== null) {
         el("clear-local").hidden = false;
-        const {archive, verified} = JSON.parse(raw);
+        const {archive, verified, synced} = JSON.parse(raw);
         validateArchive(archive);
         expect(typeof verified === "boolean" && new Set(archive.sessions.map(s => s.session_id)).size === archive.session_count, "Invalid recovery record.");
         for (const s of archive.sessions) sessions.set(s.session_id, s);
+        if (Array.isArray(synced)) {
+          for (const id of synced) if (sessions.get(id)?.status === "completed") acknowledged.add(id);
+        }
         el("worker").value = archive.fieldworker_id;
         dirty = !verified;
         if (verified) backupStatus("This collection matches your last verified JSON backup.");
@@ -459,6 +465,9 @@
       return;
     }
     sessions.clear();
+    acknowledged.clear();
+    el("sync-key").value = "";
+    el("sync-result").textContent = "";
     el("worker").value = "";
     el("clear-local").hidden = true;
     dirty = false;
