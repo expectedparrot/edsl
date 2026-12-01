@@ -993,3 +993,29 @@ def test_number_choice_labels_and_legacy_snapshot(tmp_path):
         + "</script>"
     )
     assert read_html(html)[1] == spec
+
+
+def test_hosted_publication_receipt_and_snapshot(tmp_path, monkeypatch):
+    from edsl.cli_commands import survey_offline
+    from edsl.surveys.offline.snapshot import validate_snapshot
+
+    worker, publication = str(uuid4()), str(uuid4())
+    source = tmp_path / "household.json"
+    source.write_text(json.dumps(instrument().to_dict()))
+    received = {}
+
+    def register(method, path="", spec=None):
+        assert method == "POST" and path == ""
+        survey, checked = validate_snapshot(spec)
+        assert survey.question_names == instrument().question_names
+        received.update(checked)
+        return "https://api.expectedparrot.com", {
+            "worker_id": worker, "publication_id": publication,
+            "survey_id": checked["survey_id"], "survey_version": checked["survey_version"],
+        }
+
+    monkeypatch.setattr(survey_offline, "_fieldwork_request", register)
+    published = invoke("publish-offline", source, "--title", "Household interviews")
+    assert received["title"] == "Household interviews"
+    assert published["fieldworker_url"] == f"https://api.expectedparrot.com/api/v0/fieldwork/s/{worker}/"
+    assert published["publication_id"] == publication

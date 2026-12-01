@@ -6,6 +6,10 @@ tags: [edsl, surveys, offline, html, fieldwork, results]
 
 # Collect interviews with an offline survey
 
+## Publish a hosted offline survey
+
+For an iPhone fieldworker link, run `ep surveys publish-offline survey.ep --title "Field interviews"`. Share the returned `data.fieldworker_url` with authorized fieldworkers and keep the `data.publication_id` for the researcher. Open the link once while connected, wait for **Ready for offline use**, and reopen that same URL in the same browser to continue offline. On reconnect choose **Sync completed interviews**. Fetch the researcher's standard Results with `ep surveys offline-results PUBLICATION_UUID -o responses.ep`. This workflow requires the hosted fieldwork routes on the configured EP server.
+
 ## Export the survey
 
 ```bash

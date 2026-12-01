@@ -384,21 +384,52 @@ def snapshot(
 
 
 def export_html(survey, filename, *, sync=False, **kwargs):
-    from .archive import Archive
-
     spec = snapshot(survey, **kwargs)
-    payload = json.dumps(spec, ensure_ascii=True, allow_nan=False).replace(
-        "<", r"\u003c"
-    )
-    template = (ASSETS / "app.html").read_text(encoding="utf-8")
     endpoint, token = "", ""
     if sync:
         from .pairing import pair_snapshot
 
         endpoint, token = pair_snapshot(spec)
+    with private_output(filename) as path:
+        path.write_text(
+            render_html(spec, endpoint=endpoint, token=token), encoding="utf-8"
+        )
+    return {key: spec[key] for key in ("survey_id", "survey_version", "title")}
+
+
+def render_html(spec, *, endpoint="", token="", hosted=False):
+    """Build the page from a server-compiled snapshot and trusted renderer assets."""
+    from .archive import Archive
+
+    payload = json.dumps(spec, ensure_ascii=True, allow_nan=False).replace(
+        "<", r"\u003c"
+    )
+    template = (ASSETS / "app.html").read_text(encoding="utf-8")
+    if hosted:
+        template = template.replace(
+            "default-src 'none';", "default-src 'none'; worker-src 'self';"
+        )
+        template = template.replace(
+            "HOSTED_PREPARATION",
+            '<p id="offline-readiness" role="status">Preparing this phone for offline use…</p><button id="prepare-again" hidden>Retry offline preparation</button>',
+        )
+        # The hosted workflow uses the same URL to return to the instrument.
+        template = template.replace("reopen this file", "reopen this fieldworker link")
+        start = template.index('<details id="import-guide">')
+        template = (
+            template[:start]
+            + template[template.index("</details>", start) + len("</details>") :]
+        )
+        template = template.replace(
+            "/* HOSTED_RUNTIME */",
+            (ASSETS / "app.hosted.js").read_text(encoding="utf-8"),
+        )
+    else:
+        template = template.replace("HOSTED_PREPARATION", "")
     template = (
         template.replace(
-            "connect-src SYNC_ENDPOINT", "connect-src " + (endpoint or "'none'")
+            "connect-src SYNC_ENDPOINT",
+            "connect-src " + ("'self'" if hosted else endpoint or "'none'"),
         )
         .replace("SYNC_ENDPOINT", endpoint)
         .replace(
@@ -428,13 +459,8 @@ def export_html(survey, filename, *, sync=False, **kwargs):
         re.sub(r"</script", r"<\\/script", renderer, flags=re.I),
     )
     html = html.replace("ARCHIVE_SCHEMA", json.dumps(Archive.model_json_schema()))
-    with private_output(filename) as path:
-        before, after = html.split("OFFLINE_SNAPSHOT")
-        path.write_text(
-            before.replace("SYNC_UPLOAD_TOKEN", token, 1) + payload + after,
-            encoding="utf-8",
-        )
-    return {key: spec[key] for key in ("survey_id", "survey_version", "title")}
+    before, after = html.split("OFFLINE_SNAPSHOT")
+    return before.replace("SYNC_UPLOAD_TOKEN", token, 1) + payload + after
 
 
 class _SnapshotParser(HTMLParser):
@@ -460,14 +486,20 @@ class _SnapshotParser(HTMLParser):
 
 
 def read_html(path):
-    from edsl.surveys import Survey
-
     parser = _SnapshotParser()
     parser.feed(Path(path).read_text(encoding="utf-8"))
     parser.close()
     if len(parser.payloads) != 1:
         raise ValueError("Expected one embedded EDSL offline survey snapshot.")
-    spec = json.loads(parser.payloads[0])
+    return validate_snapshot(json.loads(parser.payloads[0]))
+
+
+def validate_snapshot(spec):
+    """Recompile a received snapshot before trusting its plan or version."""
+    from edsl.surveys import Survey
+
+    if not isinstance(spec["title"], str) or not spec["title"].strip():
+        raise ValueError("Expected a nonblank survey title.")
     if spec["format"] != "edsl.offline-survey" or spec["runtime_version"] not in (1, 2):
         raise ValueError("Unsupported offline survey format or runtime version.")
     _check_definition(spec["definition"])

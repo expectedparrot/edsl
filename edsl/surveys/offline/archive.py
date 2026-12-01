@@ -212,6 +212,12 @@ def read_archive(path, spec):
             for item in exc.errors(include_input=False)
         ]
         raise ValueError(f"{path.name}: " + "; ".join(issues)) from exc
+    validate_archive(archive, spec)
+    return archive
+
+
+def validate_archive(archive, spec):
+    """Validate identity, execution state and answers against the immutable survey."""
     if archive.schema_version != spec["runtime_version"]:
         raise ValueError("Archive schema version differs from the HTML runtime.")
     if len(archive.sessions) != archive.session_count:
@@ -222,10 +228,7 @@ def read_archive(path, spec):
         try:
             check_session(session, spec)
         except ValueError as exc:
-            raise ValueError(
-                f"{path.name}, session {session.session_id}: {exc}"
-            ) from exc
-    return archive
+            raise ValueError(f"Session {session.session_id}: {exc}") from exc
 
 
 def human_results(survey, sessions):

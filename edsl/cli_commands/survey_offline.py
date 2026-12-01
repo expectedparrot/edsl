@@ -230,3 +230,118 @@ def import_offline(html, archives, destination, dry_run):
         )
     except Exception as exc:
         error("OFFLINE_IMPORT_ERROR", str(exc))
+
+
+def _fieldwork_request(method, path="", spec=None):
+    import requests
+    from edsl.coop import Coop
+    from urllib.parse import urlsplit
+
+    coop = Coop(interactive=False)
+    if not coop.has_api_key:
+        error("AUTH_ERROR", "Sign in with ep auth login.", exit_code=EXIT_AUTH)
+    origin = coop.api_url.rstrip("/")
+    url = urlsplit(origin)
+    if url.scheme != "https" and not (
+        url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1"}
+    ):
+        error(
+            "USAGE_ERROR",
+            "Hosted fieldwork requires an HTTPS origin.",
+            exit_code=EXIT_USAGE,
+        )
+    try:
+        response = requests.request(
+            method,
+            origin + "/api/v0/fieldwork" + path,
+            json=spec,
+            headers=coop.headers,
+            timeout=60,
+            allow_redirects=False,
+        )
+        if response.status_code in (401, 403):
+            error(
+                "AUTH_ERROR",
+                "EP did not authorize access to this publication.",
+                exit_code=EXIT_AUTH,
+            )
+        if not 200 <= response.status_code < 300:
+            error(
+                "REMOTE_ERROR",
+                f"EP fieldwork returned HTTP {response.status_code}.",
+                exit_code=EXIT_REMOTE,
+            )
+        return origin, response.json()
+    except (requests.RequestException, ValueError):
+        error(
+            "REMOTE_ERROR",
+            "Could not read a response from EP fieldwork.",
+            exit_code=EXIT_REMOTE,
+        )
+
+
+@click.command("publish-offline")
+@click.argument("survey_path", type=click.Path(exists=True, path_type=Path))
+@click.option("--title", help="Title displayed on the phone.")
+def publish_offline(survey_path, title):
+    """Publish an immutable survey on EP and return its offline-capable fieldworker link."""
+    from uuid import UUID
+    from .surveys import _load_survey
+    from edsl.surveys.offline.snapshot import snapshot
+
+    try:
+        survey = _load_survey(str(survey_path), preview=True)
+        spec = snapshot(survey, title=title or survey.name or survey_path.stem)
+    except Exception as exc:
+        error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+    origin, receipt = _fieldwork_request("POST", spec=spec)
+    try:
+        worker_id = UUID(receipt["worker_id"])
+        publication_id = UUID(receipt["publication_id"])
+        if any(receipt[key] != spec[key] for key in ("survey_id", "survey_version")):
+            raise ValueError
+    except (TypeError, ValueError, KeyError, AttributeError):
+        error(
+            "REMOTE_ERROR",
+            "EP returned an invalid publication receipt.",
+            exit_code=EXIT_REMOTE,
+        )
+    output(
+        {
+            "publication_id": str(publication_id),
+            "fieldworker_url": f"{origin}/api/v0/fieldwork/s/{worker_id}/",
+            "survey_id": spec["survey_id"],
+            "survey_version": spec["survey_version"],
+        }
+    )
+
+
+@click.command("offline-results")
+@click.argument("publication_id", type=click.UUID)
+@click.option(
+    "-o", "--output", "destination", required=True, type=click.Path(path_type=Path)
+)
+def offline_results(publication_id, destination):
+    """Save a publication's synced completed interviews as native EDSL Results."""
+    from edsl.results import Results
+
+    _destination(destination, ".ep", [])
+    if destination.exists():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the current Results.",
+            exit_code=EXIT_USAGE,
+        )
+    _, data = _fieldwork_request("GET", f"/{publication_id}/results")
+    try:
+        results = Results.from_dict(data)
+        saved = save_edsl_object(results, str(destination), sync_coop=False)
+        output(
+            {
+                "publication_id": str(publication_id),
+                "count": len(results),
+                "saved": saved,
+            }
+        )
+    except Exception as exc:
+        error("OFFLINE_RESULTS_ERROR", str(exc))

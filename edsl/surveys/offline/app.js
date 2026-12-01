@@ -382,6 +382,7 @@
     return a.download;
   }
   function showTutorialCommands(archiveName = "fieldworker_archive.json") {
+    if (!el("import-guide")) return;
     let htmlName = location.pathname.split("/").pop();
     try { htmlName = decodeURIComponent(htmlName); } catch (error) { /* Keep literal percent signs. */ }
     if (!/\.html$/i.test(htmlName)) htmlName = "survey.html";
@@ -440,6 +441,7 @@
   el("worker").oninput = changed;
   function recoveryStatus(message, failed = false) {
     el("recovery-status").textContent = message;
+    if (el("offline-readiness")) window.dispatchEvent(new CustomEvent("fieldwork-storage", {detail: !failed}));
     el("recovery-alert").textContent = failed ? message : "";
     el("recovery-alert").hidden = !failed || el("respondent").hidden;
   }
@@ -473,6 +475,12 @@
         dirty = !verified;
         if (verified) backupStatus("This collection matches your last verified JSON backup.");
         message = "Recovered the local collection. Select Resume to continue an unfinished interview.";
+      }
+      if (el("offline-readiness")) {
+        const probe = recoveryKey + ":probe";
+        storage.setItem(probe, "ready");
+        expect(storage.getItem(probe) === "ready", "Local storage check failed.");
+        storage.removeItem(probe);
       }
       recoveryStorage = storage;
       recoveryStatus(raw === null ? "Browser recovery will save changes on this device." : "Collection restored from this browser.");
