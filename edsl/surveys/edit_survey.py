@@ -178,6 +178,20 @@ class EditSurvey:
         if index < 0:
             raise SurveyCreationError(f"Index {index} is less than 0.")
 
+        plan = getattr(self.survey, "_question_order", {})
+        if "block_order" in plan:
+            moving = plan["block_order"]["blocks"]
+            positions = [
+                self.survey.question_name_to_index[q]
+                for block in plan["blocks"]
+                if block["name"] in moving
+                for q in block["questions"]
+            ]
+            if min(positions) < index <= max(positions):
+                raise SurveyError(
+                    "Inserting a question here would split the whole-block order."
+                )
+
         interior_insertion = index != len(self.survey.questions)
 
         # index = len(self.survey.questions)
@@ -268,6 +282,13 @@ class EditSurvey:
 
     def _remove_randomization_target(self, name: str) -> None:
         survey = self.survey
+        order = survey.question_order
+        moving = order.get("block_order", {}).get("blocks", [])
+        for block in order["blocks"]:
+            if block["name"] in moving and block["questions"] == [name]:
+                raise SurveyError(
+                    f"Deleting {name!r} would empty whole block {block['name']!r}."
+                )
         sampling = survey.question_sampling
         if sampling and name in sampling["eligible_questions"]:
             sampling["eligible_questions"].remove(name)
@@ -279,11 +300,16 @@ class EditSurvey:
                 sampling["required_questions"].remove(name)
             survey._question_sampling = sampling
 
-        order = survey.question_order
         for block in order["blocks"]:
             if name in block["questions"]:
                 block["questions"].remove(name)
-        order["blocks"] = [block for block in order["blocks"] if len(block["questions"]) >= 2]
+            if block["name"] in moving and len(block["questions"]) == 1:
+                block["method"] = "fixed"
+        order["blocks"] = [
+            b
+            for b in order["blocks"]
+            if b["name"] in moving or len(b["questions"]) >= 2
+        ]
         survey._question_order = order
 
         if name in survey.questions_to_randomize:

@@ -792,6 +792,58 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    @surveys_group.command("set-block-order", cls=SurveyEditCommand)
+    @click.argument("survey_path")
+    @click.option(
+        "--blocks",
+        help="JSON object mapping block names to questions in authored order.",
+    )
+    @click.option(
+        "--allowed-orders",
+        help="JSON list of permitted block sequences. Defaults to all permutations.",
+    )
+    @click.option(
+        "--output",
+        "output_path",
+        help="Output package or file. Defaults to SURVEY_PATH.",
+    )
+    @click.option(
+        "--clear", is_flag=True, help="Restore the authored order of whole blocks."
+    )
+    def set_block_order(survey_path, blocks, allowed_orders, output_path, clear):
+        """Shuffle whole blocks while keeping all of their questions in one interview."""
+        if (clear and (blocks is not None or allowed_orders is not None)) or (
+            not clear and blocks is None
+        ):
+            error(
+                "USAGE_ERROR",
+                "Supply --blocks with optional --allowed-orders, or --clear.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            if clear:
+                survey.clear_block_order()
+            else:
+                survey.randomize_block_order(
+                    load_json_object(blocks),
+                    allowed_orders=(
+                        json.loads(read_text_or_value(allowed_orders))
+                        if allowed_orders
+                        else None
+                    ),
+                )
+            saved = _save_survey_edit(survey, output_path or survey_path)
+            if not raw_output_written(saved):
+                output(_survey_summary(survey, saved=saved))
+        except Exception as e:
+            error(
+                "SURVEYS_BLOCK_ORDER_ERROR",
+                str(e),
+                suggestion="List adjacent blocks in declared survey order and include every block once in each allowed order.",
+                exit_code=EXIT_VALIDATION,
+            )
+
     @surveys_group.command("show")
     @click.argument("survey_path")
     @click.option(

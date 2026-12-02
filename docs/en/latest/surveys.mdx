@@ -268,7 +268,7 @@ survey.sample_questions(
 The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Custom skip/stop/jump rules and display groups that overlap the eligible pool are rejected. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
 Use `ep surveys set-question-sampling` to configure the policy in a saved package and `ep surveys show` to inspect it. The [CLI Guide](/en/latest/cli#create-and-validate-study-objects) has an example.
 ## Randomize question order within blocks
-Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The block moves as a unit among fixed surrounding questions; answer names and question definitions stay the same. `questions_to_randomize` remains the separate setting for answer-option order.
+Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The questions change order inside the block. Surrounding questions keep their positions. `questions_to_randomize` remains the separate setting for answer-option order.
 ```python
 survey = Survey([consent, trust, fairness, satisfaction, age])
 survey.randomize_question_order(
@@ -278,6 +278,44 @@ survey.randomize_question_order(
 
 V1 preserves the named memory plan and rejects internal piping or memory dependencies, custom skip/stop/jump rules, and instructions between block members. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
+
+## Randomize whole blocks in one survey
+
+Use `randomize_block_order()` when everyone should answer every section and the order of the sections should vary. For example, a survey can open with consent, present three concepts in any of six orders, and close with a debrief. A concept's rating and follow-up travel together.
+
+```python
+from edsl import Model, QuestionFreeText, Survey
+
+blocks = {
+    "A": ["rating_a", "why_a"],
+    "B": ["rating_b", "why_b"],
+    "C": ["rating_c", "why_c"],
+}
+names = ["consent", *blocks["A"], *blocks["B"], *blocks["C"], "debrief"]
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in names])
+survey.randomize_block_order(blocks)
+results = survey.by(Model("test", canned_response="ok")).run(
+    n=6, disable_remote_inference=True, disable_remote_cache=True,
+)
+print(results.select("randomization.planned_block_order", "answer.rating_a"))
+```
+
+Each agent, scenario, and iteration gets one uniform draw. Model variants share that draw within a job. Small samples can repeat an order or miss one entirely. To draw only from particular sequences, pass `allowed_orders=[["A","B","C"], ["B","C","A"], ["C","B","A"]]`. Every sequence must contain every block exactly once.
+
+The interview stores its assigned order at submission. Results record both `randomization.planned_block_order` and `randomization.planned_question_order`. A rating for A is always in `answer.rating_a`, even when A comes last.
+
+To configure a saved survey and inspect a local run:
+
+```bash
+ep surveys set-block-order survey.ep --blocks '{"A":["rating_a","why_a"],"B":["rating_b","why_b"],"C":["rating_c","why_c"]}'
+ep models create --model test --canned-response ok --output test-model.ep
+ep run --survey survey.ep --model_list test-model.ep --local --n 6 --output pilot.ep
+ep results select --file pilot.ep --column randomization.planned_block_order --column answer.rating_a
+```
+
+Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions.
+
+List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Custom skip, stop, and jump rules are currently unsupported with this feature. This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
 
 ## Prepare a run
 
