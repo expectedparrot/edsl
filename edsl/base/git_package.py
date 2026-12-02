@@ -572,32 +572,73 @@ def _validate_archive_member(name: str) -> None:
         raise ValueError(f"Unsafe path in EDSL package archive: {name!r}")
 
 
-# A minimal, command-free git config. The attacker-supplied config a ``.ep``
-# ships is replaced with this (see ``_sanitize_package_git``), preserving only
-# the object-format keys needed to read the existing history.
-_SAFE_EXTENSION_VALUE = re.compile(r"^[A-Za-z0-9._-]+$")
+# The ONLY git extensions kept when rewriting a package's config, each with a
+# fixed set of allowed values. These describe how to READ the existing history
+# (object hash and ref storage); none of them can cause command execution.
+# Everything else is dropped — in particular ``worktreeconfig``, which would
+# re-enable a per-worktree ``.git/config.worktree`` (a second place for
+# command-valued keys) that this rewrite does not control.
+_ALLOWED_EXTENSIONS: dict[str, frozenset[str]] = {
+    "objectformat": frozenset({"sha1", "sha256"}),
+    "compatobjectformat": frozenset({"sha1", "sha256"}),
+    "refstorage": frozenset({"files", "reftable"}),
+}
+
+# Names (remote/branch) and ref-ish values kept verbatim must be data only —
+# strict charsets prevent config injection (newlines, quotes) and any shell-ish
+# content.
+_SAFE_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
+_SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
 
 
-def _read_safe_config_structure(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Extract only the non-executable, structural keys from a git config.
+def _is_safe_remote_url(url: str) -> bool:
+    """A remote URL safe to keep: a plain transport, never a command.
 
-    Returns ``(repositoryformatversion, [(extension_key, value), ...])``. Never
-    executes anything and never follows ``[include]`` — it is a plain line scan
-    that keeps only ``core.repositoryformatversion`` (a digit) and
-    ``[extensions]`` values matching a strict charset (e.g. ``objectformat =
-    sha256``). Everything else (filters, fsmonitor, hooksPath, aliases,
-    includes, remotes, credential helpers, ...) is dropped.
+    Blocks the ``helper::...`` transport forms (``ext::``, ``fd::``) that run an
+    arbitrary command, and anything with a newline (config injection). Allows
+    only ordinary https/http/ssh/git/file URLs, scp-style ``user@host:path`` and
+    absolute local paths. (``uploadpack``/``receivepack``/proxy keys, which can
+    also run commands, are never copied — only ``url`` and ``fetch`` are.)
+    """
+    if not url or "\n" in url or "\r" in url:
+        return False
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", url):  # ext::, fd::, <helper>::
+        return False
+    return bool(
+        re.match(r"^(https?|ssh|git|file)://", url, re.IGNORECASE)
+        or re.match(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:", url)  # scp-style
+        or url.startswith("/")  # absolute local path
+    )
+
+
+def _read_safe_config_structure(text: str) -> dict:
+    """Extract only the non-executable, structural parts of a git config.
+
+    Returns ``{"rfv", "extensions", "remotes", "branches"}``. Never executes
+    anything and never follows ``[include]`` — a plain line scan that keeps:
+      - ``core.repositoryformatversion`` (a digit),
+      - allow-listed ``[extensions]`` (``_ALLOWED_EXTENSIONS``),
+      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs, and
+      - ``[branch]`` ``remote``/``merge`` tracking info,
+    so a cloned package can still ``pull``. Everything else — filters,
+    fsmonitor, hooksPath, aliases, includes, credential helpers, worktreeconfig,
+    remote ``uploadpack``/``receivepack``/proxy, ``ext::`` URLs — is dropped.
     """
     rfv = "0"
     extensions: list[tuple[str, str]] = []
+    remotes: dict[str, dict] = {}
+    branches: dict[str, dict] = {}
     section = None
+    sub = None
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line[0] in "#;":
             continue
         if line.startswith("["):
-            # section name up to ']' (ignore any subsection in quotes)
-            section = line[1:].split("]", 1)[0].strip().split(None, 1)[0].lower()
+            head = line[1:].split("]", 1)[0].strip()
+            parts = head.split(None, 1)
+            section = parts[0].lower()
+            sub = parts[1].strip().strip('"') if len(parts) > 1 else None
             continue
         key, sep, val = line.partition("=")
         if not sep:
@@ -606,9 +647,51 @@ def _read_safe_config_structure(text: str) -> tuple[str, list[tuple[str, str]]]:
         val = val.strip()
         if section == "core" and key == "repositoryformatversion" and val.isdigit():
             rfv = val
-        elif section == "extensions" and _SAFE_EXTENSION_VALUE.match(val):
-            extensions.append((key, val))
-    return rfv, extensions
+        elif section == "extensions" and val.lower() in _ALLOWED_EXTENSIONS.get(
+            key, frozenset()
+        ):
+            extensions.append((key, val.lower()))
+        elif section == "remote" and sub and _SAFE_CONFIG_NAME.match(sub):
+            r = remotes.setdefault(sub, {"url": None, "fetch": []})
+            if key == "url" and _is_safe_remote_url(val):
+                r["url"] = val
+            elif key == "fetch" and _SAFE_REFSPEC.match(val):
+                r["fetch"].append(val)
+        elif section == "branch" and sub and _SAFE_CONFIG_NAME.match(sub):
+            b = branches.setdefault(sub, {})
+            if key == "remote" and _SAFE_CONFIG_NAME.match(val):
+                b["remote"] = val
+            elif key == "merge" and _SAFE_REFSPEC.match(val):
+                b["merge"] = val
+    return {
+        "rfv": rfv,
+        "extensions": extensions,
+        "remotes": remotes,
+        "branches": branches,
+    }
+
+
+def _build_safe_config(structure: dict) -> str:
+    """Render the minimal, command-free config from ``_read_safe_config_structure``."""
+    out = [f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"]
+    if structure["extensions"]:
+        out.append(
+            "[extensions]\n"
+            + "".join(f"\t{k} = {v}\n" for k, v in structure["extensions"])
+        )
+    for name, remote in structure["remotes"].items():
+        if not remote["url"]:
+            continue
+        block = f'[remote "{name}"]\n\turl = {remote["url"]}\n'
+        block += "".join(f"\tfetch = {spec}\n" for spec in remote["fetch"])
+        out.append(block)
+    for name, branch in structure["branches"].items():
+        lines = "".join(
+            f"\t{k} = {branch[k]}\n" for k in ("remote", "merge") if k in branch
+        )
+        if lines:
+            out.append(f'[branch "{name}"]\n{lines}')
+    return "".join(out)
 
 
 def _sanitize_package_git(worktree: Path) -> None:
@@ -627,6 +710,27 @@ def _sanitize_package_git(worktree: Path) -> None:
     git_dir = worktree / ".git"
     if not git_dir.is_dir():
         return
+    # Redirection metadata: these make git read its config/hooks/objects from
+    # ANOTHER location, which would sidestep the config rewrite and hook removal
+    # below. Delete them so git uses only this .git directory, as sanitized.
+    #   commondir            -> redirects the "common" git dir (config + hooks)
+    #   config.worktree      -> per-worktree config (command-valued keys)
+    #   worktrees/           -> linked-worktree metadata (its own config/hooks)
+    #   objects/info/alternates -> alternate object stores
+    redirects = [
+        git_dir / "commondir",
+        git_dir / "config.worktree",
+        git_dir / "objects" / "info" / "alternates",
+    ]
+    for target in redirects:
+        if target.is_file() or target.is_symlink():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+    worktrees = git_dir / "worktrees"
+    if worktrees.is_dir():
+        shutil.rmtree(worktrees, ignore_errors=True)
     # Hooks: scripts git runs on commit / checkout / etc.
     hooks = git_dir / "hooks"
     if hooks.is_dir():
@@ -643,20 +747,13 @@ def _sanitize_package_git(worktree: Path) -> None:
     # config: the home of every command-valued setting. Replace it wholesale
     # with a minimal config, keeping only the object-format structural keys.
     config = git_dir / "config"
-    rfv, extensions = "0", []
+    structure = {"rfv": "0", "extensions": [], "remotes": {}, "branches": {}}
     try:
         if config.is_file():
-            rfv, extensions = _read_safe_config_structure(
-                config.read_text(errors="replace")
-            )
+            structure = _read_safe_config_structure(config.read_text(errors="replace"))
     except OSError:
         pass
-    new_config = f"[core]\n\trepositoryformatversion = {rfv}\n\tbare = false\n"
-    if extensions:
-        new_config += "[extensions]\n" + "".join(
-            f"\t{k} = {v}\n" for k, v in extensions
-        )
-    config.write_text(new_config)
+    config.write_text(_build_safe_config(structure))
 
 
 def ensure_package_repo(path: Path, *, display_path: Optional[Path] = None) -> None:
@@ -692,12 +789,24 @@ def run_git(
     env: Optional[dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     auth_config_path = env.get("EDSL_GIT_AUTH_CONFIG") if env else None
-    # Defense in depth: disable fsmonitor on every git invocation, so even a
-    # config that slipped past _sanitize_package_git cannot run a command during
-    # a status/add/commit. edsl never uses fsmonitor itself, so this is a no-op
-    # for legitimate repos. Hooks and filters are removed/neutralized at unpack.
+    # Defense in depth on every git invocation, so even a config/hook that
+    # slipped past _sanitize_package_git cannot run a command. edsl uses none of
+    # these itself, so they are no-ops for legitimate repos:
+    #   core.fsmonitor=        disable the fsmonitor hook command
+    #   core.hooksPath=/dev/null  run no hooks from anywhere
+    #   protocol.ext.allow=never  block the ext:: transport (arbitrary-command
+    #                             remote URLs); https/file/ssh remotes still work
     if command and command[0] == "git":
-        command = [command[0], "-c", "core.fsmonitor=", *command[1:]]
+        command = [
+            command[0],
+            "-c",
+            "core.fsmonitor=",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.ext.allow=never",
+            *command[1:],
+        ]
     try:
         return subprocess.run(
             command,

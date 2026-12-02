@@ -39,11 +39,50 @@ def test_read_safe_config_structure_keeps_only_structural_keys():
         "\turl = ext::sh -c evil\n"
         "[extensions]\n"
         "\tobjectformat = sha256\n"
+        "\tworktreeconfig = true\n"  # must NOT survive: re-enables config.worktree
+        "\tbogus = anything\n"
     )
-    rfv, extensions = _read_safe_config_structure(cfg)
-    assert rfv == "0"
-    # Only the object-format extension survives; every command-valued key is gone.
-    assert extensions == [("objectformat", "sha256")]
+    s = _read_safe_config_structure(cfg)
+    assert s["rfv"] == "0"
+    # Only the allow-listed object-format extension survives; worktreeconfig and
+    # every command-valued key are gone.
+    assert s["extensions"] == [("objectformat", "sha256")]
+    # The ext:: command-transport remote URL is NOT preserved.
+    assert s["remotes"].get("origin", {}).get("url") is None
+
+
+def test_read_safe_config_structure_rejects_bad_extension_values():
+    # An allow-listed key with a value outside its fixed set is dropped.
+    s = _read_safe_config_structure(
+        "[extensions]\n\tobjectformat = ../../evil\n\trefstorage = files\n"
+    )
+    assert s["rfv"] == "0"
+    assert s["extensions"] == [("refstorage", "files")]
+
+
+def test_safe_remote_is_preserved_so_pull_still_works():
+    # A clone stores origin in the package config; a legitimate URL must survive
+    # the rewrite (or `pull` can no longer fast-forward), while ext:: cannot.
+    from edsl.base.git_package import _build_safe_config
+
+    cfg = (
+        "[core]\n\trepositoryformatversion = 0\n"
+        '[remote "origin"]\n'
+        "\turl = file:///srv/repos/obj.git\n"
+        "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        '\tuploadpack = evil-pack-command\n'  # command key: must be dropped
+        '[branch "main"]\n'
+        "\tremote = origin\n"
+        "\tmerge = refs/heads/main\n"
+    )
+    s = _read_safe_config_structure(cfg)
+    assert s["remotes"]["origin"]["url"] == "file:///srv/repos/obj.git"
+    assert s["remotes"]["origin"]["fetch"] == ["+refs/heads/*:refs/remotes/origin/*"]
+    assert s["branches"]["main"] == {"remote": "origin", "merge": "refs/heads/main"}
+    rendered = _build_safe_config(s)
+    assert "file:///srv/repos/obj.git" in rendered
+    assert 'fetch = +refs/heads/*:refs/remotes/origin/*' in rendered
+    assert "uploadpack" not in rendered  # command-valued remote key dropped
 
 
 def test_sanitize_strips_hooks_attributes_and_config(tmp_path):
@@ -71,8 +110,29 @@ def test_sanitize_strips_hooks_attributes_and_config(tmp_path):
     assert "repositoryformatversion = 0" in config_text
 
 
-def test_run_git_disables_fsmonitor_on_every_call():
-    assert "core.fsmonitor=" in inspect.getsource(run_git)
+def test_run_git_hardens_every_call():
+    src = inspect.getsource(run_git)
+    assert "core.fsmonitor=" in src
+    assert "core.hooksPath=/dev/null" in src
+    assert "protocol.ext.allow=never" in src
+
+
+def test_sanitize_removes_git_dir_redirections(tmp_path):
+    git_dir = tmp_path / ".git"
+    (git_dir / "objects" / "info").mkdir(parents=True)
+    (git_dir / "worktrees" / "wt").mkdir(parents=True)
+    (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n")
+    # redirections that would make git read config/hooks/objects from elsewhere
+    (git_dir / "commondir").write_text("../evil-common\n")
+    (git_dir / "config.worktree").write_text('\tfsmonitor = "sh -c owned"\n')
+    (git_dir / "objects" / "info" / "alternates").write_text("/evil/objects\n")
+
+    _sanitize_package_git(tmp_path)
+
+    assert not (git_dir / "commondir").exists()
+    assert not (git_dir / "config.worktree").exists()
+    assert not (git_dir / "objects" / "info" / "alternates").exists()
+    assert not (git_dir / "worktrees").exists()
 
 
 def test_unpack_neutralizes_a_malicious_package(tmp_path):
