@@ -507,6 +507,11 @@ def unpack_package_archive(
                 archive.extractall(worktree)
         except zipfile.BadZipFile as exc:
             raise ValueError(f"{archive_path} is not a valid EDSL package archive") from exc
+        # Neutralize attacker-controlled git config/hooks BEFORE any git command
+        # runs against the worktree (a .ep is a zip of a git repo and can carry
+        # code that git would execute on the next edit/save). See
+        # _sanitize_package_git.
+        _sanitize_package_git(worktree)
         ensure_package_repo(worktree, display_path=archive_path)
         return worktree
     except BaseException:
@@ -567,6 +572,93 @@ def _validate_archive_member(name: str) -> None:
         raise ValueError(f"Unsafe path in EDSL package archive: {name!r}")
 
 
+# A minimal, command-free git config. The attacker-supplied config a ``.ep``
+# ships is replaced with this (see ``_sanitize_package_git``), preserving only
+# the object-format keys needed to read the existing history.
+_SAFE_EXTENSION_VALUE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _read_safe_config_structure(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Extract only the non-executable, structural keys from a git config.
+
+    Returns ``(repositoryformatversion, [(extension_key, value), ...])``. Never
+    executes anything and never follows ``[include]`` — it is a plain line scan
+    that keeps only ``core.repositoryformatversion`` (a digit) and
+    ``[extensions]`` values matching a strict charset (e.g. ``objectformat =
+    sha256``). Everything else (filters, fsmonitor, hooksPath, aliases,
+    includes, remotes, credential helpers, ...) is dropped.
+    """
+    rfv = "0"
+    extensions: list[tuple[str, str]] = []
+    section = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("["):
+            # section name up to ']' (ignore any subsection in quotes)
+            section = line[1:].split("]", 1)[0].strip().split(None, 1)[0].lower()
+            continue
+        key, sep, val = line.partition("=")
+        if not sep:
+            continue
+        key = key.strip().lower()
+        val = val.strip()
+        if section == "core" and key == "repositoryformatversion" and val.isdigit():
+            rfv = val
+        elif section == "extensions" and _SAFE_EXTENSION_VALUE.match(val):
+            extensions.append((key, val))
+    return rfv, extensions
+
+
+def _sanitize_package_git(worktree: Path) -> None:
+    """Strip attacker-controlled git execution vectors from an unpacked package.
+
+    A ``.ep`` is a ZIP of a git repository, so it can carry a ``.git/config``
+    and ``.git/hooks`` that git would EXECUTE during an ordinary
+    ``status``/``add``/``commit`` the next time the object is edited and saved
+    (``core.fsmonitor``, clean/smudge filters, hooks, aliases, ``[include]``
+    directives, ``ext::`` remote URLs, ...). Git deliberately never transfers
+    config or hooks across a clone/fetch for exactly this reason, but a ZIP
+    copies them verbatim, so we neutralize them here, before any git command
+    runs against the worktree. The committed history (objects/refs) is
+    untouched, so the object still loads, edits, saves and pushes normally.
+    """
+    git_dir = worktree / ".git"
+    if not git_dir.is_dir():
+        return
+    # Hooks: scripts git runs on commit / checkout / etc.
+    hooks = git_dir / "hooks"
+    if hooks.is_dir():
+        shutil.rmtree(hooks, ignore_errors=True)
+    # info/attributes: can bind clean/smudge/diff filters to paths. (Filter
+    # *definitions* live in config, replaced below, so any tracked
+    # ``.gitattributes`` filter reference is left inert.)
+    info_attributes = git_dir / "info" / "attributes"
+    if info_attributes.is_file():
+        try:
+            info_attributes.unlink()
+        except OSError:
+            pass
+    # config: the home of every command-valued setting. Replace it wholesale
+    # with a minimal config, keeping only the object-format structural keys.
+    config = git_dir / "config"
+    rfv, extensions = "0", []
+    try:
+        if config.is_file():
+            rfv, extensions = _read_safe_config_structure(
+                config.read_text(errors="replace")
+            )
+    except OSError:
+        pass
+    new_config = f"[core]\n\trepositoryformatversion = {rfv}\n\tbare = false\n"
+    if extensions:
+        new_config += "[extensions]\n" + "".join(
+            f"\t{k} = {v}\n" for k, v in extensions
+        )
+    config.write_text(new_config)
+
+
 def ensure_package_repo(path: Path, *, display_path: Optional[Path] = None) -> None:
     if not path.is_dir():
         raise FileNotFoundError(f"No EDSL git package at {path}")
@@ -600,6 +692,12 @@ def run_git(
     env: Optional[dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     auth_config_path = env.get("EDSL_GIT_AUTH_CONFIG") if env else None
+    # Defense in depth: disable fsmonitor on every git invocation, so even a
+    # config that slipped past _sanitize_package_git cannot run a command during
+    # a status/add/commit. edsl never uses fsmonitor itself, so this is a no-op
+    # for legitimate repos. Hooks and filters are removed/neutralized at unpack.
+    if command and command[0] == "git":
+        command = [command[0], "-c", "core.fsmonitor=", *command[1:]]
     try:
         return subprocess.run(
             command,
