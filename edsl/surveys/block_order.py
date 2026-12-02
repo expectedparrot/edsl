@@ -3,8 +3,8 @@
 from .exceptions import SurveyError
 
 
-def validate_block_order(plan, sequence, dependencies):
-    """Check contiguity and prove each prerequisite precedes its dependent."""
+def validate_block_order(plan, sequence):
+    """Check the moving blocks and their allowed orders."""
     policy = plan["block_order"]
     if not isinstance(policy, dict) or set(policy) != {"blocks", "allowed_orders"}:
         raise SurveyError("block_order requires blocks and allowed_orders.")
@@ -49,8 +49,14 @@ def validate_block_order(plan, sequence, dependencies):
         if len({tuple(order) for order in orders}) != len(orders):
             raise SurveyError("allowed_orders contains duplicate orders.")
 
+
+def validate_order_dependencies(plan, sequence, dependencies):
+    """Each prerequisite must come first in every permitted permutation."""
+    blocks = {block["name"]: block for block in plan["blocks"]}
+    policy = plan.get("block_order", {})
+    moving = set(policy.get("blocks", []))
+    orders = policy.get("allowed_orders")
     owner = {q: name for name, block in blocks.items() for q in block["questions"]}
-    moving = set(names)
     positions = {name: index for index, name in enumerate(sequence) if name is not None}
     for child, parents in dependencies.items():
         for parent in parents:
@@ -66,7 +72,7 @@ def validate_block_order(plan, sequence, dependencies):
                     order.index(first) < order.index(second) for order in orders
                 )
             else:
-                safe = positions[parent] < positions[child]
+                safe = parent in positions and positions[parent] < positions[child]
             if not safe:
                 raise SurveyError(
                     f"{child!r} depends on {parent!r}, but a permitted order can ask it first."

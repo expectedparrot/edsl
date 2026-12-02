@@ -209,3 +209,29 @@ def test_full_remote_offload_fails_before_submission():
         questionnaire().randomize_block_order(BLOCKS).by(Model("test")).run(
             offload_execution=True
         )
+
+
+def test_clear_preserves_shuffling_with_safe_cross_block_memory():
+    blocks = {"A": ["a1", "a2"], "C": ["c1", "c2", "c3"]}
+    names = blocks["A"] + blocks["C"]
+    survey = questionnaire().subset(*names).add_targeted_memory("c1", "a1")
+    survey.randomize_block_order(blocks, allowed_orders=[["A", "C"]])
+    for name, questions in blocks.items():
+        survey.randomize_question_order(name, questions)
+
+    survey.clear_block_order()
+    restored = Survey.from_dict(survey.to_dict())
+    assert "block_order" not in restored.question_order
+    assert restored.question_order["blocks"] == [
+        {"name": name, "questions": questions, "method": "permute"}
+        for name, questions in blocks.items()
+    ]
+    result = restored.by(Model("test", canned_response="ok")).run(
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+    )[0]
+    order = result["randomization"]["exposure_order"]
+    assert set(order[:2]) == set(blocks["A"])
+    assert set(order[2:]) == set(blocks["C"])
+    assert result.answer == dict.fromkeys(names, "ok")

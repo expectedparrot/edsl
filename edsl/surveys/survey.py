@@ -2571,7 +2571,8 @@ class Survey(Base):
     def _validate_question_order(self, plan: dict) -> None:
         """Validate within-block shuffling and optional whole-block ordering."""
         from .exceptions import SurveyError
-        from .block_order import validate_block_order
+        from .block_order import validate_block_order, validate_order_dependencies
+        from .dag.execution import execution_dependencies
 
         version = plan.get("version") if isinstance(plan, dict) else None
         if version not in (1, 2):
@@ -2672,42 +2673,11 @@ class Survey(Base):
             )
 
         if version == 2:
-            validate_block_order(plan, sequence_names, self.dag(textify=True))
+            validate_block_order(plan, sequence_names)
             self._validate_block_order_sampling(plan, self.question_sampling)
-            return
 
-        # A permutation is valid only when no member depends on another member.
-        names_by_index = {i: q.question_name for i, q in enumerate(self.questions)}
-        position_by_name = {
-            name: index
-            for index, name in enumerate(sequence_names)
-            if name is not None
-        }
-        dependencies = self.dag()
-        for child_index, parents in dependencies.items():
-            child = names_by_index.get(child_index)
-            for parent_index in parents:
-                parent = names_by_index.get(parent_index)
-                if child in claimed and parent in claimed:
-                    raise SurveyError(
-                        "Question-order block cannot be permuted because "
-                        f"{child!r} depends on {parent!r}."
-                    )
-                if child in claimed and parent in position_by_name:
-                    block = next(
-                        item
-                        for item in plan["blocks"]
-                        if child in item["questions"]
-                    )
-                    block_positions = [
-                        position_by_name[name] for name in block["questions"]
-                    ]
-                    if position_by_name[parent] > max(block_positions):
-                        raise SurveyError(
-                            f"Question-order block {block['name']!r} cannot be "
-                            f"permuted because {child!r} depends on later fixed "
-                            f"question {parent!r}."
-                        )
+        if plan["blocks"]:
+            validate_order_dependencies(plan, sequence_names, execution_dependencies(self))
 
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""

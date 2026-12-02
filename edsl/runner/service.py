@@ -55,6 +55,7 @@ from .models import (
 from ..language_models import LanguageModel
 from ..surveys import Survey
 from ..surveys.base import EndOfSurvey
+from ..surveys.dag.execution import execution_dependencies
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -653,7 +654,7 @@ class JobService:
         models = list(job.models)
 
         # Get the DAG from the survey
-        dag = self._extract_dag(survey)
+        dag = execution_dependencies(survey)
 
         # Get questions from survey
         questions = self._extract_questions(survey)
@@ -4069,125 +4070,6 @@ class JobService:
             region = [q for name in block_order for q in chunks[name]]
             order[start : start + len(region)] = region
         return order, block_seeds
-
-    def _extract_dag(self, survey: Any) -> dict[str, set[str]]:
-        """Extract the dependency DAG from an EDSL Survey.
-
-        The DAG includes dependencies from:
-        - Memory plan (prior questions referenced)
-        - Skip logic rules (questions that may be skipped based on prior answers)
-        - Piping (questions that reference prior answers in their text)
-        """
-        # survey.dag() is a method that returns a DAG combining memory, rules, and piping
-        # The DAG uses question indices as keys, which we need to convert to names
-        if hasattr(survey, "dag"):
-            # Call the method to get the DAG
-            raw_dag = survey.dag()  # Returns index-based DAG like {1: {0}, 2: {0}}
-
-            # Build index-to-name mapping
-            index_to_name = {}
-            for i, q in enumerate(survey.questions):
-                index_to_name[i] = q.question_name
-
-            # Convert index-based DAG to name-based DAG
-            dag = {}
-            for child_idx, parent_indices in raw_dag.items():
-                if child_idx in index_to_name:
-                    child_name = index_to_name[child_idx]
-                    parent_names = set()
-                    for parent_idx in parent_indices:
-                        if parent_idx in index_to_name:
-                            parent_names.add(index_to_name[parent_idx])
-                    if parent_names:
-                        dag[child_name] = parent_names
-
-            # Add implicit dependencies from skip/stop rules
-            # If question q0 has a rule that can affect q1 (stop, jump), then q1
-            # must wait for q0 to complete so skip logic can evaluate properly.
-            if (
-                hasattr(survey, "rule_collection")
-                and survey.rule_collection is not None
-            ):
-                non_default = getattr(survey.rule_collection, "non_default_rules", None)
-                if non_default:
-                    for rule in non_default:
-                        source_idx = rule.current_q
-                        if source_idx not in index_to_name:
-                            continue
-                        source_name = index_to_name[source_idx]
-                        # All questions after the source depend on it
-                        for target_idx in range(source_idx + 1, len(survey.questions)):
-                            target_name = index_to_name[target_idx]
-                            if target_name not in dag:
-                                dag[target_name] = set()
-                            dag[target_name].add(source_name)
-
-            # A shared-state write is part of its interview's question sequence.
-            # Later questions must not be rendered until preceding writes from that
-            # same interview have committed. This adds no dependencies between
-            # interviews, so respondents still run concurrently and observe
-            # whichever complete log prefix exists when each question becomes ready.
-            shared_steps = getattr(survey, "_state_writes", {})
-            if shared_steps:
-                preceding_writes = []
-                for question in survey.questions:
-                    question_name = question.question_name
-                    if preceding_writes:
-                        dag.setdefault(question_name, set()).update(preceding_writes)
-                    anchored = shared_steps.get(question_name, [])
-                    for step in anchored:
-                        for ref in getattr(step, "answer_refs", []):
-                            if ref.question_name != question_name:
-                                dag.setdefault(question_name, set()).add(
-                                    ref.question_name
-                                )
-                    if anchored:
-                        preceding_writes.append(question_name)
-
-            # Before-question operations and read scopes can reference earlier
-            # answers too, without a template mentioning those answers.
-            for mapping in (
-                getattr(survey, "_state_before_writes", {}),
-                getattr(survey, "_state_reads", {}),
-            ):
-                for question_name, steps in mapping.items():
-                    for step in steps:
-                        dag.setdefault(question_name, set()).update(
-                            ref.question_name
-                            for ref in step.answer_refs
-                            if ref.question_name != question_name
-                        )
-
-            # Explicit reads divide an interview into snapshot phases. Every
-            # question in a phase waits for its read anchor, and the next read
-            # waits for the preceding phase to finish. This makes snapshot
-            # identity follow Survey order rather than renderer timing.
-            read_steps = getattr(survey, "_state_reads", {})
-            read_indices = [
-                index
-                for index, question in enumerate(survey.questions)
-                if read_steps.get(question.question_name)
-            ]
-            for position, anchor_index in enumerate(read_indices):
-                anchor_name = index_to_name[anchor_index]
-                next_index = (
-                    read_indices[position + 1]
-                    if position + 1 < len(read_indices)
-                    else len(survey.questions)
-                )
-                for target_index in range(anchor_index + 1, next_index):
-                    dag.setdefault(index_to_name[target_index], set()).add(anchor_name)
-                if next_index < len(survey.questions):
-                    next_name = index_to_name[next_index]
-                    dag.setdefault(next_name, set()).update(
-                        index_to_name[index]
-                        for index in range(anchor_index, next_index)
-                    )
-
-            return dag
-
-        # Fallback: no dependencies
-        return {}
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""

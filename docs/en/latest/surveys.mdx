@@ -315,7 +315,7 @@ ep results select --file pilot.ep --column randomization.planned_block_order --c
 
 Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions.
 
-List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Custom skip, stop, and jump rules are currently unsupported with this feature. This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
+List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Custom skip, stop, and jump rules are currently unsupported with this feature. This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
 
 ## Prepare a run
 
