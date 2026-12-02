@@ -112,9 +112,78 @@ def test_sanitize_strips_hooks_attributes_and_config(tmp_path):
 
 def test_run_git_hardens_every_call():
     src = inspect.getsource(run_git)
-    assert "core.fsmonitor=" in src
-    assert "core.hooksPath=/dev/null" in src
-    assert "protocol.ext.allow=never" in src
+    for flag in (
+        "core.fsmonitor=",
+        "core.hooksPath=/dev/null",
+        "protocol.ext.allow=never",
+        "submodule.recurse=false",
+        "diff.ignoreSubmodules=all",
+    ):
+        assert flag in src
+
+
+def test_run_git_does_not_execute_fsmonitor(tmp_path):
+    """Behavior check: run_git must not run a config-set fsmonitor command."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    marker = tmp_path / "owned"
+    (repo / ".git" / "config").write_text(
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"
+        f"\tfsmonitor = \"sh -c 'touch {marker}'\"\n"
+    )
+    (repo / "f.txt").write_text("x")
+
+    # sanity: plain git honors the fsmonitor command (the payload is live here)
+    subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True)
+    if not marker.exists():
+        import pytest
+
+        pytest.skip("git did not invoke fsmonitor in this environment")
+    marker.unlink()
+
+    # run_git, which injects -c core.fsmonitor=, must NOT run it
+    run_git(["git", "-C", str(repo), "add", "-A"])
+    assert not marker.exists()
+
+
+def test_quoted_and_commented_structural_values_are_kept(tmp_path):
+    # git accepts objectformat = "sha256" and trailing comments; the sanitizer
+    # must read them the way git does, or it would drop a real object format.
+    s = _read_safe_config_structure(
+        "[core]\n"
+        '\trepositoryformatversion = "1"\n'
+        "[extensions]\n"
+        '\tobjectformat = "sha256"  # quoted + comment\n'
+    )
+    assert s["rfv"] == "1"
+    assert s["extensions"] == [("objectformat", "sha256")]
+
+
+def test_argument_injection_remote_urls_are_rejected():
+    from edsl.base.git_package import _is_safe_remote_url
+
+    assert _is_safe_remote_url("https://example.com/r.git")
+    assert _is_safe_remote_url("file:///srv/r.git")
+    assert not _is_safe_remote_url("ext::sh -c evil")
+    assert not _is_safe_remote_url("-oProxyCommand=evil")
+    assert not _is_safe_remote_url("ssh://-evil/x")
+    assert not _is_safe_remote_url("git@-evil:x")
+
+
+def test_sanitize_removes_submodule_gitdirs_and_nested_git(tmp_path):
+    git_dir = tmp_path / ".git"
+    (git_dir / "modules" / "sub").mkdir(parents=True)
+    (git_dir / "modules" / "sub" / "config").write_text('\tfsmonitor = "sh -c owned"\n')
+    (git_dir / "config").write_text("[core]\n\trepositoryformatversion = 0\n")
+    nested = tmp_path / "vendor" / ".git"
+    nested.mkdir(parents=True)
+    (nested / "config").write_text('\tfsmonitor = "sh -c owned"\n')
+
+    _sanitize_package_git(tmp_path)
+
+    assert not (git_dir / "modules").exists()
+    assert not nested.exists()
 
 
 def test_sanitize_removes_git_dir_redirections(tmp_path):

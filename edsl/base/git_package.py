@@ -591,6 +591,41 @@ _SAFE_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 _SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
 
 
+def _config_value(raw: str) -> str:
+    """Normalize a git config value the way git itself reads it.
+
+    Git accepts quoted values (``objectformat = "sha256"``) and trailing inline
+    comments (``objectformat = sha256 # note``). Without handling these, a
+    legitimately quoted object-format would fail the structural allow-list and
+    the repository would be rewritten without it — later git commands would
+    then read its SHA-256 history as SHA-1 and fail.
+    """
+    v = raw.strip()
+    if v.startswith('"'):
+        out = []
+        i = 1
+        escaped = False
+        while i < len(v):
+            c = v[i]
+            if escaped:
+                out.append(c)
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                break
+            else:
+                out.append(c)
+            i += 1
+        return "".join(out)
+    # unquoted: a bare '#' or ';' starts an inline comment
+    for comment in ("#", ";"):
+        idx = v.find(comment)
+        if idx != -1:
+            v = v[:idx]
+    return v.strip()
+
+
 def _is_safe_remote_url(url: str) -> bool:
     """A remote URL safe to keep: a plain transport, never a command.
 
@@ -603,6 +638,10 @@ def _is_safe_remote_url(url: str) -> bool:
     if not url or "\n" in url or "\r" in url:
         return False
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*::", url):  # ext::, fd::, <helper>::
+        return False
+    # Argument injection: a leading '-' anywhere git would read as a host/user
+    # could be taken as a command-line option. Reject it.
+    if re.search(r"(^|//|@)-", url):
         return False
     return bool(
         re.match(r"^(https?|ssh|git|file)://", url, re.IGNORECASE)
@@ -644,7 +683,7 @@ def _read_safe_config_structure(text: str) -> dict:
         if not sep:
             continue
         key = key.strip().lower()
-        val = val.strip()
+        val = _config_value(val)
         if section == "core" and key == "repositoryformatversion" and val.isdigit():
             rfv = val
         elif section == "extensions" and val.lower() in _ALLOWED_EXTENSIONS.get(
@@ -731,10 +770,29 @@ def _sanitize_package_git(worktree: Path) -> None:
     worktrees = git_dir / "worktrees"
     if worktrees.is_dir():
         shutil.rmtree(worktrees, ignore_errors=True)
+    # Submodule gitdirs: each `.git/modules/<name>` is a full repo with its own
+    # config + hooks that git would run when it recurses into a submodule
+    # during status/checkout. edsl objects never use submodules, so drop them.
+    modules = git_dir / "modules"
+    if modules.is_dir():
+        shutil.rmtree(modules, ignore_errors=True)
     # Hooks: scripts git runs on commit / checkout / etc.
     hooks = git_dir / "hooks"
     if hooks.is_dir():
         shutil.rmtree(hooks, ignore_errors=True)
+    # Any NESTED repository inside the worktree (a committed sub-repo, or a
+    # submodule checkout) carries its own .git with its own config/hooks. Remove
+    # every .git below the top level so only this sanitized one remains.
+    for nested in worktree.rglob(".git"):
+        if nested == git_dir:
+            continue
+        try:
+            if nested.is_dir() and not nested.is_symlink():
+                shutil.rmtree(nested, ignore_errors=True)
+            else:
+                nested.unlink()
+        except OSError:
+            pass
     # info/attributes: can bind clean/smudge/diff filters to paths. (Filter
     # *definitions* live in config, replaced below, so any tracked
     # ``.gitattributes`` filter reference is left inert.)
@@ -805,6 +863,12 @@ def run_git(
             "core.hooksPath=/dev/null",
             "-c",
             "protocol.ext.allow=never",
+            # never recurse into submodules (their gitdirs carry config/hooks);
+            # edsl objects never use them.
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "diff.ignoreSubmodules=all",
             *command[1:],
         ]
     try:
