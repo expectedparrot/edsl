@@ -854,8 +854,12 @@ def run_git(
     #   core.hooksPath=/dev/null  run no hooks from anywhere
     #   protocol.ext.allow=never  block the ext:: transport (arbitrary-command
     #                             remote URLs); https/file/ssh remotes still work
+    # These flags harden only the EXECUTED command; the original ``command`` is
+    # what callers see (error messages, _display_git_command), so the noise does
+    # not leak into exceptions.
+    exec_command = command
     if command and command[0] == "git":
-        command = [
+        exec_command = [
             command[0],
             "-c",
             "core.fsmonitor=",
@@ -873,7 +877,7 @@ def run_git(
         ]
     try:
         return subprocess.run(
-            command,
+            exec_command,
             check=True,
             text=True,
             capture_output=True,
