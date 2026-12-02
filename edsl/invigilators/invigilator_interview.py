@@ -255,6 +255,8 @@ class InvigilatorInterview(InvigilatorBase):
         if memory_prompt:
             setting_parts.append(f"Prior survey context:\n{memory_prompt}")
         setting = "\n\n".join(setting_parts)
+        if self.key_lookup:
+            self.model.set_key_lookup(self.key_lookup)
         headers = {
             "Authorization": f"Bearer {self.model.api_token}",
             "Content-Type": "application/json",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -16,6 +17,10 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 PLOT_OUT = ROOT / "writeup" / "plots" / "published_human_benchmarks.png"
+SUMMARY = ROOT / "analysis" / "summary_model_comparison.json"
+
+LINDA_CONJUNCTION = "Linda is a bank teller and active in a feminist organization."
+BAT_BALL_INTUITIVE = "$0.10"
 
 HUMAN = "#657786"
 PERSIMMON = plot_style.DIVERGING2[0]
@@ -45,7 +50,23 @@ def draw_panel(ax, title, rows):
     ax.set_title(title)
 
 
+def model_rows(item: dict, option: str) -> list[tuple]:
+    """Return each model's share choosing ``option`` among its valid responses."""
+    rows = []
+    for label, prefix, color in (
+        ("Persimmon v0.1", "persimmon", PERSIMMON),
+        ("GPT-6.2-Sol", "gpt6", GPT6),
+    ):
+        valid_n = item[f"{prefix}_valid_n"]
+        count = item[f"{prefix}_answer_counts"].get(option, 0)
+        share = 100 * count / valid_n if valid_n else 0
+        rows.append((label, share, color, valid_n))
+    return rows
+
+
 def main() -> None:
+    summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
+    items = {item["name"]: item for item in summary["items"]}
     fig, axes = plt.subplots(1, 2, figsize=plot_style.FIGSIZE["two_wide"])
     draw_panel(
         axes[0],
@@ -54,8 +75,7 @@ def main() -> None:
             ("Tversky & Kahneman 1983", 85, HUMAN, 142),
             ("Oechssler et al. 2009: lower CRT", 62.6, HUMAN, 157),
             ("Oechssler et al. 2009: higher CRT", 38.3, HUMAN, 407),
-            ("Persimmon v0.1", 100 * 8 / 12, PERSIMMON, 12),
-            ("GPT-6.2-Sol", 0, GPT6, 12),
+            *model_rows(items["linda_conjunction"], LINDA_CONJUNCTION),
         ],
     )
     draw_panel(
@@ -63,8 +83,7 @@ def main() -> None:
         "Bat-and-ball: intuitive $0.10 answer",
         [
             ("Oechssler et al. 2009", 40.2, HUMAN, 564),
-            ("Persimmon v0.1", 100 * 2 / 12, PERSIMMON, 12),
-            ("GPT-6.2-Sol", 0, GPT6, 12),
+            *model_rows(items["bat_ball"], BAT_BALL_INTUITIVE),
         ],
     )
     plot_style.save(fig, PLOT_OUT)
