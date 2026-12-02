@@ -1635,6 +1635,24 @@ class Coop(CoopFunctionsMixin):
         :param git_repo: True for an ``.ep`` package: Coop then returns its git
             repo's ``git_remote_url``, creating the repo the first time
         """
+        return self._patch_serialized(
+            url_or_uuid=url_or_uuid,
+            description=description,
+            alias=alias,
+            value=value.to_dict() if value is not None else None,
+            visibility=visibility,
+            git_repo=git_repo,
+        )
+
+    def _patch_serialized(
+        self,
+        url_or_uuid: Union[str, UUID],
+        description: Optional[str],
+        alias: Optional[str],
+        value: Optional[dict],
+        visibility: Optional[VisibilityType],
+        git_repo: bool,
+    ) -> dict:
         # Validate alias before attempting to patch
         self._validate_alias(alias)
 
@@ -1700,7 +1718,7 @@ class Coop(CoopFunctionsMixin):
                 "alias": alias,
                 "json_string": (
                     json.dumps(
-                        value.to_dict(),
+                        value,
                         default=self._json_handle_none,
                         allow_nan=False,
                     )
@@ -1719,7 +1737,7 @@ class Coop(CoopFunctionsMixin):
         obj_uuid: UUID,
         description: Optional[str],
         alias: Optional[str],
-        value: EDSLObject,
+        value: dict,
         visibility: Optional[VisibilityType],
         git_repo: bool = False,
     ) -> dict:
@@ -1756,7 +1774,7 @@ class Coop(CoopFunctionsMixin):
             raise CoopServerResponseError("Failed to get signed upload URL")
 
         json_content = json.dumps(
-            value.to_dict(),
+            value,
             default=self._json_handle_none,
             allow_nan=False,
         )
@@ -7347,7 +7365,7 @@ class Coop(CoopFunctionsMixin):
         def _collect_filestores(d: dict, path: str = ""):
             if self._scenario_is_file_store(d):
                 b64 = d.get("base64_string", "")
-                if b64 and b64 != "offloaded" and isinstance(b64, str):
+                if isinstance(b64, str) and b64 != "offloaded" and (b64 or not path):
                     pending_uploads.append((d, path))
             else:
                 for key, value in d.items():
@@ -7439,6 +7457,10 @@ class Coop(CoopFunctionsMixin):
         for idx, (d, path) in enumerate(pending_uploads):
             upload_result = results_map.get(idx)
             if upload_result is None:
+                if not path:
+                    raise CoopServerResponseError(
+                        "FileStore upload failed before the object could be published."
+                    )
                 continue
 
             file_uuid = upload_result["file_uuid"]
@@ -7688,13 +7710,13 @@ class Coop(CoopFunctionsMixin):
                 profile = self.get_profile()
                 username = profile["username"]
 
-                # Construct the alias URL and use patch instead
                 alias_url = f"{self.url}/content/{username}/{alias}"
-                patch_result = self.patch(
+                # Reuse the same payload as a new push, including uploaded file references.
+                patch_result = self._patch_serialized(
                     url_or_uuid=alias_url,
                     description=description,
                     alias=alias,
-                    value=object,
+                    value=object_dict,
                     visibility=visibility,
                     git_repo=git_repo,
                 )
