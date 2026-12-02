@@ -8,6 +8,7 @@ of the same file and handles concurrent access safely.
 
 import asyncio
 import hashlib
+import os
 import time
 from typing import Dict, Any, TYPE_CHECKING
 from threading import Lock
@@ -89,6 +90,29 @@ class FileUploadCache:
         content_to_hash = f"{file_store.base64_string}:{file_store.mime_type}"
         return hashlib.sha256(content_to_hash.encode()).hexdigest()
 
+    # Env var holding the API key each service uploads under. An uploaded
+    # handle (e.g. a Google ``files/...`` reference) is scoped to the account
+    # that created it, so the cache must be keyed per account. Without this,
+    # a long-lived worker serving many accounts hands one account's handle to
+    # another, whose own key cannot read it — Google returns 403
+    # "You do not have permission to access the File", failing every file
+    # (e.g. image) interview for that account.
+    _SERVICE_KEY_ENV = {"google": "GOOGLE_API_KEY"}
+
+    def _account_fingerprint(self, service: str) -> str:
+        """Short, non-reversible fingerprint of the API key ``service`` uploads
+        under, so cached handles are never shared across accounts.
+
+        Falls back to ``"nokey"`` when the key is unknown, which keeps all
+        no-key callers sharing one bucket (the previous behaviour) rather than
+        crossing a real account.
+        """
+        env_var = self._SERVICE_KEY_ENV.get(service)
+        key = os.getenv(env_var) if env_var else None
+        if not key:
+            return "nokey"
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
+
     async def get_or_upload(
         self, file_store: "FileStore", service: str = "google"
     ) -> Dict[str, Any]:
@@ -109,7 +133,7 @@ class FileUploadCache:
             Exception: If upload fails after retries
         """
         file_hash = self._get_file_hash(file_store)
-        cache_key = f"{file_hash}:{service}"
+        cache_key = f"{file_hash}:{service}:{self._account_fingerprint(service)}"
 
         # Fast path - check if already in cache
         if cache_key in self._cache:
