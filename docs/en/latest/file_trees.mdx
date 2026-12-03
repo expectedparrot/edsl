@@ -32,6 +32,43 @@ snippet = FileTree({"README.md": "# Example\n", "src/main.py": Path("main.py")})
 snippet.materialize("preview/snippet")
 ```
 
+## Use a FileTree in a model question
+
+Put the snapshot in a scenario and reference its field in the question text.
+This example saves a review job you can inspect locally.
+
+```python
+from edsl import FileTree, Model, QuestionFreeText, Scenario
+
+post = FileTree.load("post.ep")
+review = QuestionFreeText(
+    question_name="review",
+    question_text="Do the figures support the claims in this article? {{ files }}",
+)
+job = review.by(Scenario({"files": post})).by(Model("gpt-4o"))
+job.save("review.ep")
+```
+
+```bash
+ep jobs preview-prompt review.ep review
+```
+
+Both `{{ files }}` and `{{ scenario.files }}` expand the tree at the reference.
+Text appears verbatim under its relative path. Opaque files become numbered
+`FileStore` attachments, and the prompt maps each number to a path. Entries
+appear in path order, including files the article does not link to. Only the
+first rendered reference to that field in each question expands it. A question
+that omits the reference or skips it in a conditional receives none of the tree.
+
+The Jobs package captures the selected snapshot. To review an older revision,
+use `FileTree.git.load("post.ep", ref="HEAD~1")` when building the scenario.
+Preview lists attachment paths, MIME types, sizes, and SHA-256 hashes. For a
+post with two figures, add `--expect-files 2` to check the count. Choose a
+model that accepts the file types and total input size. EDSL reports known
+adapter incompatibilities with the offending relative path.
+
+## Directory snapshots
+
 Directory capture preserves relative paths, empty directories, executable flags,
 and file contents, including line endings. It skips Git's own `.git` metadata
 and rejects symlinks and special files. Choose a new or empty destination

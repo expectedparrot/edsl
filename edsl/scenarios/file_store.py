@@ -79,6 +79,7 @@ class FileStore(Scenario):
         base64_string: Optional[str] = None,
         external_locations: Optional[Dict[str, str]] = None,
         extracted_text: Optional[str] = None,
+        display_name: Optional[str] = None,
         **kwargs,
     ):
         """
@@ -99,6 +100,7 @@ class FileStore(Scenario):
                               the file can also be accessed.
             extracted_text: Pre-extracted text content from the file. If not provided,
                           text will be extracted automatically if possible.
+            display_name: A label for embedded bytes, independent of the local path.
             **kwargs: Additional keyword arguments. 'filename' can be used as an
                      alternative to 'path'.
 
@@ -119,6 +121,11 @@ class FileStore(Scenario):
             temp_filestore = self.from_url(path, mime_type=mime_type)
             path = temp_filestore._path
             mime_type = temp_filestore.mime_type
+
+        if display_name is not None:
+            # Adapters may use filename as an upload name or tempfile suffix.
+            self.filename = os.path.basename(display_name)
+            self.data["display_name"] = display_name
 
         self._path = path  # Store the original path privately
         self._temp_path = None  # Track any generated temporary file

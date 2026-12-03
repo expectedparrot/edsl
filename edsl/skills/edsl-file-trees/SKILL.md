@@ -47,6 +47,24 @@ the package without appearing in the article. A raw HTML image can appear in
 the HTML export while the PDF renderer skips it. Use Markdown image syntax for
 figures that belong in all three formats.
 
+## Give a model the text and binary files
+
+Build a job with a tree-valued scenario field and reference the field in the
+question that needs the files.
+
+```python
+from edsl import FileTree, Model, QuestionFreeText, Scenario
+
+review = QuestionFreeText(question_name="review", question_text="Review {{ files }}")
+review.by(Scenario({"files": FileTree.load("post.ep")})).by(Model("gpt-4o")).save("review.ep")
+```
+
+Run `ep jobs preview-prompt review.ep review` before inference. Inspect
+`data.user_prompt` for literal text and relative paths, and `data.attachments`
+for the binary files in the same numbered order. Add `--expect-files N` to
+verify a known count. A question without a rendered tree reference receives
+none of its contents.
+
 ## Package an agent skill
 
 Capture the folder whose root contains `SKILL.md` so relative paths to its
