@@ -462,6 +462,13 @@ class RenderService:
         )
         replacements = builder.build_replacement_dict(prompt_constructor.question.data)
         rendered = prompt_constructor.question.render(replacements, return_dict=True)
+        if isinstance(prompt_constructor.question.data.get("question_options"), dict):
+            # The authored {from, add} form is not a runtime question schema.
+            # Resolve it with the same processor used to display the options,
+            # rather than reconstructing a dict whose `from` is now a list.
+            rendered["question_options"] = prompt_constructor.get_question_options(
+                prompt_constructor.question.data
+            )
         return _question_from_data_with_presentation_order(rendered).to_dict()
 
     def _render_with_objects(
