@@ -67,6 +67,39 @@ post with two figures, add `--expect-files 2` to check the count. Choose a
 model that accepts the file types and total input size. EDSL reports known
 adapter incompatibilities with the offending relative path.
 
+### Read a code from one image
+
+The `examples/filetree-vision` directory in the EDSL repository contains a
+two-file snapshot. In `source/note.md`, the batch is `KITE-724` and the
+instruction is to read the purple card. In `source/images/cards.png`, three
+colored cards each show a different five-digit number. The saved question asks
+for the batch and the selected code, joined by a slash. [Download the example files](https://github.com/expectedparrot/edsl/tree/917cbeafe800de427e4b0ee9755d5f524b4e32c5/examples/filetree-vision).
+
+![Three colored cards, each displaying a five-digit code.](https://raw.githubusercontent.com/expectedparrot/edsl/917cbeafe800de427e4b0ee9755d5f524b4e32c5/examples/filetree-vision/source/images/cards.png)
+
+From the repository root, inspect the exact input and the recorded live answer
+offline.
+
+```bash
+cd examples/filetree-vision
+ep inspect cards.ep
+ep jobs preview-prompt job.ep receipt --expect-files 1 --expect-text KITE-724 --forbid-text 74923
+ep results select --file results.ep --column answer.receipt
+```
+
+Preview shows one attachment named `images/cards.png`. The check verifies
+that the target number is absent from the prompt text. In the recorded run,
+OpenAI's `gpt-4o-mini-2024-07-18` returned **`KITE-724/74923`**, matching
+the number on the purple card.
+
+To repeat the provider call with OpenAI credentials, use a separate output
+file and bypass the cache.
+
+```bash
+ep run job.ep --local --fresh --output rerun.ep
+ep results select --file rerun.ep --column answer.receipt
+```
+
 ## Directory snapshots
 
 Directory capture preserves relative paths, empty directories, executable flags,

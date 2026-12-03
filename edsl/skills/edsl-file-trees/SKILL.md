@@ -1,6 +1,6 @@
 ---
 name: edsl-file-trees
-description: Use EDSL FileTree to capture and restore Git-backed directories, package an agent skill with its resources, or export a Markdown post and its images to PDF, HTML, or Markdown.
+description: Use EDSL FileTree to capture Git-backed directories and agent skills, export illustrated Markdown, or pass text and image attachments to a vision model through a Scenario.
 ---
 
 # EDSL FileTree
@@ -64,6 +64,21 @@ Run `ep jobs preview-prompt review.ep review` before inference. Inspect
 for the binary files in the same numbered order. Add `--expect-files N` to
 verify a known count. A question without a rendered tree reference receives
 none of its contents.
+
+For a worked vision example, use the saved job in the EDSL repository's
+`examples/filetree-vision` directory. The note gives the batch and selects a
+card color and the PNG supplies the code. [Example files](https://github.com/expectedparrot/edsl/tree/917cbeafe800de427e4b0ee9755d5f524b4e32c5/examples/filetree-vision).
+
+From that directory, check the input and read the recorded answer offline.
+
+```bash
+ep jobs preview-prompt job.ep receipt --expect-files 1 --expect-text purple --forbid-text 74923
+ep results select --file results.ep --column answer.receipt
+```
+
+The recorded `gpt-4o-mini` answer was `KITE-724/74923`. For a fresh live
+check, run `ep run job.ep --local --fresh --output rerun.ep` with OpenAI
+credentials, then select `answer.receipt` from `rerun.ep`.
 
 ## Package an agent skill
 
