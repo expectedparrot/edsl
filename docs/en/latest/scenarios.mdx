@@ -37,8 +37,8 @@ A scenario can hold extracted text or a complete file. For a complete file, EDSL
 | --- | --- | --- |
 | Images | `Scenario.from_image(path, image_name="image")` | [Images](#images) |
 | Whole PDF | `Scenario.from_file(path, field_name="document")` | [PDF attachments](#pdf-attachments) |
-| PDF text, one scenario per page | `ScenarioList.from_source("pdf", path)` | [PDF text](#pdf-text) |
-| PDF pages as images | `ScenarioList.from_source("pdf_to_image", path)` | [PDF page images](#pdf-page-images) |
+| PDF text, one scenario per page | External extraction, then `ScenarioList` | [PDF text](#pdf-text) |
+| PDF pages as images | External rendering, then FileStore-backed scenarios | [PDF page images](#pdf-page-images) |
 | Video or audio | `Scenario.from_file(path, field_name="video")` or `field_name="audio"` | [Video](#video) and [Audio](#audio) |
 | CSV, Excel, pandas, and other tables | `ScenarioList.from_source(source_type, data)` | [Importing data](/en/latest/guides/importing_data) |
 | A directory of files | `ScenarioList.from_source("directory", path, pattern=...)` | [A collection of files](#a-collection-of-files) |
@@ -91,12 +91,28 @@ This gives the model the document as one attachment. Use the following text or i
 
 ## PDF text
 
-`ScenarioList.from_source("pdf", ...)` extracts text into one scenario per page. Each row has `filename`, `page`, and `text`; page numbers start at **1**. Text extraction uses PyMuPDF (`python -m pip install pymupdf`).
+Built-in PDF extraction has been removed: `Scenario.from_pdf()`,
+`Scenario.from_pdf_to_image()`, and the `pdf`/`pdf_to_image` ScenarioList sources
+are no longer supported. Use a [PDF attachment](#pdf-attachments) to send the
+original document, or extract text with an external library before constructing
+scenarios. EDSL does not choose the reading order, OCR strategy, or page layout
+interpretation for extracted text.
+
+For example, install PyMuPDF separately (`python -m pip install pymupdf`) and
+create one scenario per page using its
+[text extraction API](https://pymupdf.readthedocs.io/en/latest/recipes-text.html):
 
 ```python
-from edsl import Model, QuestionFreeText, ScenarioList
+from pathlib import Path
+import pymupdf
+from edsl import Model, QuestionFreeText, Scenario, ScenarioList
 
-pages = ScenarioList.from_source("pdf", "report.pdf")
+path = Path("report.pdf")
+with pymupdf.open(path) as document:
+    pages = ScenarioList([
+        Scenario({"filename": path.name, "page": number, "text": page.get_text()})
+        for number, page in enumerate(document, start=1)
+    ])
 pages.select("filename", "page", "text")
 # To use only the first page: pages = pages.filter("page == 1")
 ```
@@ -117,30 +133,43 @@ For all extracted text in a single Scenario, use:
 ```python
 from edsl import Scenario
 
-document_text = Scenario.from_pdf("report.pdf")
+document_text = Scenario({
+    "filename": path.name,
+    "text": "\n".join(page["text"] for page in pages),
+})
 document_text["text"]
 # To ask the same question about the complete text:
 # page_question.by(document_text).by(Model()).run()
 ```
 
-`Scenario.from_pdf()` returns `filename` and `text`. These text workflows can use a text model. For scanned pages or questions about visual layout, use a PDF attachment or page images.
+These text workflows can use a text model. Inspect the extracted text before
+running a study. For scanned pages or questions about visual layout, use a PDF
+attachment or page images.
 
 ## PDF page images
 
-Render each PDF page as an image when you want to ask about diagrams, layout, or scanned content page by page. This conversion uses `pdf2image` and its system dependency Poppler.
-
-```bash
-python -m pip install pdf2image
-```
-
-Install Poppler for your operating system as described in the [pdf2image installation guide](https://pdf2image.readthedocs.io/en/latest/installation.html). Then create page scenarios and use an image-capable model:
+Render pages with an external library when you want a separate response about
+each page's diagrams, layout, or scanned content. This example uses PyMuPDF and
+embeds each generated image in a FileStore before cleaning up temporary files.
+See PyMuPDF's [page rendering guide](https://pymupdf.readthedocs.io/en/latest/recipes-images.html)
+for resolution and rendering options:
 
 ```python
-from edsl import Model, QuestionFreeText, ScenarioList
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import pymupdf
+from edsl import FileStore, Model, QuestionFreeText, Scenario, ScenarioList
 
-page_images = ScenarioList.from_source("pdf_to_image", "report.pdf")
-# This converter's page index starts at 0; add a familiar page number for results.
-page_images = page_images.mutate("page_number = page + 1").add_value("filename", "report.pdf")
+page_images = ScenarioList()
+with TemporaryDirectory() as directory, pymupdf.open("report.pdf") as document:
+    for number, page in enumerate(document, start=1):
+        image_path = Path(directory) / f"page-{number}.png"
+        page.get_pixmap(dpi=150).save(image_path)
+        page_images.append(Scenario({
+            "filename": "report.pdf",
+            "page_number": number,
+            "content": FileStore(str(image_path)),
+        }))
 visual_question = QuestionFreeText(
     question_name="visual_summary",
     question_text="Describe the charts and layout on this page: {{ scenario.content }}",
@@ -152,7 +181,9 @@ visual_results.select("scenario.filename", "scenario.page_number", "answer.visua
 
 The image attachment is in `content`. It contains the image data even after the converter's temporary files are cleaned up. To save a page image yourself, use `page_images[0]["content"].write("page-1.jpg")`.
 
-`Scenario.from_pdf_to_image("report.pdf")` is an alternative that returns **one** Scenario with separate attachment fields `page_0`, `page_1`, and so on. Reference the particular page fields you want the question to receive, as in the [multiple-attachment example](#multiple-attachments-in-one-scenario).
+To put several pages in one Scenario, assign their FileStores to separate fields
+and reference each field in the question, as in the
+[multiple-attachment example](#multiple-attachments-in-one-scenario).
 
 ## Video
 
