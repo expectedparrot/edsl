@@ -93,7 +93,8 @@ def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch)
             "figures/diagram.svg": "<svg/>",
             "notes/nested.md": "internal notes",
             "opaque.md": b"\xff",
-        }
+        },
+        directories=["empty"],
     )
     assets = {}
     uuid = str(uuid4())
@@ -111,9 +112,13 @@ def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch)
     ]:
         data = assets[f"{uuid}/{entries[name][field]}"]
         assert hashlib.sha256(data).hexdigest() == entries[name][field]
-    assert (
-        set(entries["notes/nested.md"]) == set(entries["opaque.md"]) == {"path", "size"}
-    )
+    assert manifest["preview"]["directories"] == ["empty", "figures", "notes"]
+    for path in ("notes/nested.md", "opaque.md"):
+        digest = entries[path]["asset"]
+        value = tree[path]
+        assert assets[f"{uuid}/{digest}"] == (
+            value.encode() if isinstance(value, str) else value
+        )
 
 
 def test_corrupt_transfer_leaves_destination_intact(tmp_path, monkeypatch):

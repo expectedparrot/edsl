@@ -151,17 +151,19 @@ def _preview_files(tree, uploaded, stage, coop, uuid):
         content = value.encode("utf-8") if isinstance(value, str) else value
         entry = {"path": name, "size": len(content)}
         files.append(entry)
+        kind = "asset"
         if name in roots:
-            if isinstance(value, bytes):
+            if isinstance(value, str):
+                kind = "markdown"
+            else:
                 try:
                     content.decode("utf-8")
                 except UnicodeDecodeError:
-                    continue
-            kind = "markdown"
+                    pass  # Opaque .md files are downloadable without a text preview.
+                else:
+                    kind = "markdown"
         elif roots and Path(name).suffix.lower() in _IMAGE_SUFFIXES:
             kind = "image"
-        else:
-            continue
         digest = hashlib.sha256(content).hexdigest()
         if digest not in uploaded:
             stage.write_bytes(content)
@@ -207,9 +209,10 @@ def publish(tree, coop, uuid, *, previous=None):
         digest, _ = checksums(bundle)
         upload(coop, uuid, bundle, digest)
         preview = {
+            "directories": list(tree.directories),
             "files": _preview_files(
                 tree, uploaded, Path(tmp) / "preview-asset", coop, uuid
-            )
+            ),
         }
         if "SKILL.md" in tree:
             try:
