@@ -21,6 +21,10 @@ _FORMAT = "edsl.file_tree.git_package"
 _WARNED = set()
 
 
+def asset_directory(worktree):
+    return worktree / ".git" / "edsl-filetree" / "assets"
+
+
 def _text_path(name):
     # A captured .gitignore or .gitattributes must remain ordinary user data.
     parts = [p.replace("%", "%25") for p in name.split("/")]
@@ -28,8 +32,11 @@ def _text_path(name):
 
 
 def _check_format(manifest):
-    if manifest.get("format") != _FORMAT or manifest.get("format_version") != 1:
-        raise ValueError("Expected a version 1 FileTree package")
+    if manifest.get("format") != _FORMAT or manifest.get("format_version") not in (
+        1,
+        2,
+    ):
+        raise ValueError("Expected a version 1 or 2 FileTree package")
 
 
 def _write(path, tree):
@@ -41,12 +48,14 @@ def _write(path, tree):
             shutil.rmtree(path / dirname)
 
     # Bypass machine-specific ignore rules, filters, and newline conversion.
-    # The immutable assets travel with normal Git clones and have no text diffs.
+    # Package-local assets live outside the Git object database.
     (path / ".gitattributes").write_text(
         "* -text -ident -filter -working-tree-encoding -export-ignore -export-subst\n"
         "blobs/** -diff -delta -merge\n",
         encoding="ascii",
     )
+    sources_path = asset_directory(path).parent / "sources.json"
+    sources = json.loads(sources_path.read_text()) if sources_path.exists() else {}
     entries = {}
     for name in tree:
         value = tree[name]
@@ -59,10 +68,17 @@ def _write(path, tree):
         else:
             digest = hashlib.sha256(value).hexdigest()
             entries[name] = digest
-            dest = path / "blobs" / digest
+            if name in tree._asset_sources:
+                sources[digest] = tree._asset_sources[name]
+            dest = asset_directory(path) / digest
             if not dest.exists():
-                dest.parent.mkdir(exist_ok=True)
+                dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(value)
+            elif dest.read_bytes() != value:
+                raise ValueError(f"FileTree blob hash mismatch for {name!r}")
+
+    if sources:
+        sources_path.write_text(json.dumps(sources), encoding="utf-8")
 
     index = {
         "files": entries,
@@ -76,7 +92,7 @@ def _write(path, tree):
 
     manifest = dict(
         format=_FORMAT,
-        format_version=1,
+        format_version=2,
         object_type="FileTree",
         edsl_class_name="FileTree",
         edsl_version=__version__,
@@ -96,11 +112,10 @@ def _read(path, ref):
     if not ref or ref.startswith("-"):
         raise ValueError("Expected a Git revision")
     commit = gitpkg.resolve_commit(path, ref)
-    _check_format(
-        gitpkg.read_json_at_ref(
-            path, "manifest.json", commit, error_cls=gitpkg.GitPackageError
-        )
+    manifest = gitpkg.read_json_at_ref(
+        path, "manifest.json", commit, error_cls=gitpkg.GitPackageError
     )
+    _check_format(manifest)
     files = {}
     blobs = {}
     # Read one committed snapshot without checking it out or extracting user paths.
@@ -115,7 +130,10 @@ def _read(path, ref):
                     files[name] = snapshot.read(_text_path(name)).decode("utf-8")
                 elif isinstance(pointer, str) and re.fullmatch("[a-f0-9]{64}", pointer):
                     if pointer not in blobs:
-                        content = snapshot.read("blobs/" + pointer)
+                        if manifest["format_version"] == 1:
+                            content = snapshot.read("blobs/" + pointer)
+                        else:
+                            content = (asset_directory(path) / pointer).read_bytes()
                         if hashlib.sha256(content).hexdigest() != pointer:
                             raise ValueError(
                                 f"FileTree blob hash mismatch for {name!r}"
@@ -133,6 +151,13 @@ class FileTreePackage(gitpkg.GitPackage):
     def __init__(self, path):
         super().__init__(path, package_suffix=".ep", object_type="FileTree")
 
+    def pull(self, remote=None, branch=None, token=None):
+        from .asset_transport import hydrate_clone
+
+        result = super().pull(remote=remote, branch=branch, token=token)
+        hydrate_clone(self.path, gitpkg.remote_url(self.path, result["remote"]))
+        return result
+
     def validate(self):
         try:
             _read(self.path, "HEAD")
@@ -149,24 +174,167 @@ class FileTreePackage(gitpkg.GitPackage):
 
 def _refresh(instance, loaded):
     instance._files = loaded._files
+    instance._asset_sources = loaded._asset_sources
     instance._directories = loaded.directories
     instance._executables = loaded.executables
 
 
 class FileTreeAccessor(GitBackedInstanceAccessor):
-    def save(self, path=None, message="", *, sync_coop=True):
-        from filelock import FileLock
+    def _coop_info_path(self):
+        return self._bound_worktree_path() / ".git" / "edsl-filetree-coop.json"
 
+    def _read_coop_info(self):
+        if self.worktree_path is None:
+            return None
+        binding = super()._read_coop_info()
+        if binding is None:
+            legacy = self.worktree_path / "coop_info.json"
+            return json.loads(legacy.read_text()) if legacy.is_file() else None
+        return binding
+
+    def _coop_pull_if_remote_updated(self, **kwargs):
+        # Opening a portable package is always local. ep pull syncs explicitly.
+        return None
+
+    def _save_overwriting_package(self, path, *, message="", coop_info=None):
+        if self.worktree_path is None:
+            return super()._save_overwriting_package(
+                path, message=message, coop_info=coop_info
+            )
+        self.path = self._spec.normalize_path(path)
+        if coop_info:
+            self._write_coop_info(coop_info)
+        self._pack_archive()
+        return {
+            "status": "ok",
+            "path": str(self.path),
+            "commit": self.commit,
+            "branch": self.current_branch,
+        }
+
+    def push(self, remote=None, branch=None, token=None, path=None):
+        from .asset_transport import revision_assets
+
+        if not self.path:
+            self.save(path)
+        if revision_assets(self._bound_worktree_path(), branch or "HEAD"):
+            raise ValueError(
+                "Publish FileTree assets with ep push or tree.git.coop_push()."
+            )
+        return super().push(remote=remote, branch=branch, token=token, path=path)
+
+    def coop_push(self, *, path=None, **options):
         destination = self._spec.normalize_path(
             path or self.path or self._spec.default_path()
         )
+        with self._write_lock(destination):
+            self._save_locked(destination, sync_coop=False)
+            return self._publish_locked(**options)
+
+    def _publish_locked(
+        self,
+        *,
+        description=None,
+        alias=None,
+        visibility=None,
+        expected_parrot_url=None,
+        force=False,
+        message="",
+    ):
+        from edsl.coop import Coop
+        from edsl.base.git_accessor import GitPushError
+
+        client = Coop(url=expected_parrot_url)
+        binding = self._read_coop_info()
+        if binding:
+            receipt = client.patch(
+                binding["uuid"],
+                description=description,
+                alias=alias,
+                value=self._instance,
+                visibility=visibility,
+                git_repo=True,
+            )
+            binding.update(dict(receipt))
+        else:
+            binding = dict(
+                client.push(
+                    self._instance,
+                    description=description,
+                    alias=alias,
+                    visibility=visibility or "private",
+                    force=force,
+                    git_repo=True,
+                )
+            )
+        self._write_coop_info(binding)
+        self._pack_archive()
+        result = {
+            "status": "ok",
+            "commit": self.commit,
+            "branch": self.current_branch,
+            "coop_info": binding,
+        }
+        url = binding.get("git_remote_url")
+        if url:
+            try:
+                current = self.remotes().get("origin")
+                if current is None:
+                    self.remote_add("origin", url)
+                elif current != url:
+                    raise ValueError("The existing origin points to another repository")
+                result["git"] = super().push(remote="origin")
+            except Exception as exc:
+                raise GitPushError(result, exc) from exc
+        return result
+
+    def coop_pull(self, *, expected_parrot_url=None, message=""):
+        from edsl.coop import Coop
+        from .asset_transport import merge_published
+
+        if self.path is None:
+            raise ValueError("Save this FileTree before pulling changes")
+        with self._write_lock(self.path):
+            saved = self.load(self.path, sync_coop=False)
+            self.worktree_path = saved.git.worktree_path
+            self.commit = saved.git.commit
+            self.current_branch = saved.git.current_branch
+            binding = self._read_coop_info()
+            if not binding:
+                raise ValueError("This FileTree has no Coop object")
+            latest = Coop(url=expected_parrot_url).pull(
+                binding["uuid"], expected_object_type="file_tree"
+            )
+            return merge_published(self, latest)
+
+    @staticmethod
+    def _write_lock(destination):
+        from filelock import FileLock
+
         destination.parent.mkdir(parents=True, exist_ok=True)
-        lock = destination.with_name(f".{destination.name}.lock")
-        with FileLock(str(lock), timeout=30):
-            # Each save supplies a complete snapshot. Append it to the latest
-            # on-disk history, including commits added by another writer.
-            self.worktree_path = None
-            return super().save(destination, message=message, sync_coop=sync_coop)
+        return FileLock(
+            str(destination.with_name(f".{destination.name}.lock")), timeout=30
+        )
+
+    def save(self, path=None, message="", *, sync_coop=True):
+        destination = self._spec.normalize_path(
+            path or self.path or self._spec.default_path()
+        )
+        with self._write_lock(destination):
+            return self._save_locked(destination, message=message, sync_coop=sync_coop)
+
+    def _save_locked(self, destination, message="", *, sync_coop):
+        # Reload from disk while holding the writer lock so all saves append
+        # to the latest package, including changes made by another process.
+        if (
+            self.path is None
+            and self.worktree_path is not None
+            and not destination.exists()
+        ):
+            self.path = destination
+            self._pack_archive()
+        self.worktree_path = None
+        return super().save(destination, message=message, sync_coop=sync_coop)
 
 
 def file_tree_git():

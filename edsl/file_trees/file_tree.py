@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+from copy import deepcopy
 import re
 import stat
 import unicodedata
@@ -70,6 +71,7 @@ class FileTree(MarkdownPreviewMixin, Base, Mapping[str, str | bytes]):
         executables: Iterable[str] = (),
     ):
         self._files = {}
+        self._asset_sources = {}
         for name, value in (files if files is not None else {}).items():
             validate_path(name)
             if isinstance(value, Path):
@@ -79,9 +81,18 @@ class FileTree(MarkdownPreviewMixin, Base, Mapping[str, str | bytes]):
 
                 if not isinstance(value, FileStore):
                     raise TypeError(f"Unsupported file content for {name!r}")
+                location = (value.external_locations or {}).get("gcs", {})
+                if location.get("file_uuid"):
+                    self._asset_sources[name] = {
+                        "file_uuid": str(location["file_uuid"]),
+                        "suffix": value.suffix,
+                    }
                 if value.base64_string == "offloaded":
-                    value._restore_from_gcs()
-                value = classify(base64.b64decode(value.base64_string, validate=True))
+                    value = deepcopy(value)
+                else:
+                    value = classify(
+                        base64.b64decode(value.base64_string, validate=True)
+                    )
             if isinstance(value, str):
                 value.encode("utf-8")
             self._files[name] = value
@@ -121,7 +132,12 @@ class FileTree(MarkdownPreviewMixin, Base, Mapping[str, str | bytes]):
         return iter(sorted(self._files))
 
     def __getitem__(self, name: str) -> str | bytes:
-        return self._files[name]
+        value = self._files[name]
+        if not isinstance(value, (str, bytes)):
+            value._restore_from_gcs()
+            value = classify(base64.b64decode(value.base64_string, validate=True))
+            self._files[name] = value
+        return value
 
     def __len__(self):
         return len(self._files)
@@ -176,7 +192,8 @@ class FileTree(MarkdownPreviewMixin, Base, Mapping[str, str | bytes]):
             staged.mkdir()
             for name in self.directories:
                 (staged / name).mkdir()
-            for name, value in self._files.items():
+            for name in self:
+                value = self[name]
                 path = staged / name
                 with path.open("xb") as stream:
                     stream.write(

@@ -23,7 +23,7 @@ def cli(*args):
     return envelope["data"]
 
 
-def test_restore_blog_revisions_after_clone(tmp_path):
+def test_restore_blog_revisions_from_portable_package(tmp_path):
     source = tmp_path / "post"
     images = source / "images"
     images.mkdir(parents=True)
@@ -44,8 +44,9 @@ def test_restore_blog_revisions_after_clone(tmp_path):
     assert cli(*create)["saved"]["status"] == "unchanged"
     with zipfile.ZipFile(package) as archive:
         assert archive.read("text/report.md") == first_md
-        assert [p for p in archive.namelist() if p.startswith("blobs/")] == [
-            "blobs/" + hashlib.sha256(red).hexdigest()
+        prefix = ".git/edsl-filetree/assets/"
+        assert [p for p in archive.namelist() if p.startswith(prefix)] == [
+            prefix + hashlib.sha256(red).hexdigest()
         ]
 
     (images / "a.png").write_bytes(blue)
@@ -59,12 +60,19 @@ def test_restore_blog_revisions_after_clone(tmp_path):
 
     loaded = FileTree.load(package)
     assert "+# Final" in loaded.git.diff(first, second)
-    bare = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True)
-    loaded.git.remote_add("origin", str(bare))
-    loaded.git.push(remote="origin", branch="main")
-    clone = tmp_path / "clone.ep"
-    FileTree.git.clone(str(bare), clone)
+    work = loaded.git.worktree_path
+    for image in (red, blue):
+        blob = (
+            subprocess.check_output(["git", "hash-object", "--stdin"], input=image)
+            .strip()
+            .decode()
+        )
+        assert (
+            subprocess.run(["git", "-C", str(work), "cat-file", "-e", blob]).returncode
+            != 0
+        )
+    clone = tmp_path / "copy.ep"
+    shutil.copyfile(package, clone)
     shutil.rmtree(source)
     package.unlink()
     for commit, markdown, contents in (
