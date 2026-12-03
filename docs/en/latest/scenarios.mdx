@@ -179,7 +179,7 @@ visual_results = visual_question.by(page_images).by(visual_model).run()
 visual_results.select("scenario.filename", "scenario.page_number", "answer.visual_summary")
 ```
 
-The image attachment is in `content`. It contains the image data even after the converter's temporary files are cleaned up. To save a page image yourself, use `page_images[0]["content"].write("page-1.jpg")`.
+The image attachment is in `content`. It contains the image data even after the converter's temporary files are cleaned up. To save a page image yourself, use `page_images[0]["content"].write("page-1.png")`.
 
 To put several pages in one Scenario, assign their FileStores to separate fields
 and reference each field in the question, as in the
