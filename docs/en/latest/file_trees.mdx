@@ -1,0 +1,137 @@
+---
+title: "FileTree"
+description: "Capture a directory in a portable .ep package and restore a saved revision."
+---
+
+Use a `FileTree` to keep a document with its illustrations, a skill with its
+scripts, or any set of files that refer to each other by relative path.
+
+For the bundled agent skill, run `ep skills show edsl-file-trees --human`.
+
+```bash
+ep file-trees create drafts/post -o post.ep -m "First draft"
+# Edit the source directory, then save a second revision.
+ep file-trees create drafts/post -o post.ep -m "Replace the figure"
+ep log post.ep
+ep file-trees materialize post.ep --ref HEAD~1 -o preview/first-draft
+ep file-trees materialize post.ep -o preview/current
+```
+
+```python
+from pathlib import Path
+from edsl import FileTree
+
+post = FileTree.from_directory("drafts/post")
+post.save("post.ep")
+current = FileTree.load("post.ep")
+print(list(current))
+print(current["report.md"])
+
+# Assemble a snapshot from individual files as well.
+snippet = FileTree({"README.md": "# Example\n", "src/main.py": Path("main.py")})
+snippet.materialize("preview/snippet")
+```
+
+Directory capture preserves relative paths, empty directories, executable flags,
+and file contents, including line endings. It skips Git's own `.git` metadata
+and rejects symlinks and special files. Choose a new or empty destination
+directory when materializing.
+
+UTF-8 text is stored as readable files in Git. Binary contents are stored
+whole under their SHA-256 digests in the package repository. The revision
+records which digest belongs at each logical path, so an old revision can
+restore a replaced or removed asset after the source directory is gone.
+Identical blobs share storage and travel with a normal Git clone.
+
+To keep a UTF-8 file opaque, pass its relative path in
+`blob_paths=["runs/job.json"]` to `from_directory`, or use
+`--blob runs/job.json` on each CLI capture. When constructing a tree directly,
+strings supply literal text, bytes supply an opaque blob, and a `Path` or EDSL
+`FileStore` supplies a snapshot of its contents. JSON serialization carries
+one snapshot, while a saved `.ep` carries the revision history.
+
+## Inspect an agent skill
+
+Capture the skill directory so its `SKILL.md`, scripts, and references share
+one revision. Inspect the saved package to see the skill name and description
+in `data.skill`.
+
+```bash
+ep file-trees create my-skill -o my-skill.ep
+ep inspect my-skill.ep
+```
+
+In Python, `FileTree.load("my-skill.ep").skill_metadata()` returns the full YAML
+front matter, including extra fields such as `tags`. The root `SKILL.md` must
+declare a non-empty string for both `name` and `description`. The method raises
+`ValueError` with a correction if it cannot read those fields. For a package
+with a malformed root skill file, `ep inspect` still lists its paths and
+includes an `INVALID_SKILL_METADATA` warning.
+
+## Compile Markdown to PDF
+
+Install Pandoc and XeLaTeX on your PATH. Call `to_pdf()` to compile a Markdown
+document from the loaded revision. It returns a PDF `FileStore`, and passing
+an output path also writes the PDF there.
+
+```python
+from edsl import FileTree
+
+tree = FileTree.load("post.ep")
+pdf = tree.to_pdf("post.pdf")  # One .md or .markdown file anywhere in the tree
+
+# With several Markdown files, select one by its full tree-relative path.
+previous = FileTree.git.load("post.ep", ref="HEAD~1")
+pdf = previous.to_pdf("earlier.pdf", source="reports/post.md")
+```
+
+Reference figures relative to the selected Markdown file. For example,
+`reports/post.md` can embed `../images/chart.png`. A missing figure raises an
+error identifying the source and image. The print style supports title, author,
+and date metadata, tables, captions, and syntax-highlighted code. Use trusted
+documents with the local TeX toolchain. For WebP figures, install Pillow.
+The PDF compiler renders a temporary PNG from the captured WebP. Pass an installed
+body font with `font="Times New Roman"` when a document needs glyphs such as ○.
+
+## Export Markdown or HTML with embedded images
+
+Give `export_document()` a Markdown or HTML output path. It reads one Markdown
+source from the loaded revision and writes its referenced images into the output
+as base64 data URIs. The same source-selection rules as `to_pdf()` apply.
+
+```python
+tree = FileTree.load("post.ep")
+tree.export_document("article.md", source="reports/post.md")
+tree.export_document("article.html", source="reports/post.md")
+```
+
+Both exports require Pandoc. Markdown images (including reference-style images),
+HTML image tags, and responsive image candidates resolve relative to the source.
+Keep external image files in the tree and reference their relative paths.
+Ordinary hyperlinks remain links. Pandoc can normalize Markdown formatting.
+Some Markdown hosts block data URIs for images; open the HTML export in a
+browser for a portable view.
+
+## Export a saved revision from the CLI
+
+Use `-o` to choose a format by filename, or `--output-dir` to write all three
+formats from the same revision. Omit `--source` when the tree has one Markdown
+file. With several Markdown files, give the full path inside the tree.
+
+```bash
+ep file-trees export post.ep --source reports/post.md -o article.pdf
+ep file-trees export post.ep --source reports/post.md -o article.html
+ep file-trees export post.ep --source reports/post.md --ref HEAD~1 --output-dir exports/
+```
+
+The last command writes `exports/post.md`, `exports/post.html`, and
+`exports/post.pdf`. Each file uses the selected source's basename. PDF exports
+also require XeLaTeX and accept an installed body font via `--font`.
+
+The JSON receipt gives the selected `source`, its Git `commit`, and the path to
+each file in `outputs`. Use `referenced_images` to see which local files the
+source uses, and `embedded_images` to see which of those files each format
+includes. For example, Markdown and HTML preserve responsive image candidates
+in raw HTML, while PDF uses Markdown image nodes. An image used twice appears
+once in each list. Text-only documents have empty lists. A missing local image
+fails the export before any output file is replaced.

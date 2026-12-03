@@ -210,6 +210,12 @@ def register(app: click.Group) -> None:
                 {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
                 for message in token_limit_warnings(getattr(obj, "models", []))
             ]
+            if data["object_type"] == "FileTree" and "SKILL.md" in obj:
+                try:
+                    skill = obj.skill_metadata()
+                    data["skill"] = {"name": skill["name"], "description": skill["description"]}
+                except ValueError as exc:
+                    warnings.append({"code": "INVALID_SKILL_METADATA", "message": str(exc)})
             mismatch = package_content_warning(obj, target, ref=ref)
             if mismatch:
                 warnings.append(mismatch)
@@ -438,6 +444,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "FileTree":
+        data.update(file_count=len(obj), paths=list(islice(obj, sample)),
+                    directory_count=len(obj.directories))
     elif class_name == "Collection":
         data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
     elif class_name == "Prompt":
