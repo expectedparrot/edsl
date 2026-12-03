@@ -66,7 +66,19 @@ rendered document. Use relative image references such as `![Cover](images/cover.
 With multiple root documents, choose one from the document picker. Expand **Files**
 to inspect the complete listing. Trees with only nested Markdown open to the file list.
 If a tree was published before document previews were available, push it again
-to add the preview to the same object page.
+to add the preview to the same object page. Choose **Use in Research Agent**
+to open a draft request to retrieve and inspect that FileTree by UUID.
+
+Coop displays Expected Parrot survey respondent links as buttons. Use ordinary
+Markdown link text to set the button label. For example:
+
+```markdown
+[Give us feedback](https://www.expectedparrot.com/respond/human-surveys/3ae8df49-3fe3-498c-9944-bb0e293c05d9)
+```
+
+This displays **Give us feedback**. Use the respondent URL for your survey,
+including any invitation parameters. The optional label `ep_button` displays
+**Take the survey**.
 
 To keep a UTF-8 file opaque, pass its relative path in
 `blob_paths=["runs/job.json"]` to `from_directory`, or use
