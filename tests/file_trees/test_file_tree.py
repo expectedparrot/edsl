@@ -196,3 +196,62 @@ def test_concurrent_captures_and_save_from_old_instance(tmp_path):
     first.save(package)
     assert len(first.git.log()) == 4
     assert FileTree.load(package)["report.md"] == "first"
+
+
+def test_repeated_saves_release_previous_worktrees(tmp_path):
+    package = tmp_path / "tree.ep"
+    tree = FileTree({"report.md": "first", "image.bin": b"\x00image"})
+    first = tree.save(package)["commit"]
+    for _ in range(3):
+        previous = tree.git.worktree_path
+        assert tree.save(package)["status"] == "unchanged"
+        assert not previous.exists()
+        assert tree.git.worktree_path.is_dir()
+        assert tree.git.log()[0]["commit"] == first
+
+    # A separately loaded instance owns an independent copy and remains usable.
+    loaded = FileTree.load(package)
+    previous = loaded.git.worktree_path
+    FileTree({"report.md": "second"}).save(package)
+    loaded.save(package)
+    assert not previous.exists()
+    assert len(loaded.git.log()) == 3
+    assert FileTree.load(package)["image.bin"] == b"\x00image"
+    assert tree.git.log()[0]["commit"] == first
+
+
+def test_failed_save_discards_new_worktree_and_restores_previous_binding(
+    tmp_path, monkeypatch
+):
+    from dataclasses import replace
+    from edsl.file_trees import persistence
+
+    package = tmp_path / "tree.ep"
+    tree = FileTree.example()
+    tree.save(package)
+    previous = tree.git.worktree_path
+    previous_commit = tree.git.commit
+    original = package.read_bytes()
+    allocated = []
+    new_worktree = persistence.gitpkg.new_package_worktree
+
+    def tracked_worktree(path):
+        worktree = new_worktree(path)
+        allocated.append(worktree)
+        return worktree
+
+    def failed_write(path, instance):
+        (path / "partial-write.txt").write_text("incomplete")
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(persistence.gitpkg, "new_package_worktree", tracked_worktree)
+    monkeypatch.setattr(tree.git, "_spec", replace(tree.git._spec, write=failed_write))
+    with pytest.raises(OSError, match="simulated write failure"):
+        tree.save(package)
+
+    assert allocated and all(not path.exists() for path in allocated)
+    assert tree.git.worktree_path == previous
+    assert previous.is_dir()
+    assert tree.git.commit == previous_commit
+    assert tree.git.log()[0]["commit"] == previous_commit
+    assert package.read_bytes() == original
