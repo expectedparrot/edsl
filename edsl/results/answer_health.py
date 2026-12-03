@@ -15,7 +15,11 @@ def answer_health(results):
         names = dict.fromkeys(getattr(results.survey, "question_names", []))
         names.update(dict.fromkeys(answers))
         for key in raw:
-            for suffix in ("_raw_model_response", "_response_metadata"):
+            for suffix in (
+                "_raw_model_response",
+                "_response_metadata",
+                "_question_presented",
+            ):
                 if key.endswith(suffix):
                     names[key.removesuffix(suffix)] = None
                     break
@@ -46,7 +50,8 @@ def answer_health(results):
             reasoning_only = metadata.get("reasoning_only")
             finish = metadata.get("normalized_finish_reason", "unknown")
             task_status = metadata.get("task_status")
-            if task_status == "skipped":
+            question_presented = raw.get(f"{name}_question_presented")
+            if task_status == "skipped" or question_presented is False:
                 status = "skipped"
             elif failed:
                 status = "failed"
@@ -79,6 +84,7 @@ def answer_health(results):
                         "answer_present": present,
                         "empty_answer": empty,
                         "validated": validated,
+                        "question_presented": question_presented,
                         "generated_token_count": metadata.get("completion_tokens"),
                         "finish_reason": finish,
                         "provider_finish_reason": metadata.get(

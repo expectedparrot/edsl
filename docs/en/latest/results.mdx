@@ -48,6 +48,7 @@ reasoning-only response can also have `possibly_truncated=True`).
 | `answer_present` | A non-null answer was recorded; a string must contain non-whitespace text. Zero, false, and empty structured containers are valid recorded values. |
 | `empty_answer` | The recorded answer is an empty or whitespace-only string. A missing/null answer is different. |
 | `validated` | Recorded question-schema validation outcome, or `None` if unavailable. |
+| `question_presented` | Saved human-survey presentation evidence, or `None` if unknown. An explicit `False` identifies a known skip; missing presentation evidence does not. |
 | `finish_reason` | Normalized termination: `stop`, `length`, `content_filter`, `tool_call`, `incomplete`, `error`, or `unknown`. |
 | `provider_finish_reason`, `provider_status`, `incomplete_reason`, `block_reason` | Original provider evidence when supplied. |
 | `generated_token_count` | Provider-reported completion tokens, including reasoning tokens. `None` means unavailable; it is never estimated from string length. |
