@@ -232,6 +232,47 @@ def test_v1_package_remains_readable_after_next_save(tmp_path):
     assert FileTree.load(path)["asset"] == b"new"
 
 
+def test_pull_keeps_the_binding_another_copy_pushed(tmp_path, monkeypatch):
+    """Two owner copies share a Git remote. Pulling one must keep the newer
+    coop_info.json the other committed, not restore its own older binding."""
+    import shutil
+    import subprocess
+    from edsl.coop import Coop
+
+    uuid = str(uuid4())
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    files = {"post.md": "# Post\n"}
+
+    first, second = tmp_path / "first.ep", tmp_path / "second.ep"
+    tree = FileTree(files)
+    tree.save(first)
+    # What a push commits: the binding, and the UUID in manifest.json.
+    tree.git._write_coop_info({"uuid": uuid, "last_updated_ts": "1"})
+    git.record_object_uuid(tree.git.worktree_path)
+    tree.git._commit_package_changes("Bind")
+    tree.git.remote_add("origin", str(remote))
+    tree.git.push(remote="origin")
+    shutil.copy(first, second)
+
+    # The first copy publishes again and commits Coop's newer details.
+    newer = {"uuid": uuid, "last_updated_ts": "2", "object_uuid": uuid}
+    tree = FileTree.load(first)
+    tree.git._write_coop_info(newer)
+    pushed = tree.git._commit_package_changes("Update Coop info")["commit"]
+    tree.git.push(remote="origin")
+
+    monkeypatch.setattr(Coop, "pull", lambda *args, **kwargs: FileTree(files))
+    monkeypatch.setattr(
+        Coop, "get_metadata", lambda *args: {"uuid": uuid, "last_updated_ts": "2"}
+    )
+    copy = FileTree.load(second)
+    copy.git.coop_pull()
+    # Same files as Coop and the newer binding: no local-only commit.
+    assert copy.git.commit == pushed
+    assert FileTree.load(second).git._read_coop_info() == newer
+
+
 def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     """Exercise the normal command path with the Coop and GCS boundaries in memory."""
     from click.testing import CliRunner

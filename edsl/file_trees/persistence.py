@@ -389,6 +389,8 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
                 raise ValueError("This FileTree has no Coop object")
             if gitpkg.REMOTE_NAME in self.remotes():
                 self.pull(remote=gitpkg.REMOTE_NAME)
+                # The pull may bring a newer coop_info.json from another copy.
+                binding = self._read_coop_info() or binding
             remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
             latest = Coop(url=expected_parrot_url).pull(
                 binding["uuid"], expected_object_type="file_tree"
