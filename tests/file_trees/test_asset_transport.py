@@ -60,8 +60,16 @@ def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypa
     manifest = transfer.publish(second, owner, uuid)
     assert manifest["commit"] == second.git.commit
     assert manifest["preview"]["files"] == [
-        {"path": "chart.png", "size": 6},
-        {"path": "post.md", "size": len(second["post.md"])},
+        {
+            "path": "chart.png",
+            "size": 6,
+            "image": hashlib.sha256(b"second").hexdigest(),
+        },
+        {
+            "path": "post.md",
+            "size": len(second["post.md"]),
+            "markdown": hashlib.sha256(second["post.md"].encode()).hexdigest(),
+        },
     ]
     with pytest.raises(ValueError, match="diverged"):
         transfer.publish(first, owner, uuid, previous=second.git.commit)
@@ -75,6 +83,37 @@ def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypa
     assert older["chart.png"] == b"second"
     backend.clear()
     assert FileTree.git.load(clone, ref=first_commit)["chart.png"] == b"first"
+
+
+def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch):
+    tree = FileTree(
+        {
+            "README.MARKDOWN": "![diagram](figures/diagram.svg)",
+            "second.md": b"# Second",
+            "figures/diagram.svg": "<svg/>",
+            "notes/nested.md": "internal notes",
+            "opaque.md": b"\xff",
+        }
+    )
+    assets = {}
+    uuid = str(uuid4())
+    monkeypatch.setattr(
+        FileStore,
+        "upload_to_signed_url",
+        staticmethod(lambda url, stream, **kwargs: assets.update({url: stream.read()})),
+    )
+    manifest = transfer.publish(tree, MemoryCoop(True, assets), uuid)
+    entries = {entry["path"]: entry for entry in manifest["preview"]["files"]}
+    for name, field in [
+        ("README.MARKDOWN", "markdown"),
+        ("second.md", "markdown"),
+        ("figures/diagram.svg", "image"),
+    ]:
+        data = assets[f"{uuid}/{entries[name][field]}"]
+        assert hashlib.sha256(data).hexdigest() == entries[name][field]
+    assert (
+        set(entries["notes/nested.md"]) == set(entries["opaque.md"]) == {"path", "size"}
+    )
 
 
 def test_corrupt_transfer_leaves_destination_intact(tmp_path, monkeypatch):

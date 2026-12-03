@@ -61,6 +61,13 @@ A completed `ep clone` contains the bytes and works offline. A plain Git clone
 of a version 2 tree carries its text and pointers. Use the portable package or
 `ep clone` for the images as well.
 
+On the Coop object page, a single root-level `.md` or `.markdown` opens as a
+rendered document. Use relative image references such as `![Cover](images/cover.webp)`.
+With multiple root documents, choose one from the document picker. Expand **Files**
+to inspect the complete listing. Trees with only nested Markdown open to the file list.
+If a tree was published before document previews were available, push it again
+to add the preview to the same object page.
+
 To keep a UTF-8 file opaque, pass its relative path in
 `blob_paths=["runs/job.json"]` to `from_directory`, or use
 `--blob runs/job.json` on each CLI capture. When constructing a tree directly,

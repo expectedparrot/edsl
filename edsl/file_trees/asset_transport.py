@@ -126,6 +126,51 @@ def download(coop, uuid, digest, destination):
         staged.replace(destination)
 
 
+_IMAGE_SUFFIXES = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".avif",
+    ".svg",
+    ".bmp",
+    ".ico",
+}
+
+
+def _preview_files(tree, uploaded, stage, coop, uuid):
+    """Expose revision-local sources by digest so opening a page needs no Git clone."""
+    roots = {
+        name
+        for name in tree
+        if "/" not in name and Path(name).suffix.lower() in {".md", ".markdown"}
+    }
+    files = []
+    for name, value in tree.items():
+        content = value.encode("utf-8") if isinstance(value, str) else value
+        entry = {"path": name, "size": len(content)}
+        files.append(entry)
+        if name in roots:
+            if isinstance(value, bytes):
+                try:
+                    content.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+            kind = "markdown"
+        elif roots and Path(name).suffix.lower() in _IMAGE_SUFFIXES:
+            kind = "image"
+        else:
+            continue
+        digest = hashlib.sha256(content).hexdigest()
+        if digest not in uploaded:
+            stage.write_bytes(content)
+            upload(coop, uuid, stage, digest)
+            uploaded.add(digest)
+        entry[kind] = digest
+    return files
+
+
 def publish(tree, coop, uuid, *, previous=None):
     """Upload immutable assets before the caller publishes this small JSON manifest."""
     work = tree.git.worktree_path
@@ -154,22 +199,17 @@ def publish(tree, coop, uuid, *, previous=None):
         store = asset_directory(work)
         hints = store.parent / "sources.json"
         sources = json.loads(hints.read_text()) if hints.exists() else {}
-        for digest in revision_assets(work, commit):
+        uploaded = set(revision_assets(work, commit))
+        for digest in sorted(uploaded):
             upload(coop, uuid, store / digest, digest, sources.get(digest))
         bundle = Path(tmp) / "history.bundle"
         git.git(work, "bundle", "create", str(bundle), "HEAD")
         digest, _ = checksums(bundle)
         upload(coop, uuid, bundle, digest)
         preview = {
-            "files": [
-                {
-                    "path": name,
-                    "size": len(
-                        value.encode("utf-8") if isinstance(value, str) else value
-                    ),
-                }
-                for name, value in tree.items()
-            ]
+            "files": _preview_files(
+                tree, uploaded, Path(tmp) / "preview-asset", coop, uuid
+            )
         }
         if "SKILL.md" in tree:
             try:
