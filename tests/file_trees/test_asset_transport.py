@@ -312,10 +312,19 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         return json.loads(result.output)["data"] if ok else result.output
 
     package, clone = tmp_path / "alice.ep", tmp_path / "bob.ep"
+
+    def push_commits_binding_on(saved):
+        # As for other types, a push commits the refreshed coop_info.json
+        # on top of the saved revision.
+        pushed = cli("push", package)["commit"]
+        work = FileTree.git.load(package).git.worktree_path
+        assert git.git(work, "rev-parse", pushed + "^", capture=True).strip() == saved
+        assert git.read_json_at_ref(work, "coop_info.json", pushed)["uuid"] == uuid
+
     first = FileTree({"post.md": "![chart](a.png)", "a.png": b"old"}).save(package)[
         "commit"
     ]
-    assert cli("push", package)["commit"] == first
+    push_commits_binding_on(first)
     assert "history" not in published and published["tree"]["files"]["post.md"] == "text"
 
     # A reader's clone is a fresh one-commit snapshot, as for other object types.
@@ -336,7 +345,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         "commit"
     ]
     assert third != second
-    assert cli("push", package)["commit"] == third
+    push_commits_binding_on(third)
 
     owner = False
     pulled = cli("pull", clone)

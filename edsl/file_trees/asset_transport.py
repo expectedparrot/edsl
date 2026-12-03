@@ -276,14 +276,6 @@ def hydrate_clone(work, url):
         raise ValueError(
             "This Git remote contains FileTree pointers. Clone the Coop object or copy its portable .ep package to obtain the assets."
         )
+    # The committed coop_info.json carries the binding, as for other types.
     if uuid:
-        coop = Coop()
-        hydrate(work, coop, uuid, "--all")
-        binding = {"uuid": uuid}
-        try:
-            # Record Coop's update time so a later push can tell whether
-            # someone published since this clone.
-            binding.update(dict(coop.get_metadata(uuid)))
-        except Exception:
-            pass
-        (work / ".git" / "edsl-filetree-coop.json").write_text(json.dumps(binding))
+        hydrate(work, Coop(), uuid, "--all")

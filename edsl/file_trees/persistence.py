@@ -180,18 +180,6 @@ def _refresh(instance, loaded):
 
 
 class FileTreeAccessor(GitBackedInstanceAccessor):
-    def _coop_info_path(self):
-        return self._bound_worktree_path() / ".git" / "edsl-filetree-coop.json"
-
-    def _read_coop_info(self):
-        if self.worktree_path is None:
-            return None
-        binding = super()._read_coop_info()
-        if binding is None:
-            legacy = self.worktree_path / "coop_info.json"
-            return json.loads(legacy.read_text()) if legacy.is_file() else None
-        return binding
-
     def _coop_pull_if_remote_updated(self, **kwargs):
         # Opening a portable package is always local. ep pull syncs explicitly.
         return None
@@ -258,13 +246,17 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
                 )
             )
         # Coop's update time after this publish, for the next push's check.
+        # Commit the binding with it, as other types do, so it reaches origin.
         binding.update(self._remote_coop_info(expected_parrot_url, coop_info=binding))
         self._write_coop_info(binding)
-        self._pack_archive()
+        gitpkg.record_object_uuid(self._bound_worktree_path())
+        commit_info = self._commit_package_changes(
+            message or "Update Coop info for FileTree"
+        )
         result = {
             "status": "ok",
-            "commit": self.commit,
-            "branch": self.current_branch,
+            "commit": commit_info["commit"],
+            "branch": commit_info["branch"],
             "coop_info": binding,
         }
         url = binding.get("git_remote_url")
@@ -303,15 +295,13 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
                 binding["uuid"], expected_object_type="file_tree"
             )
             _refresh(self._instance, latest)
-            result = self._save_locked(
+            binding.update(remote)
+            # One commit with the new files and the refreshed binding.
+            return self._save_overwriting_package(
                 self.path,
                 message=message or "Coop pull FileTree",
-                sync_coop=False,
+                coop_info=binding,
             )
-            binding.update(remote)
-            self._write_coop_info(binding)
-            self._pack_archive()
-            return result
 
     @staticmethod
     def _write_lock(destination):
