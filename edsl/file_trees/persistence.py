@@ -332,15 +332,31 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
     def _save_locked(self, destination, message="", *, sync_coop):
         # Reload from disk while holding the writer lock so all saves append
         # to the latest package, including changes made by another process.
-        if (
-            self.path is None
-            and self.worktree_path is not None
-            and not destination.exists()
-        ):
-            self.path = destination
-            self._pack_archive()
-        self.worktree_path = None
-        return super().save(destination, message=message, sync_coop=sync_coop)
+        previous = (self.path, self.worktree_path, self.commit, self.current_branch)
+        try:
+            if (
+                self.path is None
+                and self.worktree_path is not None
+                and not destination.exists()
+            ):
+                self.path = destination
+                self._pack_archive()
+            self.worktree_path = None
+            result = super().save(destination, message=message, sync_coop=sync_coop)
+        except BaseException:
+            failed_worktree = self.worktree_path
+            self.path, self.worktree_path, self.commit, self.current_branch = previous
+            if failed_worktree is not None and failed_worktree != self.worktree_path:
+                shutil.rmtree(failed_worktree, ignore_errors=True)
+            raise
+
+        # These are accessor-owned temporary copies, not the source files or
+        # the public package. Keep the old binding until the replacement saves
+        # successfully, then release it even when the snapshot was unchanged.
+        previous_worktree = previous[1]
+        if previous_worktree is not None and previous_worktree != self.worktree_path:
+            shutil.rmtree(previous_worktree, ignore_errors=True)
+        return result
 
 
 def file_tree_git():
