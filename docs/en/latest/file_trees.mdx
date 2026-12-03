@@ -107,8 +107,8 @@ and file contents, including line endings. It skips Git's own `.git` metadata
 and rejects symlinks and special files. Choose a new or empty destination
 directory when materializing.
 
-Git tracks readable UTF-8 text and a manifest mapping opaque files to SHA-256
-digests. The portable `.ep` keeps one copy of each asset outside Git's object
+Git tracks readable UTF-8 text and an index giving every file's SHA-256 digest
+and size. The portable `.ep` keeps one copy of each asset outside Git's object
 database, including images replaced in later revisions. Copying the package
 preserves offline rendering and restoration. Version 1 packages remain
 readable. Their next save uses the new format and preserves the original commits.
@@ -143,8 +143,7 @@ resolve from its own folder. Links to other files download the published
 bytes. The browser's Back button returns to the previous document.
 With multiple root documents, choose one from the document picker. Expand **Files**
 to browse folders, see file sizes, and download individual files. Trees with only nested Markdown open to the file list.
-If a tree was published before document previews were available, push it again
-to add the preview to the same object page. Choose **Use in Research Agent**
+Choose **Use in Research Agent**
 to open a draft request to retrieve and inspect that FileTree by UUID.
 
 Coop displays Expected Parrot survey respondent links as buttons. Use ordinary

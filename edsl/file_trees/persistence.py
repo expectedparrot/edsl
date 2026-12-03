@@ -31,6 +31,45 @@ def _text_path(name):
     return "text/" + "/".join("%2E" + p[1:] if p.startswith(".") else p for p in parts)
 
 
+_ENTRY_KEYS = {"sha256", "size", "text", "executable"}
+
+
+def parse_entries(index):
+    """The validated ``files`` of a format 2 ``tree.json`` or published FileTree.
+
+    Each path maps to ``{"sha256", "size"}``, plus ``"text": true`` for a
+    readable text file and ``"executable": true`` for an executable one.
+    """
+    from .file_tree import validate_path
+
+    files = index.get("files")
+    if not isinstance(files, dict) or not isinstance(index.get("directories"), list):
+        raise ValueError("Expected a FileTree index with files and directories")
+    for name, entry in files.items():
+        validate_path(name)
+        if not (
+            isinstance(entry, dict)
+            and set(entry) <= _ENTRY_KEYS
+            and isinstance(entry.get("sha256"), str)
+            and re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+            and isinstance(entry.get("size"), int)
+            and not isinstance(entry["size"], bool)
+            and entry["size"] >= 0
+            and entry.get("text", True) is True
+            and entry.get("executable", True) is True
+        ):
+            raise ValueError(f"Invalid FileTree entry for {name!r}")
+    return files
+
+
+def check_content(name, entry, content):
+    if (
+        len(content) != entry["size"]
+        or hashlib.sha256(content).hexdigest() != entry["sha256"]
+    ):
+        raise ValueError(f"FileTree content mismatch for {name!r}")
+
+
 def _check_format(manifest):
     if manifest.get("format") != _FORMAT or manifest.get("format_version") not in (
         1,
@@ -59,15 +98,18 @@ def _write(path, tree):
     entries = {}
     for name in tree:
         value = tree[name]
+        content = value.encode("utf-8") if isinstance(value, str) else value
+        digest = hashlib.sha256(content).hexdigest()
+        entry = entries[name] = {"sha256": digest, "size": len(content)}
+        if name in tree.executables:
+            entry["executable"] = True
         if isinstance(value, str):
-            entries[name] = "text"
+            entry["text"] = True
             dest = path / _text_path(name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as stream:
-                stream.write(value.encode("utf-8"))
+                stream.write(content)
         else:
-            digest = hashlib.sha256(value).hexdigest()
-            entries[name] = digest
             if name in tree._asset_sources:
                 sources[digest] = tree._asset_sources[name]
             dest = asset_directory(path) / digest
@@ -80,11 +122,7 @@ def _write(path, tree):
     if sources:
         sources_path.write_text(json.dumps(sources), encoding="utf-8")
 
-    index = {
-        "files": entries,
-        "directories": list(tree.directories),
-        "executables": sorted(tree.executables),
-    }
+    index = {"files": entries, "directories": list(tree.directories)}
     (path / "tree.json").write_text(
         json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -107,7 +145,7 @@ def _write(path, tree):
 
 
 def _read(path, ref):
-    from .file_tree import FileTree, validate_path
+    from .file_tree import FileTree
 
     if not ref or ref.startswith("-"):
         raise ValueError("Expected a Git revision")
@@ -124,24 +162,44 @@ def _read(path, ref):
         gitpkg.git(path, "archive", "--format=zip", "-0", "-o", str(archive), commit)
         with zipfile.ZipFile(archive) as snapshot:
             index = json.loads(snapshot.read("tree.json"))
-            for name, pointer in index["files"].items():
-                validate_path(name)
-                if pointer == "text":
-                    files[name] = snapshot.read(_text_path(name)).decode("utf-8")
-                elif isinstance(pointer, str) and re.fullmatch("[a-f0-9]{64}", pointer):
-                    if pointer not in blobs:
-                        if manifest["format_version"] == 1:
-                            content = snapshot.read("blobs/" + pointer)
-                        else:
-                            content = (asset_directory(path) / pointer).read_bytes()
-                        if hashlib.sha256(content).hexdigest() != pointer:
-                            raise ValueError(
-                                f"FileTree blob hash mismatch for {name!r}"
-                            )
-                        blobs[pointer] = content
-                    files[name] = blobs[pointer]
+            if manifest["format_version"] == 1:
+                return _read_version_1(snapshot, index)
+            entries = parse_entries(index)
+            for name, entry in entries.items():
+                if entry.get("text"):
+                    content = snapshot.read(_text_path(name))
                 else:
-                    raise ValueError(f"Invalid FileTree pointer for {name!r}")
+                    digest = entry["sha256"]
+                    if digest not in blobs:
+                        blobs[digest] = (asset_directory(path) / digest).read_bytes()
+                    content = blobs[digest]
+                check_content(name, entry, content)
+                files[name] = content.decode("utf-8") if entry.get("text") else content
+    return FileTree(
+        files,
+        directories=index["directories"],
+        executables=[
+            name for name, entry in entries.items() if entry.get("executable")
+        ],
+    )
+
+
+def _read_version_1(snapshot, index):
+    """Version 1 kept blobs in Git and mapped each path to "text" or a digest."""
+    from .file_tree import FileTree, validate_path
+
+    files = {}
+    for name, pointer in index["files"].items():
+        validate_path(name)
+        if pointer == "text":
+            files[name] = snapshot.read(_text_path(name)).decode("utf-8")
+        elif isinstance(pointer, str) and re.fullmatch("[a-f0-9]{64}", pointer):
+            content = snapshot.read("blobs/" + pointer)
+            if hashlib.sha256(content).hexdigest() != pointer:
+                raise ValueError(f"FileTree blob hash mismatch for {name!r}")
+            files[name] = content
+        else:
+            raise ValueError(f"Invalid FileTree pointer for {name!r}")
     return FileTree(
         files, directories=index["directories"], executables=index["executables"]
     )

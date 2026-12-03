@@ -63,17 +63,19 @@ def test_publish_keeps_history_assets_and_readers_receive_the_current_revision(
     second = save(b"second")
     manifest = transfer.publish(second, owner, uuid)
     post = second["post.md"].encode()
-    assert manifest["commit"] == second.git.commit
-    assert "history" not in manifest and "branch" not in manifest
-    assert manifest["tree"] == {
-        "directories": [],
-        "executables": [],
-        "files": {"chart.png": sha(b"second"), "post.md": "text"},
+    # The published JSON is the commit's tree.json plus the format markers.
+    assert set(manifest) == {
+        "edsl_class_name",
+        "file_tree_format",
+        "files",
+        "directories",
     }
-    assert manifest["preview"]["files"] == [
-        {"path": "chart.png", "size": 6, "image": sha(b"second")},
-        {"path": "post.md", "size": len(post), "markdown": sha(post)},
-    ]
+    assert manifest["files"] == {
+        "chart.png": {"sha256": sha(b"second"), "size": 6},
+        "post.md": {"sha256": sha(post), "size": len(post), "text": True},
+    }
+    committed = git.read_json_at_ref(second.git.worktree_path, "tree.json", "HEAD")
+    assert committed == {"files": manifest["files"], "directories": []}
     # Each asset is uploaded once, the replaced image stays for the owner's
     # history, and nothing else (no history bundle) is uploaded.
     assert sorted(writes) == sorted(
@@ -111,6 +113,9 @@ def test_reader_copy_keeps_opaque_text_executables_and_empty_directories(
     )
     tree.save(tmp_path / "skill.ep")
     manifest = transfer.publish(tree, MemoryCoop(True, backend), uuid)
+    assert manifest["files"]["run.sh"]["executable"] is True
+    assert "text" not in manifest["files"]["runs/job.json"]
+    assert manifest["skill"] == {"name": "demo", "description": "Demo"}
     received = transfer.receive(manifest, MemoryCoop(False, backend), uuid)
     assert received["runs/job.json"] == b'{"kept": "opaque"}'
     assert received["copy.json"] == b'{"kept": "opaque"}'
@@ -119,19 +124,24 @@ def test_reader_copy_keeps_opaque_text_executables_and_empty_directories(
     assert "empty" in received.directories
 
 
-def test_receive_requires_the_tree_index_and_a_consistent_preview():
-    uuid = str(uuid4())
-    preview = {"files": [{"path": "a.txt", "size": 1, "asset": "b" * 64}]}
+@pytest.mark.parametrize(
+    "published",
+    [
+        {"preview": {"files": [{"path": "a.txt", "size": 1, "asset": "b" * 64}]}},
+        {"files": {"a.txt": "text"}, "directories": []},
+        {
+            "files": {"a.txt": {"sha256": "b" * 64, "size": 1, "kind": "x"}},
+            "directories": [],
+        },
+        {"files": {"../a.txt": {"sha256": "b" * 64, "size": 1}}, "directories": []},
+    ],
+)
+def test_receive_rejects_older_and_malformed_publications(published):
     with pytest.raises(ValueError, match="Push it again"):
-        transfer.receive({"preview": preview}, MemoryCoop(False, {}), uuid)
-    tree = {"files": {"a.txt": "c" * 64}, "directories": [], "executables": []}
-    with pytest.raises(ValueError, match="disagrees"):
-        transfer.receive(
-            {"preview": preview, "tree": tree}, MemoryCoop(False, {}), uuid
-        )
+        transfer.receive(published, MemoryCoop(False, {}), str(uuid4()))
 
 
-def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch):
+def test_publish_uploads_every_current_file_by_digest(tmp_path, monkeypatch):
     tree = FileTree(
         {
             "README.MARKDOWN": "![diagram](figures/diagram.svg)",
@@ -150,21 +160,13 @@ def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch)
         staticmethod(lambda url, stream, **kwargs: assets.update({url: stream.read()})),
     )
     manifest = transfer.publish(tree, MemoryCoop(True, assets), uuid)
-    entries = {entry["path"]: entry for entry in manifest["preview"]["files"]}
-    for name, field in [
-        ("README.MARKDOWN", "markdown"),
-        ("second.md", "markdown"),
-        ("figures/diagram.svg", "image"),
-    ]:
-        data = assets[f"{uuid}/{entries[name][field]}"]
-        assert hashlib.sha256(data).hexdigest() == entries[name][field]
-    assert manifest["preview"]["directories"] == ["empty", "figures", "notes"]
-    for path in ("notes/nested.md", "opaque.md"):
-        digest = entries[path]["asset"]
-        value = tree[path]
-        assert assets[f"{uuid}/{digest}"] == (
-            value.encode() if isinstance(value, str) else value
-        )
+    assert manifest["directories"] == ["empty", "figures", "notes"]
+    assert set(manifest["files"]) == set(tree)
+    for name, entry in manifest["files"].items():
+        value = tree[name]
+        content = value.encode() if isinstance(value, str) else value
+        assert assets[f"{uuid}/{entry['sha256']}"] == content
+        assert entry.get("text", False) is isinstance(value, str)
 
 
 def test_corrupt_transfer_is_rejected(monkeypatch):
@@ -174,10 +176,7 @@ def test_corrupt_transfer_is_rejected(monkeypatch):
         "download_from_signed_url",
         staticmethod(lambda url, dest: dest.write(b"bad")),
     )
-    manifest = {
-        "preview": {"files": [{"path": "a.bin", "size": 3, "asset": "a" * 64}]},
-        "tree": {"files": {"a.bin": "a" * 64}, "directories": [], "executables": []},
-    }
+    manifest = {"files": {"a.bin": {"sha256": "a" * 64, "size": 3}}, "directories": []}
     with pytest.raises(ValueError, match="hash mismatch"):
         transfer.receive(manifest, MemoryCoop(False, {}), uuid)
 
@@ -268,10 +267,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
                 "alias": "post",
                 "owner_username": "alice",
             },
-            "api/v0/object/upload-url": {
-                "signed_url": "manifest",
-                "file_tree_commit": published.get("commit"),
-            },
+            "api/v0/object/upload-url": {"signed_url": "manifest"},
             "api/v0/object/check-format": {"is_new_format": True},
             "api/v0/object/pull": {
                 "signed_url": "manifest",
@@ -325,7 +321,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         "commit"
     ]
     push_commits_binding_on(first)
-    assert "history" not in published and published["tree"]["files"]["post.md"] == "text"
+    assert published["files"]["post.md"]["text"] is True and "commit" not in published
 
     # A reader's clone is a fresh one-commit snapshot, as for other object types.
     owner = False

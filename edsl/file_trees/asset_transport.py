@@ -10,7 +10,7 @@ from uuid import UUID
 
 from edsl.base import git_package as git
 from edsl.scenarios import FileStore
-from .persistence import asset_directory, _check_format
+from .persistence import asset_directory, check_content, parse_entries, _check_format
 
 
 def checksums(path):
@@ -59,11 +59,10 @@ def revision_assets(work, ref):
         manifest = git.read_json_at_ref(work, "manifest.json", commit)
         _check_format(manifest)
         if manifest["format_version"] == 2:
-            entries = git.read_json_at_ref(work, "tree.json", commit)["files"]
-            for pointer in entries.values():
-                if pointer != "text":
-                    check_digest(pointer)
-                    digests.add(pointer)
+            index = git.read_json_at_ref(work, "tree.json", commit)
+            for entry in parse_entries(index).values():
+                if not entry.get("text"):
+                    digests.add(entry["sha256"])
     return sorted(digests)
 
 
@@ -124,58 +123,13 @@ def download(coop, uuid, digest, destination):
         staged.replace(destination)
 
 
-_IMAGE_SUFFIXES = {
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-    ".avif",
-    ".svg",
-    ".bmp",
-    ".ico",
-}
-
-
-def _preview_files(tree, uploaded, stage, coop, uuid):
-    """Expose revision-local sources by digest so opening a page needs no Git clone."""
-    roots = {
-        name
-        for name in tree
-        if "/" not in name and Path(name).suffix.lower() in {".md", ".markdown"}
-    }
-    files = []
-    for name, value in tree.items():
-        content = value.encode("utf-8") if isinstance(value, str) else value
-        entry = {"path": name, "size": len(content)}
-        files.append(entry)
-        kind = "asset"
-        if name in roots:
-            if isinstance(value, str):
-                kind = "markdown"
-            else:
-                try:
-                    content.decode("utf-8")
-                except UnicodeDecodeError:
-                    pass  # Opaque .md files are downloadable without a text preview.
-                else:
-                    kind = "markdown"
-        elif roots and Path(name).suffix.lower() in _IMAGE_SUFFIXES:
-            kind = "image"
-        digest = hashlib.sha256(content).hexdigest()
-        if digest not in uploaded:
-            stage.write_bytes(content)
-            upload(coop, uuid, stage, digest)
-            uploaded.add(digest)
-        entry[kind] = digest
-    return files
-
-
 def publish(tree, coop, uuid):
-    """Upload immutable assets before the caller publishes this small JSON manifest.
+    """Upload the files, then return the JSON the caller publishes to Coop.
 
-    Readers rebuild the current revision from the manifest's ``tree`` index and
-    these assets. History stays in the owner's package and their Coop Git repo.
+    That JSON is the published commit's ``tree.json`` (``files`` and
+    ``directories``) plus the skill's name and description, if any. Readers
+    and the object page fetch each file by its ``sha256``. History stays in
+    the owner's package and their Coop Git repo.
     """
     work = tree.git.worktree_path
     with tempfile.TemporaryDirectory() as tmp:
@@ -191,34 +145,37 @@ def publish(tree, coop, uuid):
             raise ValueError(
                 "Check out the selected revision before publishing a FileTree"
             )
+        index = git.read_json_at_ref(work, "tree.json", commit)
+        entries = parse_entries(index)
         store = asset_directory(work)
         hints = store.parent / "sources.json"
         sources = json.loads(hints.read_text()) if hints.exists() else {}
-        # Every revision's binary assets, so the owner's history can show them.
+        # Every revision's binary files, so the owner's history can show them.
         uploaded = set(revision_assets(work, commit))
         for digest in sorted(uploaded):
             upload(coop, uuid, store / digest, digest, sources.get(digest))
-        preview = {
-            "directories": list(tree.directories),
-            "files": _preview_files(
-                tree, uploaded, Path(tmp) / "preview-asset", coop, uuid
-            ),
+        # Git holds text by path, so the current text files are uploaded here.
+        stage = Path(tmp) / "text"
+        for name, entry in entries.items():
+            if entry.get("text") and entry["sha256"] not in uploaded:
+                stage.write_bytes(tree[name].encode("utf-8"))
+                upload(coop, uuid, stage, entry["sha256"])
+                uploaded.add(entry["sha256"])
+        published = {
+            "edsl_class_name": "FileTree",
+            "file_tree_format": 2,
+            "directories": index["directories"],
+            "files": entries,
         }
         if "SKILL.md" in tree:
             try:
                 metadata = tree.skill_metadata()
-                preview["skill"] = {
+                published["skill"] = {
                     key: metadata[key] for key in ("name", "description")
                 }
             except ValueError:
                 pass
-        return {
-            "preview": preview,
-            "edsl_class_name": "FileTree",
-            "file_tree_format": 2,
-            "commit": commit,
-            "tree": git.read_json_at_ref(work, "tree.json", commit),
-        }
+        return published
 
 
 def hydrate(work, coop, uuid, refs="HEAD"):
@@ -226,42 +183,30 @@ def hydrate(work, coop, uuid, refs="HEAD"):
         download(coop, uuid, digest, asset_directory(work) / digest)
 
 
-def _published_digests(manifest):
-    """Path to SHA-256 for every file the publisher uploaded, text included."""
-    digests = {}
-    for entry in manifest["preview"]["files"]:
-        found = [entry[k] for k in ("markdown", "image", "asset") if k in entry]
-        if len(found) != 1:
-            raise ValueError(f"Invalid FileTree preview entry for {entry.get('path')!r}")
-        digests[entry["path"]] = check_digest(found[0])
-    return digests
+def receive(published, coop, uuid):
+    """The published revision as an unsaved FileTree, like any other pulled object."""
+    from .file_tree import FileTree
 
-
-def receive(manifest, coop, uuid):
-    """The published revision as an unsaved FileTree, like any other pulled object.
-
-    The manifest's ``tree`` is the publisher's committed ``tree.json``, so text
-    and opaque files, directories and executable flags match it exactly.
-    """
-    from .file_tree import FileTree, validate_path
-
-    index = manifest.get("tree")
-    if not isinstance(index, dict):
-        raise ValueError("This FileTree was published without a tree index. Push it again.")
-    published = _published_digests(manifest)
+    try:
+        entries = parse_entries(published)
+    except ValueError:
+        raise ValueError(
+            "This FileTree was published in an older format. Push it again."
+        ) from None
     files = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for name, pointer in index["files"].items():
-            validate_path(name)
-            digest = published.get(name) if pointer == "text" else check_digest(pointer)
-            if digest is None or published.get(name) != digest:
-                raise ValueError(f"FileTree manifest disagrees about {name!r}")
-            staged = Path(tmp) / digest
-            download(coop, uuid, digest, staged)
+        for name, entry in entries.items():
+            staged = Path(tmp) / entry["sha256"]
+            download(coop, uuid, entry["sha256"], staged)
             content = staged.read_bytes()
-            files[name] = content.decode("utf-8") if pointer == "text" else content
+            check_content(name, entry, content)
+            files[name] = content.decode("utf-8") if entry.get("text") else content
     return FileTree(
-        files, directories=index["directories"], executables=index["executables"]
+        files,
+        directories=published["directories"],
+        executables=[
+            name for name, entry in entries.items() if entry.get("executable")
+        ],
     )
 
 
