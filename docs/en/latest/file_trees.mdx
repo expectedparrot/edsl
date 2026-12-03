@@ -135,15 +135,18 @@ revision changes. Either way the clone contains the file bytes and works
 offline. A plain Git clone of a version 2 tree carries its text and pointers;
 use `ep clone` or the portable package for the images as well.
 
-On the Coop object page, a single root-level `.md` or `.markdown` opens as a
-rendered document. Use relative image references such as `![Cover](images/cover.webp)`.
+On the Coop object page, a file tree sits beside a viewer. A root-level
+`README.md` opens first, otherwise `SKILL.md`, otherwise the first root-level
+`.md` or `.markdown` file. Use relative image references such as `![Cover](images/cover.webp)`.
 A relative link such as `[Rubric](references/rubric.md#scoring)` opens the
 linked Markdown document in the reader. Images and links in that document
 resolve from its own folder. Links to other files download the published
 bytes. The browser's Back button returns to the previous document.
-Use the document picker to open any other Markdown file, including ones in
-folders. Expand **Files** to browse folders, see file sizes, and download
-individual files.
+Select any file in the tree to view it. Markdown renders as a document, PDF
+and Word (`.docx`) files show their pages, CSV and TSV files show as a table,
+and images and other text files display directly. Every file has a
+**Download** button. The tree shows folders, including empty ones, and file
+sizes.
 Choose **Use in Research Agent**
 to open a draft request to retrieve and inspect that FileTree by UUID.
 
