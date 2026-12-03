@@ -2954,10 +2954,6 @@ class Coop(CoopFunctionsMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before creating a human survey."
-            )
         if scenario_list is not None and scenario_list_method is None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
@@ -5821,10 +5817,6 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before previewing a human survey."
-            )
         from .coop_humanize_schema import with_native_question_defaults
 
         humanize_schema = with_native_question_defaults(survey, humanize_schema)

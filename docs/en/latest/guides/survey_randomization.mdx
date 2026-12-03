@@ -295,6 +295,8 @@ Within a submitted job, model variants share the **question sample, block order,
 
 For a web survey, put each version of a stimulus in a scenario and publish the job with `scenario_list_method="randomize"`. Humanize assigns one scenario per respondent with replacement, so arm sizes can differ. `ordered` assigns scenarios sequentially, and `loop` presents all scenarios to each respondent. [Humanize scenario methods](/en/latest/humanize#scenario-list-methods)
 
-The native question-bank sample, shuffled question blocks and their exit rules, sampled answer choices, scale-direction policy, and Jobs treatment schedules above are model-run features. For assignments that depend on **previous participants**, such as allocating the next arrival to an underrepresented arm, see the separate [shared-state balanced assignment example](/en/latest/shared-state/balanced-assignment).
+For a web rating scale, use the same `survey.randomize_scale_direction("satisfaction")` call as in the model example. Humanize draws a direction per response and preserves it when the respondent returns. Retrieved Results record the direction and the displayed options. [Scale direction in a human survey](/en/latest/surveys#in-a-human-survey)
+
+The native question-bank sample, shuffled question blocks and their exit rules, sampled answer choices, and Jobs treatment schedules above are model-run features. For assignments that depend on **previous participants**, such as allocating the next arrival to an underrepresented arm, see the separate [shared-state balanced assignment example](/en/latest/shared-state/balanced-assignment).
 
 If you are starting from a QSF, check the import diagnostics before running your pilot. The importer recognizes simple static single-choice shuffles and subsets. Source block permutations still require review. [QSF import](/en/latest/surveys#import-a-qualtrics-survey-file)

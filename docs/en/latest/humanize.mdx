@@ -374,6 +374,7 @@ Each completed response is one result, oldest first. Retrieving data reads the r
 | `raw_model_response.{question}_started_at`, `_answered_at` | When the respondent reached and answered the question. |
 | `raw_model_response.{question}_question_presented` | `False` if survey logic skipped the question, so a skipped question can be told from one left blank. |
 | `question_options.{question}_question_options` | The options as the respondent saw them, after piping and any randomized order. |
+| `randomization.scale_directions`, `randomization.scale_direction_seeds`, `randomization.scale_direction_assignment_id` | For a survey that [randomizes a scale's direction](/en/latest/surveys#randomize-a-linear-scales-direction): `forward` or `reverse` for each such scale, the seed of each draw, and the response's ID. |
 | `agent.external_platform`, `agent.prolific_*` | The Prolific submission, study and participant IDs, when any response came through Prolific. |
 
 Fields that show how a response was collected, such as `agent.collection_interface`, are listed under [AI agent access](/en/latest/humanize_agent_access#in-results). The `model.*` columns describe a placeholder model: a human response has no model, but every result records one.
