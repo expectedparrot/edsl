@@ -301,10 +301,26 @@ survey.randomize_question_order(
 ```
 
 A consent rule can end the interview before the block. A forward jump can enter
-the first slot or bypass the whole block. An after-rule on the declared last
-slot runs at block exit and can use every member’s named answer, regardless of
-which question was presented last. For example, a follow-up can check both
-`trust.answer` and `fairness.answer`. Rules originating inside the block at
+the first slot or bypass the whole block. To choose a follow-up using all the
+answers, declare a block exit rule. In this shopping study, the shopper sees
+both filters once, in either order. When both answers are `"yes"`, the shopper
+jumps past the general menu to the filtered menu.
+
+```python
+survey = Survey([consent, natural, rating, general_menu, filtered_menu, done])
+survey.randomize_question_order("filters", ["natural", "rating"])
+survey.add_block_exit_rule(
+    "filters",
+    "{{ natural.answer }} == 'yes' and {{ rating.answer }} == 'yes'",
+    "filtered_menu",
+)
+survey.add_rule("general_menu", "True", "done")
+```
+
+Exit rules follow ordinary rule priority: the most recently added matching rule
+wins. If none matches, the survey follows its ordinary next question. Saved
+surveys represent the exit as an after-rule on the last *declared* block member;
+the runner applies it after the last *presented* member. Rules originating inside the block at
 any other slot, jumps into its middle, internal piping or memory dependencies,
 and instructions between block members are rejected. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.

@@ -32,6 +32,7 @@ from ..scenarios import Scenario
 from ..utilities import remove_edsl_version
 
 if TYPE_CHECKING:
+    from .rules.rule import Rule
     from ..questions import QuestionBase
     from ..agents import Agent, AgentList
     from .dag import DAG
@@ -2281,29 +2282,8 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
-            first = self.question_names.index(members[0])
-            last = self.question_names.index(members[-1])
-            for rule in self.rule_collection.non_default_rules:
-                if rule.before_rule and rule.current_q in rule.named_questions_by_index:
-                    raise SurveyError(
-                        f"A before-rule on {self.question_names[rule.current_q]!r} "
-                        "reads its own answer before delivery."
-                    )
-                if first <= rule.current_q <= last:
-                    # An after-rule on the declared last slot is an exit rule.
-                    # Navigation only consults it for tasks downstream of the block.
-                    if rule.current_q == last and not rule.before_rule:
-                        continue
-                    raise SurveyError(
-                        f"A custom skip or branch inside question-order block {name!r} "
-                        "could run before its answers are available. Route around "
-                        "the whole block or branch at its exit."
-                    )
-
-                if rule.next_q is not EndOfSurvey and first < rule.next_q <= last:
-                    raise SurveyError(
-                        f"Rule jumps into the middle of question-order block {name!r}."
-                    )
+        for rule in self.rule_collection.non_default_rules:
+            self._validate_question_order_rule(rule, blocks=plan["blocks"])
 
         # A permutation is valid only when no member depends on another member.
         names_by_index = {i: q.question_name for i, q in enumerate(self.questions)}
@@ -2337,6 +2317,62 @@ class Survey(Base):
                         f"permuted because {child!r} depends on later "
                         f"question {parent!r}."
                     )
+
+    def _validate_question_order_rule(self, rule: Rule, *, blocks=None) -> None:
+        """Check one rule before saving it or applying a new permutation plan."""
+
+        if blocks is None:
+            blocks = self._question_order["blocks"]
+        if not blocks:
+            return
+        if rule.before_rule and rule.current_q in rule.named_questions_by_index:
+            raise SurveyError(
+                f"A before-rule on {self.question_names[rule.current_q]!r} "
+                "reads its own answer before delivery."
+            )
+        indices = self.question_name_to_index
+        for block in blocks:
+            name, members = block["name"], block["questions"]
+            first, last = indices[members[0]], indices[members[-1]]
+            if first <= rule.current_q <= last and (
+                rule.before_rule or rule.current_q != last
+            ):
+                raise SurveyError(
+                    f"A custom skip or branch inside question-order block {name!r} "
+                    "could run before its answers are available. Route around "
+                    "the whole block or branch at its exit."
+                )
+            if rule.next_q is not EndOfSurvey and first < rule.next_q <= last:
+                raise SurveyError(
+                    f"Rule jumps into the middle of question-order block {name!r}."
+                )
+
+    def add_block_exit_rule(
+        self,
+        block: str,
+        expression: str,
+        next_question: Union["QuestionBase", str, int, EndOfSurveyParent],
+    ) -> Survey:
+        """Branch after every question in a named question-order block has been answered.
+
+        Declare the block with `randomize_question_order` first. Expressions can
+        read any of its named answers, regardless of presentation order. Rules
+        use the same destinations and priority as `add_rule`.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("first_two", ["q0", "q1"])
+        >>> s.add_block_exit_rule("first_two", "{{ q0.answer }} == 'yes'", EndOfSurvey) is s
+        True
+        """
+
+        for entry in self._question_order["blocks"]:
+            if entry["name"] == block:
+                # The runner evaluates an after-rule on the last declared slot at block exit.
+                return self.add_rule(entry["questions"][-1], expression, next_question)
+        raise SurveyError(
+            f"Unknown question-order block {block!r}. Declare it with randomize_question_order first."
+        )
 
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""

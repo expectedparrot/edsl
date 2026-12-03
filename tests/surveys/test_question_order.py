@@ -1,6 +1,6 @@
 import pytest
 
-from edsl import Agent, Model, QuestionFreeText, QuestionMultipleChoice, Survey
+from edsl import Agent, Model, QuestionFreeText, QuestionMultipleChoice, Results, Survey
 from edsl.runner.service import JobService
 from edsl.runner.storage import InMemoryStorage
 from edsl.instructions import Instruction
@@ -254,31 +254,35 @@ def test_routed_order_block_in_native_interviews(tmp_path, monkeypatch):
     import itertools
     import random
 
-    names = ["consent", "natural", "rating", "menu_a", "menu_b", "done"]
+    menus = {
+        ("yes", "yes"): "both",
+        ("yes", "no"): "natural_only",
+        ("no", "yes"): "rating_only",
+        ("no", "no"): "neither",
+    }
+    names = ["consent", "natural", "rating", *menus.values(), "done"]
     survey = Survey([QuestionFreeText(question_name=n, question_text=n) for n in names])
+    survey.randomize_question_order("filters", ["natural", "rating"])
     survey.add_stop_rule("consent", "{{ consent.answer }} == 'no'")
     survey.add_rule("consent", "{{ consent.answer }} == 'bypass'", "done")
-    survey.add_rule(
-        "rating",
-        "{{ natural.answer }} == 'yes' and {{ rating.answer }} == 'high'",
-        "menu_b",
-    )
-    survey.add_rule("menu_a", "True", "done")
-    survey.randomize_question_order("filters", ["natural", "rating"])
+    for (natural, rating), menu in menus.items():
+        survey.add_block_exit_rule(
+            "filters",
+            f"{{{{ natural.answer }}}} == '{natural}' and {{{{ rating.answer }}}} == '{rating}'",
+            menu,
+        )
+        survey.add_rule(menu, "True", "done")
     path = tmp_path / "routed.ep"
-    survey.git.save(path)
-    survey = Survey.git.load(path)
+    survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
 
     seeds = itertools.cycle([0, 1])
     monkeypatch.setattr(random, "getrandbits", lambda bits: next(seeds))
-    for consent, rating, menu in [
-        ("no", "high", None),
-        ("bypass", "high", None),
-        ("yes", "high", "menu_b"),
-        ("yes", "low", "menu_a"),
-    ]:
+    cases = [("no", "yes", "yes", None), ("bypass", "yes", "yes", None)]
+    cases.extend(("enter", *answers, menu) for answers, menu in menus.items())
+    for consent, natural, rating, menu in cases:
         replies = dict.fromkeys(names, "ok")
-        replies.update(consent=consent, natural="yes", rating=rating)
+        replies.update(consent=consent, natural=natural, rating=rating)
         results = survey.by(Model("test", canned_response=replies)).run(
             n=2,
             cache=False,
@@ -287,15 +291,19 @@ def test_routed_order_block_in_native_interviews(tmp_path, monkeypatch):
             progress_bar=False,
             stop_on_exception=True,
         )
+        results_path = tmp_path / f"{consent}-{natural}-{rating}.ep"
+        results.git.save(results_path, sync_coop=False)
+        reopened = Results.git.load(results_path, sync_coop=False)
+        assert len(reopened) == 2
         orders = set()
-        for row in results:
+        for row in reopened:
             history = row["randomization"]
             order = history["planned_question_order"][1:3]
             expected = ["consent"]
             if menu:
                 expected += order + [menu]
                 orders.add(tuple(order))
-                assert row.answer["natural"] == "yes" and row.answer["rating"] == rating
+                assert row.answer["natural"] == natural and row.answer["rating"] == rating
             if consent != "no":
                 expected.append("done")
             assert history["exposure_order"] == expected
@@ -314,3 +322,44 @@ def test_before_rule_cannot_read_its_own_answer():
     survey = make_survey().add_skip_rule("age", "{{ age.answer }} == 'skip'")
     with pytest.raises(SurveyError, match="before delivery"):
         survey.randomize_question_order("attitudes", ["trust", "fairness"])
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda s: s.add_rule("intro", "True", "fairness"), "middle"),
+        (lambda s: s.add_stop_rule("trust", "{{ trust.answer }} == 'no'"), "inside"),
+        (lambda s: s.add_skip_rule("age", "{{ age.answer }} == 'no'"), "before delivery"),
+        (lambda s: s.add_block_exit_rule("missing", "True", "age"), "Unknown question-order block"),
+    ],
+)
+def test_rejected_rule_edits_preserve_survey(edit, message):
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match=message):
+        edit(survey)
+    assert survey.to_dict() == before
+
+
+def test_block_exit_obeys_other_blocks_and_ordinary_rule_priority():
+    survey = make_survey()
+    survey.randomize_question_order("early", ["intro", "trust"])
+    survey.randomize_question_order("late", ["fairness", "satisfaction"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match="middle"):
+        survey.add_block_exit_rule("early", "True", "satisfaction")
+    assert survey.to_dict() == before
+    survey.add_block_exit_rule("early", "True", "fairness")
+    survey.add_block_exit_rule("early", "True", "age")
+    assert survey.next_question("trust", {}).name == "age"
+
+
+def test_replace_rule_cannot_retarget_to_middle_of_block():
+    from edsl.cli_commands.survey_edits import replace_rule
+
+    survey = make_survey().add_rule("intro", "True", "age")
+    survey.randomize_question_order("items", ["trust", "fairness"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match="middle"):
+        replace_rule(survey, "intro", "True", "after", None, "fairness", None)
+    assert survey.to_dict() == before

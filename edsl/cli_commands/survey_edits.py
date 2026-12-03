@@ -127,6 +127,7 @@ def replace_rule(
         raise ValueError(
             f"The answer to {question!r} is unavailable before the question is asked."
         )
+    survey._validate_question_order_rule(updated)
     # Rebuild the collection so warmed rule lookups cannot retain the old rule.
     survey.rule_collection = RuleCollection(
         num_questions=rules.num_questions,
