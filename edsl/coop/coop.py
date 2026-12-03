@@ -7737,8 +7737,9 @@ class Coop(CoopFunctionsMixin):
             if git_repo and object.git.path:
                 # Persist the allocated UUID before transferring assets. Retrying
                 # an interrupted first push updates the same pending object.
-                object.git._write_coop_info({"uuid": response_json["object_uuid"]})
-                object.git._pack_archive()
+                object.git._record_pending_publication(
+                    response_json["object_uuid"], self.url
+                )
             object_dict = publish(object, self, response_json["object_uuid"])
 
         try:

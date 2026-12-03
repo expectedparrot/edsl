@@ -238,6 +238,33 @@ def _refresh(instance, loaded):
 
 
 class FileTreeAccessor(GitBackedInstanceAccessor):
+    def _pending_path(self):
+        # Under .git: packed into the .ep, never committed.
+        return self._bound_worktree_path() / ".git" / "edsl-filetree-pending.json"
+
+    def _record_pending_publication(self, uuid, server):
+        """Remember the object a first push allocated, so a retry continues it."""
+        self._pending_path().write_text(json.dumps({"uuid": uuid, "server": server}))
+        self._pack_archive()
+
+    def _read_pending_publication(self, client):
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        path = self._pending_path()
+        if not path.is_file():
+            return None
+        pending = json.loads(path.read_text())
+        if pending.get("server") != client.url:
+            return None  # Allocated on another Coop server.
+        try:
+            client.get_metadata(pending["uuid"])
+        except CoopServerResponseError as exc:
+            if exc.status_code != 404:
+                raise
+            path.unlink()  # Deleted on Coop: start a fresh first push.
+            return None
+        return pending
+
     def _coop_pull_if_remote_updated(self, **kwargs):
         # Opening a portable package is always local. ep pull syncs explicitly.
         return None
@@ -276,7 +303,20 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
 
         client = Coop(url=expected_parrot_url)
         binding = self._read_coop_info()
-        if binding:
+        pending = None if binding else self._read_pending_publication(client)
+        if pending:
+            # An interrupted first push: nothing was published yet, so there
+            # is no update time to check. Files Coop already has are skipped.
+            receipt = client.patch(
+                pending["uuid"],
+                description=description,
+                alias=alias,
+                value=self._instance,
+                visibility=visibility,
+                git_repo=True,
+            )
+            binding = {"uuid": pending["uuid"], **dict(receipt)}
+        elif binding:
             remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
             if self._coop_remote_is_newer(remote, binding):
                 raise ValueError(
@@ -307,6 +347,7 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
         # Commit the binding with it, as other types do, so it reaches origin.
         binding.update(self._remote_coop_info(expected_parrot_url, coop_info=binding))
         self._write_coop_info(binding)
+        self._pending_path().unlink(missing_ok=True)
         gitpkg.record_object_uuid(self._bound_worktree_path())
         commit_info = self._commit_package_changes(
             message or "Update Coop info for FileTree"

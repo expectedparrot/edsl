@@ -237,6 +237,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     from click.testing import CliRunner
     from edsl.__main__ import app
     from edsl.coop import Coop
+    from edsl.coop.exceptions import CoopServerResponseError
     import requests
 
     uuid = str(uuid4())
@@ -255,7 +256,11 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         text = ""
         headers = {}
 
+    pushes = []
+
     def send(self, uri, method, payload=None, params=None, **kwargs):
+        if uri == "api/v0/object/push":
+            pushes.append(uri)
         if "/assets/" in uri:
             return MemoryCoop(owner, assets)._send_server_request(
                 uri=uri, method=method, payload=payload
@@ -284,17 +289,34 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     def put(url, data, headers):
         assert url == "manifest"
         published.update(json.loads(data))
+        # Coop's update time changes with every publish.
+        metadata["last_updated_ts"] = str(int(metadata["last_updated_ts"]) + 1)
         return Response()
+
+    uploads, fail_after, gone = [], [], []
+
+    def upload(url, stream):
+        if fail_after and len(uploads) >= fail_after[0]:
+            fail_after.clear()
+            raise ConnectionError("upload interrupted")
+        uploads.append(url)
+        assets[url] = stream.read()
+
+    def get_metadata(*args):
+        if gone:
+            gone.pop()
+            raise CoopServerResponseError("Object not found", status_code=404)
+        return metadata
 
     monkeypatch.setattr(Coop, "_send_server_request", send)
     monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
-    monkeypatch.setattr(Coop, "get_metadata", lambda *args: metadata)
+    monkeypatch.setattr(Coop, "get_metadata", get_metadata)
     monkeypatch.setattr(requests, "put", put)
     monkeypatch.setattr(requests, "get", lambda url: Response(published))
     monkeypatch.setattr(
         FileStore,
         "upload_to_signed_url",
-        staticmethod(lambda url, stream, **kw: assets.update({url: stream.read()})),
+        staticmethod(lambda url, stream, **kw: upload(url, stream)),
     )
     monkeypatch.setattr(
         FileStore,
@@ -309,6 +331,10 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
 
     package, clone = tmp_path / "alice.ep", tmp_path / "bob.ep"
 
+    def pending_file(path):
+        work = FileTree.git.load(path).git.worktree_path
+        return work / ".git" / "edsl-filetree-pending.json"
+
     def push_commits_binding_on(saved):
         # As for other types, a push commits the refreshed coop_info.json
         # on top of the saved revision.
@@ -320,7 +346,17 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     first = FileTree({"post.md": "![chart](a.png)", "a.png": b"old"}).save(package)[
         "commit"
     ]
+    # The first push fails after one upload. The allocated UUID is kept as a
+    # pending publication, outside the commit history.
+    fail_after.append(1)
+    assert "upload interrupted" in cli("push", package, ok=False)
+    assert json.loads(pending_file(package).read_text())["uuid"] == uuid
+    assert uploads == [f"{uuid}/{sha(b'old')}"]
+    # The retry continues that object, skips the uploaded file and leaves one
+    # binding commit on top of the saved revision.
     push_commits_binding_on(first)
+    assert len(pushes) == 1 and len(uploads) == 2 and len(set(uploads)) == 2
+    assert not pending_file(package).exists()
     assert published["files"]["post.md"]["text"] is True and "commit" not in published
 
     # A reader's clone is a fresh one-commit snapshot, as for other object types.
@@ -334,7 +370,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         "commit"
     ]
     # Someone published from elsewhere: push refuses until the owner pulls.
-    metadata["last_updated_ts"] = "2"
+    metadata["last_updated_ts"] = str(int(metadata["last_updated_ts"]) + 1)
     assert "newer version" in cli("push", package, ok=False)
     assert cli("pull", package)["operation"] == "updated"
     third = FileTree({"post.md": "![chart](a.png)", "a.png": b"new"}).save(package)[
@@ -349,3 +385,14 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     assets.clear()
     assert FileTree.load(clone)["a.png"] == b"new"
     assert FileTree.git.load(clone, ref=cloned)["a.png"] == b"old"
+
+    # If the pending object was deleted on Coop, the retry starts afresh.
+    owner = True
+    other = tmp_path / "other.ep"
+    FileTree({"note.md": "hi", "b.bin": b"x"}).save(other)
+    fail_after.append(len(uploads))
+    assert "upload interrupted" in cli("push", other, ok=False)
+    gone.append(True)
+    before = len(pushes)
+    cli("push", other)
+    assert len(pushes) == before + 1 and not pending_file(other).exists()
