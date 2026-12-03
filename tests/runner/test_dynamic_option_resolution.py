@@ -113,3 +113,74 @@ def test_resolves_prior_answer_inside_randomized_option_permutation():
     )
 
     assert resolved == ["Other: mango", "blackberry", "cherry"]
+
+
+@pytest.mark.parametrize("use_code", [False, True])
+@pytest.mark.parametrize("source", ["scenario", "prior"])
+@pytest.mark.parametrize("selected_index", [0, 2])
+def test_carried_nested_templates_match_prompt_and_saved_choices(
+    use_code, source, selected_index
+):
+    from edsl import Model, QuestionCheckBox, QuestionMultipleChoice, Scenario, Survey
+
+    base_options = ["{{ scenario.label }}", "Pear"]
+    literal = "Keep {{ scenario.label }} literally"
+    expected = ["Lemon", "Pear", literal, "Other"]
+    option_spec = {
+        "from": (
+            "{{ scenario.options }}" if source == "scenario" else "{{ donor.answer }}"
+        ),
+        "add": ["{{ scenario.literal | verbatim }}", "{{ scenario.extra }}"],
+    }
+    question = QuestionMultipleChoice(
+        question_name="pick",
+        question_text="Pick one.",
+        question_options=option_spec,
+        use_code=use_code,
+    )
+    questions = (
+        []
+        if source == "scenario"
+        else [
+            QuestionCheckBox(
+                question_name="donor",
+                question_text="List the choices.",
+                question_options=["{{ scenario.template | verbatim }}", "Pear"],
+            )
+        ]
+    )
+    survey = Survey([*questions, question])
+    scenario = Scenario(
+        {
+            "options": base_options,
+            "label": "Lemon",
+            "literal": literal,
+            "extra": "{{ scenario.other }}",
+            "other": "Other",
+            "template": "{{ scenario.label }}",
+        }
+    )
+    prompts = []
+
+    def respond(user_prompt, system_prompt, files_list):
+        if user_prompt.startswith("List the choices."):
+            return json.dumps(base_options)
+        prompts.append(user_prompt)
+        return str(selected_index) if use_code else json.dumps(expected[selected_index])
+
+    results = (
+        survey.by(scenario)
+        .by(Model("test", func=respond))
+        .run(
+            cache=False,
+            disable_remote_cache=True,
+            disable_remote_inference=True,
+            stop_on_exception=True,
+        )
+    )
+    assert results.select("answer.pick").to_list() == [expected[selected_index]]
+    assert results.select("question_options.pick").to_list() == [expected]
+    assert all(option in prompts[0] for option in expected)
+    assert "EDSL_QUOTE_" not in json.dumps(results.to_dict(), default=str)
+    assert question.question_options == option_spec
+    assert scenario["options"] == base_options
