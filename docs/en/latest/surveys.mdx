@@ -37,6 +37,8 @@ survey.save("study.ep")
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.
 
+To choose what varies across interviews and see how to verify the draw in Results, use the [survey randomization guide](/en/latest/guides/survey_randomization). It includes worked designs for question banks, shuffled blocks, matrix rows, treatment schedules, and counterbalanced forms.
+
 ## Randomize answer-option order
 
 Set `questions_to_randomize` on a survey to shuffle the answer options for selected questions independently for each interview. This also works when a question's entire option list is supplied by a scenario or a prior answer; EDSL resolves the list before drawing and reuses that interview's order for rendering, validation, and result metadata.
@@ -292,7 +294,7 @@ survey.sample_questions(
 The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Custom skip/stop/jump rules and display groups that overlap the eligible pool are rejected. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
 Use `ep surveys set-question-sampling` to configure the policy in a saved package and `ep surveys show` to inspect it. The [CLI Guide](/en/latest/cli#create-and-validate-study-objects) has an example.
 ## Randomize question order within blocks
-Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The block moves as a unit among fixed surrounding questions; answer names and question definitions stay the same. `questions_to_randomize` remains the separate setting for answer-option order.
+Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The questions exchange positions within the block while surrounding questions stay fixed; answer names and question definitions stay the same. `questions_to_randomize` remains the separate setting for answer-option order.
 ```python
 survey = Survey([consent, trust, fairness, satisfaction, age])
 survey.randomize_question_order(
