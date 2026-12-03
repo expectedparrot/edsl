@@ -232,7 +232,9 @@ class LanguageModel(
                 is used (agent info in system prompt, question info in user prompt).
                 Use ``PromptPlan.user_prompt_only()`` for models that don't support
                 system prompts (e.g., reasoning models like o1/o3).
-            **kwargs: Additional parameters to pass to the model provider
+            **kwargs: Additional model parameters. ``api_timeout`` is an EDSL
+                execution setting: a positive finite total deadline in seconds
+                per API attempt, preserved in model/job serialization.
 
         The initialization process:
         1. Sets up the model identifier from the class attribute
@@ -255,6 +257,23 @@ class LanguageModel(
         )
 
         supplied = kwargs.get("parameters", kwargs)
+        # Execution settings must survive model/job serialization, but are not
+        # provider generation parameters. Omit the default to preserve existing
+        # serialized models and cache identities.
+        if "api_timeout" in supplied:
+            import math
+
+            api_timeout = supplied["api_timeout"]
+            if (
+                isinstance(api_timeout, bool)
+                or not isinstance(api_timeout, (int, float))
+                or not math.isfinite(api_timeout)
+                or api_timeout <= 0
+            ):
+                raise LanguageModelValueError(
+                    "api_timeout must be a positive, finite number of seconds"
+                )
+            parameters["api_timeout"] = api_timeout
         if self._inference_service_ != "test":
             for name in TOKEN_LIMIT_PARAMETERS:
                 if name in parameters and name not in supplied:
@@ -357,8 +376,8 @@ class LanguageModel(
     def _compute_timeout(self, files_list: Optional[List["FileStore"]] = None) -> float:
         """Compute the timeout for API calls based on file sizes.
 
-        This method calculates an appropriate timeout value for API calls,
-        adjusting the base timeout based on the total size of attached files.
+        An explicit ``api_timeout`` is the total per-attempt deadline, including
+        uploads. Otherwise, adjust the configured base timeout for attached files.
         Larger files require longer timeouts to accommodate slower upload times.
 
         Args:
@@ -371,6 +390,8 @@ class LanguageModel(
         import logging
 
         logger = logging.getLogger(__name__)
+        if "api_timeout" in self.parameters:
+            return float(self.parameters["api_timeout"])
         base_timeout = float(CONFIG.get("EDSL_API_TIMEOUT"))
 
         # Adjust timeout if files are present

@@ -35,6 +35,62 @@ OpenAI adapters accept reasoning settings, with request formatting depending on 
 
 See [Provider configuration](/en/latest/guides/providers) for selecting services and inspecting parameters, and the [adapter source](https://github.com/expectedparrot/edsl/tree/main/edsl/inference_services) for implementation details. Record effective settings with results and check provider documentation before adopting a model-specific option.
 
+### Long Anthropic calls and deadlines
+
+EDSL streams every Anthropic Messages request internally and returns one complete
+response. This allows large output budgets without the SDK's nonstreaming timeout
+restriction. The final response retains text, thinking/signatures, tool blocks,
+usage, response ID, and stop reason. A stream that fails or ends before
+`message_stop` raises an error and is not cached as a successful response.
+
+Set `api_timeout` on a model to allow a longer call without changing the global
+deadline for other models. It is a positive, finite number of seconds and sets
+EDSL's total deadline for each API attempt, including file uploads and stream
+consumption. For example, for a model supporting adaptive thinking and max effort:
+
+```python
+model = Model(
+    "claude-opus-4-6",
+    service_name="anthropic",
+    max_tokens=64000,
+    thinking={"type": "adaptive"},
+    output_config={"effort": "max"},
+    api_timeout=1800,
+)
+```
+
+The allowance, reasoning settings, and deadline survive model and Jobs
+serialization. EDSL forwards explicit thinking and effort settings unchanged for
+provider validation; it does not lower them to make a long request succeed. When
+manual thinking is left at its default, EDSL still adjusts that default budget to
+fit a smaller explicit output allowance. Explicit invalid manual budgets are
+rejected by the provider rather than silently reduced.
+
+Without `api_timeout`, EDSL retains `EDSL_API_TIMEOUT` (60 seconds by default) and
+its existing attachment-size adjustment. An explicit deadline already includes
+uploads and is not extended for attachments. Anthropic's SDK network timeout also
+uses the effective deadline; the EDSL wrapper enforces total elapsed time. The
+low-level `async_execute_model_call()` method alone does not provide that total
+deadline; normal job execution and `async_get_response()` use the wrapper.
+
+This adapter does not retry a partially consumed stream. Existing SDK connection
+retries and EDSL job retry policies still apply; a new attempt may incur additional
+provider charges. Inspect failed attempts and the execution backend's retry
+policy before repeating a costly call. The runner exposes per-error retry
+policies through `JobService.submit_job(retry_policies=...)`; the legacy interview
+engine has a separate `skip_retry` setting.
+
+Remote workers must run an EDSL version containing this change. The model deadline
+does not override worker, gateway, interview, or job-stall limits. Before a long
+remote run, verify those limits with the service operator. In Coopr's runner,
+`TASK_TIMEOUT` limits worker tasks and `JOB_STALL_TIMEOUT_SECONDS` limits time
+without completed-answer progress; both must accommodate the intended call and
+execution overhead. The separate `run(task_timeout=...)` submission option is
+subject to service support and limits; do not assume it changes those runner
+settings. After rollout, verify a bounded fresh remote call's worker version,
+effective settings, stop reason, and usage. Local transport tests cannot establish
+the deployed service's time limits.
+
 ## Persimmon interviews
 
 Persimmon is a conversation model. For a standard question, EDSL sends the question as the opening turn and returns the simulated respondent's next turn as the answer. For `QuestionInterview`, Persimmon generates turns for both the interviewer and respondent; the EDSL `Agent` description supplies the respondent persona. Set `PERSIMMON_API_KEY` in the environment or in `.env`.
