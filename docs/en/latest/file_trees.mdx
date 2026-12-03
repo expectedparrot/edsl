@@ -63,6 +63,10 @@ of a version 2 tree carries its text and pointers. Use the portable package or
 
 On the Coop object page, a single root-level `.md` or `.markdown` opens as a
 rendered document. Use relative image references such as `![Cover](images/cover.webp)`.
+A relative link such as `[Rubric](references/rubric.md#scoring)` opens the
+linked Markdown document in the reader. Images and links in that document
+resolve from its own folder. Links to other files download the published
+bytes. The browser's Back button returns to the previous document.
 With multiple root documents, choose one from the document picker. Expand **Files**
 to browse folders, see file sizes, and download individual files. Trees with only nested Markdown open to the file list.
 If a tree was published before document previews were available, push it again
