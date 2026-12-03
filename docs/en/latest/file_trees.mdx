@@ -119,17 +119,21 @@ using the standard commands:
 ```bash
 ep push post.ep --alias illustrated-post --visibility private
 ep clone alice/illustrated-post --path local.ep
-ep file-trees materialize local.ep --ref HEAD~1 -o preview/earlier
 ep pull local.ep
 ```
 
-Coop stores the selected branch's history and referenced assets in GCS. Its
-manifest points to the published commit. The owner's next push reuses assets
-already present for that tree. FileStore handles signed transfers. Readers who
-can access the tree can retrieve its published history, including removed files.
-A completed `ep clone` contains the bytes and works offline. A plain Git clone
-of a version 2 tree carries its text and pointers. Use the portable package or
-`ep clone` for the images as well.
+Pushing publishes the package's current revision and uploads the files every
+earlier revision uses, skipping files already published for that tree. If Coop
+has a newer version than your package, for example one you pushed from another
+copy, `ep push` stops. Run `ep pull` first, then push again.
+
+As with other EDSL objects, history stays with the owner. When you clone a tree
+you own on a server with Git hosting, `ep clone` copies its full history and
+files. Anyone else who can open the tree receives its current revision as a new
+package with a single commit, and `ep pull` adds a commit whenever the published
+revision changes. Either way the clone contains the file bytes and works
+offline. A plain Git clone of a version 2 tree carries its text and pointers;
+use `ep clone` or the portable package for the images as well.
 
 On the Coop object page, a single root-level `.md` or `.markdown` opens as a
 rendered document. Use relative image references such as `![Cover](images/cover.webp)`.

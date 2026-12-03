@@ -1763,7 +1763,7 @@ class Coop(CoopFunctionsMixin):
 
         if isinstance(value, FileTree):
             from edsl.file_trees.asset_transport import publish
-            content = publish(value, self, obj_uuid, previous=upload_data.get("file_tree_commit"))
+            content = publish(value, self, obj_uuid)
         else:
             content = value.to_dict()
         json_content = json.dumps(

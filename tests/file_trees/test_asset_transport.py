@@ -30,7 +30,13 @@ class Reply(dict):
         return self
 
 
-def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypatch):
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_publish_keeps_history_assets_and_readers_receive_the_current_revision(
+    tmp_path, monkeypatch
+):
     backend = {}
     owner, reader = MemoryCoop(True, backend), MemoryCoop(False, backend)
     uuid = str(uuid4())
@@ -53,36 +59,76 @@ def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypa
         tree.save(package)
         return tree
 
-    first = save(b"first")
-    first_commit = first.git.commit
-    first_manifest = transfer.publish(first, owner, uuid)
+    transfer.publish(save(b"first"), owner, uuid)
     second = save(b"second")
     manifest = transfer.publish(second, owner, uuid)
+    post = second["post.md"].encode()
     assert manifest["commit"] == second.git.commit
+    assert "history" not in manifest and "branch" not in manifest
+    assert manifest["tree"] == {
+        "directories": [],
+        "executables": [],
+        "files": {"chart.png": sha(b"second"), "post.md": "text"},
+    }
     assert manifest["preview"]["files"] == [
-        {
-            "path": "chart.png",
-            "size": 6,
-            "image": hashlib.sha256(b"second").hexdigest(),
-        },
-        {
-            "path": "post.md",
-            "size": len(second["post.md"]),
-            "markdown": hashlib.sha256(second["post.md"].encode()).hexdigest(),
-        },
+        {"path": "chart.png", "size": 6, "image": sha(b"second")},
+        {"path": "post.md", "size": len(post), "markdown": sha(post)},
     ]
-    with pytest.raises(ValueError, match="diverged"):
-        transfer.publish(first, owner, uuid, previous=second.git.commit)
-    assert writes.count(uuid + "/" + hashlib.sha256(b"first").hexdigest()) == 1
-    clone = tmp_path / "bob.ep"
-    restored = transfer.restore(manifest, reader, uuid, clone)
-    assert restored["chart.png"] == b"second"
-    older = transfer.restore(first_manifest, reader, uuid, tmp_path / "first.ep")
-    assert older.git.commit == first_commit
-    transfer.merge_published(older.git, restored)
-    assert older["chart.png"] == b"second"
-    backend.clear()
-    assert FileTree.git.load(clone, ref=first_commit)["chart.png"] == b"first"
+    # Each asset is uploaded once, the replaced image stays for the owner's
+    # history, and nothing else (no history bundle) is uploaded.
+    assert sorted(writes) == sorted(
+        f"{uuid}/{digest}" for digest in (sha(b"first"), sha(b"second"), sha(post))
+    )
+    received = transfer.receive(manifest, reader, uuid)
+    assert dict(received) == {"chart.png": b"second", "post.md": second["post.md"]}
+    assert received.git.worktree_path is None
+
+
+def test_reader_copy_keeps_opaque_text_executables_and_empty_directories(
+    tmp_path, monkeypatch
+):
+    backend = {}
+    uuid = str(uuid4())
+    monkeypatch.setattr(
+        FileStore,
+        "upload_to_signed_url",
+        staticmethod(lambda url, stream, **kw: backend.update({url: stream.read()})),
+    )
+    monkeypatch.setattr(
+        FileStore,
+        "download_from_signed_url",
+        staticmethod(lambda url, dest: dest.write(backend[url])),
+    )
+    tree = FileTree(
+        {
+            "SKILL.md": "---\nname: demo\ndescription: Demo\n---\n",
+            "run.sh": "#!/bin/sh\necho hi\n",
+            "runs/job.json": b'{"kept": "opaque"}',
+            "copy.json": b'{"kept": "opaque"}',
+        },
+        directories=["empty"],
+        executables=["run.sh"],
+    )
+    tree.save(tmp_path / "skill.ep")
+    manifest = transfer.publish(tree, MemoryCoop(True, backend), uuid)
+    received = transfer.receive(manifest, MemoryCoop(False, backend), uuid)
+    assert received["runs/job.json"] == b'{"kept": "opaque"}'
+    assert received["copy.json"] == b'{"kept": "opaque"}'
+    assert isinstance(received["run.sh"], str)
+    assert received.executables == frozenset({"run.sh"})
+    assert "empty" in received.directories
+
+
+def test_receive_requires_the_tree_index_and_a_consistent_preview():
+    uuid = str(uuid4())
+    preview = {"files": [{"path": "a.txt", "size": 1, "asset": "b" * 64}]}
+    with pytest.raises(ValueError, match="Push it again"):
+        transfer.receive({"preview": preview}, MemoryCoop(False, {}), uuid)
+    tree = {"files": {"a.txt": "c" * 64}, "directories": [], "executables": []}
+    with pytest.raises(ValueError, match="disagrees"):
+        transfer.receive(
+            {"preview": preview, "tree": tree}, MemoryCoop(False, {}), uuid
+        )
 
 
 def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch):
@@ -121,18 +167,19 @@ def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch)
         )
 
 
-def test_corrupt_transfer_leaves_destination_intact(tmp_path, monkeypatch):
+def test_corrupt_transfer_is_rejected(monkeypatch):
     uuid = str(uuid4())
     monkeypatch.setattr(
         FileStore,
         "download_from_signed_url",
         staticmethod(lambda url, dest: dest.write(b"bad")),
     )
-    out = tmp_path / "wrong.ep"
-    out.write_bytes(b"previous")
+    manifest = {
+        "preview": {"files": [{"path": "a.bin", "size": 3, "asset": "a" * 64}]},
+        "tree": {"files": {"a.bin": "a" * 64}, "directories": [], "executables": []},
+    }
     with pytest.raises(ValueError, match="hash mismatch"):
-        transfer.restore({"history": "a" * 64}, MemoryCoop(False, {}), uuid, out)
-    assert out.read_bytes() == b"previous"
+        transfer.receive(manifest, MemoryCoop(False, {}), uuid)
 
 
 def test_offloaded_input_is_resolved_only_on_content_access(monkeypatch, tmp_path):
@@ -197,7 +244,12 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     owner = True
     assets = {}
     published = {}
-    metadata = {"uuid": uuid, "alias": "post", "object_type": "file_tree"}
+    metadata = {
+        "uuid": uuid,
+        "alias": "post",
+        "object_type": "file_tree",
+        "last_updated_ts": "1",
+    }
 
     class Response(Reply):
         status_code = 200
@@ -254,25 +306,41 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         staticmethod(lambda url, stream: stream.write(assets[url])),
     )
 
-    def cli(*args):
+    def cli(*args, ok=True):
         result = CliRunner().invoke(app, [str(x) for x in args])
-        assert result.exit_code == 0, result.output
-        return json.loads(result.output)["data"]
+        assert (result.exit_code == 0) == ok, result.output
+        return json.loads(result.output)["data"] if ok else result.output
 
     package, clone = tmp_path / "alice.ep", tmp_path / "bob.ep"
     first = FileTree({"post.md": "![chart](a.png)", "a.png": b"old"}).save(package)[
         "commit"
     ]
     assert cli("push", package)["commit"] == first
+    assert "history" not in published and published["tree"]["files"]["post.md"] == "text"
+
+    # A reader's clone is a fresh one-commit snapshot, as for other object types.
     owner = False
-    assert cli("clone", uuid, "--path", clone)["commit"] == first
+    cloned = cli("clone", uuid, "--path", clone)["save"]["commit"]
+    assert cloned != first
+    assert FileTree.load(clone)["a.png"] == b"old"
+
     owner = True
     second = FileTree({"post.md": "![chart](a.png)", "a.png": b"new"}).save(package)[
         "commit"
     ]
-    assert cli("push", package)["commit"] == second
+    # Someone published from elsewhere: push refuses until the owner pulls.
+    metadata["last_updated_ts"] = "2"
+    assert "newer version" in cli("push", package, ok=False)
+    assert cli("pull", package)["operation"] == "updated"
+    third = FileTree({"post.md": "![chart](a.png)", "a.png": b"new"}).save(package)[
+        "commit"
+    ]
+    assert third != second
+    assert cli("push", package)["commit"] == third
+
     owner = False
-    assert cli("pull", clone)["commit"] == second
+    pulled = cli("pull", clone)
+    assert pulled["operation"] == "updated" and pulled["commit"] != third
     assets.clear()
     assert FileTree.load(clone)["a.png"] == b"new"
-    assert FileTree.git.load(clone, ref=first)["a.png"] == b"old"
+    assert FileTree.git.load(clone, ref=cloned)["a.png"] == b"old"

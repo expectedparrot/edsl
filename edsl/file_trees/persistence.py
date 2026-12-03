@@ -196,22 +196,6 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
         # Opening a portable package is always local. ep pull syncs explicitly.
         return None
 
-    def _save_overwriting_package(self, path, *, message="", coop_info=None):
-        if self.worktree_path is None:
-            return super()._save_overwriting_package(
-                path, message=message, coop_info=coop_info
-            )
-        self.path = self._spec.normalize_path(path)
-        if coop_info:
-            self._write_coop_info(coop_info)
-        self._pack_archive()
-        return {
-            "status": "ok",
-            "path": str(self.path),
-            "commit": self.commit,
-            "branch": self.current_branch,
-        }
-
     def push(self, remote=None, branch=None, token=None, path=None):
         from .asset_transport import revision_assets
 
@@ -247,6 +231,12 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
         client = Coop(url=expected_parrot_url)
         binding = self._read_coop_info()
         if binding:
+            remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
+            if self._coop_remote_is_newer(remote, binding):
+                raise ValueError(
+                    "Coop has a newer version of this FileTree than this package. "
+                    "Run ep pull, then push again."
+                )
             receipt = client.patch(
                 binding["uuid"],
                 description=description,
@@ -267,6 +257,8 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
                     git_repo=True,
                 )
             )
+        # Coop's update time after this publish, for the next push's check.
+        binding.update(self._remote_coop_info(expected_parrot_url, coop_info=binding))
         self._write_coop_info(binding)
         self._pack_archive()
         result = {
@@ -289,8 +281,9 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
         return result
 
     def coop_pull(self, *, expected_parrot_url=None, message=""):
+        """Fast-forward from the owner's Git repo when this package has one,
+        then commit Coop's current revision if it differs, as other types do."""
         from edsl.coop import Coop
-        from .asset_transport import merge_published
 
         if self.path is None:
             raise ValueError("Save this FileTree before pulling changes")
@@ -299,13 +292,26 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
             self.worktree_path = saved.git.worktree_path
             self.commit = saved.git.commit
             self.current_branch = saved.git.current_branch
+            _refresh(self._instance, saved)
             binding = self._read_coop_info()
             if not binding:
                 raise ValueError("This FileTree has no Coop object")
+            if gitpkg.REMOTE_NAME in self.remotes():
+                self.pull(remote=gitpkg.REMOTE_NAME)
+            remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
             latest = Coop(url=expected_parrot_url).pull(
                 binding["uuid"], expected_object_type="file_tree"
             )
-            return merge_published(self, latest)
+            _refresh(self._instance, latest)
+            result = self._save_locked(
+                self.path,
+                message=message or "Coop pull FileTree",
+                sync_coop=False,
+            )
+            binding.update(remote)
+            self._write_coop_info(binding)
+            self._pack_archive()
+            return result
 
     @staticmethod
     def _write_lock(destination):
