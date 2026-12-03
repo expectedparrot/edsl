@@ -177,12 +177,23 @@ class AnthropicService(InferenceServiceABC):
             }
 
             def __init__(self, *args, **kwargs):
+                budget_policy = kwargs.pop("thinking_budget_policy", None)
+                if budget_policy not in (None, "exact"):
+                    raise ValueError("Unsupported Anthropic thinking_budget_policy")
+                # Older serialized models recorded an unadjusted manual budget
+                # and clamped it only at request time. Their original explicit
+                # versus default provenance is unavailable; retain that behavior.
+                legacy_saved_model = (
+                    "model" in kwargs
+                    and "parameters" in kwargs
+                    and budget_policy is None
+                )
                 super().__init__(*args, **kwargs)
                 # Adapt only the default manual-thinking budget. Explicit user
                 # settings go to Anthropic unchanged, including invalid ones.
                 supplied = kwargs.get("parameters", kwargs)
                 if (
-                    "thinking" not in supplied
+                    ("thinking" not in supplied or legacy_saved_model)
                     and isinstance(self.thinking, dict)
                     and self.thinking.get("type") == "enabled"
                     and self.thinking.get("budget_tokens", 0) >= self.max_tokens
@@ -193,7 +204,18 @@ class AnthropicService(InferenceServiceABC):
                         if safe_budget >= 1024
                         else None
                     )
-                    self.parameters["thinking"] = self.thinking
+                    self.parameters = {**self.parameters, "thinking": self.thinking}
+
+            def to_dict(self, add_edsl_version=True):
+                data = super().to_dict(add_edsl_version=add_edsl_version)
+                if (
+                    isinstance(self.thinking, dict)
+                    and self.thinking.get("type") == "enabled"
+                ):
+                    # Outside provider parameters and response cache identity.
+                    # New explicit budgets remain exact after a round trip.
+                    data["thinking_budget_policy"] = "exact"
+                return data
 
             @report_errors_async
             async def async_execute_model_call(

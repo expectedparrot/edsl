@@ -104,6 +104,92 @@ def test_default_manual_budget_survives_serialization():
     )
 
 
+@pytest.mark.parametrize(
+    "max_tokens,expected",
+    [
+        (5000, {"type": "enabled", "budget_tokens": 4999}),
+        (1024, None),
+    ],
+)
+def test_older_saved_manual_budgets_keep_historical_behavior(sdk, max_tokens, expected):
+    original = {
+        "model": "claude-3-7-sonnet-20250219",
+        "inference_service": "anthropic",
+        "parameters": {
+            "max_tokens": max_tokens,
+            "thinking": {"type": "enabled", "budget_tokens": 10000},
+        },
+    }
+    model = LanguageModel.from_dict(original)
+    model._api_token = "test-key"
+    asyncio.run(model.async_execute_model_call("hello"))
+    assert sdk.client.messages.stream.call_args.kwargs.get("thinking") == expected
+    assert original["parameters"]["thinking"]["budget_tokens"] == 10000
+    restored = LanguageModel.from_dict(model.to_dict())
+    assert restored.thinking == expected
+
+
+@pytest.mark.parametrize("nested_parameters", [False, True])
+def test_new_explicit_manual_budget_stays_exact_after_round_trip(
+    sdk, nested_parameters
+):
+    kwargs = {
+        "max_tokens": 5000,
+        "thinking": {"type": "enabled", "budget_tokens": 10000},
+    }
+    if nested_parameters:
+        kwargs = {"parameters": kwargs}
+    model = AnthropicService.create_model("claude-3-7-sonnet-20250219")(
+        skip_api_key_check=True, **kwargs
+    )
+    serialized = json.loads(json.dumps(model.to_dict()))
+    assert serialized["thinking_budget_policy"] == "exact"
+    restored = LanguageModel.from_dict(serialized)
+    restored._api_token = "test-key"
+    asyncio.run(restored.async_execute_model_call("hello"))
+    assert (
+        sdk.client.messages.stream.call_args.kwargs["thinking"]["budget_tokens"]
+        == 10000
+    )
+    assert "thinking_budget_policy" not in sdk.client.messages.stream.call_args.kwargs
+
+
+def test_deadline_only_changes_reuse_cache_including_runner_keys(sdk, monkeypatch):
+    from edsl.runner.render import RenderService
+    from edsl.runner.storage import InMemoryStorage
+
+    def fake_cost(_):
+        return SimpleNamespace(
+            input_tokens=10,
+            output_tokens=60000,
+            input_price_per_million_tokens=0,
+            output_price_per_million_tokens=0,
+            total_cost=0,
+            thinking_tokens=None,
+        )
+
+    cache = Cache()
+    renderer = RenderService(InMemoryStorage())
+    keys = []
+    for index, kwargs in enumerate([{}, {"api_timeout": 60}, {"api_timeout": 1800}]):
+        model = make_model(max_tokens=64000, **kwargs)
+        monkeypatch.setattr(model, "cost", fake_cost)
+        result = asyncio.run(
+            model._async_get_intended_model_call_outcome("hi", "", cache)
+        )
+        assert result.cache_used is (index > 0)
+        keys.append(result.cache_key)
+        assert (
+            renderer._compute_cache_key(model.to_dict(), "", "hi", 0)
+            == result.cache_key
+        )
+        if kwargs:
+            assert model.to_dict()["parameters"]["api_timeout"] == kwargs["api_timeout"]
+    assert len(set(keys)) == 1
+    assert "api_timeout" not in next(iter(cache.values())).parameters
+    sdk.client.messages.stream.assert_called_once()
+
+
 @pytest.mark.parametrize("failure_point", ["open", "consume"])
 def test_stream_error_propagates_and_is_not_cached(sdk, failure_point):
     model = make_model()

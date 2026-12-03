@@ -60,11 +60,16 @@ model = Model(
 ```
 
 The allowance, reasoning settings, and deadline survive model and Jobs
-serialization. EDSL forwards explicit thinking and effort settings unchanged for
+serialization. Changing only the deadline reuses matching cached responses.
+EDSL forwards explicit thinking and effort settings unchanged for
 provider validation; it does not lower them to make a long request succeed. When
 manual thinking is left at its default, EDSL still adjusts that default budget to
 fit a smaller explicit output allowance. Explicit invalid manual budgets are
 rejected by the provider rather than silently reduced.
+
+Older saved manual-thinking models retain their historical budget adjustment
+when loaded. New saved models record that the budget is exact, preserving explicit
+settings on subsequent loads.
 
 Without `api_timeout`, EDSL retains `EDSL_API_TIMEOUT` (60 seconds by default) and
 its existing attachment-size adjustment. An explicit deadline already includes
