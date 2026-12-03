@@ -14,7 +14,7 @@ from .collection_git import CollectionGitDescriptor
 
 SUPPORTED_OBJECT_TYPES = frozenset(
     {
-        "agent", "agent_list", "cache", "collection", "composite_macro", "file_tree",
+        "agent", "agent_list", "cache", "collection", "composite_macro", "file_tree", "research_agent_session",
         "macro", "model", "model_list", "notebook", "prompt", "question",
         "results", "scenario", "scenario_list", "survey",
     }
