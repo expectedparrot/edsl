@@ -831,7 +831,7 @@ def register(humanize: click.Group) -> None:
                   help="Write every wording comparison, including mismatches, to a CSV.")
     def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs,
                                  wording_cases, wording_csv):
-        """Validate the schema and report its layout, assistant, and interview context."""
+        """Validate the web layout, chat availability and later context per page, and interview settings."""
         validate_local_schema(
             survey_path, schema_path, answers=answers, expect_page_count=expect_page_count,
             page_specs=page_specs, wording_cases=wording_cases, wording_csv=wording_csv,

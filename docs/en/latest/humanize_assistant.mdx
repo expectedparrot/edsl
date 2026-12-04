@@ -103,6 +103,25 @@ For attention checks, knowledge tests and pages that differ between experimental
 
 In `"group"` presentation, `chat` and `context` apply to the whole page holding the question: one question with `chat: False` hides the chat for every question on its page.
 
+### Check the proposed screens before deployment
+
+```sh
+ep humanize schema validate --survey survey.ep --schema settings.json
+```
+
+For an enabled assistant, `data.layout.pages[].assistant` shows the configured
+chat and context settings for each screen before routing. For example, a page
+can have `chat: false` and `context: true`: nobody can open the helper there,
+but the page can still be included when someone asks for help later. The
+`chat_disabled_by` and `context_excluded_by` lists identify the items with
+explicit overrides. `interview_questions` identifies a page that uses the AI
+interviewer and therefore hides the helper. A warning names any override that
+doesn't match an item in the saved survey. Survey-wide answer filling is
+reported separately under `data.layout.assistant.can_fill_answers`.
+
+This local report describes the planned screens. To see which screens were
+actually served and with which settings, use the assistant page records below.
+
 ## Cost
 
 Each assistant reply is charged to the survey owner's account in credits, based on the model's usage. If your balance runs out, the assistant becomes unavailable to respondents, and they can carry on answering the survey without it.

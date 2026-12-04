@@ -838,6 +838,7 @@ def register(surveys_group: click.Group) -> None:
         Examples:
           ep surveys show survey.ep
           ep surveys show owner/alias
+          ep humanize schema validate --survey survey.ep --schema settings.json
           ep surveys show survey.ep --markdown
           ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
@@ -874,7 +875,11 @@ def register(surveys_group: click.Group) -> None:
                 data["grouped_presentation"] = {
                     "group_count": len(survey.question_groups),
                     "description": "With grouped web presentation, each visible group is one screen. "
-                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "Review the configured screens and assistant permissions with schema validate. "
+                    "Use check-paths for a specific visitor's route.",
+                    "review_web_settings": join([
+                        "ep", "humanize", "schema", "validate", "--survey", path, "--schema", "SETTINGS.json",
+                    ]),
                     "command_template": join([
                         "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
                         "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
