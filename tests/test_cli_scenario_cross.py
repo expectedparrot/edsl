@@ -70,3 +70,39 @@ def test_cross_rejects_field_loss_and_leaves_files_untouched(tmp_path):
         cli.invoke(app, ["scenarios", "cross", str(left), "-o", str(dest)]).exit_code
         == 2
     )
+
+
+def test_cross_reopens_embedded_documents_after_original_is_removed(tmp_path):
+    from edsl import FileStore
+
+    proof = tmp_path / "proof.txt"
+    proof.write_text("Compare these hours: 08:00–17:00.", encoding="utf-8")
+    documents = tmp_path / "documents.ep"
+    sites = tmp_path / "sites.json"
+    dest = tmp_path / "design.ep"
+    cli = CliRunner()
+    inputs = cli.invoke(
+        app,
+        [
+            "scenarios",
+            "create",
+            "--from-file",
+            str(proof),
+            "--file-key",
+            "notice",
+            "-o",
+            str(documents),
+        ],
+    )
+    assert inputs.exit_code == 0, inputs.output
+    proof.unlink()
+    write_factor(sites, [{"site": "007"}, {"site": "7"}])
+    built = cli.invoke(
+        app, ["scenarios", "cross", str(documents), str(sites), "-o", str(dest)]
+    )
+    assert built.exit_code == 0, built.output
+    rows = ScenarioList.git.load(dest, sync_coop=False)
+    assert [row["site"] for row in rows] == ["007", "7"]
+    for row in rows:
+        assert isinstance(row["notice"], FileStore)
+        assert row["notice"].open().read() == "Compare these hours: 08:00–17:00."
