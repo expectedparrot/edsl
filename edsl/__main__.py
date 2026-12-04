@@ -221,6 +221,7 @@ def results(ctx):
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
+      ep results sql responses.ep --table events events.jsonl --query-file analysis.sql -o report.csv
       ep results cost results.ep
       ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
