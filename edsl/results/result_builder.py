@@ -5,6 +5,7 @@ There are two problems:
 2) Keys that have the same name as a data type
 """
 
+from copy import copy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -174,6 +175,8 @@ class ResultBuilder:
         """Add indices to sub-dictionaries if available."""
         if self.indices:
             sub_dicts["agent"]["agent_index"] = self.indices["agent"]
+            # Several result rows can reference the same source Scenario.
+            sub_dicts["scenario"] = copy(sub_dicts["scenario"])
             sub_dicts["scenario"]["scenario_index"] = self.indices["scenario"]
             sub_dicts["model"]["model_index"] = self.indices["model"]
 
