@@ -327,31 +327,28 @@ def test_an_unknown_order_name_is_refused(tmp_path):
     assert "'section'" in result["error"]["message"]
 
 
-def test_the_limit_multiplies_across_orders(tmp_path):
-    # 5 sections x 4! pages = 120 x 24 orders: the case must name both.
-    names = ["intro", "w1", "x1", "y1", "z1", "p2", "p3", "p4", "p5", "debrief"]
+def test_orders_a_case_leaves_open_count_toward_the_limit(tmp_path):
+    # Naming the sections still leaves 5! = 120 page orders, so the case must
+    # name those too.
+    pages = ["v1", "w1", "x1", "y1", "z1"]
+    names = ["intro", *pages, "p2", "debrief"]
     survey = questionnaire(*names)
-    survey.randomize_block_order(
-        "sections", {"P1": ["w1", "x1", "y1", "z1"], **{f"P{i}": [f"p{i}"] for i in range(2, 6)}},
-    )
-    survey.randomize_block_order(
-        "pages", {"W": ["w1"], "X": ["x1"], "Y": ["y1"], "Z": ["z1"]},
-    )
-    code, result = check(
-        survey,
-        tmp_path,
-        [
-            {
-                "name": "sections only",
-                "block_order": {"sections": ["P1", "P2", "P3", "P4", "P5"]},
-                "answers": {},
-                "expected_path": names,
-            }
-        ],
-    )
+    survey.randomize_block_order("sections", {"P1": pages, "P2": ["p2"]})
+    survey.randomize_block_order("pages", {q.upper(): [q] for q in pages})
+    case = {
+        "name": "sections only",
+        "block_order": {"sections": ["P1", "P2"]},
+        "answers": {},
+        "expected_path": names,
+    }
+    code, result = check(survey, tmp_path, [case])
     assert code == 2
-    assert "24" in result["error"]["message"]
+    assert "120" in result["error"]["message"]
     assert "pages" in result["error"]["suggestion"]
+
+    case["block_order"]["pages"] = ["V1", "W1", "X1", "Y1", "Z1"]
+    code, result = check(survey, tmp_path, [case])
+    assert code == 0, result
 
 
 # ---------------------------------------------------------------------------

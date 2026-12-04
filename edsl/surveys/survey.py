@@ -2367,17 +2367,20 @@ class Survey(Base):
         blocks = self.question_order["blocks"] + other.question_order["blocks"]
         if blocks:
             plan = {"version": 1, "blocks": blocks, "memory": {"mode": "preserve"}}
-            policies = [
-                s.question_order["block_order"]
+            orders = [
+                policy
                 for s in (self, other)
-                if "block_order" in s.question_order
+                for policy in s.question_order.get("block_order", [])
             ]
-            if len(policies) > 1:
-                raise SurveyCreationError(
-                    "Cannot combine two whole-block order policies."
-                )
-            if policies:
-                plan.update(version=2, block_order=policies[0])
+            names = [policy["name"] for policy in orders]
+            for name in names:
+                if names.count(name) > 1:
+                    raise SurveyCreationError(
+                        f"Both surveys have a block order named {name!r}; rename one "
+                        "with randomize_block_order before combining."
+                    )
+            if orders:
+                plan.update(version=2, block_order=orders)
             combined._validate_question_order(plan)
             combined._question_order = plan
         return combined
@@ -2597,7 +2600,6 @@ class Survey(Base):
         sequence = self._recombined_questions_and_instructions()
         sequence_names = [getattr(item, "question_name", None) for item in sequence]
         all_names = [name for name in sequence_names if name is not None]
-        claimed: set[str] = set()
         blocks_seen: set[str] = set()
         for block in plan["blocks"]:
             if not isinstance(block, dict) or set(block) != {
@@ -2634,13 +2636,6 @@ class Survey(Base):
                     f"Question-order block {name!r} names unknown questions: "
                     f"{sorted(missing)}."
                 )
-            overlap = claimed.intersection(members)
-            if overlap:
-                raise SurveyError(
-                    "Question-order blocks must be disjoint; repeated members: "
-                    f"{sorted(overlap)}."
-                )
-            claimed.update(members)
             positions = [sequence_names.index(q) for q in members]
             if positions != list(range(min(positions), max(positions) + 1)):
                 raise SurveyError(
@@ -2668,6 +2663,7 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
+        self._validate_block_nesting(plan)
         if version == 2:
             validate_block_order(plan, sequence_names)
             self._validate_block_order_sampling(plan, self.question_sampling)
@@ -2698,6 +2694,40 @@ class Survey(Base):
         self._question_order = candidate
         return self
 
+    @staticmethod
+    def _validate_block_nesting(plan: dict) -> None:
+        """Blocks may sit inside one another, but not partly overlap.
+
+        A block holding another block can't also shuffle its own questions.
+        """
+        from .exceptions import SurveyError
+
+        order_of = {
+            name: policy["name"]
+            for policy in plan.get("block_order") or []
+            for name in policy["blocks"]
+        }
+        blocks = plan["blocks"]
+        for index, first in enumerate(blocks):
+            for second in blocks[index + 1 :]:
+                a, b = set(first["questions"]), set(second["questions"])
+                if not a & b:
+                    continue
+                if not (a <= b or b <= a):
+                    raise SurveyError(
+                        f"Blocks {first['name']!r} and {second['name']!r} partly "
+                        "overlap. Blocks must be disjoint, or sit inside one block "
+                        "of another order."
+                    )
+                outer, inner = (second, first) if a <= b else (first, second)
+                if outer["method"] == "permute":
+                    held = order_of.get(inner["name"])
+                    what = f"order {held!r}" if held else f"block {inner['name']!r}"
+                    raise SurveyError(
+                        f"Block {outer['name']!r} contains {what}, so its questions "
+                        "can't also be shuffled."
+                    )
+
     def _within_block_order(self) -> dict:
         plan = self.question_order
         plan.pop("block_order", None)
@@ -2705,50 +2735,99 @@ class Survey(Base):
         plan["blocks"] = [b for b in plan["blocks"] if b["method"] == "permute"]
         return plan
 
-    def clear_block_order(self) -> Survey:
-        """Restore authored block positions, preserving within-block shuffling."""
-        candidate = self._within_block_order()
+    def _without_block_order(self, name: str) -> dict:
+        """The plan with one block order removed, and its unshuffled blocks."""
+        plan = self.question_order
+        orders = [o for o in plan.get("block_order", []) if o["name"] != name]
+        kept = {block for o in orders for block in o["blocks"]}
+        plan["blocks"] = [
+            b for b in plan["blocks"] if b["method"] == "permute" or b["name"] in kept
+        ]
+        if orders:
+            plan["block_order"] = orders
+        else:
+            plan.pop("block_order", None)
+            plan["version"] = 1
+        return plan
+
+    def clear_block_order(self, name: Optional[str] = None) -> Survey:
+        """Restore authored block positions, preserving within-block shuffling.
+
+        With a name, clear only that block order; otherwise clear every one.
+        """
+        from .exceptions import SurveyError
+
+        if name is None:
+            candidate = self._within_block_order()
+        else:
+            if name not in [o["name"] for o in self._question_order.get("block_order", [])]:
+                raise SurveyError(f"The survey has no block order named {name!r}.")
+            candidate = self._without_block_order(name)
         self._validate_question_order(candidate)
         self._question_order = candidate
         return self
 
     def randomize_block_order(
         self,
+        name: str,
         blocks: dict[str, list[str]],
         *,
         allowed_orders: Optional[list[list[str]]] = None,
     ) -> Survey:
         """Move adjacent named blocks as units, once per agent/scenario/iteration.
 
-        List the blocks and their members in questionnaire order. By default all
-        permutations are equally likely. Supply allowed_orders to draw uniformly
-        from a specific set of sequences. Questions keep their within-block order
-        unless the same block also uses randomize_question_order().
+        Name the order, then list its blocks and their members in questionnaire
+        order. By default all permutations are equally likely. Supply
+        allowed_orders to draw uniformly from a specific set of sequences.
+        Questions keep their within-block order unless the same block also uses
+        randomize_question_order().
+
+        A survey can have several orders: each call adds one, and calling again
+        with a name already used replaces that order. An order's blocks must sit
+        inside a single block of another order, or apart from it:
+
+            survey.randomize_block_order("sections", {"a": [...], "b": [...]})
+            survey.randomize_block_order("pages", {"p1": [...], "p2": [...]})  # inside "a"
         """
         from .exceptions import SurveyError
 
+        if not isinstance(name, str) or not name.strip():
+            raise SurveyError("Name the block order with a non-empty string.")
         if not isinstance(blocks, dict):
             raise SurveyError("blocks must map block names to lists of question names.")
-        candidate = self._within_block_order()
+        candidate = self._without_block_order(name)
         existing = {b["name"]: b for b in candidate["blocks"]}
-        for name, members in blocks.items():
-            if name not in existing:
+        order_of = {
+            block: o["name"]
+            for o in candidate.get("block_order", [])
+            for block in o["blocks"]
+        }
+        for block, members in blocks.items():
+            if block in order_of:
+                raise SurveyError(
+                    f"Block {block!r} is already in order {order_of[block]!r}."
+                )
+            if block not in existing:
                 candidate["blocks"].append(
                     {
-                        "name": name,
+                        "name": block,
                         "questions": copy.deepcopy(members),
                         "method": "fixed",
                     }
                 )
-            elif existing[name]["questions"] != members:
+            elif existing[block]["questions"] != members:
                 raise SurveyError(
-                    f"Block {name!r} already has different question members."
+                    f"Block {block!r} is already defined with other questions."
                 )
         candidate["version"] = 2
-        candidate["block_order"] = {
-            "blocks": list(blocks),
-            "allowed_orders": copy.deepcopy(allowed_orders),
-        }
+        candidate["block_order"] = [
+            *candidate.get("block_order", []),
+            {
+                "name": name,
+                "blocks": list(blocks),
+                "allowed_orders": copy.deepcopy(allowed_orders),
+            },
+        ]
         self._validate_question_order(candidate)
         self._question_order = candidate
         return self
@@ -2767,8 +2846,9 @@ class Survey(Base):
         optional = set(sampling["eligible_questions"]) - set(
             sampling["required_questions"]
         )
+        moving = {name for policy in plan["block_order"] for name in policy["blocks"]}
         for block in plan["blocks"]:
-            if block["name"] in plan["block_order"]["blocks"] and optional.intersection(
+            if block["name"] in moving and optional.intersection(
                 block["questions"]
             ):
                 raise SurveyError(
@@ -2794,16 +2874,21 @@ class Survey(Base):
         if blocks:
             plan = copy.deepcopy(self._question_order)
             plan["blocks"] = blocks
-            if "block_order" in plan:
-                moving = set(plan["block_order"]["blocks"])
-                retained = moving.intersection(b["name"] for b in blocks)
-                if retained and retained != moving:
+            kept = {b["name"] for b in blocks}
+            orders = []
+            for policy in plan.get("block_order", []):
+                retained = kept.intersection(policy["blocks"])
+                if retained and retained != set(policy["blocks"]):
                     raise SurveyError(
-                        "Subset contains only part of the whole-block order."
+                        f"Subset contains only part of block order {policy['name']!r}."
                     )
-                if not retained:
-                    del plan["block_order"]
-                    plan["version"] = 1
+                if retained:
+                    orders.append(policy)
+            if orders:
+                plan["block_order"] = orders
+            else:
+                plan.pop("block_order", None)
+                plan["version"] = 1
             new_survey._validate_question_order(plan)
             new_survey._question_order = plan
 

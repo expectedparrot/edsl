@@ -792,12 +792,17 @@ class JobService:
             tuple[int, int, int], tuple[int, list[str], list[str]]
         ] = {}
         order_plan = survey.question_order
-        moving_blocks = order_plan.get("block_order", {}).get("blocks", [])
+        members_of = {
+            block["name"]: block["questions"] for block in order_plan["blocks"]
+        }
+        # For each block order, which of its blocks holds each question.
         block_by_question = {
-            question: block["name"]
-            for block in order_plan["blocks"]
-            if block["name"] in moving_blocks
-            for question in block["questions"]
+            policy["name"]: {
+                question: block
+                for block in policy["blocks"]
+                for question in members_of[block]
+            }
+            for policy in order_plan.get("block_order", [])
         }
         order_seeds_by_unit: dict[tuple[int, int, int], int] = {}
 
@@ -971,13 +976,14 @@ class JobService:
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
                         if survey.question_sampling is not None else None
                     ),
-                    planned_block_order=list(
-                        dict.fromkeys(
-                            block_by_question[q]
-                            for q in question_order
-                            if q in block_by_question
+                    planned_block_order={
+                        order_name: list(
+                            dict.fromkeys(
+                                blocks[q] for q in question_order if q in blocks
+                            )
                         )
-                    ),
+                        for order_name, blocks in block_by_question.items()
+                    },
                     question_order=question_order,
                     question_order_seeds=question_order_seeds,
                     question_order_blocks={block["name"]: list(block["questions"]) for block in survey.question_order["blocks"]},
@@ -3524,9 +3530,10 @@ class JobService:
             },
         }
         if interview_def.planned_block_order:
-            randomization["planned_block_order"] = list(
-                interview_def.planned_block_order
-            )
+            randomization["planned_block_order"] = {
+                name: list(blocks)
+                for name, blocks in interview_def.planned_block_order.items()
+            }
         treatment_assignment = getattr(interview_def, "treatment_assignment", None)
         if treatment_assignment is not None:
             randomization["treatment_assignment"] = {
@@ -4003,11 +4010,11 @@ class JobService:
         plan = survey.question_order
         if not plan["blocks"]:
             return [], {}
-        policy = plan.get("block_order")
+        orders = plan.get("block_order", [])
         if assignment_unit not in seeds_by_unit:
             # Survey.draw() can reseed the global RNG to the survey hash. Whole
             # blocks need fresh assignments even in separately submitted jobs.
-            seeds_by_unit[assignment_unit] = secrets.randbits(64) if policy else random.getrandbits(64)
+            seeds_by_unit[assignment_unit] = secrets.randbits(64) if orders else random.getrandbits(64)
         seed = seeds_by_unit[assignment_unit]
         names = [self._get_question_name(q) for q in questions]
         present = set(names)
@@ -4025,15 +4032,17 @@ class JobService:
             random.Random(block_seeds[name]).shuffle(chunk)
             shuffled[name] = chunk
 
-        block_order = None
-        if policy:
-            rng = random.Random(f"whole-block-order-v1:{seed}")
+        # One draw per block order, in the plan's order, from one generator.
+        drawn = {}
+        rng = random.Random(f"whole-block-order-v1:{seed}")
+        for policy in orders:
             if policy["allowed_orders"] is None:
-                block_order = list(policy["blocks"])
-                rng.shuffle(block_order)
+                sequence = list(policy["blocks"])
+                rng.shuffle(sequence)
             else:
-                block_order = rng.choice(policy["allowed_orders"])
-        return arrange(plan, names, shuffled, block_order), block_seeds
+                sequence = list(rng.choice(policy["allowed_orders"]))
+            drawn[policy["name"]] = sequence
+        return arrange(plan, names, shuffled, drawn), block_seeds
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""

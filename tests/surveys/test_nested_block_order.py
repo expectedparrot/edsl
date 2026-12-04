@@ -23,11 +23,11 @@ NAMES = [
     "pick",
     "a_intro",
     "a_baseline",
-    "theft1",
-    "theft2",
-    "drug1",
-    "drug2",
-    "assault1",
+    "red1",
+    "red2",
+    "green1",
+    "green2",
+    "blue1",
     "a_outro",
     "b1",
     "c1",
@@ -38,20 +38,20 @@ SECTIONS = {
     "a": [
         "a_intro",
         "a_baseline",
-        "theft1",
-        "theft2",
-        "drug1",
-        "drug2",
-        "assault1",
+        "red1",
+        "red2",
+        "green1",
+        "green2",
+        "blue1",
         "a_outro",
     ],
     "b": ["b1"],
     "c": ["c1", "c2"],
 }
-PROFILES = {
-    "theft": ["theft1", "theft2"],
-    "drug": ["drug1", "drug2"],
-    "assault": ["assault1"],
+PAGES = {
+    "red": ["red1", "red2"],
+    "green": ["green1", "green2"],
+    "blue": ["blue1"],
 }
 
 
@@ -65,9 +65,9 @@ def standard():
     return questionnaire(*NAMES)
 
 
-def nested(**profiles_options):
+def nested(**pages_options):
     survey = standard().randomize_block_order("sections", SECTIONS)
-    return survey.randomize_block_order("profiles", PROFILES, **profiles_options)
+    return survey.randomize_block_order("pages", PAGES, **pages_options)
 
 
 def draws(survey, count):
@@ -120,37 +120,37 @@ def test_a_nested_order_is_added_alongside_the_first():
     assert survey.question_order["block_order"] == [
         {"name": "sections", "blocks": ["a", "b", "c"], "allowed_orders": None},
         {
-            "name": "profiles",
-            "blocks": ["theft", "drug", "assault"],
+            "name": "pages",
+            "blocks": ["red", "green", "blue"],
             "allowed_orders": None,
         },
     ]
 
 
 def test_the_inner_order_can_be_added_first():
-    survey = standard().randomize_block_order("profiles", PROFILES)
+    survey = standard().randomize_block_order("pages", PAGES)
     survey.randomize_block_order("sections", SECTIONS)
     assert [o["name"] for o in survey.question_order["block_order"]] == [
-        "profiles",
+        "pages",
         "sections",
     ]
 
 
 def test_reusing_a_name_for_other_blocks_replaces_that_order():
     survey = standard().randomize_block_order("sections", SECTIONS)
-    survey.randomize_block_order("sections", PROFILES)
+    survey.randomize_block_order("sections", PAGES)
     assert survey.question_order["block_order"] == [
-        {"name": "sections", "blocks": ["theft", "drug", "assault"], "allowed_orders": None}
+        {"name": "sections", "blocks": ["red", "green", "blue"], "allowed_orders": None}
     ]
 
 
 def test_calling_again_with_a_name_replaces_that_order_only():
     survey = nested(allowed_orders=None)
     survey.randomize_block_order(
-        "profiles", PROFILES, allowed_orders=[["drug", "theft", "assault"]],
+        "pages", PAGES, allowed_orders=[["green", "red", "blue"]],
     )
     orders = {o["name"]: o for o in survey.question_order["block_order"]}
-    assert orders["profiles"]["allowed_orders"] == [["drug", "theft", "assault"]]
+    assert orders["pages"]["allowed_orders"] == [["green", "red", "blue"]]
     assert orders["sections"]["allowed_orders"] is None
 
 
@@ -159,7 +159,7 @@ def test_block_names_are_unique_across_orders():
     before = survey.question_order
     with pytest.raises(SurveyError, match="'a' is already"):
         survey.randomize_block_order(
-            "profiles", {"a": PROFILES["theft"], "drug": PROFILES["drug"]},
+            "pages", {"a": PAGES["red"], "green": PAGES["green"]},
         )
     assert survey.question_order == before
 
@@ -189,19 +189,19 @@ def test_an_order_that_crosses_an_inner_block_boundary_is_refused():
     survey = nested()
     with pytest.raises(SurveyError, match="inside one block"):
         survey.randomize_block_order(
-            "bad", {"m": ["theft2"], "n": ["drug1"]},
+            "bad", {"m": ["red2"], "n": ["green1"]},
         )
 
 
 def test_orders_can_nest_more_than_two_levels():
     survey = nested()
     survey.randomize_block_order(
-        "theft_items", {"theft_a": ["theft1"], "theft_b": ["theft2"]},
+        "red_items", {"red_a": ["red1"], "red_b": ["red2"]},
     )
     orders = draws(survey, 400)
-    assert {sequence(o, {"theft_a": ["theft1"], "theft_b": ["theft2"]}) for o in orders} == {
-        ("theft_a", "theft_b"),
-        ("theft_b", "theft_a"),
+    assert {sequence(o, {"red_a": ["red1"], "red_b": ["red2"]}) for o in orders} == {
+        ("red_a", "red_b"),
+        ("red_b", "red_a"),
     }
 
 
@@ -221,15 +221,15 @@ def test_two_separate_regions_each_shuffle_on_their_own():
 
 def test_a_block_holding_a_nested_order_cannot_also_be_shuffled_inside():
     survey = nested()
-    with pytest.raises(SurveyError, match="contains order 'profiles'"):
+    with pytest.raises(SurveyError, match="contains order 'pages'"):
         survey.randomize_question_order("a", SECTIONS["a"])
 
 
 def test_an_inner_block_can_be_shuffled_inside():
-    survey = nested().randomize_question_order("theft", PROFILES["theft"])
+    survey = nested().randomize_question_order("red", PAGES["red"])
     assert {
-        tuple(q for q in order if q in PROFILES["theft"]) for order in draws(survey, 200)
-    } == {("theft1", "theft2"), ("theft2", "theft1")}
+        tuple(q for q in order if q in PAGES["red"]) for order in draws(survey, 200)
+    } == {("red1", "red2"), ("red2", "red1")}
 
 
 # ---------------------------------------------------------------------------
@@ -237,30 +237,30 @@ def test_an_inner_block_can_be_shuffled_inside():
 # ---------------------------------------------------------------------------
 
 
-def test_sections_and_profiles_are_drawn_independently_and_stay_together():
-    section_orders, profile_orders, pairs = set(), set(), set()
+def test_sections_and_pages_are_drawn_independently_and_stay_together():
+    section_orders, page_orders, pairs = set(), set(), set()
     for order in draws(nested(), 2000):
         assert order[:2] == ["intro", "pick"] and order[-1] == "debrief"
         start = order.index("a_intro")
         a = order[start : start + len(SECTIONS["a"])]
         assert set(a) == set(SECTIONS["a"])
         assert a[1] == "a_baseline" and a[-1] == "a_outro"
-        for page in PROFILES.values():
+        for page in PAGES.values():
             first = order.index(page[0])
             assert order[first : first + len(page)] == page
-        sections, profiles = sequence(order, SECTIONS), sequence(order, PROFILES)
+        sections, pages = sequence(order, SECTIONS), sequence(order, PAGES)
         section_orders.add(sections)
-        profile_orders.add(profiles)
-        pairs.add((sections, profiles))
+        page_orders.add(pages)
+        pairs.add((sections, pages))
     assert len(section_orders) == 6
-    assert len(profile_orders) == 6
+    assert len(page_orders) == 6
     assert len(pairs) == 36
 
 
 def test_allowed_orders_apply_to_their_own_level():
-    survey = nested(allowed_orders=[["drug", "theft", "assault"]])
+    survey = nested(allowed_orders=[["green", "red", "blue"]])
     orders = draws(survey, 200)
-    assert {sequence(o, PROFILES) for o in orders} == {("drug", "theft", "assault")}
+    assert {sequence(o, PAGES) for o in orders} == {("green", "red", "blue")}
     assert len({sequence(o, SECTIONS) for o in orders}) == 6
 
 
@@ -275,32 +275,32 @@ def test_memory_into_another_section_is_refused():
         survey.randomize_block_order("sections", SECTIONS)
 
 
-def test_a_profile_may_depend_on_the_fixed_baseline_before_it():
-    survey = standard().add_targeted_memory("drug1", "a_baseline")
+def test_a_page_may_depend_on_the_fixed_baseline_before_it():
+    survey = standard().add_targeted_memory("green1", "a_baseline")
     survey.randomize_block_order("sections", SECTIONS)
-    survey.randomize_block_order("profiles", PROFILES)
+    survey.randomize_block_order("pages", PAGES)
 
 
-def test_a_profile_may_not_depend_on_another_shuffled_profile():
-    survey = standard().add_targeted_memory("drug1", "theft1")
+def test_a_page_may_not_depend_on_another_shuffled_page():
+    survey = standard().add_targeted_memory("green1", "red1")
     survey.randomize_block_order("sections", SECTIONS)
-    with pytest.raises(SurveyError, match="'drug1' depends on 'theft1'"):
-        survey.randomize_block_order("profiles", PROFILES)
+    with pytest.raises(SurveyError, match="'green1' depends on 'red1'"):
+        survey.randomize_block_order("pages", PAGES)
     survey.randomize_block_order(
-        "profiles", PROFILES, allowed_orders=[["theft", "drug", "assault"], ["theft", "assault", "drug"]],
+        "pages", PAGES, allowed_orders=[["red", "green", "blue"], ["red", "blue", "green"]],
     )
 
 
 def test_skip_rule_reading_a_question_before_all_sections_is_accepted():
-    survey = standard().add_skip_rule("drug2", "{{ pick.answer }} != 'drug'")
+    survey = standard().add_skip_rule("green2", "{{ pick.answer }} != 'green'")
     survey.randomize_block_order("sections", SECTIONS)
-    survey.randomize_block_order("profiles", PROFILES)
+    survey.randomize_block_order("pages", PAGES)
 
 
-def test_skip_rule_reading_another_profile_is_refused():
+def test_skip_rule_reading_another_page_is_refused():
     survey = nested()
-    with pytest.raises(SurveyError, match="'drug1' is skipped based on 'theft1'"):
-        survey.add_skip_rule("drug1", "{{ theft1.answer }} == 'x'")
+    with pytest.raises(SurveyError, match="'green1' is skipped based on 'red1'"):
+        survey.add_skip_rule("green1", "{{ red1.answer }} == 'x'")
     assert survey.rule_collection.non_default_rules == []
 
 
@@ -312,8 +312,8 @@ def test_jump_over_the_whole_inner_region_is_accepted():
 @pytest.mark.parametrize(
     "source, target",
     [
-        ("theft1", "drug1"),  # between two profiles
-        ("a_baseline", "drug1"),  # into the middle of the profiles
+        ("red1", "green1"),  # between two pages
+        ("a_baseline", "green1"),  # into the middle of the pages
         ("a_baseline", "c1"),  # out of section a into section c
     ],
 )
@@ -329,16 +329,16 @@ def test_jump_that_passes_over_different_questions_is_refused(source, target):
 
 
 def test_clearing_one_order_keeps_the_others():
-    survey = nested().clear_block_order("profiles")
+    survey = nested().clear_block_order("pages")
     assert [o["name"] for o in survey.question_order["block_order"]] == ["sections"]
 
 
 def test_clearing_without_a_name_removes_every_order():
-    survey = nested().randomize_question_order("theft", PROFILES["theft"])
+    survey = nested().randomize_question_order("red", PAGES["red"])
     survey.clear_block_order()
     assert "block_order" not in survey.question_order
     assert survey.question_order["blocks"] == [
-        {"name": "theft", "questions": PROFILES["theft"], "method": "permute"}
+        {"name": "red", "questions": PAGES["red"], "method": "permute"}
     ]
 
 
@@ -348,7 +348,7 @@ def test_clearing_an_unknown_order_is_refused():
 
 
 def test_nested_orders_survive_a_round_trip(tmp_path):
-    survey = nested(allowed_orders=[["drug", "theft", "assault"]])
+    survey = nested(allowed_orders=[["green", "red", "blue"]])
     assert Survey.from_dict(survey.to_dict()).question_order == survey.question_order
     assert Survey.from_jsonl(survey.to_jsonl()).question_order == survey.question_order
     path = tmp_path / "survey.ep"
@@ -362,10 +362,10 @@ def test_a_subset_with_only_part_of_an_order_is_refused():
 
 
 def test_renaming_a_question_in_an_inner_block():
-    renamed = nested().rename({"drug1": "drug_first"})
+    renamed = nested().rename({"green1": "green_first"})
     blocks = {b["name"]: b["questions"] for b in renamed.question_order["blocks"]}
-    assert blocks["drug"] == ["drug_first", "drug2"]
-    assert "drug_first" in blocks["a"]
+    assert blocks["green"] == ["green_first", "green2"]
+    assert "green_first" in blocks["a"]
 
 
 def test_combining_surveys_keeps_both_orders():
@@ -403,18 +403,18 @@ def test_results_record_every_order_as_a_mapping(tmp_path):
         "sections", SECTIONS, allowed_orders=[["c", "a", "b"]],
     )
     survey.randomize_block_order(
-        "profiles", PROFILES, allowed_orders=[["drug", "assault", "theft"]],
+        "pages", PAGES, allowed_orders=[["green", "blue", "red"]],
     )
     result = run(survey)
     record = result["randomization"]
     assert record["planned_block_order"] == {
         "sections": ["c", "a", "b"],
-        "profiles": ["drug", "assault", "theft"],
+        "pages": ["green", "blue", "red"],
     }
     expected = [
         "intro", "pick",
         "c1", "c2",
-        "a_intro", "a_baseline", "drug1", "drug2", "assault1", "theft1", "theft2", "a_outro",
+        "a_intro", "a_baseline", "green1", "green2", "blue1", "red1", "red2", "a_outro",
         "b1",
         "debrief",
     ]  # fmt: skip
@@ -438,29 +438,29 @@ def test_a_single_order_is_still_recorded_as_a_mapping():
     }
 
 
-def test_follow_up_appears_only_on_the_picked_profile_in_any_order():
+def test_follow_up_appears_only_on_the_picked_page_in_any_order():
     survey = standard()
-    survey.add_skip_rule("theft2", "{{ pick.answer }} != 'theft'")
-    survey.add_skip_rule("drug2", "{{ pick.answer }} != 'drug'")
+    survey.add_skip_rule("red2", "{{ pick.answer }} != 'red'")
+    survey.add_skip_rule("green2", "{{ pick.answer }} != 'green'")
     survey.randomize_block_order("sections", SECTIONS, allowed_orders=[["b", "a", "c"]])
     survey.randomize_block_order(
-        "profiles", PROFILES, allowed_orders=[["assault", "drug", "theft"]],
+        "pages", PAGES, allowed_orders=[["blue", "green", "red"]],
     )
-    shown = run(survey, {"pick": "drug"})["randomization"]["exposure_order"]
+    shown = run(survey, {"pick": "green"})["randomization"]["exposure_order"]
     assert shown == [
         "intro", "pick",
         "b1",
-        "a_intro", "a_baseline", "assault1", "drug1", "drug2", "theft1", "a_outro",
+        "a_intro", "a_baseline", "blue1", "green1", "green2", "red1", "a_outro",
         "c1", "c2",
         "debrief",
     ]  # fmt: skip
 
 
-def test_stop_rule_inside_a_profile_ends_the_interview_in_the_respondents_order():
-    survey = standard().add_stop_rule("drug1", "{{ drug1.answer }} == 'No'")
+def test_stop_rule_inside_a_page_ends_the_interview_in_the_respondents_order():
+    survey = standard().add_stop_rule("green1", "{{ green1.answer }} == 'No'")
     survey.randomize_block_order("sections", SECTIONS, allowed_orders=[["a", "c", "b"]])
     survey.randomize_block_order(
-        "profiles", PROFILES, allowed_orders=[["drug", "theft", "assault"]],
+        "pages", PAGES, allowed_orders=[["green", "red", "blue"]],
     )
-    shown = run(survey, {"drug1": "No"})["randomization"]["exposure_order"]
-    assert shown == ["intro", "pick", "a_intro", "a_baseline", "drug1"]
+    shown = run(survey, {"green1": "No"})["randomization"]["exposure_order"]
+    assert shown == ["intro", "pick", "a_intro", "a_baseline", "green1"]

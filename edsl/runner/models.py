@@ -301,7 +301,7 @@ class InterviewDefinition:
     question_order_seeds: dict[str, int] = field(default_factory=dict)
     question_order_blocks: dict[str, list[str]] = field(default_factory=dict)
     randomization_assignment_id: str | None = None
-    planned_block_order: list[str] = field(default_factory=list)
+    planned_block_order: dict[str, list[str]] = field(default_factory=dict)
     indices: dict[str, int] | None = None
     question_option_randomizations: dict[str, OptionRandomization] = field(
         default_factory=dict
@@ -366,7 +366,7 @@ class InterviewDefinition:
             question_sampling_assignment_id=data.get(
                 "question_sampling_assignment_id"
             ),
-            planned_block_order=data.get("planned_block_order", []),
+            planned_block_order=data.get("planned_block_order") or {},
             question_order=data.get("question_order", []),
             question_order_seeds=data.get("question_order_seeds", {}),
             question_order_blocks=data.get("question_order_blocks", {}),

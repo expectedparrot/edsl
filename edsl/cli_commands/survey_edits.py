@@ -454,7 +454,7 @@ def register(group):
         For a survey that shuffles or samples questions, a case can name
         "block_order", "question_order" or "sampled_questions". A case without
         them must hold in every permitted order, up to 24; past that, name one.
-        {"cases":[{"name":"B first","block_order":["B","A"],"answers":{"b1":"No"},"expected_path":["intro","b1"]}]}
+        {"cases":[{"name":"B first","block_order":{"sections":["B","A"]},"answers":{"b1":"No"},"expected_path":["intro","b1"]}]}
         """
         if cases is not None and (
             schema is not None

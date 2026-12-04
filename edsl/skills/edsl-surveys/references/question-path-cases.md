@@ -34,9 +34,9 @@ For a survey that shuffles blocks or questions, or samples questions, the route 
 
 ```json
 {"cases": [
-  {"name": "B first, declines", "block_order": ["B", "A"], "answers": {"b1": "No"}, "expected_path": ["intro", "b1"]},
+  {"name": "B first, declines", "block_order": {"sections": ["B", "A"]}, "answers": {"b1": "No"}, "expected_path": ["intro", "b1"]},
   {"name": "agrees", "answers": {"b1": "Yes"}, "expected_path": ["intro", "a1", "a2", "b1", "debrief"]}
 ]}
 ```
 
-A case that names nothing must hold in every permitted order. The second case above fails for the order B, A, and the failure reports that `block_order`. With more than 24 permitted orders, a case must name the one it is about, or the command returns a usage error.
+`block_order` maps each block order's name to its blocks in the order shown; for a survey with one block order, a plain list also works. A case that names nothing must hold in every permitted order. The second case above fails for the order B, A, and the failure reports that `block_order`. Orders a case leaves open multiply together toward the limit below. With more than 24 permitted orders, a case must name the one it is about, or the command returns a usage error.

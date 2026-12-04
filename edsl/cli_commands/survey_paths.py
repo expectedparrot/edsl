@@ -26,7 +26,7 @@ class PathCase(BaseModel):
     answers: dict[str, Any] = Field(default_factory=dict)
     scenario: dict[str, Any] = Field(default_factory=dict)
     agent: dict[str, Any] = Field(default_factory=dict)
-    block_order: list[str] | None = None
+    block_order: dict[str, list[str]] | list[str] | None = None
     question_order: list[str] | None = None
     sampled_questions: list[str] | None = None
 
@@ -68,36 +68,61 @@ class _CaseError(ValueError):
 def _routes(survey, case):
     """Each order or sample the case is checked in: (labels, OrderedRoute).
 
-    A case can fix the block order, the full question order, or the sample.
+    A case can fix the block orders, the full question order, or the sample.
     Whatever it leaves open is checked in every permitted way, up to
     MAX_ROUTES; past that the case must say which one it means.
     """
     plan = survey.question_order
     names = survey.question_names
-    policy = plan.get("block_order")
+    policies = {policy["name"]: policy for policy in plan.get("block_order", [])}
     sampling = survey.question_sampling
     shuffled_blocks = [b for b in plan["blocks"] if b["method"] == "permute"]
-    allowed = policy.get("allowed_orders") if policy else None
     members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
 
-    def check_block_order(block_order):
-        if not policy:
+    def check_sequence(order_name, sequence):
+        policy = policies[order_name]
+        if sorted(sequence) != sorted(policy["blocks"]):
+            raise _CaseError(
+                f"Case {case.name!r} has {order_name} order {sequence}; it must list "
+                f"each of {policy['blocks']} once.",
+                "Name every block exactly once.",
+            )
+        allowed = policy["allowed_orders"]
+        if allowed is not None and list(sequence) not in allowed:
+            raise _CaseError(
+                f"Case {case.name!r} has {order_name} order {sequence}, which the "
+                "survey's allowed_orders don't include.",
+                f"Use one of {allowed}.",
+            )
+
+    named = {}
+    if case.block_order is not None:
+        if not policies:
             raise _CaseError(
                 f"Case {case.name!r} gives block_order, but the survey doesn't move whole blocks.",
                 "Remove block_order from the case.",
             )
-        if sorted(block_order) != sorted(policy["blocks"]):
-            raise _CaseError(
-                f"Case {case.name!r} has block_order {block_order}; it must list each of "
-                f"{policy['blocks']} once.",
-                "Name every block exactly once.",
-            )
-        if allowed is not None and list(block_order) not in allowed:
-            raise _CaseError(
-                f"Case {case.name!r} has block_order {block_order}, which the survey's "
-                "allowed_orders don't include.",
-                f"Use one of {allowed}.",
-            )
+        if isinstance(case.block_order, list):
+            if len(policies) > 1:
+                raise _CaseError(
+                    f"Case {case.name!r} gives block_order as a list, but the survey "
+                    f"has {len(policies)} block orders.",
+                    "Give block_order as a mapping of order name to blocks, for "
+                    + ", ".join(policies)
+                    + ".",
+                )
+            named = {next(iter(policies)): list(case.block_order)}
+        else:
+            unknown = [n for n in case.block_order if n not in policies]
+            if unknown:
+                raise _CaseError(
+                    f"Case {case.name!r} names block order {unknown[0]!r}, which the "
+                    "survey doesn't have.",
+                    f"Use the survey's block orders: {', '.join(policies)}.",
+                )
+            named = {n: list(seq) for n, seq in case.block_order.items()}
+        for order_name, sequence in named.items():
+            check_sequence(order_name, sequence)
 
     if case.question_order is not None:
         order = list(case.question_order)
@@ -106,33 +131,34 @@ def _routes(survey, case):
                 f"Case {case.name!r}: question_order must list every question once.",
                 "List each question in the order the respondent sees it.",
             )
-        block_order = None
-        if policy:
-            block_order = sorted(
+        drawn = {
+            order_name: sorted(
                 policy["blocks"],
                 key=lambda b: min(order.index(q) for q in members_of[b]),
             )
-            check_block_order(block_order)
+            for order_name, policy in policies.items()
+        }
+        for order_name, sequence in drawn.items():
+            check_sequence(order_name, sequence)
         shuffled = {
             b["name"]: [q for q in order if q in b["questions"]] for b in shuffled_blocks
         }
-        if arrange(plan, names, shuffled, block_order) != order:
+        if arrange(plan, names, shuffled, drawn) != order:
             raise _CaseError(
                 f"Case {case.name!r}: question_order isn't an order this survey can produce.",
                 "Keep fixed questions in place and blocks together.",
             )
-        orders = [(block_order, shuffled)]
+        orders = [(drawn, shuffled)]
+        open_orders = []
         order_count = 1
     else:
-        if case.block_order is not None:
-            check_block_order(case.block_order)
-        if case.block_order is not None or not policy:
-            block_count = 1
-        else:
-            block_count = len(allowed) if allowed is not None else factorial(len(policy["blocks"]))
-        order_count = block_count * prod(
-            factorial(len(b["questions"])) for b in shuffled_blocks
-        )
+        open_orders = [n for n in policies if n not in named]
+        order_count = prod(
+            len(policies[n]["allowed_orders"])
+            if policies[n]["allowed_orders"] is not None
+            else factorial(len(policies[n]["blocks"]))
+            for n in open_orders
+        ) * prod(factorial(len(b["questions"])) for b in shuffled_blocks)
 
     if case.sampled_questions is not None:
         if not sampling:
@@ -166,8 +192,11 @@ def _routes(survey, case):
     total = order_count * sample_count
     if total > MAX_ROUTES:
         missing = []
-        if policy and case.block_order is None and case.question_order is None:
-            missing.append(f'"block_order", e.g. {policy["blocks"]}')
+        if open_orders:
+            missing.append(
+                '"block_order" for '
+                + ", ".join(f"{n} (e.g. {policies[n]['blocks']})" for n in open_orders)
+            )
         if shuffled_blocks and case.question_order is None:
             missing.append('"question_order", listing every question in order')
         if sampling and case.sampled_questions is None:
@@ -179,23 +208,22 @@ def _routes(survey, case):
         )
 
     if case.question_order is None:
-        if case.block_order is not None:
-            block_options = [list(case.block_order)]
-        elif policy:
-            block_options = (
-                [list(o) for o in allowed]
-                if allowed is not None
-                else [list(o) for o in permutations(policy["blocks"])]
-            )
-        else:
-            block_options = [None]
+        order_options = []
+        for order_name, policy in policies.items():
+            if order_name in named:
+                sequences = [named[order_name]]
+            elif policy["allowed_orders"] is not None:
+                sequences = [list(o) for o in policy["allowed_orders"]]
+            else:
+                sequences = [list(o) for o in permutations(policy["blocks"])]
+            order_options.append([(order_name, seq) for seq in sequences])
         shuffle_options = [
             [(b["name"], list(p)) for p in permutations(b["questions"])]
             for b in shuffled_blocks
         ]
         orders = [
-            (block_order, dict(choice))
-            for block_order in block_options
+            (dict(drawn), dict(choice))
+            for drawn in product(*order_options)
             for choice in product(*shuffle_options)
         ]
     if case.sampled_questions is not None:
@@ -206,12 +234,12 @@ def _routes(survey, case):
         samples = [None]
 
     routes = []
-    for block_order, shuffled in orders:
-        order = arrange(plan, names, shuffled, block_order) if plan["blocks"] else names
+    for drawn, shuffled in orders:
+        order = arrange(plan, names, shuffled, drawn) if plan["blocks"] else names
         for sample in samples:
             labels = {}
-            if policy:
-                labels["block_order"] = block_order
+            if policies:
+                labels["block_order"] = drawn
             if shuffled_blocks or case.question_order is not None:
                 labels["question_order"] = order
             unselected = ()
