@@ -6,6 +6,8 @@ tags: [edsl, files, jobs]
 
 # EDSL study files
 
+To run a saved job with a replacement model panel, use `ep run study.ep --models panel.ep --output results.ep`. Add `--local` for an offline test-model panel. This preserves each saved reader’s parameters and replies, including multiple entries with the same model name. Use `ep jobs test-case --responses` when you want to supply the same new replies to each assignment.
+
 Choose the input object by what one row represents:
 
 - **A simulated respondent.** Import profiles with `ep agents create --from-csv people.csv --name-field name --output people.ep` and pass `--agents people.ep` to `ep jobs build` or `--agent_list people.ep` to `ep run`. Use the actual name column, or omit `--name-field` when there is none. The other columns become traits that an ordinary simulated respondent receives in its persona prompt.
