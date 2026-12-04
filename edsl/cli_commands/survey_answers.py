@@ -1,5 +1,6 @@
 """Check proposed structured answers against a saved survey's response models."""
 
+from collections import Counter
 import csv
 import json
 from pathlib import Path
@@ -28,6 +29,60 @@ _REPORT_COLUMNS = (
     "passed",
     "reason",
 )
+
+
+def _displayed_options_option(command):
+    return click.option(
+        "--displayed-options", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+        metavar="FILE", help="JSON mapping question names to the ordered options actually displayed in one interview.",
+    )(command)
+
+
+def _read_menus(path, survey):
+    if path is None:
+        return {}
+    try:
+        menus = read_json_file(str(path))
+    except (OSError, UnicodeError) as exc:
+        error("IO_ERROR", f"Cannot read displayed options: {exc}", exit_code=EXIT_ERROR)
+    if not isinstance(menus, dict) or not all(isinstance(v, list) for v in menus.values()):
+        error("USAGE_ERROR", "Expected a JSON object mapping question names to option arrays.", exit_code=EXIT_USAGE)
+    unknown = menus.keys() - set(survey.question_names)
+    if unknown:
+        error("USAGE_ERROR", f"Unknown questions in --displayed-options: {sorted(unknown)}.", exit_code=EXIT_USAGE)
+    return menus
+
+
+def _response_model(question, menus):
+    from edsl.questions.question_base import QuestionBase
+    from edsl.questions.question_base_gen_mixin import TemplateRenderer
+
+    declared = getattr(question, "question_options", None)
+    name = question.question_name
+    dynamic = isinstance(declared, (str, dict)) or (
+        isinstance(declared, list) and any(TemplateRenderer.has_jinja_syntax(v) for v in declared)
+    )
+    if name not in menus:
+        if dynamic:
+            error(
+                "DISPLAYED_OPTIONS_REQUIRED", f"Question {name!r} has interview-dependent options.",
+                suggestion="Supply --displayed-options FILE with the ordered list actually shown, or select only fixed-menu questions.",
+                details=[{"question": name, "question_options": declared}], exit_code=EXIT_VALIDATION,
+            )
+        return question.response_model
+
+    menu = menus[name]
+    if declared is None:
+        error("USAGE_ERROR", f"Question {name!r} has no option list.", exit_code=EXIT_USAGE)
+    if not dynamic:
+        def counts(items):
+            return Counter(json.dumps(v, sort_keys=True) for v in items)
+
+        if counts(menu) - counts(declared):
+            error("VALIDATION_ERROR", f"The displayed menu for {name!r} contains choices outside its saved options.", exit_code=EXIT_VALIDATION)
+    spec = question.to_dict()
+    spec["question_options"] = menu
+    return QuestionBase.from_dict(spec).response_model
 
 
 def _write_report(path, columns, checks):
@@ -70,7 +125,8 @@ def _write_report(path, columns, checks):
     type=click.Choice(_REPORT_COLUMNS),
     help="Select a CSV column. Repeat for each desired field in order.",
 )
-def check_answers(survey_path, cases, inline_cases, output_path, columns):
+@_displayed_options_option
+def check_answers(survey_path, cases, inline_cases, output_path, columns, displayed_options):
     """Test the saved structured response model for each named question locally.
 
     Each case has question and answer, with optional case_id and expected
@@ -79,8 +135,9 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
     All expectations are checked in one invocation. A mismatch exits 5 and
     error.details contains the full set of observations.
 
-    This checks JSON answers against the saved field constraints, before
-    scenario rendering, provider reply repair, and interview answer translation.
+    This checks raw answers before provider reply repair and interview answer
+    translation. For a dynamic menu, pass --displayed-options FILE with the
+    exact options shown in the interview being checked.
 
     \b
     ep surveys check-answers survey.ep --case '{"question":"rating","answer":0,"expected":"accept"}'
@@ -103,6 +160,8 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
     if output_path:
         target = output_path.resolve()
         sources = [Path(survey_path).resolve()]
+        if displayed_options:
+            sources.append(displayed_options.resolve())
         if cases and cases != "-":
             sources.append(Path(cases).resolve())
         if output_path.suffix.lower() != ".csv" or any(
@@ -132,7 +191,7 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
 
     try:
         survey = _load_survey(survey_path, preview=True)
-        checks = _check_cases(survey, items)
+        checks = _check_cases(survey, items, _read_menus(displayed_options, survey))
         if output_path:
             _write_report(output_path, columns, checks)
         failures = sum(check.get("passed") is False for check in checks)
@@ -159,7 +218,7 @@ def check_answers(survey_path, cases, inline_cases, output_path, columns):
         )
 
 
-def _check_cases(survey, items):
+def _check_cases(survey, items, menus):
     questions = survey.question_names_to_questions()
     models = {}
     checks = []
@@ -203,7 +262,7 @@ def _check_cases(survey, items):
 
         saved = questions[question]
         if question not in models:
-            models[question] = saved.response_model
+            models[question] = _response_model(saved, menus)
         check = {
             "case_id": case_id,
             "question": question,
@@ -252,13 +311,14 @@ def _check_cases(survey, items):
     type=click.Path(dir_okay=False, path_type=Path),
     help="Write a JSON object keyed by question name.",
 )
-def response_schema(survey_path, question_names, output_path):
+@_displayed_options_option
+def response_schema(survey_path, question_names, output_path, displayed_options):
     """Show JSON Schema for the structured response to each selected question.
 
     Supply question names in the desired order, or omit them for the whole
     survey. Each schema describes a response record with an answer field.
-    Its local references resolve within that question's schema. These are
-    saved, unrendered questions. Additional Python validators may enforce
+    Its local references resolve within that question's schema. Supply
+    --displayed-options FILE for choices determined during the interview. Additional Python validators may enforce
     rules such as ordering and totals. Test actual values with check-answers.
 
     \b
@@ -272,13 +332,14 @@ def response_schema(survey_path, question_names, output_path):
         target = output_path.resolve()
         source = Path(survey_path).resolve()
         if (
-            output_path.suffix.lower() != ".json"
+            (displayed_options is not None and target == displayed_options.resolve())
+            or output_path.suffix.lower() != ".json"
             or target == source
             or source in target.parents
         ):
             error(
                 "USAGE_ERROR",
-                "Choose a separate .json file outside the input survey.",
+                "Choose a separate .json output outside the survey and distinct from the displayed-options input.",
                 exit_code=EXIT_USAGE,
             )
     try:
@@ -303,10 +364,11 @@ def response_schema(survey_path, question_names, output_path):
             suggestion=f"Available questions: {', '.join(questions)}.",
             exit_code=EXIT_USAGE,
         )
+    menus = _read_menus(displayed_options, survey)
     schemas = {}
     for name in names:
         try:
-            schema = questions[name].response_model.model_json_schema(mode="validation")
+            schema = _response_model(questions[name], menus).model_json_schema(mode="validation")
             schema.setdefault("$schema", GenerateJsonSchema.schema_dialect)
             schemas[name] = schema
         except Exception as exc:
