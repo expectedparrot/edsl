@@ -58,6 +58,22 @@ def field_value(interview, field):
     return value
 
 
+def _normalize_numbers(value):
+    # JSON numbers have the same value in forms such as 1 and 1.0. Keep IDs
+    # supplied as strings and booleans distinct, including inside a group label.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {name: _normalize_numbers(item) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_numbers(item) for item in value]
+    return value
+
+
+def assignment_group_key(values):
+    return json.dumps(_normalize_numbers(values), sort_keys=True, allow_nan=False)
+
+
 def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writer):
     groups = {}
     seen = Counter()
@@ -95,17 +111,13 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
                 for key in columns
             )
         labels = {key: fields[key] for key in group_by}
-        group_key = json.dumps(labels, sort_keys=True, allow_nan=False)
+        group_key = assignment_group_key(labels)
         group = groups.setdefault(
             group_key, {"values": labels, "interviews": 0, "interview_index": index}
         )
         group["interviews"] += 1
         if unique_by:
-            key = json.dumps(
-                {name: fields[name] for name in unique_by},
-                sort_keys=True,
-                allow_nan=False,
-            )
+            key = assignment_group_key({name: fields[name] for name in unique_by})
             seen[key] += 1
     data = {"planned_interviews": count, "groups": list(groups.values())}
     if not group_by:

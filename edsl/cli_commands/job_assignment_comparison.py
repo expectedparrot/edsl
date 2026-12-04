@@ -18,7 +18,7 @@ from edsl.cli_shared import (
     private_output,
 )
 from .job_prompt_preview import assigned_interviews
-from .job_variants import field_value
+from .job_variants import assignment_group_key, field_value
 
 
 def _counts(path, fields):
@@ -28,7 +28,7 @@ def _counts(path, fields):
         for position, interview in enumerate(interviews):
             try:
                 values = [field_value(interview, field) for field in fields]
-                key = json.dumps(values, sort_keys=True, allow_nan=False)
+                key = assignment_group_key(values)
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Interview {position}: {exc}") from exc
             counts[key] += 1

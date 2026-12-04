@@ -146,3 +146,15 @@ def test_crossover_rounds_matter_only_when_selected(tmp_path):
     )
     md = CliRunner().invoke(app, ["inspect", str(paths[0]), "--markdown"])
     assert md.exit_code == 0 and "ep jobs compare-assignments --help" in md.output
+
+
+def test_numeric_keys_match_without_collapsing_booleans_or_text_ids(tmp_path):
+    mixed = write_job(tmp_path / "mixed.ep", [1, 1.0, True, "1", {"v": [1.0]}], range(5))
+    whole = write_job(tmp_path / "whole.ep", [1, 1, True, "1", {"v": [1]}], range(5))
+    assert compare(mixed, whole, "--by", "scenario.id")["all_match"]
+    result = CliRunner().invoke(app, ["jobs", "variants", str(mixed), "--group-by", "scenario.id",
+                                      "--unique-by", "scenario.id"])
+    assert result.exit_code == 5
+    details = json.loads(result.output)["error"]["details"][0]
+    assert details["unique_keys"] == 4
+    assert details["duplicate_examples"] == [{"values": {"scenario.id": 1}, "interviews": 2}]
