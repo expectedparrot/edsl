@@ -320,7 +320,9 @@ ep surveys set-memory radio.ep --lags 2 --clear-for handover --target handover=o
 
 The window follows the saved question order. If routing skips a question in
 the window, an older answer does not move into its place. Use `--lags 0`
-to clear the plan before adding a few targeted exceptions.
+to clear the plan before adding a few targeted exceptions. When a survey samples
+questions or shuffles a block, the command checks that every required prior
+answer is compatible with that design before saving the edited survey.
 
 The following check fails if the note is missing or the ID appears in either prompt.
 

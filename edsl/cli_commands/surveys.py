@@ -550,6 +550,20 @@ def register(surveys_group: click.Group) -> None:
                 for prior in prior_questions:
                     if prior not in survey.memory_plan.get(focal_question, ()):
                         survey.add_targeted_memory(focal_question, prior)
+            # Validate after exceptions: a targeted clear can make a window compatible.
+            from edsl.surveys.exceptions import SurveyError
+
+            sampling = survey.question_sampling
+            order = survey.question_order
+            try:
+                if sampling is not None:
+                    survey._validate_question_sampling(sampling)
+                if order["blocks"]:
+                    survey._validate_question_order(order)
+            except SurveyError as exc:
+                error("VALIDATION_ERROR", str(exc).splitlines()[0],
+                      suggestion="Use --clear-for or --forget to remove the conflicting memory dependency.",
+                      exit_code=EXIT_VALIDATION)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
