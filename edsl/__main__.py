@@ -292,6 +292,7 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios cross sites.ep messages.ep time_slots.ep -o design.ep
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep

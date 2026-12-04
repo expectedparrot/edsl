@@ -376,6 +376,24 @@ To check the saved price card, allocation total or dictionary answer fields, run
 multiple items, or use `--full` for the whole questionnaire. The same commands
 read the questionnaire embedded in a Jobs or Results package.
 
+### Build a factorial experiment
+
+To test every message at every site and time slot, cross their saved ScenarioLists.
+Four sites, three messages and two slots give 24 scenarios. A check reports the
+row count for each input and the total without constructing the combinations.
+
+```sh
+ep scenarios cross sites.ep messages.ep slots.ep --check-only
+ep scenarios cross sites.ep messages.ep slots.ep -o design.ep
+```
+
+The result contains all the fields from each contributing row, including typed
+values. The first list varies slowest. Duplicate rows contribute separate
+combinations, and an empty input gives an empty design. If two inputs both
+have a field such as `label`, rename one with `ep scenarios transform` before
+crossing them. Use `ep scenarios join --on` when each site needs a particular
+matching record from another table.
+
 ### Enrich scenarios from a lookup table
 
 For a study where each visit needs the correct site's rate for the period, attach it before building the job. Each combination of the repeated `--on` fields must identify a single lookup row.
