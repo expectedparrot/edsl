@@ -152,10 +152,9 @@ def register(app: click.Group) -> None:
                 rendered = markdown_page(obj, page, page_size)
                 if isinstance(obj, Jobs) and ref is None and Path(target).exists():
                     rendered += (
-                        "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
-                        "list the assignment fields:\n\n    "
+                        "\n\nTo audit the planned interviews across rebuilt jobs, use `ep jobs compare-assignments --help`. "
+                        "To choose columns for a schedule CSV, list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
-                        + "\n\nTo compare repeat counts across rebuilt jobs, use `ep jobs compare-assignments --help`."
                     )
                 if save_path:
                     _save_inspected(obj, save_path, ref)
