@@ -314,6 +314,11 @@ def test_rolling_memory_replaces_the_old_plan_and_renders_exceptions(tmp_path):
         history = {name: answers[name] for name in earlier}
         prompt = invoke("preview-prompt", dest, question, "--answers", json.dumps(history))["user_prompt"]
         assert [name for name, marker in answers.items() if marker in prompt] == previous
+    # The window for exit is entry and level. If entry was skipped, opening stays outside it.
+    incomplete = {"opening": answers["opening"], "level": answers["level"]}
+    prompt = invoke("preview-prompt", dest, "exit", "--answers", json.dumps(incomplete))["user_prompt"]
+    assert answers["level"] in prompt and answers["opening"] not in prompt
+
     saved = dest.read_bytes()
     for invalid in (["--full", "--lags", "2"], ["--lags", "-1"], ["--lags", "1", "--target", "entry=unknown"]):
         invoke("set-memory", dest, *invalid, ok=False)
