@@ -1,16 +1,27 @@
 ---
 name: edsl-results-validation
-description: Audit assignment coverage in saved EDSL Results against the planned Jobs, or item completion by wave using exposure and answer records. Compare simulated EDSL survey results with human responses. Check survey compatibility, choose population or record-level comparisons, and create a reproducible study-specific analysis script with clear uncertainty and limitations.
+description: Draw a stratified sample of complete interviews from saved Results for review. Audit assignment coverage in saved EDSL Results against the planned Jobs, or item completion by wave using exposure and answer records. Compare simulated EDSL survey results with human responses. Check survey compatibility, choose population or record-level comparisons, and create a reproducible study-specific analysis script with clear uncertainty and limitations.
 tags: [edsl, results, human-data, validation, analysis]
 ---
 
 # Audit saved Results and compare simulated results with human responses
+
+For a coding sheet with one row per written reply, use
+`ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv`.
+Choose the actual identifier column from the file. This discovers the questions
+in each batch, keeps the original response text, and reports the exported count.
+For combined archives, check inspection warnings for recorded types that
+differ from the saved questionnaire. The long export classifies each answer
+using its interview's recorded type when available.
+
 
 Use this skill when a user wants to understand whether simulated respondents
 answer like real respondents, or wants to compare model-generated answers with
 human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
+
+For stratified sampling and reproducible spot checks, use `ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 -o review.ep`. The saved Results retains the survey and full selected interviews. Use the receipt’s per-group eligible and sampled counts in the handoff. Repeat the grouping flag for crossed strata. A different seed gives a separate draw that can overlap the first. Match records across packets with a saved study ID. An unnamed agent’s generated display label can change when inspecting a subset.
 
 For item completion by wave, read the [exposure and answer audit](references/item-completion.md). For known complete exposure lists, run the [bundled numeric audit](scripts/item_completion.py) to compute the CSV from the saved rows. It counts zero-valued ratings and includes items that nobody saw.
 
@@ -29,6 +40,13 @@ and check `data.preview.truncated` before drawing conclusions about the whole ta
 The CSV contains every row. An ordinary export receipt omits row values.
 
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
+
+For longitudinal matching across saved Results, inspect `agent_names` with
+`ep inspect WAVE.ep`. Select `agent.name` for the stored name or null. The
+display field `agent.agent_name` fills missing names at inspection time.
+An explicitly saved name may itself look like `Agent_23`. Link on recorded
+study identifiers, check uniqueness within each wave, and report how many
+unlinked rows remain. A net change in uptake can hide switches in both directions.
 
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
