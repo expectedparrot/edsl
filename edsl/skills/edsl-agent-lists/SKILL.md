@@ -20,4 +20,4 @@ For a stratified pilot drawn from an existing roster, use `ep agents sample-quot
 
 Use `ep agents create --help` and `ep agents transform --help` for the installed CLI options. Related EDSL bundles: `edsl:edsl-scenario-lists`, `edsl:edsl-study-files`.
 
-To check a saved respondent list for missing or shared invitation addresses, use `ep agents check-contacts --help`. It also accepts Jobs containing a roster.
+To check a saved respondent list for missing or shared invitation addresses, use `ep agents check-contacts --help`. It also accepts Jobs containing a roster. For an aggregate handoff, add `--summary-only`. Use `--unique-email` if each respondent needs a different inbox.

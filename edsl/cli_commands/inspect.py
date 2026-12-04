@@ -170,6 +170,13 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if data["object_type"] == "ModelList" and local_file and obj:
+                command = ["ep", "run", "JOB.ep", "--models", target]
+                if all(model._inference_service_ == "test" for model in obj):
+                    command.append("--local")
+                data.setdefault("commands", {})["run_with_job"] = shlex.join(
+                    [*command, "--output", "RESULTS.ep"]
+                )
             if data["object_type"] == "Jobs" and local_file:
                 data["commands"] = {
                     **data.get("commands", {}),
@@ -225,6 +232,10 @@ def register(app: click.Group) -> None:
                 {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
                 for message in token_limit_warnings(getattr(obj, "models", []))
             ]
+            if data["object_type"] == "Results":
+                from .results_answer_rows import recorded_type_warnings
+
+                warnings.extend(recorded_type_warnings(obj))
             mismatch = package_content_warning(obj, target, ref=ref)
             if mismatch:
                 warnings.append(mismatch)
@@ -444,6 +455,14 @@ def _summary(obj, sample: int | None) -> dict:
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
         answers = [c for c in columns if c.startswith("answer.")]
+        named_rows = sum(row.agent.name is not None for row in obj)
+        data["agent_names"] = {
+            "stored_column": "agent.name",
+            "stored_rows": named_rows,
+            "unnamed_rows": len(obj) - named_rows,
+            "display_column": "agent.agent_name",
+            "description": "agent.name is null for unnamed agents. Their display labels are generated during inspection and can change across files.",
+        }
         if explicit_sample:
             data["sample"] = [
                 {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}

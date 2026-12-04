@@ -202,6 +202,18 @@ def test_results_followups_keep_the_inspected_commit(tmp_path, monkeypatch):
             ["Wording", "Decision"],
             ["Prompt for signed.", "signed"],
         ]
+    long_report = tmp_path / "signed-long.csv"
+    export = CliRunner().invoke(app, [
+        "results", "export", str(path), "--ref", commit,
+        "--long", "--question-type", "free_text", "--answered-only",
+        "--field", "question_name", "Question", "--field", "answer", "Decision",
+        "--output", str(long_report),
+    ])
+    assert export.exit_code == 0, export.output
+    with long_report.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["Question", "Decision"], ["feedback", "signed"],
+        ]
     assert path.read_bytes() == original
     monkeypatch.undo()
     ordinary = json.loads(inspect(path))["data"]["commands"]
