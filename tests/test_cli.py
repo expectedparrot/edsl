@@ -4362,7 +4362,9 @@ class TestHumanizeCli:
                         (None, ["fare"], []), (None, ["payment"], [])]
         assert layout["page_count"] == len(expected)
         assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
-        assert layout["assistant"] == {
+        assistant = layout["assistant"].copy()
+        assert "pages[].assistant" in assistant.pop("question_override_scope")
+        assert assistant == {
             "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
             "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
         }

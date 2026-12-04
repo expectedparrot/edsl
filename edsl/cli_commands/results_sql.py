@@ -242,13 +242,18 @@ def _column_hint(missing, columns_by_table, file_path):
     help="Write every query row to a CSV file.",
 )
 @click.option(
+    "--preview-rows",
+    type=click.IntRange(min=0),
+    help="With --output, include the first N CSV rows in the receipt while saving every row. Zero omits the preview (default).",
+)
+@click.option(
     "--limit",
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels, exposure,
+    pair, pair_keys, across, levels, exposure, preview_rows,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
@@ -261,6 +266,10 @@ def results_sql(
     To count answers only among people shown a question, use --exposure NAME
     and the fields [presented.NAME] and [has_answer.NAME]. Unknown display
     is SQL NULL. A shown blank has presented=1 and has_answer=0.
+
+    To save a report and see its first five rows in the same receipt, use
+    --output report.csv --preview-rows 5. Preview cells contain CSV text,
+    including an empty string for SQL NULL. Use ORDER BY for repeatable order.
 
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
@@ -288,10 +297,13 @@ def results_sql(
             "Supply exactly one of --query or --query-file.",
             exit_code=EXIT_USAGE,
         )
+    if preview_rows is not None and not output_path:
+        error("USAGE_ERROR", "--preview-rows requires --output. For a preview without a CSV, use --limit.",
+              exit_code=EXIT_USAGE)
     if output_path and limit is not None:
         error(
             "USAGE_ERROR",
-            "Use LIMIT inside the SQL to restrict a CSV export.",
+            "Use LIMIT inside the SQL to restrict a CSV export. Use --preview-rows to preview a full export.",
             exit_code=EXIT_USAGE,
         )
     names = set()
@@ -357,10 +369,16 @@ def results_sql(
                     writer = csv.writer(stream)
                     writer.writerow(names)
                     count = 0
+                    preview = []
                     for row in cursor:
                         writer.writerow(row)
                         count += 1
+                        if preview_rows and count <= preview_rows:
+                            preview.append({name: "" if cell is None else str(cell)
+                                            for name, cell in zip(names, row)})
                 data = {"columns": names, "row_count": count, "path": str(output_path)}
+                if preview_rows:
+                    data["preview"] = {"rows": preview, "truncated": count > preview_rows}
             else:
                 limit = limit or 20
                 rows = cursor.fetchmany(limit + 1)
