@@ -920,7 +920,11 @@ def register(surveys_group: click.Group) -> None:
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Set or clear v1 forward/reverse randomization for linear scales."""
+        """Randomly present linear scales forward or in reverse, keeping their labels.
+
+        In Humanize each web response gets its own draw. In model jobs the draw
+        is shared across models for each agent, scenario, and iteration.
+        """
         try:
             if clear_policy == bool(question_names):
                 error(
@@ -1320,6 +1324,15 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if data["scale_direction_randomization"]:
+        data["scale_direction_results"] = {
+            "model_assignment_unit": "agent_scenario_iteration",
+            "human_assignment_unit": "human_response",
+            "human_results_example": (
+                "ep results select --file responses.ep --column randomization.assignment_id "
+                "--column randomization.scale_directions --column randomization.presented_options"
+            ),
+        }
     if survey.question_sampling:
         data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
