@@ -74,3 +74,25 @@ def test_existing_destination_and_wrong_input(tmp_path, job):
     dest = tmp_path / "copy.ep"
     assert extract(source, "agents", dest, code=2)["error"]["code"] == "UNSUPPORTED_OBJECT"
     assert not dest.exists()
+
+
+def test_inspect_constraint_prevents_saving_entire_job_as_roster(tmp_path, job):
+    import shlex
+
+    runner = CliRunner()
+    path = tmp_path / "depot pilot.ep"
+    dest = tmp_path / "staff panel.ep"
+    job.git.save(path, sync_coop=False)
+    failed = runner.invoke(app, ["inspect", str(path), "--type", "agent_list", "--ref", "HEAD", "--save", str(dest)])
+    assert failed.exit_code == 5
+    detail = json.loads(failed.stdout)["error"]
+    assert detail["code"] == "OBJECT_TYPE_MISMATCH"
+    assert not dest.exists()
+    command = shlex.split(detail["suggestion"])
+    assert command[:3] == ["ep", "jobs", "extract"]
+    assert "--ref" in command
+    assert runner.invoke(app, command[1:]).exit_code == 0
+    for spelling in ("AgentList", "agent_list"):
+        result = runner.invoke(app, ["inspect", str(dest), "--type", spelling])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout)["data"]["object_type"] == "AgentList"

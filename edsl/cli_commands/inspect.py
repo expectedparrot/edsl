@@ -14,6 +14,7 @@ import click
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
+    EXIT_VALIDATION,
     error,
     jsonable,
     load_any_object,
@@ -39,7 +40,7 @@ def register(app: click.Group) -> None:
         "--type",
         "object_type",
         default=None,
-        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
+        help="Expected EDSL object type, e.g. Survey or survey. Checked before saving a local copy.",
     )
     @click.option("--sheet", help="Preview one worksheet in a local .xlsx workbook.")
     @click.option(
@@ -145,6 +146,8 @@ def register(app: click.Group) -> None:
                         exit_code=EXIT_USAGE,
                     )
                 obj = load_git_object(source, ref=ref, sync_coop=False)
+            if object_type and (path.exists() or target == "-"):
+                _check_local_type(obj, object_type, target, save_path, ref)
             if markdown:
                 from edsl.jobs import Jobs
 
@@ -284,6 +287,31 @@ def _remote_results_uuid(target):
         return UUID(target)
     except ValueError:
         return None
+
+
+def _check_local_type(obj, requested, target, save_path, ref):
+    actual = type(obj).__name__
+    if requested == actual:
+        return
+
+    from edsl.coop.utils import ObjectRegistry
+
+    registry = ObjectRegistry()
+    type_name = registry.edsl_class_to_object_type.get(requested, requested)
+    expected = registry.object_type_to_edsl_class.get(type_name)
+    if expected and isinstance(obj, expected):
+        return
+
+    suggestion = "Inspect the file without --type to see its contents."
+    component = {"survey": "survey", "agent_list": "agents", "scenario_list": "scenarios",
+                 "model_list": "models"}.get(type_name)
+    if actual == "Jobs" and component and Path(target).is_file():
+        args = ["ep", "jobs", "extract", "--output", save_path or f"{component}.ep"]
+        if ref is not None:
+            args.extend(["--ref", ref])
+        suggestion = shlex.join([*args, "--", target, component])
+    error("OBJECT_TYPE_MISMATCH", f"Expected {requested}, found {actual}.",
+          suggestion=suggestion, exit_code=EXIT_VALIDATION)
 
 
 def _save_inspected(obj, save_path: str, ref: str | None):

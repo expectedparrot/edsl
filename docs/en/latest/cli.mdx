@@ -375,6 +375,8 @@ ep jobs extract pilot.ep survey --output questionnaire.ep
 ep jobs extract pilot.ep agents --output staff.ep
 ```
 
+`ep inspect pilot.ep --type Survey` checks the type of the whole file. If it contains Jobs, the error suggests the extraction command before any output is written.
+
 You can also extract `scenarios` and `models`. Each file contains the stored component in its original order, so the roster includes people who received no assignment. The job keeps the assignments linking people, scenarios and models. To see those assignments use `ep jobs variants pilot.ep`. To recover a component from an earlier job revision, add `--ref` and a commit from `ep log pilot.ep`.
 
 With a ScenarioList, `ep jobs build` returns a JSON warning when a field has no direct reference in the survey's question or instruction templates. For example, a question that uses `{{ product }}` with scenario columns `product` and `record_id` returns a warning with `"code": "UNREFERENCED_SCENARIO_FIELDS"` and `"fields": ["record_id"]`. The job is still saved. An ID used to join results can stay as metadata. A characteristic meant to influence an answer should reach the relevant question. The same advisory appears in the JSON from `ep jobs edit` and `ep run`. Analysis skips dynamic access to the whole scenario and functional questions, where the fields used can depend on runtime data.
