@@ -1,6 +1,7 @@
 """Read-only comparison of saved survey revisions."""
 
 import csv
+import shlex
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
@@ -83,7 +84,24 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, rou
                     other = tree if target == source_path else _open_tree(target, candidate)
                     after, revision = _read_revision(other, path, to_ref)
                     changes = survey_changes(master, revision)
-                    comparison = {"after": after, "changed": bool(changes), "changes": changes}
+                    comparison = {"after": after, "changed": bool(changes)}
+                    if definitions is None and any(
+                        edit.get("element") == "setting" and edit.get("name") == "rule_collection"
+                        for edit in changes
+                    ) and not any(
+                        doc.get("question_sampling") or (doc.get("question_order") or {}).get("blocks")
+                        for doc in (master, revision)
+                    ):
+                        # Surface the runnable path comparison before potentially long rule tables.
+                        comparison["route_rehearsal"] = {
+                            "description": "To see which questions each respondent reaches, supply a JSON object mapping route names to sample answers.",
+                            "command_template": shlex.join([
+                                "ep", "surveys", "diff", before["path"], after["path"],
+                                "--from-ref", before["commit"], "--to-ref", after["commit"],
+                                "--routes", "ANSWERS.json", "--route-csv", "paths.csv",
+                            ]),
+                        }
+                    comparison["changes"] = changes
                     if definitions is not None:
                         comparison["routes"] = _compare_routes(
                             baseline_survey, Survey.from_dict(revision), before, after, definitions

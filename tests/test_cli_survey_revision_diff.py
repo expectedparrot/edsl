@@ -247,3 +247,20 @@ def test_route_csv_is_atomic_and_uses_requested_headings(tmp_path):
     answers.write_text('{"case":{}}')
     invoke(path, path, "--routes", answers, "--route-csv", answers, code=2)
     assert answers.read_text() == '{"case":{}}'
+
+
+def test_changed_rules_offer_replay_for_the_exact_revisions(tmp_path):
+    import shlex
+
+    survey = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ("screen", "end")])
+    path = tmp_path / "field draft.ep"
+    old = survey.git.save(path, sync_coop=False)["commit"]
+    survey.add_stop_rule("screen", "{{ screen.answer }} == 'stop'")
+    new = survey.git.save(path, sync_coop=False)["commit"]
+    data = invoke(path)["data"]
+    args = shlex.split(data["route_rehearsal"]["command_template"])
+    assert args == ["ep", "surveys", "diff", str(path), str(path), "--from-ref", old, "--to-ref", new,
+                    "--routes", "ANSWERS.json", "--route-csv", "paths.csv"]
+    args[-3:] = ['{"example":{"screen":"stop"}}', "--route-csv", str(tmp_path / "report.csv")]
+    compared = invoke(*args[3:])["data"]
+    assert "route_rehearsal" not in compared and compared["routes"][0]["changed"]
