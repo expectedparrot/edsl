@@ -105,6 +105,8 @@ def test_export_preview_matches_csv_and_preserves_unseen_rows(tmp_path):
 
     assert "preview" not in export(query)
     original = report.read_bytes()
+    assert "preview" not in export(query, "--preview-rows", "0")
+    assert report.read_bytes() == original
     with report.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     for size in [1, 2, 5]:
@@ -114,7 +116,7 @@ def test_export_preview_matches_csv_and_preserves_unseen_rows(tmp_path):
         assert report.read_bytes() == original
     missing_output = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--preview-rows", "1"])
     assert missing_output.exit_code == 2 and "--limit" in missing_output.output
-    for extra in [["--limit", "1"], ["--preview-rows", "0"]]:
+    for extra in [["--limit", "1"], ["--preview-rows", "-1"]]:
         invalid = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--output", str(report), *extra])
         assert invalid.exit_code == 2
         assert report.read_bytes() == original

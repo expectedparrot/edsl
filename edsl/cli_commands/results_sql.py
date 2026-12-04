@@ -220,8 +220,8 @@ def _column_hint(missing, columns_by_table, file_path):
 )
 @click.option(
     "--preview-rows",
-    type=click.IntRange(min=1),
-    help="With --output, include the first N CSV rows in the receipt while saving every row.",
+    type=click.IntRange(min=0),
+    help="With --output, include the first N CSV rows in the receipt while saving every row. Zero omits the preview (default).",
 )
 @click.option(
     "--limit",
