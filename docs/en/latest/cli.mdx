@@ -897,6 +897,20 @@ has a numeric zero. Repeat `--group-by` to report joint groups.
 ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region --output recommendation.csv
 ```
 
+For a table covering the entire menu, read the options from the questionnaire
+saved with Results. Each group gets one row per option in questionnaire order,
+including choices nobody selected. Reuse the same command when a later survey
+adds a choice or renames one.
+
+```bash
+ep results rate results.ep --column answer.services --all-options --group-by agent.branch -o services.csv
+```
+
+This report uses the number of non-null answers in the group as its denominator.
+It covers a fixed menu of single-choice or checkbox options. For a menu
+generated from a scenario or a previous answer, pass the resolved labels with
+`--value` or `--value-json`.
+
 To deliver selected columns with reader-facing headings, repeat
 `--report-column FIELD HEADING` in the desired CSV order, for example
 `--report-column scenario.region Region --report-column answered Replies --report-column percent "Approval (%)"`.

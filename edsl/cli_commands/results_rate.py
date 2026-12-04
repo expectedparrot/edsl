@@ -33,7 +33,32 @@ def _response_weight(raw, column, row_number):
     return weight
 
 
-def _response_rates(results, column, group_by, values, filter_expr, weight=None):
+def _survey_options(results, column):
+    """Read the authored menu, including choices nobody selected."""
+    survey = results.survey
+    question = survey.question_names_to_questions().get(column.removeprefix("answer.")) if survey is not None else None
+    supported = {"multiple_choice", "checkbox", "yes_no", "likert_five", "linear_scale", "dropdown", "top_k"}
+    if question is None or question.question_type not in supported:
+        raise ValueError(
+            f"{column} needs a saved single-choice or checkbox question with a fixed menu. "
+            "Pass explicit --value or --value-json targets for other answers."
+        )
+    options = question.question_options
+    if not isinstance(options, list) or not options:
+        raise ValueError(f"{column} has no fixed list of options in the saved questionnaire.")
+    for option in options:
+        if not isinstance(option, (str, int, float, bool)) or (
+            isinstance(option, float) and not isfinite(option)
+        ):
+            raise ValueError(f"{column} has a non-scalar or non-finite option.")
+        if isinstance(option, str) and any(mark in option for mark in ("{{", "{%", "{#")):
+            raise ValueError(f"{column} has templated options that depend on the interview. Pass explicit targets with --value or --value-json.")
+    if len({(isinstance(option, bool), option) for option in options}) != len(options):
+        raise ValueError(f"{column} repeats a choice in the saved survey.")
+    return options
+
+
+def _response_rates(results, column, group_by, values, filter_expr, weight=None, *, all_options=False):
     columns = list(dict.fromkeys([*group_by, column]))
     if weight is not None and weight not in columns:
         columns.append(weight)
@@ -95,6 +120,11 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None)
             )
         for choice_key in {(isinstance(choice, bool), choice) for choice in choices}:
             index = targets.get(choice_key)
+            if index is None and all_options:
+                raise ValueError(
+                    f"Filtered result row {row_number} contains a selection outside the saved "
+                    f"options for {column}. Inspect the saved survey and recorded choices."
+                )
             if index is not None:
                 counts["matched"][index] += 1
                 if weight:
@@ -104,7 +134,7 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None)
     for counts in groups.values():
         for i, value in enumerate(values):
             row = {**counts, "matched": counts["matched"][i]}
-            if len(values) > 1:
+            if all_options or len(values) > 1:
                 row["value"] = value
             if weight:
                 row["matched_weight"] = counts["matched_weight"][i]
@@ -122,7 +152,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
 
 @click.command(
     "rate",
-    short_help="Create a table of choice counts and percentages by group.",
+    short_help="Report counts and percentages for selected or all survey options by group.",
 )
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
@@ -131,6 +161,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     metavar="ANSWER_COLUMN",
     help="Qualified answer column, e.g. answer.approved.",
 )
+@click.option("--all-options", is_flag=True, help="Report every option defined by the saved question, including choices nobody selected.")
 @click.option(
     "--value",
     multiple=True, help="Match a literal answer or checkbox label. Repeat to report several options together.",
@@ -162,11 +193,12 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     multiple=True,
     nargs=2,
     metavar="FIELD HEADING",
-    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets), total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets or --all-options), total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
 )
 def results_rate(
     file_path,
     column,
+    all_options,
     value,
     value_json,
     group_by,
@@ -177,17 +209,20 @@ def results_rate(
 ):
     """Report counts and percent matching an answer among non-null replies.
 
-    Repeat --value for one report row per group and choice. With --output,
+    Use --all-options for every choice on the saved questionnaire, or repeat
+    --value for one report row per requested choice and group. With --output,
     use --report-column value Choice to name the choice column.
 
     Each result row counts once. For checkbox answers, match if the label is
     selected. An empty list is an answered row with no selections. With --weight,
     percent is the share of answering weight that matched. A zero base has no percent.
     """
-    if not value and not value_json:
+    if all_options and (value or value_json):
+        error("USAGE_ERROR", "Choose --all-options or explicit --value/--value-json targets.", exit_code=EXIT_USAGE)
+    if not (all_options or value or value_json):
         counts = shlex.join(["ep", "results", "review", file_path, "--column", column])
         # Review summarizes the whole file. Do not suggest it for a filtered subset.
-        suggestion = "Use --value LABEL for a text answer or --value-json for a number or boolean."
+        suggestion = "Use --value LABEL for a text answer or --value-json for a number or boolean, or --all-options for the saved question’s full menu."
         if not filter_expr and not weight:
             suggestion += (
                 f" To see overall answer counts across the file, run {counts}."
@@ -231,7 +266,7 @@ def results_rate(
     if len({(isinstance(v, bool), v) for v in values}) != len(values):
         error("USAGE_ERROR", "Each requested answer value must be distinct.", exit_code=EXIT_USAGE)
     fields = list(group_by)
-    if len(values) > 1:
+    if all_options or len(values) > 1:
         fields.append("value")
     fields.extend(["total", "answered", "matched", "percent"])
     if weight:
@@ -256,12 +291,15 @@ def results_rate(
                 exit_code=EXIT_USAGE,
             )
     try:
+        results = load_results_object(file_path)
+        if all_options:
+            values = _survey_options(results, column)
         rows = _response_rates(
-            load_results_object(file_path), column, group_by, values, filter_expr, weight
+            results, column, group_by, values, filter_expr, weight, all_options=all_options
         )
         receipt = {
             "column": column,
-            **({"value": values[0]} if len(values) == 1 else {"values": values}),
+            **({"values": values} if all_options or len(values) > 1 else {"value": values[0]}),
             "group_by": list(group_by),
             "group_count": len(rows) // len(values),
         }

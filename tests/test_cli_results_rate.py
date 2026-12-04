@@ -8,7 +8,7 @@ from edsl import Results
 from edsl.__main__ import app
 
 
-def saved(tmp_path, rows, weights=None):
+def results_data(rows, weights=None):
     data = Results.example().to_dict()
     records = []
     for idx, (group, value) in enumerate(rows):
@@ -19,8 +19,12 @@ def saved(tmp_path, rows, weights=None):
         row["answer"] = {"choice": value}
         records.append(row)
     data["data"] = records
+    return data
+
+
+def saved(tmp_path, rows, weights=None):
     path = tmp_path / "study.ep"
-    Results.from_dict(data).git.save(path)
+    Results.from_dict(results_data(rows, weights)).git.save(path)
     return path
 
 
@@ -263,3 +267,64 @@ def test_repeated_typed_targets_distinguish_boolean_and_number(tmp_path):
     rows = run(path, "--value-json", "1", "--value-json", "true", "--value-json", '"1"')["data"]["rows"]
     assert [(r["value"], r["matched"]) for r in rows] == [(1, 1), (True, 2), ("1", 1)]
     assert run(path, "--value-json", "1", "--value-json", "1.0", success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+def with_survey(tmp_path, question, rows):
+    from edsl import Survey
+
+    data = results_data(rows)
+    data["survey"] = Survey([question]).to_dict()
+    target = tmp_path / "with-survey.json"
+    target.write_text(json.dumps(data))
+    return target
+
+
+def test_all_options_follow_saved_checkbox_even_if_nobody_chose_an_option(tmp_path):
+    from edsl import QuestionCheckBox
+
+    def questionnaire(options):
+        return QuestionCheckBox(question_name="choice", question_text="Pick any.",
+                                question_options=options, min_selections=0)
+
+    out = tmp_path / "report.csv"
+    args = ["--all-options", "--group-by", "scenario.site", "-o", out]
+    records = [("A", ["Books"]), ("A", []), ("A", None), ("B", None)]
+    for options in (["Books", "Print"], ["Books", "Scan", "Study"]):
+        path = with_survey(tmp_path, questionnaire(options), records)
+        receipt = run(path, *args)["data"]
+        assert receipt["values"] == options
+        assert receipt["result_rows"] == 4 and receipt["answered_rows"] == 2
+        with out.open(newline="") as source:
+            rows = list(csv.DictReader(source))
+        assert [r["value"] for r in rows] == options * 2
+        assert [r["percent"] for r in rows] == ["50.0"] + ["0.0"] * (len(options) - 1) + [""] * len(options)
+    assert run(path, *args, "--value", "Books", success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+def test_all_options_reject_dynamic_menu_and_answers_outside_saved_choices(tmp_path):
+    from edsl import QuestionMultipleChoice
+
+    destination = tmp_path / "keep.csv"
+    destination.write_text("previous")
+    for options, message in [
+        ("{{ scenario.menu }}", "no fixed list"),
+        (["{{ scenario.label }}", "Y"], "templated"),
+        (["X", "Y"], "outside the saved options"),
+    ]:
+        question = QuestionMultipleChoice(question_name="choice", question_text="Choose.",
+                                          question_options=options)
+        path = with_survey(tmp_path, question, [("A", "Unexpected")])
+        issue = run(path, "--all-options", "-o", destination, success=False)["error"]
+        assert issue["code"] == "VALIDATION_ERROR" and message in issue["message"]
+        assert destination.read_text() == "previous"
+
+
+def test_all_options_preserves_numeric_scale_values_and_filtered_base(tmp_path):
+    from edsl import QuestionLinearScale
+
+    question = QuestionLinearScale(question_name="choice", question_text="Rate it.",
+                                   question_options=[0, 1, 2])
+    path = with_survey(tmp_path, question, [("A", 0), ("A", 2), ("B", 1)])
+    data = run(path, "--all-options", "--filter", "scenario.site == 'A'")["data"]
+    assert data["values"] == [0, 1, 2]
+    assert [r["percent"] for r in data["rows"]] == [50, 0, 50]

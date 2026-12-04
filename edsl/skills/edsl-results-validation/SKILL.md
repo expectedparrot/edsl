@@ -60,6 +60,13 @@ For unweighted percentages of a categorical answer or checkbox choice, run
 Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
 for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
 
+For every choice on a fixed-menu question, use `--all-options` in place of
+`--value`. This reads the options from the questionnaire saved with Results,
+including options nobody selected. For example, `ep results rate results.ep
+--column answer.services --all-options --group-by agent.branch -o services.csv`
+can be reused when next month's service menu changes. An empty checkbox list
+counts as an answer and a null does not.
+
 For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
 weight column from the data). Report `answered` for the number of actual replies,
 `answered_weight` for the represented base, and `percent` for the weighted share.
