@@ -1679,6 +1679,12 @@ def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
                 for name, override in assistant.question_overrides.items()
             },
         )
+        if assistant.question_overrides:
+            permissions["question_override_scope"] = (
+                "question_overrides includes defaults for omitted fields. A false chat or context "
+                "on any item applies to its entire screen. Read pages[].assistant for the resolved "
+                "settings. An item with fillable=true still requires survey-wide can_fill_answers."
+            )
         if assistant.enabled:
             questions = survey.question_names_to_questions()
             overrides = assistant.question_overrides
