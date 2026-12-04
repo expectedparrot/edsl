@@ -155,6 +155,23 @@ results.tally("scenario.condition", "answer.clarity")
 
 `results.rename("clarity", "message_clarity")` returns Results with the answer column renamed. `sample(n=2, seed="review")` and `shuffle(seed="review")` return new Results collections; sampling is without replacement by default. `results.bucket_by("scenario.condition")` returns a dictionary mapping group-key tuples to lists of Result records. `results.sql(query)` runs a query over a table named `self`; `remove_prefix=False` retains qualified column names, which need quoting in SQL.
 
+## Export participant quotes for qualitative coding
+
+For a `QuestionInterview`, a single survey answer can hold several turns from
+both speakers. To give coders one verbatim quote per respondent reply, open the
+installed SQL example, choose the interview and participant ID fields from your
+Results, and save the adapted query as `quotes.sql`.
+
+```bash
+ep inspect interviews.ep
+ep skills show edsl-results-validation --reference references/interview-quotes.md
+ep results sql interviews.ep --query-file quotes.sql --output quotes.csv
+```
+
+The example keeps the original turn number and joins text blocks from the same
+reply with a line break. The CSV writer handles quotes and commas inside the
+participant's words. An empty interview contributes no rows to the quote sheet.
+
 ## Inspect individual interviews
 
 Indexing Results or calling `first()` gives a single `Result`:
