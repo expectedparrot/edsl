@@ -197,3 +197,36 @@ def test_saved_type_precedes_survey_and_older_rows_inherit_it(tmp_path):
         {"question_name": "item", "question_type": "checkbox", "answer": []},
         {"question_name": "item", "question_type": "free_text", "answer": "None"},
     ]
+
+
+def test_inspections_surface_recorded_type_disagreements_and_respect_question_filter(
+    saved, tmp_path
+):
+    runner = CliRunner()
+    source = Results.git.load(saved, sync_coop=False)
+    data = source.to_dict()
+    data["data"][0]["question_to_attributes"]["note"][
+        "question_type"
+    ] = "multiple_choice"
+    path = tmp_path / "mixed.ep"
+    Results.from_dict(data).git.save(path, sync_coop=False)
+    for command in [["inspect"], ["surveys", "questions"], ["surveys", "show"]]:
+        receipt = runner.invoke(app, [*command, str(path)])
+        assert receipt.exit_code == 0, receipt.stdout
+        (warning,) = [
+            w
+            for w in json.loads(receipt.stdout)["warnings"]
+            if w["code"] == "RECORDED_QUESTION_TYPE_MISMATCH"
+        ]
+        assert warning["questions"] == {
+            "note": {
+                "survey_type": "free_text",
+                "recorded_type_counts": {"multiple_choice": 1, "free_text": 1},
+            }
+        }
+        assert "--question-type" in warning["suggestion"]
+    receipt = runner.invoke(
+        app, ["surveys", "questions", str(path), "--question", "score"]
+    )
+    assert receipt.exit_code == 0
+    assert "RECORDED_QUESTION_TYPE_MISMATCH" not in receipt.stdout

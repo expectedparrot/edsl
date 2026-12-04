@@ -10,6 +10,9 @@ For a coding sheet with one row per written reply, use
 `ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv`.
 Choose the actual identifier column from the file. This discovers the questions
 in each batch, keeps the original response text, and reports the exported count.
+For combined archives, check inspection warnings for recorded types that
+differ from the saved questionnaire. The long export classifies each answer
+using its interview's recorded type when available.
 
 
 Use this skill when a user wants to understand whether simulated respondents

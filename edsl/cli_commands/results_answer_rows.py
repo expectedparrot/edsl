@@ -69,3 +69,46 @@ def answer_dataset(source, interviews, columns, types, answered_only, limit, she
         for field in requested:
             values[field].append(record[field])
     return Dataset([{field: values[field]} for field in fields]), values.get(sheet_by)
+
+
+def recorded_type_warnings(source, names=()):
+    """Compare per-answer type evidence with the questionnaire in the collection."""
+    from collections import Counter, defaultdict
+
+    from edsl import Results
+
+    if not isinstance(source, Results):
+        return []
+
+    selected = set(names)
+    stored = {
+        question.question_name: question.question_type
+        for question in getattr(source.survey, "questions", [])
+    }
+    recorded = defaultdict(Counter)
+    for row in source:
+        metadata = row.get("question_to_attributes") or {}
+        for name in row.answer:
+            if selected and name not in selected:
+                continue
+            kind = (metadata.get(name) or {}).get("question_type")
+            if kind:
+                recorded[name][kind] += 1
+
+    differences = {
+        name: {"survey_type": stored.get(name), "recorded_type_counts": dict(counts)}
+        for name, counts in recorded.items()
+        if any(kind != stored.get(name) for kind in counts)
+    }
+    if not differences:
+        return []
+    return [
+        {
+            "code": "RECORDED_QUESTION_TYPE_MISMATCH",
+            "message": "Some interviews record a different question type from the saved survey. "
+            "Use the type recorded for each answer when selecting responses.",
+            "questions": differences,
+            "suggestion": "Use ep results export --long with --question-type TYPE. "
+            "Add --answered-only for nonblank responses. See ep results export --help.",
+        }
+    ]

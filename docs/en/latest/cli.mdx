@@ -967,7 +967,11 @@ For each recorded answer the default long-format columns are `question_name`,
 `question_type`, and `answer`. Add exact interview columns with `--column` or
 `--field` to carry respondent, scenario or model identifiers. Question type
 comes from the interview metadata when available, then from the saved survey.
-An unknown type is null and is omitted by a type filter. A missing answer key
+When a recorded type differs from the questionnaire, the JSON output of
+`ep inspect`, `ep surveys questions`, and `ep surveys show` includes a
+`RECORDED_QUESTION_TYPE_MISMATCH` warning for Results. The counts describe
+interview records with that answer key and known type metadata, including
+blank answers. An unknown type is null and is omitted by a type filter. A missing answer key
 produces no row. A recorded null produces a row unless `--answered-only` is
 set. That option also skips whitespace-only strings and preserves zero, empty
 lists, and the exact text of every nonblank reply. `--filter` operates on
