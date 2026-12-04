@@ -201,6 +201,8 @@ ep schema show --class Jobs
 ep schema show --question_type multiple_choice
 ```
 
+A question example shows one configuration. For the full list of explicitly named constructor settings in your installation, read `data.constructor_parameters`. For example, `ep schema show --question-type list` includes `min_list_items` and `max_list_items`, even though the example sets neither. To require two to four responses in a saved list question named `suggestions`, run `ep surveys update-question survey.ep suggestions --patch '{"min_list_items":2,"max_list_items":4}'`. Reopen it with `ep surveys questions survey.ep --question suggestions` to inspect the saved limits. When the command returns a single question, it also lists its optional parameter names.
+
 For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
 the related `matrix` type. Choose `matrix` for one choice per row and
 `checkbox_matrix` for multiple choices per fixed row.
@@ -285,6 +287,7 @@ For a grouped human survey, put directions immediately before the first question
 
 ```bash
 ep surveys add-instruction care.ep --name visit_directions --text "Count visits during the past month." --before clinic_visits
+ep surveys update-instruction care.ep visit_directions --text "Count visits during the past week." --for-question clinic_visits --output weekly.ep
 ep surveys show care.ep
 ```
 
@@ -387,6 +390,24 @@ To check the saved price card, allocation total or dictionary answer fields, run
 multiple items, or use `--full` for the whole questionnaire. The same commands
 read the questionnaire embedded in a Jobs or Results package.
 
+### Build a factorial experiment
+
+To test every message at every site and time slot, cross their saved ScenarioLists.
+Four sites, three messages and two slots give 24 scenarios. A check reports the
+row count for each input and the total without constructing the combinations.
+
+```sh
+ep scenarios cross sites.ep messages.ep slots.ep --check-only
+ep scenarios cross sites.ep messages.ep slots.ep -o design.ep
+```
+
+The result contains all the fields from each contributing row, including typed
+values. The first list varies slowest. Duplicate rows contribute separate
+combinations, and an empty input gives an empty design. If two inputs both
+have a field such as `label`, rename one with `ep scenarios transform` before
+crossing them. Use `ep scenarios join --on` when each site needs a particular
+matching record from another table.
+
 ### Enrich scenarios from a lookup table
 
 For a study where each visit needs the correct site's rate for the period, attach it before building the job. Each combination of the repeated `--on` fields must identify a single lookup row.
@@ -488,7 +509,7 @@ Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pin
 
 Use `--clear` to remove the survey's option-randomization settings. See [Surveys](/en/latest/surveys#randomize-answer-option-order) for execution behavior and Python examples.
 
-For model-run studies, configure forward/reverse presentation of linear scales
+For model studies and Humanize web surveys, configure forward/reverse presentation of linear scales
 with `ep surveys set-scale-direction-randomization`. Repeat `--question` for
 each scale; use `--clear` to remove the policy:
 
@@ -497,6 +518,8 @@ ep surveys set-scale-direction-randomization survey.ep --question satisfaction
 ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
+
+On the web, each response receives its own draw and retains it when the respondent returns. For model jobs, models share the draw for a given agent, scenario, and iteration. A survey with this policy includes a `scale_direction_results` field in its JSON edit and show receipts. After retrieving human responses, run its example with your Results path. Match the response ID to the direction recorded for your question and the options actually displayed. Older rows can lack a recorded direction.
 
 ### Assign scenarios to their designated agents
 
@@ -769,7 +792,9 @@ Check `data.meta.completion.answered_interviews` for the number of rows with at 
 
 To disable remote inference, add `--local`. This runs execution on your machine but can still call a model provider over the network and incur charges. Provider credentials or a configured local model server are required for real model calls. See [Connect to your own model server](/en/latest/language_models#connect-to-your-own-model-server) for endpoint configuration.
 
-When overriding a saved job, `--agent_list`, `--scenario_list`, and `--model_list` replace the corresponding component. `--model` replaces the model list with one model; it cannot be combined with `--model_list`.
+To exercise a job with the saved settings of two offline test readers, run `ep run study.ep --models readers.ep --local --output rehearsal.ep`. The job supplies the questionnaire and assignments. The ModelList supplies each reader’s settings, including different replies for two entries with the same model name. `ep jobs test-case --responses replies.json` gives every selected assignment the new scripted replies instead.
+
+Use `--agents`, `--scenarios`, and `--models` to replace those components for one run. The original `--agent_list`, `--scenario_list`, and `--model_list` spellings also work. Use `--model NAME` to construct a single model by name. Choose either `--model` or `--models` per run.
 
 ## Submit a background job
 
@@ -898,6 +923,31 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+To give a reviewer a random set of **complete interviews**, draw from a saved
+Results file. This example selects up to three consenting visits per site.
+
+```bash
+ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 --output review.ep
+```
+
+The packet contains the original questionnaire and the selected Result rows,
+including their answers and model records. The receipt lists the eligible and
+selected counts for each site, including sites with zero eligible visits.
+Sampling is without replacement within a draw. A site with two eligible rows
+contributes both. To make another draw, change the seed and destination. Two
+independent draws can overlap. The same file, filter, grouping and seed reproduce
+the same ordered rows. Repeat `--group-by` to draw within combinations such as
+site and shift. For a single draw from the whole file, omit `--group-by`.
+
+To match a sampled row back to its source, use a saved visit or participant ID.
+When an agent has no saved name, EDSL assigns a display name such as `Agent_0`
+during inspection. The same interview can have a different display name in a
+smaller packet.
+
+For an inline preview, omit `--output` and select the fields to display with
+repeated `--column` options. To make a spreadsheet of the saved draw, use
+`ep results export review.ep --column answer.remark --output remarks.csv`.
+
 For a categorical response, use `ep results rate` to count the total result rows,
 answered rows, rows matching one value, and percent matching among answered
 rows. Each result row is one observation. A group with zero replies has a
@@ -963,6 +1013,30 @@ ep results export visitors.ep --filter "answer.share == 'Yes'" \
   --field scenario.ticket_code ticket \
   --field answer.follow_up requests --output referrals.ndjson
 ```
+
+To give coders one row per written response, use `--long` and select the
+question types in the saved Results. The same command works when the next
+survey uses different question names.
+
+```bash
+ep results export visits.ep --long --question-type free_text --answered-only \
+  --field scenario.ticket ticket --field question_name question \
+  --field answer response --output coding.csv
+```
+
+For each recorded answer the default long-format columns are `question_name`,
+`question_type`, and `answer`. Add exact interview columns with `--column` or
+`--field` to carry respondent, scenario or model identifiers. Question type
+comes from the interview metadata when available, then from the saved survey.
+When a recorded type differs from the questionnaire, the JSON output of
+`ep inspect`, `ep surveys questions`, and `ep surveys show` includes a
+`RECORDED_QUESTION_TYPE_MISMATCH` warning for Results. The counts describe
+interview records with that answer key and known type metadata, including
+blank answers. An unknown type is null and is omitted by a type filter. A missing answer key
+produces no row. A recorded null produces a row unless `--answered-only` is
+set. That option also skips whitespace-only strings and preserves zero, empty
+lists, and the exact text of every nonblank reply. `--filter` operates on
+interviews first and `--limit` counts exported answer rows.
 
 JSON Lines keeps ordered arrays, nulls, numbers, and strings with leading zeros.
 A newline in a response is escaped inside that record. No matching rows produces
@@ -1034,6 +1108,29 @@ or compute a pooled total in the same report.
 
 ```sh
 ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
+```
+
+When comparing survey waves, `ep inspect march.ep` reports the number of rows
+with stored and missing agent names. Select the stored name beside the answer.
+
+```bash
+ep results select march.ep --column agent.name --column answer.pass_choice
+```
+
+If the researcher recorded membership IDs as agent names, use `agent.name`
+as the candidate linkage field and check that it is unique per wave. Unnamed
+agents have a null value. The display column `agent.agent_name` generates a
+label when a saved name is absent. The spelling alone cannot establish whether
+a label was saved. A researcher can explicitly name an agent `Agent_23`.
+
+After confirming that the saved identifiers refer to the same people across
+waves and occur once in each file, join the two waves. This writes one row per
+matched member. SQL equality leaves unnamed respondents out of the match.
+
+```bash
+ep results sql march.ep --as march --table june june.ep \
+  --query 'SELECT m.[agent.name] AS membership, m.[answer.pass_choice] AS march, j.[answer.pass_choice] AS june FROM march AS m JOIN june AS j ON m.[agent.name] = j.[agent.name] ORDER BY membership' \
+  --output matched.csv
 ```
 
 Use `--query-file analysis.sql` to rerun a calculation on a new file.
