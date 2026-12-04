@@ -88,7 +88,8 @@ def _write_question_costs(path, grouped, report_column):
         for question, groups in grouped.items():
             row = {"question": question}
             for status, metrics in groups.items():
-                row.update({f"{status}_{metric}": value for metric, value in metrics.items()})
+                row.update({f"{status}_{metric}": format(value, ".15g") if metric == "recorded_usd" else value
+                            for metric, value in metrics.items()})
             writer.writerow([row[field] for field, _ in layout])
     return {"path": str(path), "row_count": len(grouped), "columns": headings}
 

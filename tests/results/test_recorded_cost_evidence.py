@@ -177,3 +177,12 @@ def test_question_costs_for_legacy_rows_without_a_survey():
     assert "derived" not in grouped
     assert all(not bucket["priced"] and not bucket["unpriced"]
                for q in ("never", "human") for bucket in grouped[q].values())
+
+
+def test_question_cost_csv_keeps_small_prices_without_float_artifacts(tmp_path):
+    from edsl.cli_commands.results import _write_question_costs
+
+    dest = tmp_path / "costs.csv"
+    report = {"a": {"fresh": {"recorded_usd": .07 + .05}}, "b": {"fresh": {"recorded_usd": 1e-14}}}
+    _write_question_costs(dest, report, [("question", "Question"), ("fresh_recorded_usd", "New USD")])
+    assert dest.read_text().splitlines() == ["Question,New USD", "a,0.12", "b,1e-14"]
