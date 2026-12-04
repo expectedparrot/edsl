@@ -565,7 +565,7 @@ def test_audit_active_file_receipts_in_relocated_folder(tmp_path):
         assert list(csv.reader(stream)) == [
             ["file", "finding"], [card.name, "changed"], ["sampling.csv", "missing"],
         ]
-    for target in (card, root / "sampling.csv", root / ".ep-workflow/workflow.json"):
+    for target in (card, root / "sampling.csv", root / "sampling.csv/report.csv", root / ".ep-workflow/workflow.json"):
         assert workflow("audit-files", "--csv", str(target))[1]["error"]["code"] == "WORKFLOW_REPORT_CONFLICT"
     assert code == cli_module.EXIT_VALIDATION
     assert audit["error"]["code"] == "WORKFLOW_FILE_MISMATCH"

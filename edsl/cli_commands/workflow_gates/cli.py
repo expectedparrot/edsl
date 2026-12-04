@@ -65,7 +65,7 @@ def _write_file_audit(report: Path, root: Path, gates: list[dict], rows: list[di
         if gate["verification"]["type"] in {"file-exists", "artifact"}
     )
     if (target.is_relative_to(records.resolve()) or report.absolute().is_relative_to(records)
-            or any(target == Path(os.path.realpath(path)) for path in inputs)):
+            or any(target.is_relative_to(os.path.realpath(path)) for path in inputs)):
         raise WorkflowError(
             "WORKFLOW_REPORT_CONFLICT",
             "The report path would overwrite a workflow record or declared study file.",
