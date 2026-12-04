@@ -178,7 +178,7 @@ def _column_hint(missing, columns_by_table, file_path):
 
 @click.command(
     "sql",
-    short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
+    short_help="Expand checkbox or matrix answers, join CSVs, group or score with SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
 @click.option(
@@ -240,7 +240,19 @@ def results_sql(
     To see available fields, use ep results columns --file RESULTS.ep.
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
-    key is the zero-based position and its value is the choice.
+    key is the zero-based position and its value is the choice. For a matrix
+    answer, json_each returns the row label as key and its rating as value.
+    To keep selected items that have no rating, start with the checkbox list
+    and left join the matrix by label within the same response:
+
+    \b
+    SELECT r.[agent.id] AS ID, item.value AS Item, score.value AS Rating
+    FROM self AS r
+    JOIN json_each(r.[answer.items]) AS item
+    LEFT JOIN json_each(r.[answer.scores]) AS score ON score.key = item.value
+
+    Save the SELECT in a file and use --query-file report.sql -o report.csv
+    to repeat the export on another Results package.
 
     Compare answers for matched participants, conditions and simulation tries:
 

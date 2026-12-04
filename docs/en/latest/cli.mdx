@@ -1044,6 +1044,25 @@ GROUP BY choice.value
 ORDER BY ballots DESC
 ```
 
+A matrix answer stores ratings by row label. Suppose respondents selected
+events to attend and then rated some of them. To export every selected event,
+including those without a rating, start with that respondent's selections.
+Match the ratings by event label. This works when an event name contains a comma,
+when respondents rate events in a different order, and when the whole grid is blank.
+
+```sql
+SELECT r.[agent.id] AS ID, event.value AS Event, score.value AS Rating
+FROM self AS r
+JOIN json_each(r.[answer.events]) AS event
+LEFT JOIN json_each(r.[answer.ratings]) AS score ON score.key = event.value
+ORDER BY r.[agent.id], event.key
+```
+
+Save the query as `events.sql` and run
+`ep results sql responses.ep --query-file events.sql --output ratings.csv`.
+To export only the rows that have entries in the matrix, expand the matrix
+itself with `json_each(r.[answer.ratings])` and select its key and value.
+
 Use `ORDER BY` when the report requires a particular order.
 
 ## Automation conventions
