@@ -162,6 +162,13 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if data["object_type"] == "ModelList" and local_file and obj:
+                command = ["ep", "run", "JOB.ep", "--models", target]
+                if all(model._inference_service_ == "test" for model in obj):
+                    command.append("--local")
+                data.setdefault("commands", {})["run_with_job"] = shlex.join(
+                    [*command, "--output", "RESULTS.ep"]
+                )
             if data["object_type"] == "Jobs" and local_file:
                 data["commands"] = {
                     **data.get("commands", {}),
