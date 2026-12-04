@@ -31,6 +31,11 @@ Supply the agent trait first (or `agent.name`), then the scenario field.
 ep jobs build --survey survey.ep --agents reviewers.ep --scenarios cases.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
 ```
 
+If an owner is identified by several fields, repeat the option, for example
+`--match-agents-scenarios home_branch branch --match-agents-scenarios desk assigned_desk`.
+The same agent must satisfy every field. Check the named combinations and scenario
+IDs in assignment errors when a local code occurs at several sites.
+
 Each scenario must have exactly one matching agent. A successful build keeps
 the full source lists, including unused agents. It schedules every selected
 model for each matched scenario. A failed match reports the affected scenario
