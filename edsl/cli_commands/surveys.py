@@ -11,6 +11,7 @@ from pathlib import Path
 import click
 
 from .matrix_rows import matrix_row_warnings
+from .schema import question_constructor_parameters
 
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -30,6 +31,7 @@ from edsl.cli_shared import (
 )
 
 from .option_order import review_option_order
+from .results_answer_rows import recorded_type_warnings
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
@@ -467,7 +469,8 @@ def register(surveys_group: click.Group) -> None:
             survey = _load_survey(survey_path, preview=True)
             instruction = Instruction(name=name, text=read_text_or_value(text), preamble=preamble)
             if name in survey.question_names or name in survey._instruction_names_to_instructions:
-                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.", exit_code=EXIT_VALIDATION)
+                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.",
+                      suggestion="Use ep surveys update-instruction for an existing named reminder, or choose a new name.", exit_code=EXIT_VALIDATION)
             if target_questions:
                 if before is not None:
                     error("USAGE_ERROR", "Choose --for-question or --before.", exit_code=EXIT_USAGE)
@@ -482,16 +485,7 @@ def register(surveys_group: click.Group) -> None:
                 index = next(i for i, item in enumerate(items) if item.get("question_name") == before)
                 items.insert(index, instruction.to_dict())
                 survey = type(survey).from_dict(data)
-            saved = _save_survey_edit(survey, output_path or survey_path)
-            if raw_output_written(saved):
-                return
-            summary = _survey_summary(survey, saved=saved)
-            if target_questions:
-                summary["instruction_questions"] = [
-                    q for q in survey.question_names
-                    if any(i.name == name for i in survey._relevant_instructions(q))
-                ]
-            output(summary)
+            _save_instruction(survey, output_path or survey_path, name)
         except SystemExit:
             raise
         except Exception as e:
@@ -501,6 +495,46 @@ def register(surveys_group: click.Group) -> None:
                 suggestion="Check the survey path and instruction fields.",
                 exit_code=EXIT_ERROR,
             )
+
+    @surveys_group.command("update-instruction", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("name")
+    @click.option("--text", help="Replace the wording with this text or the contents of this file.")
+    @click.option("--preamble", help="Replace the instruction preamble.")
+    @click.option("--for-question", "target_questions", multiple=True, metavar="QUESTION",
+                  help="Replace the scope with these named questions. Repeat to select several.")
+    @click.option("--output", "-o", "output_path", help="Save a separate survey, or '-' for raw JSON. Defaults to an in-place edit.")
+    def update_instruction(survey_path, name, text, preamble, target_questions, output_path):
+        """Revise an existing reminder's wording or the questions where it applies.
+
+        Without --for-question the previous instruction placement and scope are preserved.
+
+        \b
+        ep surveys update-instruction fleet.ep period --text weekly.txt --for-question miles --for-question fuel -o weekly.ep
+        """
+        from edsl.instructions import Instruction
+
+        if text is None and preamble is None and not target_questions:
+            error("USAGE_ERROR", "Supply --text, --preamble, or --for-question.", exit_code=EXIT_USAGE)
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            current = survey._instruction_names_to_instructions.get(name)
+            if not isinstance(current, Instruction):
+                available = [i.name for i in survey._instruction_names_to_instructions.values() if isinstance(i, Instruction)]
+                error("VALIDATION_ERROR", f"Unknown named instruction {name!r}.",
+                      suggestion="Choose an existing instruction or use ep surveys add-instruction.",
+                      details=[{"available_instructions": available}], exit_code=EXIT_VALIDATION)
+            revised = Instruction(name, current.text if text is None else read_text_or_value(text),
+                                  current.preamble if preamble is None else preamble)
+            if target_questions:
+                survey = _scoped_instruction(survey, revised, target_questions)
+            else:
+                # Keep all placements and shared change markers for a wording-only edit.
+                current.text = revised.text
+                current.preamble = revised.preamble
+            _save_instruction(survey, output_path or survey_path, name)
+        except Exception as exc:
+            error("SURVEYS_UPDATE_INSTRUCTION_ERROR", str(exc), exit_code=EXIT_ERROR)
 
     @surveys_group.command("set-memory", cls=SurveyEditCommand)
     @click.argument("survey_path")
@@ -583,7 +617,11 @@ def register(surveys_group: click.Group) -> None:
         add: bool,
         output_path: str | None,
     ):
-        """Configure per-interview answer-option randomization.
+        """Shuffle the order of answer choices for each interview.
+
+        To change which choices appear, inspect the question's own settings
+        with ep schema show --question-type multiple_choice and apply the
+        relevant field with ep surveys update-question --patch.
 
         \b
         Examples:
@@ -693,7 +731,12 @@ def register(surveys_group: click.Group) -> None:
         required_questions: tuple[str, ...],
         output_path: str | None,
     ):
-        """Configure exact-count sampling without replacement for survey questions."""
+        """Draw a subset of whole questions from the survey.
+
+        For a subset of choices inside a question, inspect that type's settings
+        with ep schema show --question-type multiple_choice. Apply a supported
+        field with ep surveys update-question --patch.
+        """
         try:
             survey = _load_survey(survey_path, preview=True)
             survey.sample_questions(
@@ -838,6 +881,7 @@ def register(surveys_group: click.Group) -> None:
         Examples:
           ep surveys show survey.ep
           ep surveys show owner/alias
+          ep humanize schema validate --survey survey.ep --schema settings.json
           ep surveys show survey.ep --markdown
           ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
@@ -874,7 +918,11 @@ def register(surveys_group: click.Group) -> None:
                 data["grouped_presentation"] = {
                     "group_count": len(survey.question_groups),
                     "description": "With grouped web presentation, each visible group is one screen. "
-                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "Review the configured screens and assistant permissions with schema validate. "
+                    "Use check-paths for a specific visitor's route.",
+                    "review_web_settings": join([
+                        "ep", "humanize", "schema", "validate", "--survey", path, "--schema", "SETTINGS.json",
+                    ]),
                     "command_template": join([
                         "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
                         "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
@@ -886,7 +934,7 @@ def register(surveys_group: click.Group) -> None:
             option_scope, option_findings = review_option_order(survey)
             summary = {**data, "routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}
             summary["commands"] = _WORDING_COMMANDS
-            output(summary, warnings=[*findings, *option_findings, *([mismatch] if mismatch else [])])
+            output(summary, warnings=[*findings, *option_findings, *recorded_type_warnings(source), *([mismatch] if mismatch else [])])
         except SystemExit:
             raise
         except Exception as e:
@@ -920,7 +968,11 @@ def register(surveys_group: click.Group) -> None:
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Set or clear v1 forward/reverse randomization for linear scales."""
+        """Randomly present linear scales forward or in reverse, keeping their labels.
+
+        In Humanize each web response gets its own draw. In model jobs the draw
+        is shared across models for each agent, scenario, and iteration.
+        """
         try:
             if clear_policy == bool(question_names):
                 error(
@@ -973,10 +1025,24 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            commands = dict(_WORDING_COMMANDS)
+            if source is survey and ref is None and Path(survey_path).is_file():
+                from shlex import join
+
+                commands["review_web_pages_and_assistant"] = join([
+                    "ep", "humanize", "schema", "validate", "--survey", survey_path, "--schema", "SETTINGS.json",
+                ])
+            settings = {}
+            if len(questions) == 1:
+                question = questions[0]
+                commands["question_schema"] = f"ep schema show --question-type {question.question_type}"
+                fields = question_constructor_parameters(type(question))
+                settings["optional_parameters"] = [name for name, field in fields.items() if not field["required"]]
             output(
                 {
                     "object_type": "Survey",
-                    "commands": _WORDING_COMMANDS,
+                    "commands": commands,
+                    **settings,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),
@@ -985,7 +1051,7 @@ def register(surveys_group: click.Group) -> None:
                         for q in questions
                     ],
                 },
-                warnings=[mismatch] if mismatch else None,
+                warnings=[*([mismatch] if mismatch else []), *recorded_type_warnings(source, names)],
             )
         except SystemExit:
             raise
@@ -1320,6 +1386,15 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if data["scale_direction_randomization"]:
+        data["scale_direction_results"] = {
+            "model_assignment_unit": "agent_scenario_iteration",
+            "human_assignment_unit": "human_response",
+            "human_results_example": (
+                "ep results select --file responses.ep --column randomization.assignment_id "
+                "--column randomization.scale_directions --column randomization.presented_options"
+            ),
+        }
     if survey.question_sampling:
         data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
@@ -1497,7 +1572,20 @@ def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
     return pairs
 
 
+def _save_instruction(survey, path, name):
+    saved = _save_survey_edit(survey, path)
+    if raw_output_written(saved):
+        return
+    summary = _survey_summary(survey, saved=saved)
+    relevant = survey._relevant_instructions_dict
+    summary["instruction_questions"] = [
+        q for q in survey.question_names if any(i.name == name for i in relevant[q])
+    ]
+    output(summary)
+
+
 def _scoped_instruction(survey, instruction, target_questions):
+    """Place a new or revised instruction across the requested question runs."""
     from edsl.instructions import ChangeInstruction
 
     selected = set(target_questions)
@@ -1515,6 +1603,19 @@ def _scoped_instruction(survey, instruction, target_questions):
     introduced = False
     active = False
     for item in data["questions"]:
+        if item.get("edsl_class_name") == "Instruction" and item.get("name") == instruction.name:
+            # Keep the original declaration order unless an earlier target needed it first.
+            if not introduced:
+                items.append(instruction.to_dict())
+                introduced = active = True
+            continue
+        if item.get("edsl_class_name") == "ChangeInstruction" and (
+            instruction.name in item["keep"] or instruction.name in item["drop"]
+        ):
+            item = {**item, "keep": [n for n in item["keep"] if n != instruction.name],
+                    "drop": [n for n in item["drop"] if n != instruction.name]}
+            if not item["keep"] and not item["drop"]:
+                continue
         name = item.get("question_name")
         if name is not None and (name in selected) != active:
             active = name in selected
