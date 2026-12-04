@@ -903,6 +903,11 @@ independent draws can overlap. The same file, filter, grouping and seed reproduc
 the same ordered rows. Repeat `--group-by` to draw within combinations such as
 site and shift. For a single draw from the whole file, omit `--group-by`.
 
+To match a sampled row back to its source, use a saved visit or participant ID.
+When an agent has no saved name, EDSL assigns a display name such as `Agent_0`
+during inspection. The same interview can have a different display name in a
+smaller packet.
+
 For an inline preview, omit `--output` and select the fields to display with
 repeated `--column` options. To make a spreadsheet of the saved draw, use
 `ep results export review.ep --column answer.remark --output remarks.csv`.
