@@ -534,7 +534,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+    @click.option("--ref", help="Export a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, ref):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
@@ -567,7 +568,7 @@ def register(results_group: click.Group) -> None:
             if (sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
                 error("USAGE_ERROR", "--sheet-name and --sheet-by apply to Excel workbooks.",
                       "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
-            results_obj = load_results_object(file_path, sync_coop=False)
+            results_obj = load_results_object(file_path, sync_coop=False, ref=ref)
             if sheet_name is not None and sheet_by is not None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj

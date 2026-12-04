@@ -904,6 +904,7 @@ yourself. For example, replace `COMMIT` below with the ID from the log.
 
 ```bash
 ep results select "station signs.ep" --ref COMMIT --column scenario.station --column prompt.decision_user_prompt --column answer.decision
+ep results export "station signs.ep" --ref COMMIT --field scenario.station Station --field prompt.decision_user_prompt Wording --field answer.decision Decision --output signed.csv
 ```
 
 For a categorical response, use `ep results rate` to count the total result rows,

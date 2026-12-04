@@ -1,4 +1,5 @@
 import base64
+import csv
 import gzip
 import json
 import shlex
@@ -176,6 +177,31 @@ def test_results_followups_keep_the_inspected_commit(tmp_path, monkeypatch):
             .replace("GROUP_COLUMN", "scenario.site")
         )
         assert follow(cmd)["representative_rows"][0]["answer.feedback"] == "signed"
+    report = tmp_path / "signed.csv"
+    export = CliRunner().invoke(
+        app,
+        [
+            "results",
+            "export",
+            str(path),
+            "--ref",
+            commit,
+            "--field",
+            "prompt.feedback_user_prompt",
+            "Wording",
+            "--field",
+            "answer.feedback",
+            "Decision",
+            "--output",
+            str(report),
+        ],
+    )
+    assert export.exit_code == 0, export.output
+    with report.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["Wording", "Decision"],
+            ["Prompt for signed.", "signed"],
+        ]
     assert path.read_bytes() == original
     monkeypatch.undo()
     ordinary = json.loads(inspect(path))["data"]["commands"]
