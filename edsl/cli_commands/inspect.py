@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from itertools import islice
 from pathlib import Path
-import os
 import shlex
-from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import UUID
 from shlex import quote
@@ -25,6 +23,7 @@ from edsl.cli_shared import (
     output,
     raw_output_written,
     save_edsl_object,
+    save_new_edsl_object,
 )
 
 
@@ -291,35 +290,7 @@ def _save_inspected(obj, save_path: str, ref: str | None):
     if ref is None or save_path == "-":
         return save_edsl_object(obj, save_path)
 
-    # The normal .ep writer appends history when the destination exists.
-    # A historical export must instead start an independent package.
-    destination = Path(save_path)
-    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
-        ".json.gz"
-    ):
-        error(
-            "USAGE_ERROR",
-            "Use a .ep, .json, or .json.gz filename for the revision.",
-            exit_code=EXIT_USAGE,
-        )
-    if destination.exists() or destination.is_symlink():
-        error(
-            "USAGE_ERROR",
-            "Choose a new output path for the revision.",
-            exit_code=EXIT_USAGE,
-        )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=destination.parent) as directory:
-        saved = save_edsl_object(obj, str(Path(directory) / destination.name))
-        try:
-            os.link(saved["path"], destination)
-        except FileExistsError:
-            error(
-                "USAGE_ERROR",
-                "Choose a new output path for the revision.",
-                exit_code=EXIT_USAGE,
-            )
-    return {**saved, "path": str(destination)}
+    return save_new_edsl_object(obj, save_path)
 
 
 def _summary(obj, sample: int | None, target: str | None = None) -> dict:

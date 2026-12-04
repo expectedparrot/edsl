@@ -24,6 +24,7 @@ from edsl.cli_shared import (
     output,
     raw_output_written,
     save_edsl_object,
+    save_new_edsl_object,
     save_results,
 )
 
@@ -232,6 +233,27 @@ def register(jobs_group: click.Group) -> None:
             )
 
     local_file = click.Path(exists=True, dir_okay=False)
+
+    @jobs_group.command("extract")
+    @click.argument("path", type=local_file)
+    @click.argument("component", type=click.Choice(["survey", "agents", "scenarios", "models"]))
+    @click.option("--output", "-o", "destination", required=True, type=click.Path(dir_okay=False),
+                  help="New .ep, .json, or .json.gz file, or - for raw JSON.")
+    @click.option("--ref", help="Read a specific revision of a local .ep job.")
+    def extract_component(path, component, destination, ref):
+        """Save the job's complete survey, roster, scenarios or model list for reuse."""
+        from edsl import Jobs
+
+        try:
+            job = load_any_object(path, preview=True, ref=ref)
+            if not isinstance(job, Jobs):
+                error("UNSUPPORTED_OBJECT", f"Expected Jobs, got {type(job).__name__}.",
+                      suggestion="Pass the saved Jobs file containing the component.", exit_code=EXIT_USAGE)
+            saved = save_new_edsl_object(getattr(job, component), destination)
+            if not raw_output_written(saved):
+                output({"source": path, "component": component, "saved": saved})
+        except Exception as exc:
+            error("JOBS_EXTRACT_ERROR", str(exc), exit_code=EXIT_ERROR)
 
     @jobs_group.command("edit")
     @click.argument("path", type=local_file)

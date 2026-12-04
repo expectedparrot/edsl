@@ -9,8 +9,9 @@ import os
 import secrets
 import sys
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterator, Optional
 
 
@@ -503,7 +504,8 @@ def save_edsl_object(obj, output_path: str, object_type: str | None = None, *, s
         }
 
     if hasattr(obj, "save") and path.suffix in ("", ".gz"):
-        saved = obj.save(str(path))
+        with redirect_stdout(sys.stderr):
+            saved = obj.save(str(path))
         return {
             "path": str(saved) if saved else str(path),
             "format": "serialized",
@@ -515,6 +517,41 @@ def save_edsl_object(obj, output_path: str, object_type: str | None = None, *, s
         encoding="utf-8",
     )
     return {"path": str(path), "format": "json", "object_type": class_name}
+
+
+def save_new_edsl_object(obj, save_path: str) -> dict:
+    """Publish an independent local copy without overwriting an existing destination."""
+    if save_path == "-":
+        return save_edsl_object(obj, save_path, sync_coop=False)
+    # The normal .ep writer appends history when the destination exists.
+    # A standalone copy must start an independent package.
+    destination = Path(save_path)
+    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
+        ".json.gz"
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a .ep, .json, or .json.gz filename for the copy.",
+            exit_code=EXIT_USAGE,
+        )
+    if destination.exists() or destination.is_symlink():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the copy.",
+            exit_code=EXIT_USAGE,
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        saved = save_edsl_object(obj, str(Path(directory) / destination.name), sync_coop=False)
+        try:
+            os.link(saved["path"], destination)
+        except FileExistsError:
+            error(
+                "USAGE_ERROR",
+                "Choose a new output path for the copy.",
+                exit_code=EXIT_USAGE,
+            )
+    return {**saved, "path": str(destination)}
 
 
 def raw_output_written(saved: Optional[dict]) -> bool:
