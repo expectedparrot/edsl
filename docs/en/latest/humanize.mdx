@@ -377,6 +377,8 @@ Each completed response is one result, oldest first. Retrieving data reads the r
 | `randomization.scale_directions`, `randomization.scale_direction_seeds`, `randomization.scale_direction_assignment_id` | For a survey that [randomizes a scale's direction](/en/latest/surveys#randomize-a-linear-scales-direction): `forward` or `reverse` for each such scale, the seed of each draw, and the response's ID. |
 | `agent.external_platform`, `agent.prolific_*` | The Prolific submission, study and participant IDs, when any response came through Prolific. |
 
+For older saved Results, a row can contain the questionnaire's default options. When EDSL has an explicit presentation flag and a recorded options map, it uses that evidence when reopening the package. If a historical row lacks that evidence, its option column alone cannot establish which order the person saw. Check `randomization.presented_options` and the question’s presentation flag before counting display orders.
+
 Fields that show how a response was collected, such as `agent.collection_interface`, are listed under [AI agent access](/en/latest/humanize_agent_access#in-results). The `model.*` columns describe a placeholder model: a human response has no model, but every result records one.
 
 To get only some responses, pass `started_after` and/or `started_before` (inclusive; a response is "started" when the respondent opened the survey).
