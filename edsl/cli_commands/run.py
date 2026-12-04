@@ -30,14 +30,14 @@ def register(app: click.Group) -> None:
     # ---------------------------------------------------------------------------
 
     @app.command("run")
-    @click.option("--jobs", default=None, help="Path to serialized Jobs JSON.")
-    @click.option("--survey", default=None, help="Path to serialized Survey JSON.")
+    @click.option("--jobs", default=None, help="Path to a saved Jobs .ep or JSON file.")
+    @click.option("--survey", default=None, help="Path to a saved Survey .ep or JSON file.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON.")
     @click.option("--question", "-q", default=None, help="Question text.")
-    @click.option("--agent_list", default=None, help="Path to AgentList JSON.")
-    @click.option("--scenario_list", default=None, help="Path to ScenarioList JSON.")
-    @click.option("--model_list", default=None, help="Path to ModelList JSON.")
-    @click.option("--model", "-m", default=None, help="Model name.")
+    @click.option("--agents", "--agent-list", "--agent_list", "agent_list", help="Replace agents with a saved AgentList (.ep or JSON).")
+    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Replace scenarios with a saved ScenarioList (.ep or JSON).")
+    @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
+    @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")
     @click.option("--service", default=None, help="Inference service for --model.")
     @click.option("--base-url", default=None, help="Base URL for an OpenAI-compatible --model endpoint.")
     @click.option("--api-key-env", default=None, help="Environment variable containing the endpoint API key.")
@@ -69,14 +69,17 @@ def register(app: click.Group) -> None:
             iterations, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
         """Run question(s) and get results.
 
-        For a scripted rehearsal with local test models, use ep jobs test-case
-        JOB.ep --all --responses replies.json --output rehearsal.ep.
+        Use --models FILE to replace the saved job's panel for this run. A
+        panel of test models runs offline with --local and uses each model's
+        saved replies. To supply one new reply map across all assignments,
+        use ep jobs test-case JOB.ep --all --responses replies.json.
 
         \b
         Examples:
-          ep run --question "What is 2+2?" --model gpt-4o
-          ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice
+          ep run --question "What is 2+2?" --model gpt-4o --output results.ep
+          ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
           ep run --survey survey.ep --agent_list agents.ep --scenario_list scenarios.ep --model gpt-4o --output results.ep
+          ep run study.ep --models readers.ep --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
           ep run --jobs jobs.ep --background --wait --timeout 600 --output results.ep
@@ -91,7 +94,7 @@ def register(app: click.Group) -> None:
 
         # Check mutually exclusive model flags
         if model and model_list:
-            error("USAGE_ERROR", "--model and --model_list are mutually exclusive.",
+            error("USAGE_ERROR", "--model and --models (--model_list) are mutually exclusive.",
                    exit_code=EXIT_USAGE)
         if (service or base_url or api_key_env) and not model:
             error("USAGE_ERROR", "--service, --base-url, and --api-key-env require --model.", exit_code=EXIT_USAGE)
