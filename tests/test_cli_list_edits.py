@@ -216,3 +216,54 @@ def test_agent_patch_receipt_distinguishes_absent_and_null(tmp_path):
     assert json.loads(result.stdout)["data"]["patch"] == {
         "before": {"traits": {"hours": None}}, "after": {"traits": {"hours": 0, "notes": None}}
     }
+
+
+@pytest.mark.parametrize("suffix", [".ep", ".json"])
+def test_agent_variants_copy_complete_source_independently(tmp_path, suffix):
+    source = Agent(name="007", traits={"shift": "day", "desk": "A"},
+                   codebook={"desk": "Assigned desk"}, trait_categories={"assignment": ["desk", "shift"]},
+                   instruction="Use your assigned shift.", traits_presentation_template="Desk {{ desk }}")
+    panel = AgentList([Agent(name=7), source])
+    path = tmp_path / ("panel" + suffix)
+    if suffix == ".ep":
+        panel.git.save(path, sync_coop=False)
+    else:
+        path.write_text(json.dumps(panel.to_dict()))
+    before = path.read_bytes()
+    out = tmp_path / "study.ep"
+    spec = tmp_path / "late.json"
+    spec.write_text(json.dumps({"name": "late", "instruction": "Use the trial shift."}))
+    runner = CliRunner()
+    result = runner.invoke(app, ["agents", "variants", str(path), "--name", "007",
+        "--variant", str(spec), "--variant", '{"name":"night","traits":{"shift":"night"}}', "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.stdout)["data"]
+    assert receipt["source"] == {"name": "007", "index": 1}
+    assert receipt["added"] == [{"name": "late", "index": 2}, {"name": "night", "index": 3}]
+    saved = [a.to_dict(False) for a in AgentList.git.load(out, sync_coop=False)]
+    original = source.to_dict(False)
+    assert saved == [panel[0].to_dict(False), original, {**original, "name": "late", "instruction": "Use the trial shift."},
+                     {**original, "name": "night", "traits": {"shift": "night", "desk": "A"}}]
+    assert path.read_bytes() == before
+
+
+def test_agent_variants_reject_whole_invalid_batch_and_support_unnamed_source(tmp_path):
+    path = tmp_path / "panel.ep"
+    AgentList([Agent(name=7), Agent(name="7"), Agent(traits={"shift": "day"})]).git.save(path, sync_coop=False)
+    before = path.read_bytes()
+    runner = CliRunner()
+    command = ["agents", "variants", str(path)]
+    for selector, variant in [
+        (["--name", "7"], '{"name":"a"}'), (["--name", "007"], '{"name":"a"}'),
+        (["--index", "2"], '{"name":"7"}'), (["--index", "2"], '{"name":"first"}'),
+        (["--index", "2"], '{"name":" "}'), (["--index", "2"], '{"name":"b","typo":true}'),
+    ]:
+        result = runner.invoke(app, [*command, *selector, "--variant", '{"name":"first"}', "--variant", variant])
+        assert result.exit_code in (3, 5), result.output
+        assert json.loads(result.output)["status"] == "error"
+        assert path.read_bytes() == before
+    args = [*command, "--index", "2", "--variant", '{"name":"swing"}']
+    assert runner.invoke(app, args).exit_code == 0
+    after = path.read_bytes()
+    assert runner.invoke(app, args).exit_code == 5
+    assert path.read_bytes() == after

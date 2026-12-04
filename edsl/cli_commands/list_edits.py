@@ -5,6 +5,8 @@ import shlex
 
 import click
 
+from .local_edit import LocalEditCommand
+
 from edsl.cli_shared import (
     EXIT_NOT_FOUND,
     EXIT_USAGE,
@@ -44,7 +46,7 @@ def register(group, object_type):
             " Returns the previous and saved values for supplied fields."
         )
 
-    @group.command("edit-item")
+    @group.command("edit-item", cls=LocalEditCommand if object_type == "AgentList" else click.Command)
     @click.argument("path", type=click.Path(exists=True, dir_okay=False))
     @click.option(
         "--index",
@@ -60,11 +62,11 @@ def register(group, object_type):
     @click.option(
         "--output",
         "-o",
-        "destination",
+        "output_path",
         type=click.Path(dir_okay=False),
         help="Write a separate file. Defaults to the input.",
     )
-    def edit_item(path, index, patch, insert, remove, destination, name=None):
+    def edit_item(path, index, patch, insert, remove, output_path, name=None):
         """Insert, update, or remove one item in a local package."""
         if sum((patch is not None, insert is not None, remove)) != 1:
             error(
@@ -102,22 +104,12 @@ def register(group, object_type):
                     if insert is not None
                     else items[index].to_dict(add_edsl_version=False)
                 )
-                merged = _merge_fields(original, fields)
-                item = _item_from_dict(object_type, merged.copy())
-                # Some native deserializers silently ignore unrecognized fields.
-                # Verify requested values before committing the package.
-                recorded = item.to_dict(add_edsl_version=False)
-                if _merge_fields(recorded, fields) != recorded:
-                    if patch is not None and object_type == "AgentList":
-                        _explain_misplaced_traits(original, recorded, fields)
-                    raise ValueError(
-                        f"The supplied fields cannot be stored on this {object_type} item."
-                    )
+                item, recorded = patched_item(object_type, original, fields)
                 if insert is not None:
                     items.insert(index, item)
                 else:
                     items[index] = item
-            saved = save_edsl_object(items, destination or path, sync_coop=False)
+            saved = save_edsl_object(items, output_path or path, sync_coop=False)
             if not raw_output_written(saved):
                 receipt = {
                     "object_type": object_type,
@@ -138,6 +130,18 @@ def register(group, object_type):
         edit_item.params.append(
             click.Option(["--name"], help="Patch or remove the agent with this exact, unique saved name.")
         )
+
+
+def patched_item(object_type, original, fields):
+    merged = _merge_fields(original, fields)
+    item = _item_from_dict(object_type, merged.copy())
+    # Some native deserializers silently ignore unrecognized fields.
+    recorded = item.to_dict(add_edsl_version=False)
+    if _merge_fields(recorded, fields) != recorded:
+        if object_type == "AgentList" and original:
+            _explain_misplaced_traits(original, recorded, fields)
+        raise ValueError(f"The supplied fields cannot be stored on this {object_type} item.")
+    return item, recorded
 
 
 def _explain_misplaced_traits(original, recorded, fields):

@@ -22,6 +22,9 @@ def register(agents_group: click.Group) -> None:
 
     agents_group.add_command(check_contacts)
 
+    from .agent_variants import variants
+    agents_group.add_command(variants)
+
     from . import list_edits
 
     list_edits.register(agents_group, "AgentList")

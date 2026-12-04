@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from .local_edit import LocalEditCommand
 from .matrix_rows import matrix_row_warnings
 
 from edsl.cli_shared import (
@@ -33,29 +34,6 @@ from .option_order import review_option_order
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
-
-
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path")
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
 
 
 def interview_options(command):
@@ -85,27 +63,9 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
         fields[key] = value
 
 
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path", ctx.params.get("output"))
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
+class SurveyEditCommand(LocalEditCommand):
+    source_param = "survey_path"
+    io_error = "SURVEY_EDIT_ERROR"
 
 
 def register(surveys_group: click.Group) -> None:

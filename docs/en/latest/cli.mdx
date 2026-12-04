@@ -364,6 +364,16 @@ ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
 
+For a matched-persona study, vary one respondent's shift while keeping the signed-off persona and everyone else in the panel:
+
+```bash
+ep agents variants people.ep --name 007 \
+  --variant '{"name":"007-evening","traits":{"shift":"evening"}}' \
+  --variant '{"name":"007-night","traits":{"shift":"night"}}' -o shift-study.ep
+```
+
+Both copies inherit the stored configuration of `007`, including instructions, trait categories, codebook and presentation template. Each JSON object (or path to a JSON object) supplies a new name and the fields to change. The copies appear at the end in the order requested. The command validates the whole batch before saving and reports the new names and positions. Use `--index` when a source has no name or when its printed name is ambiguous.
+
 The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.
 
 Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
