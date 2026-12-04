@@ -168,6 +168,19 @@ for late, followup in [("yes", "cold_chain"), ("no", "general")]:
         assert trace["exposure_order"] == [*first_two, followup, "closing"]
 ```
 
+To verify the route locally, save `screen` as `screen.ep` and put these expectations in `paths.json`. Each `any_order` step requires the entire saved shuffle block. The path through the follow-up and closing is exact.
+
+```json
+{"cases":[
+  {"name":"late groceries","answers":{"fresh":"yes","late":"yes"},"expected_path":[{"any_order":["fresh","late"]},"cold_chain","closing"]},
+  {"name":"on-time groceries","answers":{"fresh":"yes","late":"no"},"expected_path":[{"any_order":["fresh","late"]},"general","closing"]}
+]}
+```
+
+```bash
+ep surveys check-paths screen.ep --cases paths.json
+```
+
 Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, build explicit A-then-B and B-then-A forms. Putting every question from both sections in one shuffle block would allow the two topics to interleave.
 
 ## Send a respondent down a path by chance

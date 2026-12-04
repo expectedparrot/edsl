@@ -167,9 +167,79 @@ def test_empty_and_randomized_surveys(tmp_path):
     randomized.randomize_question_order("pair", ["a", "b"])
     path = tmp_path / "random.ep"
     randomized.git.save(path, sync_coop=False)
+    canonical = {"any_order": ["a", "b"]}
+    reverse = {"any_order": ["b", "a"]}
+    code, result = check(path, [case("shuffled", [reverse])])
+    assert code == 0
+    assert result["data"]["cases"][0]["visited"] == [canonical]
+
+    for expected in [
+        ["a", "b"],
+        [{"any_order": ["a", "b", "c"]}],
+        [{"any_order": ["a", "a"]}],
+    ]:
+        code, result = check(path, [case("wrong block", expected)])
+        assert code == 5
+        assert result["error"]["details"][0]["actual"] == canonical
+
+    fixed = Survey([question("a"), question("b")])
+    fixed.git.save(path, sync_coop=False)
+    assert check(path, [case("missing shuffle", [canonical])])[0] == 5
+    fixed.sample_questions(["a", "b"], sample_size=1)
+    fixed.git.save(path, sync_coop=False)
     assert (
-        check(path, [case("fixed", ["a", "b"])])[1]["error"]["code"]
+        check(path, [case("sample", ["a"])])[1]["error"]["code"]
         == "UNSUPPORTED_ROUTING"
+    )
+
+
+def test_shuffled_block_exit_bypass_and_unwanted_followup(tmp_path):
+    names = ["consent", "outage", "restart", "equipment", "reliability", "closing"]
+    survey = Survey([question(name) for name in names])
+    survey.randomize_question_order("screeners", ["outage", "restart"])
+    survey.add_rule("consent", "{{ consent.answer }} == 'skip'", "closing")
+    survey.add_stop_rule("consent", "{{ consent.answer }} == 'no'")
+    survey.add_block_exit_rule(
+        "screeners",
+        "{{ outage.answer }} != 'yes' or {{ restart.answer }} != 'yes'",
+        "reliability",
+    )
+    path = tmp_path / "workshop.ep"
+    survey.git.save(path, sync_coop=False)
+    step = {"any_order": ["restart", "outage"]}
+    cases = [
+        case("opt out", ["consent"], consent="no"),
+        case("bypass", ["consent", "closing"], consent="skip"),
+    ]
+    for outage in ["yes", "no"]:
+        for restart in ["yes", "no"]:
+            followup = "equipment" if outage == restart == "yes" else "reliability"
+            cases.append(
+                case(
+                    f"{outage}/{restart}",
+                    ["consent", step, followup, "closing"],
+                    consent="yes",
+                    outage=outage,
+                    restart=restart,
+                )
+            )
+
+    code, result = check(path, cases)
+    assert code == 5
+    (failure,) = result["error"]["details"]
+    assert (
+        failure["name"],
+        failure["after"],
+        failure["expected"],
+        failure["actual"],
+    ) == ("yes/yes", "equipment", "closing", "reliability")
+    survey.add_rule("equipment", "True", "closing")
+    survey.git.save(path, sync_coop=False)
+    assert check(path, cases)[1]["data"]["passed"] == 6
+    del cases[-1]["answers"]["restart"]
+    assert (
+        "Supply an answer for routing input 'restart'"
+        in check(path, cases)[1]["error"]["message"]
     )
 
 

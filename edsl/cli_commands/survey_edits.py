@@ -423,7 +423,7 @@ def register(group):
     @click.option(
         "--cases",
         type=click.Path(exists=True, dir_okay=False, path_type=Path),
-        help="JSON file of named question-level cases with answers and expected_path.",
+        help="JSON file of named cases with answers and expected_path. Use {\"any_order\": [\"a\", \"b\"]} for a shuffled block.",
     )
     @click.option(
         "--routes",
@@ -438,7 +438,8 @@ def register(group):
         """Check routes through a saved survey without running models or publishing.
 
         Use --cases for question-level assertions with optional scenario and agent
-        context. Write expected paths from the study brief. With grouped Humanize settings,
+        context. A path step such as {"any_order":["a","b"]} matches one complete
+        shuffled block. Write expected paths from the study brief. With grouped Humanize settings,
         --routes traces the visible screens for each set of sample answers. Use
         --paths to assert an expected sequence of pages. A background-only group
         is traversed without serving a screen. Model outcomes are supplied locally.

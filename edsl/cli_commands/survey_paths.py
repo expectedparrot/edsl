@@ -10,11 +10,17 @@ from edsl.cli_shared import EXIT_USAGE, EXIT_VALIDATION, error, output
 from edsl.surveys.base import EndOfSurvey
 
 
+class ShuffledStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    any_order: list[str] = Field(min_length=2)
+
+
 class PathCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
-    expected_path: list[str]
+    expected_path: list[str | ShuffledStep]
     answers: dict[str, Any] = Field(default_factory=dict)
     scenario: dict[str, Any] = Field(default_factory=dict)
     agent: dict[str, Any] = Field(default_factory=dict)
@@ -26,13 +32,42 @@ class PathSuite(BaseModel):
     cases: list[PathCase] = Field(min_length=1)
 
 
-def _replay(survey, case, routing_inputs):
+def _route_steps(survey, case, routing_inputs, blocks):
     context = {f"scenario.{k}": v for k, v in case.scenario.items()}
     context.update({f"agent.{k}": v for k, v in case.agent.items()})
+    question = survey.next_question()
+    if question != EndOfSurvey and survey.rule_collection.skip_question_before_running(
+        0, context
+    ):
+        question = survey.next_question(question, context)
+
+    while question != EndOfSurvey:
+        first = question.question_name
+        members = blocks.get(first)
+        yield {"any_order": members} if members else first
+        # The survey validates that the only branch within a shuffle block is
+        # at its exit. Walk its declared slots, supplying answers by name.
+        for name in members or [first]:
+            if question == EndOfSurvey or question.question_name != name:
+                raise ValueError(
+                    f"Routing left the shuffled block before reaching {name!r}."
+                )
+            if name in case.answers:
+                context[f"{name}.answer"] = case.answers[name]
+            elif name in routing_inputs:
+                raise ValueError(f"Supply an answer for routing input {name!r}.")
+            question = survey.next_question(question, context)
+
+
+def _replay(survey, case, routing_inputs, blocks):
     visited = []
     record = {"name": case.name, "passed": False, "visited": visited}
-
-    unknown = case.answers.keys() - set(survey.question_names) - set(case.expected_path)
+    expected_names = {
+        name
+        for step in case.expected_path
+        for name in (step.any_order if isinstance(step, ShuffledStep) else [step])
+    }
+    unknown = case.answers.keys() - set(survey.question_names) - expected_names
     if unknown:
         return {
             **record,
@@ -40,19 +75,20 @@ def _replay(survey, case, routing_inputs):
         }
 
     try:
-        question = survey.next_question()
-        if (
-            question != EndOfSurvey
-            and survey.rule_collection.skip_question_before_running(0, context)
-        ):
-            question = survey.next_question(question, context)
-
-        # Compare the end as a final step; a matching prefix alone cannot pass.
-        for expected in [*case.expected_path, None]:
-            actual = None if question == EndOfSurvey else question.question_name
+        route = _route_steps(survey, case, routing_inputs, blocks)
+        # Check the end as a final step so a matching prefix cannot pass.
+        for step in [*case.expected_path, None]:
+            actual = next(route, None)
             previous = visited[-1] if visited else None
             if actual is not None:
                 visited.append(actual)
+            expected = step
+            if isinstance(step, ShuffledStep):
+                expected = step.model_dump()
+                if isinstance(actual, dict) and sorted(step.any_order) == sorted(
+                    actual["any_order"]
+                ):
+                    continue
             if actual != expected:
                 location = (
                     f"after {previous!r}" if previous is not None else "at the start"
@@ -65,16 +101,6 @@ def _replay(survey, case, routing_inputs):
                     "actual": actual,
                     "message": message,
                 }
-            if actual is None:
-                break
-            if actual in case.answers:
-                context[f"{actual}.answer"] = case.answers[actual]
-            elif actual in routing_inputs:
-                return {
-                    **record,
-                    "message": f"Supply an answer for routing input {actual!r}.",
-                }
-            question = survey.next_question(question, context)
     except Exception as exc:
         return {
             **record,
@@ -104,11 +130,11 @@ def check_question_paths(survey, cases_path: Path):
             EXIT_USAGE,
         )
 
-    if survey.question_order.get("blocks") or survey.question_sampling:
+    if survey.question_sampling:
         error(
             "UNSUPPORTED_ROUTING",
-            "The survey assigns randomized question order or samples questions.",
-            "Use check-paths for fixed-order, question-level routing.",
+            "This survey samples which questions are presented.",
+            "Rehearse sampled questions with a test model and inspect the saved Results.",
             EXIT_USAGE,
         )
 
@@ -118,7 +144,10 @@ def check_question_paths(survey, cases_path: Path):
         for rule in survey.rule_collection
         for index in rule.named_questions_by_index
     }
-    checked = [_replay(survey, case, routing_inputs) for case in suite.cases]
+    blocks = {
+        b["questions"][0]: b["questions"] for b in survey.question_order["blocks"]
+    }
+    checked = [_replay(survey, case, routing_inputs, blocks) for case in suite.cases]
     failures = [case for case in checked if not case["passed"]]
     if failures:
         first = failures[0]
