@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import sys
 from functools import wraps
@@ -10,6 +9,7 @@ from pathlib import Path
 
 import click
 
+from .results_csv import write_csv
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
 
 
@@ -530,14 +530,16 @@ def register(results_group: click.Group) -> None:
                   help="Select and rename one field. Repeat for every field to include in the export.")
     @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
                   help="Rename a selected output field. Repeat --column to choose which fields are shared.")
+    @click.option("--count-by", metavar="HEADER", help="Count the CSV rows for each value of an output header (top 20 in receipt).")
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, count_by):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
         Examples:
+          ep results export results.ep --field scenario.site site --count-by site -o sites.csv
           ep results export results.ep --output results.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
@@ -561,6 +563,8 @@ def register(results_group: click.Group) -> None:
             if export_format is None:
                 suffix = path.suffix.lower().lstrip(".")
                 export_format = suffix if suffix in {"csv", "json", "jsonl", "ndjson", "xlsx"} else "csv"
+            if count_by is not None and export_format != "csv":
+                error("USAGE_ERROR", "--count-by requires CSV output.", exit_code=EXIT_USAGE)
             if export_format == "ndjson":
                 export_format = "jsonl"
             if (sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
@@ -603,21 +607,18 @@ def register(results_group: click.Group) -> None:
                 if len(set(names)) != len(names):
                     error("USAGE_ERROR", "Two selected fields have the same output name.",
                           "Give each field a unique --header label.", exit_code=EXIT_USAGE)
-                rows = (
-                    dict(zip(names, (row[field] for field in fields)))
-                    for row in dataset.iter_dicts(remove_prefix=False)
-                )
+                values = ([row[field] for field in fields] for row in dataset.iter_dicts(remove_prefix=False))
                 if export_format == "csv":
-                    with path.open("w", newline="", encoding="utf-8") as stream:
-                        writer = csv.DictWriter(stream, fieldnames=names)
-                        writer.writeheader()
-                        writer.writerows(rows)
-                elif export_format == "jsonl":
-                    with private_output(path) as temporary:
-                        _write_json_lines(temporary, rows)
+                    csv_receipt = write_csv(path, names, values, count_by)
                 else:
-                    path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
-            report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
+                    rows = (dict(zip(names, row)) for row in values)
+                    if export_format == "jsonl":
+                        with private_output(path) as temporary:
+                            _write_json_lines(temporary, rows)
+                    else:
+                        path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
+            report = {"path": str(path), "format": export_format}
+            report.update(csv_receipt if export_format == "csv" else {"row_count": len(dataset)})
             if export_format == "jsonl" or (headers and export_format != "xlsx"):
                 report["headers"] = names
             if sheet_by is not None:

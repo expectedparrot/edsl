@@ -1,3 +1,4 @@
+from collections import Counter
 import csv
 import json
 
@@ -249,3 +250,45 @@ def test_column_hint_respects_named_input(tmp_path):
     assert result.exit_code == 5
     hint = json.loads(result.output)["error"]["suggestion"]
     assert '"id"' in hint and "scenario.absent" not in hint
+
+
+def test_count_by_uses_final_csv_cells_and_preserves_prior_exports(tmp_path):
+    source = tmp_path / "input.ep"
+    Results.example().git.save(source, sync_coop=False)
+    target = tmp_path / "report.csv"
+    runner = CliRunner()
+    args = ["results", "sql", str(source), "-o", str(target), "--count-by", "ticket"]
+
+    def run_sql(statement):
+        return runner.invoke(app, [*args, "--query", statement])
+
+    result = run_sql("WITH vals(x) AS (VALUES ('07'),('007'),('07'),(NULL),(''),(2)) SELECT x AS ticket FROM vals")
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    with target.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    counts = Counter(r["ticket"] for r in rows)
+    assert receipt["row_count"] == len(rows) == 6
+    assert receipt["count_by"] == {
+        "header": "ticket", "distinct_values": 4, "truncated": False,
+        "counts": [{"value": v, "rows": n} for v, n in counts.most_common()],
+    }
+    previous = target.read_bytes()
+    assert run_sql("SELECT 1 AS other").exit_code == 2
+    assert target.read_bytes() == previous
+    empty = json.loads(run_sql("SELECT 1 AS ticket WHERE 0").output)["data"]
+    assert empty["count_by"]["counts"] == [] and empty["row_count"] == 0
+    many = run_sql(
+        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<30) "
+        "SELECT n AS ticket FROM seq"
+    )
+    summary = json.loads(many.output)["data"]["count_by"]
+    assert summary["truncated"] and summary["distinct_values"] == 30
+    assert len(summary["counts"]) == 20
+    assert runner.invoke(app, ["results", "sql", str(source), "--query", "SELECT 1", "--count-by", "ticket"]).exit_code == 2
+
+    result = runner.invoke(app, ["results", "export", str(source), "--field", "answer.how_feeling", "feeling", "--limit", "2", "--output", str(target), "--count-by", "feeling"])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["row_count"] == 2
+    assert receipt["count_by"]["counts"] == [{"value": "OK", "rows": 1}, {"value": "Great", "rows": 1}]

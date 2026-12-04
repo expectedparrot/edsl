@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from .results_csv import write_csv
 from .results_pairs import add_pairs
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -18,7 +19,6 @@ from edsl.cli_shared import (
     error,
     load_results_object,
     output,
-    private_output,
 )
 
 
@@ -223,9 +223,10 @@ def _column_hint(missing, columns_by_table, file_path):
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
+@click.option("--count-by", metavar="HEADER", help="Count exported CSV rows by an output header or SQL alias (top 20 in receipt).")
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels,
+    pair, pair_keys, across, levels, count_by,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
@@ -238,6 +239,7 @@ def results_sql(
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
     To see available fields, use ep results columns --file RESULTS.ep.
+    Pass --count-by HEADER with -o report.csv to include group totals.
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
     key is the zero-based position and its value is the choice.
@@ -261,6 +263,8 @@ def results_sql(
             "Supply exactly one of --query or --query-file.",
             exit_code=EXIT_USAGE,
         )
+    if count_by is not None and not output_path:
+        error("USAGE_ERROR", "--count-by requires --output FILE.csv.", exit_code=EXIT_USAGE)
     if output_path and limit is not None:
         error(
             "USAGE_ERROR",
@@ -324,16 +328,8 @@ def results_sql(
             if len(set(names)) != len(names):
                 raise ValueError("Use unique AS aliases for duplicate output columns.")
             if output_path:
-                with private_output(output_path) as temporary, temporary.open(
-                    "w", encoding="utf-8", newline=""
-                ) as stream:
-                    writer = csv.writer(stream)
-                    writer.writerow(names)
-                    count = 0
-                    for row in cursor:
-                        writer.writerow(row)
-                        count += 1
-                data = {"columns": names, "row_count": count, "path": str(output_path)}
+                receipt = write_csv(output_path, names, cursor, count_by)
+                data = {"columns": names, "path": str(output_path), **receipt}
             else:
                 limit = limit or 20
                 rows = cursor.fetchmany(limit + 1)
