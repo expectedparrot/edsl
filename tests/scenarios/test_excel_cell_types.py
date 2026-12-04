@@ -99,3 +99,52 @@ def test_preview_lists_every_worksheet_and_can_select_beyond_the_default_page(tm
     assert len(preview["sheets"]) == 10
     selected = json.loads(CliRunner().invoke(app, args + ["--sheet", "Stop 10"]).output)["data"]
     assert selected["sheets"] == [{"name": "Stop 10", "headers": ["late"], "sample": []}]
+
+
+def test_excel_badge_padding_precedes_uniqueness_and_preserves_traits(tmp_path):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Staff"
+    sheet.append(["Badge", "hours"])
+    for badge, fmt, hours in [(7, "000", 4.5), (7, "00", 0), ("NA", "@", 8), (1000, "000", 1)]:
+        sheet.append([badge, hours])
+        sheet.cell(sheet.max_row, 1).number_format = fmt
+    source = tmp_path / "staff.xlsx"
+    book.save(source)
+    path = tmp_path / "north.ep"
+    args = ["agents", "create", "--from-xlsx", str(source), "--sheet", "staff",
+            "--name-field", "Badge", "--excel-name-padding", "--require-unique-names"]
+    runner = CliRunner()
+    result = runner.invoke(app, args + ["--output", str(path)])
+    assert result.exit_code == 0, result.output
+    agents = AgentList.git.load(path, sync_coop=False)
+    assert agents.names == ["007", "07", "NA", "1000"]
+    assert [a.traits["hours"] for a in agents] == [4.5, 0, 8, 1]
+    saved = path.read_bytes()
+
+    sheet.append(["007", 12])
+    book.save(source)
+    result = runner.invoke(app, args + ["--output", str(path)])
+    assert result.exit_code == 5
+    duplicate, = json.loads(result.output)["error"]["details"][0]["duplicate_names"]
+    assert duplicate == {"name": "007", "records": [1, 5], "excel_rows": [2, 6]}
+    assert path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("value,fmt", [(7, '"ID-"000'), (7.5, "000"), ("=2+5", "000")])
+def test_unsupported_excel_badge_reports_row_before_saving(tmp_path, value, fmt):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["Badge", "hours"])
+    sheet.append([value, 10])
+    sheet["A2"].number_format = fmt
+    source = tmp_path / "staff.xlsx"
+    book.save(source)
+    path = tmp_path / "panel.ep"
+    result = CliRunner().invoke(app, [
+        "agents", "create", "--from-xlsx", str(source), "--name-field", "Badge",
+        "--excel-name-padding", "--output", str(path),
+    ])
+    assert result.exit_code == 5, result.output
+    assert "row 2" in json.loads(result.output)["error"]["message"]
+    assert not path.exists()

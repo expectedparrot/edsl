@@ -57,6 +57,7 @@ def register(agents_group: click.Group) -> None:
     @click.option("--sheet", default=None, help="Excel sheet name. Use ep inspect FILE.xlsx to see sheets and sample rows.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
+    @click.option("--excel-name-padding", is_flag=True, help="Read badge names as text using each Excel cell's integer zero mask (e.g. 007 or 07). Requires --from-xlsx and --name-field.")
     @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports data record numbers and, for Excel, worksheet rows.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
@@ -68,6 +69,7 @@ def register(agents_group: click.Group) -> None:
         sheet: str | None,
         name_field: str | None,
         require_unique_names: bool,
+        excel_name_padding: bool,
         select_fields: tuple[str, ...],
         instructions: str | None,
         codebook: str | None,
@@ -102,6 +104,9 @@ def register(agents_group: click.Group) -> None:
                 exit_code=EXIT_USAGE,
             )
 
+        if excel_name_padding and not (xlsx_path and name_field):
+            error("USAGE_ERROR", "--excel-name-padding requires --from-xlsx and --name-field.", exit_code=EXIT_USAGE)
+
         if check_only == (output_path is not None):
             error("USAGE_ERROR", "Choose either --check-only or --output PATH.", exit_code=EXIT_USAGE)
 
@@ -130,6 +135,10 @@ def register(agents_group: click.Group) -> None:
                 if sheet:
                     kwargs["sheet_name"] = sheet
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
+                if excel_name_padding:
+                    from .excel_agent_names import apply_excel_name_padding
+
+                    apply_excel_name_padding(agents, xlsx_path, sheet, name_field)
                 source = xlsx_path
 
             if require_unique_names:
@@ -300,6 +309,9 @@ def _check_respondent_names(agents, field, *, excel=False):
             "blank_records": missing,
             "duplicate_names": duplicates,
         }
+        suggestion = "Correct the listed source records or choose a different --name-field, then retry."
+        if excel and any(type(dup["name"]) in (int, float) for dup in duplicates):
+            suggestion += " If the badge IDs use leading zeros in Excel, check them with --excel-name-padding."
         if excel:
             # The CLI imports row 1 as the header and skips no data rows.
             detail["blank_excel_rows"] = [record + 1 for record in missing]
@@ -309,7 +321,7 @@ def _check_respondent_names(agents, field, *, excel=False):
             "VALIDATION_ERROR",
             f"Respondent names from {field!r} include {len(missing)} blank record(s) "
             f"and {len(duplicates)} duplicated name(s).",
-            suggestion="Correct the listed source records or choose a different --name-field, then retry.",
+            suggestion=suggestion,
             details=[detail],
             exit_code=EXIT_VALIDATION,
         )

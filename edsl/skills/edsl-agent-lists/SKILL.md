@@ -12,6 +12,12 @@ Use `AgentList` to represent respondent personas or other agents in EDSL. Constr
 
 `name` is reserved by `Agent`: pass it as `Agent(name=..., traits={...})`, not inside `traits`. For tabular data, use the `--name-field` option when a column supplies names. Save durable objects with `agent_list.git.save('agents.ep')` and load with `AgentList.git.load(...)`. When each name identifies one respondent, add `--require-unique-names` to the import. A validation error lists blank names and repeated IDs by one-based data record and leaves the output untouched. To audit a roster before release, use `--check-only` in place of `--output`; the same import and identity checks run in memory. For Excel, choose the worksheet with `--sheet`. Use `blank_excel_rows` and each duplicate’s `excel_rows` to locate cells in the workbook.
 
+When agent names must match **printed Excel badges**, add `--excel-name-padding`
+and use the exact source header for `--name-field`. Integer badge cells with
+formats `000` or `00` become text with the indicated width. Literal text IDs
+are copied as stored. Use `--require-unique-names` to check those final names
+before saving. Other trait columns retain their normal types.
+
 To check respondent instructions and trait definitions in a saved panel, run `ep inspect panel.ep --sample 5`. Each sampled agent shows the effective instruction, its source, and the codebook. With a partial sample, `panel_variation.varying_fields` reports differences across the entire panel. Use the returned `inspect_all` arguments when you need the remaining records.
 
 Compare a saved panel with its recruitment CSV using `ep agents check-quotas panel.ep --quotas quotas.csv --by region --by shift`. The check counts joint combinations and gives unlisted cells a target of zero. Add `--output exceptions.csv` for a handoff. A `QUOTA_MISMATCH` means the audit completed and the panel needs attention.

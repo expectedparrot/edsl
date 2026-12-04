@@ -399,6 +399,23 @@ Inspection lists every worksheet and previews the headers and first three data r
 
 Both import commands use the stored cell values. Text IDs such as `07` and `007` remain distinct, and a depot code stored as the text `NA` stays `NA`. A blank cell remains missing, and a numeric measurement stays numeric. If Excel only displays the number 7 as `007` through a custom format, its stored value is still 7.
 
+When the respondent identifier is the **printed badge**, request the cell's
+zero padding for the name column. With `--excel-name-padding`, an integer 7
+in a cell formatted `000` creates the agent name `"007"`. The same integer
+formatted `00` creates `"07"`. A text badge is copied literally. An integer
+with the General format becomes its decimal text. Choose a worksheet and give
+the exact source header. Numeric traits such as hours retain their types.
+
+```bash
+ep agents create --from-xlsx staff.xlsx --sheet North --name-field Badge --excel-name-padding --require-unique-names --select district --select hours --output north.ep
+```
+
+The uniqueness check uses the resulting names. If a padded numeric badge
+and a text badge both read `004`, the error reports both worksheet rows.
+Formula badges, fractional numbers and numeric formats other than General or a
+string of zeros require a text identifier column. Use `--check-only` in place
+of `--output` to check a roster before sharing it.
+
 To read a survey in the terminal, print its Markdown questionnaire or save it for review:
 
 ```bash
