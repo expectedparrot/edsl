@@ -863,6 +863,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--inline-options", "inline_questions", multiple=True, metavar="QUESTION", help="Arrange the radio options of a linear scale or multiple-choice question in a horizontal row that wraps on smaller screens. Repeat for additional questions.")
     @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
     @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, metavar="QUESTION", help="Remove this question's JavaScript from the local settings. Repeat for additional questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Not available here: upload with 'ep humanize assets upload', then pass --logo-asset.")
     @click.option("--logo-alt", "logo_alt", default=None, help="Alt text naming the organization the logo identifies, e.g. \"Acme Research logo\".")
@@ -895,6 +896,7 @@ def register(humanize: click.Group) -> None:
         append_css_paths,
         inline_questions,
         javascript_specs,
+        clear_javascript_questions,
         logo_asset,
         logo_file,
         logo_alt,
@@ -952,6 +954,7 @@ def register(humanize: click.Group) -> None:
                 append_css_paths=append_css_paths,
                 inline_questions=inline_questions,
                 javascript_specs=javascript_specs,
+                clear_javascript_questions=clear_javascript_questions,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
                 logo_decorative=logo_decorative,
