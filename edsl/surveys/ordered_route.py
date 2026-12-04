@@ -1,0 +1,322 @@
+"""Follow a survey's rules through one respondent's order of questions.
+
+Rules name questions by their written position. A respondent whose blocks were
+shuffled, or whose sample left questions out, meets those questions in another
+order. This walks the rules in that order:
+
+- A skip rule passes over its own question and goes on to the next one the
+  respondent sees.
+- A stop rule ends the interview, so nothing after it in this order is asked.
+- A jump goes to its target. If the target was left out by sampling, it lands
+  on the next question asked after it in written order.
+
+A question left out by sampling is never asked, and a condition that reads it
+sees no answer (None).
+
+A rule that reads an answer not given yet doesn't fire. Any other error in a
+rule is raised, as in the survey's own navigation, unless ``strict=False``.
+"""
+
+from typing import Any, Iterable, Optional
+
+from .base import EndOfSurvey
+from .exceptions import (
+    SurveyRuleCannotEvaluateError,
+    SurveyRuleCollectionHasNoRulesAtNodeError,
+)
+
+
+class OrderedRoute:
+    """The route through ``survey`` for one respondent's order of questions."""
+
+    def __init__(
+        self,
+        survey,
+        order: Optional[Iterable[str]] = None,
+        unselected: Iterable[str] = (),
+        strict: bool = True,
+    ):
+        self.survey = survey
+        self.strict = strict
+        self.rules = survey.rule_collection
+        self.names = list(survey.question_names)
+        self.written = {name: index for index, name in enumerate(self.names)}
+        self.unselected = set(unselected)
+        self.order = [
+            name
+            for name in (order if order else self.names)
+            if name not in self.unselected
+        ]
+        self.position = {name: index for index, name in enumerate(self.order)}
+        self._limit = 2 * len(self.names) + 2
+
+    def _env(self, answers: dict[str, Any]) -> dict[str, Any]:
+        env = {f"{name}.answer": None for name in self.unselected}
+        env.update(answers)
+        return env
+
+    def _fires(self, rule, env) -> bool:
+        """Whether a rule's condition holds. A missing answer means it doesn't."""
+        try:
+            return bool(rule.evaluate(env))
+        except SurveyRuleCannotEvaluateError as exc:
+            if "is undefined" in str(exc) or not self.strict:
+                return False
+            raise
+        except Exception:
+            if self.strict:
+                raise
+            return False
+
+    def _land(self, target) -> Optional[int]:
+        """Position in this order of a jump target, or None for the end."""
+        if target == EndOfSurvey or not isinstance(target, int):
+            return None
+        for name in self.names[target:]:
+            if name in self.position:
+                return self.position[name]
+        return None
+
+    def _settle(self, position: Optional[int], env) -> Optional[str]:
+        """The first question at or after ``position`` whose before-rules let it be asked."""
+        for _ in range(self._limit):
+            if position is None or position >= len(self.order):
+                return None
+            name = self.order[position]
+            index = self.written[name]
+            target = None
+            for rule in self.rules.applicable_rules(index, before_rule=True):
+                if self._fires(rule, env):
+                    target = rule.next_q
+                    break
+            if target is None:
+                return name
+            if target == EndOfSurvey:
+                return None
+            position = position + 1 if target == index + 1 else self._land(target)
+        return None
+
+    def first(self, answers: dict[str, Any]) -> Optional[str]:
+        """The first question asked, or None if the interview asks nothing."""
+        return self._settle(0, self._env(answers))
+
+    def next(self, current: str, answers: dict[str, Any]) -> Optional[str]:
+        """The question asked after ``current``, or None at the end."""
+        env = self._env(answers)
+        index = self.written[current]
+        try:
+            chosen = self.rules.next_question(index, env)
+            target = chosen.next_q if chosen.priority > -1 else index + 1
+        except SurveyRuleCollectionHasNoRulesAtNodeError:
+            target = index + 1
+        except Exception:
+            if self.strict:
+                raise
+            target = index + 1
+        if target == EndOfSurvey:
+            return None
+        if target == index + 1:
+            position = self.position[current] + 1
+        else:
+            position = self._land(target)
+        return self._settle(position, env)
+
+    def reaches(self, name: str, answers: dict[str, Any]) -> bool:
+        """Whether the respondent is asked ``name``, given the answers so far."""
+        if name not in self.position:
+            return False
+        goal = self.position[name]
+        current = self.first(answers)
+        for _ in range(self._limit):
+            if current is None:
+                return False
+            if current == name:
+                return True
+            if self.position[current] > goal:
+                return False
+            current = self.next(current, answers)
+        return True
+
+
+class RespondentSequence:
+    """One respondent's questions and instructions, for navigation in Humanize.
+
+    Instructions keep their written slots; the question slots are filled in the
+    respondent's order, without the questions sampling left out. EDSL refuses
+    instructions inside a shuffled region, so an instruction just before it
+    shows before whichever question comes first for this respondent. Every
+    decision about which question comes next is made by ``OrderedRoute``.
+    """
+
+    def __init__(self, survey, order=None, unselected=()):
+        from .exceptions import SurveyError
+
+        unselected = list(unselected or ())
+        names = survey.question_names
+        unknown = [name for name in unselected if name not in names]
+        if unknown:
+            raise SurveyError(f"unselected names unknown questions: {unknown}.")
+        if order is not None:
+            asked = [name for name in order if name not in unselected]
+            expected = [name for name in names if name not in unselected]
+            if sorted(asked) != sorted(expected):
+                raise SurveyError(
+                    "order must list every question once, in the order this "
+                    "respondent sees them."
+                )
+        self.survey = survey
+        self.route = OrderedRoute(survey, order, unselected)
+        shown = iter(self.route.order)
+        self.items = []
+        for item in survey._recombined_questions_and_instructions():
+            name = getattr(item, "question_name", None)
+            if name is None:
+                self.items.append(item)
+            elif name not in self.route.unselected:
+                self.items.append(survey._get_question_by_name(next(shown)))
+        self.slot = {self.key(item): index for index, item in enumerate(self.items)}
+
+    @staticmethod
+    def key(item):
+        return getattr(item, "question_name", None) or item.name
+
+    def question(self, name):
+        return EndOfSurvey if name is None else self.survey._get_question_by_name(name)
+
+    def resolve(self, item):
+        """The question or instruction named or given as ``item``."""
+        from .exceptions import SurveyError
+
+        if item is None:
+            return None
+        name = item if isinstance(item, str) else self.key(item)
+        if name not in self.slot:
+            raise SurveyError(f"Item name {name} not found in this respondent's survey.")
+        return self.items[self.slot[name]]
+
+    def is_question(self, item):
+        return hasattr(item, "question_name")
+
+    def next_item(self, current, answers):
+        """The next question or instruction after ``current``."""
+        answers = answers or {}
+        current = self.resolve(current)
+        if current is None:
+            position = -1
+            target = self.route.first(answers)
+        elif self.is_question(current):
+            position = self.slot[current.question_name]
+            target = self.route.next(current.question_name, answers)
+        else:
+            # An instruction can sit inside a jump. Resume from the last
+            # question answered before it, and land at or after the instruction.
+            position = self.slot[current.name]
+            previous = next(
+                (
+                    item.question_name
+                    for item in reversed(self.items[:position])
+                    if self.is_question(item)
+                    and f"{item.question_name}.answer" in answers
+                ),
+                None,
+            )
+            target = (
+                self.route.next(previous, answers)
+                if previous is not None
+                else self.route.first(answers)
+            )
+            while target is not None and self.slot[target] < position:
+                target = self.route.next(target, answers)
+
+        # Show instructions on the way to the next question. At the end only an
+        # instruction directly after the current item belongs to this sequence.
+        if target is None:
+            following = self.items[position + 1 : position + 2]
+        else:
+            following = self.items[position + 1 : self.slot[target]]
+        for item in following:
+            if not self.is_question(item):
+                return item
+        return self.question(target)
+
+    def _settle_from(self, name_or_none, answers):
+        """The first question asked at or after a question's place in this order."""
+        if name_or_none is None:
+            return None
+        env = self.route._env(answers)
+        return self.route._settle(self.route.position[name_or_none], env)
+
+    def next_page(self, current_group, answers, include_instructions=True):
+        """The next page, as ``Survey.next_group`` returns it."""
+        from .exceptions import SurveyError
+
+        answers = answers or {}
+        survey = self.survey
+        groups = survey.question_groups
+        members = {
+            group: [n for n in self.route.order if start <= survey.question_name_to_index[n] <= end]
+            for group, (start, end) in groups.items()
+        }
+        group_of = {n: group for group, page in members.items() for n in page}
+
+        if current_group is None:
+            start = 0
+            target = self.route.first(answers)
+        else:
+            if current_group not in groups:
+                raise SurveyError(f"Group name {current_group!r} not found in survey.")
+            page = members[current_group]
+            reached = [n for n in page if self.route.reaches(n, answers)]
+            last = reached[-1] if reached else (page[-1] if page else None)
+            if last is None:
+                start, target = 0, self.route.first(answers)
+            else:
+                start = self.slot[last] + 1
+                target = self.route.next(last, answers) if reached else self._after(page, answers)
+
+        while target is not None:
+            group = group_of.get(target)
+            if group is None:
+                # Page mode shows grouped questions only.
+                target = self.route.next(target, answers)
+                continue
+            page = members[group]
+            visible = []
+            question = target
+            while question is not None and group_of.get(question) == group:
+                visible.append(question)
+                position = self.route.position[question] + 1
+                question = (
+                    self.route.order[position] if position < len(self.route.order) else None
+                )
+                question = self._settle_from(question, answers)
+            if visible:
+                end = self.slot[page[-1]]
+                items = []
+                for item in self.items[start : end + 1]:
+                    if self.is_question(item):
+                        if item.question_name in visible:
+                            items.append(item)
+                    elif include_instructions:
+                        items.append(item)
+                return {
+                    "group_name": group,
+                    "items": items,
+                    "question_names": visible,
+                    "is_end": False,
+                }
+            target = self._after(page, answers)
+
+        return {
+            "group_name": None,
+            "items": [EndOfSurvey],
+            "question_names": [],
+            "is_end": True,
+        }
+
+    def _after(self, page, answers):
+        """The first question asked after the last slot of a page."""
+        position = self.route.position[page[-1]] + 1
+        if position >= len(self.route.order):
+            return None
+        return self._settle_from(self.route.order[position], answers)
