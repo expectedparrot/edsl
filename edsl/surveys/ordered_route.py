@@ -12,11 +12,18 @@ order. This walks the rules in that order:
 
 A question left out by sampling is never asked, and a condition that reads it
 sees no answer (None).
+
+A rule that reads an answer not given yet doesn't fire. Any other error in a
+rule is raised, as in the survey's own navigation, unless ``strict=False``.
 """
 
 from typing import Any, Iterable, Optional
 
 from .base import EndOfSurvey
+from .exceptions import (
+    SurveyRuleCannotEvaluateError,
+    SurveyRuleCollectionHasNoRulesAtNodeError,
+)
 
 
 class OrderedRoute:
@@ -27,8 +34,10 @@ class OrderedRoute:
         survey,
         order: Optional[Iterable[str]] = None,
         unselected: Iterable[str] = (),
+        strict: bool = True,
     ):
         self.survey = survey
+        self.strict = strict
         self.rules = survey.rule_collection
         self.names = list(survey.question_names)
         self.written = {name: index for index, name in enumerate(self.names)}
@@ -45,6 +54,19 @@ class OrderedRoute:
         env = {f"{name}.answer": None for name in self.unselected}
         env.update(answers)
         return env
+
+    def _fires(self, rule, env) -> bool:
+        """Whether a rule's condition holds. A missing answer means it doesn't."""
+        try:
+            return bool(rule.evaluate(env))
+        except SurveyRuleCannotEvaluateError as exc:
+            if "is undefined" in str(exc) or not self.strict:
+                return False
+            raise
+        except Exception:
+            if self.strict:
+                raise
+            return False
 
     def _land(self, target) -> Optional[int]:
         """Position in this order of a jump target, or None for the end."""
@@ -64,12 +86,9 @@ class OrderedRoute:
             index = self.written[name]
             target = None
             for rule in self.rules.applicable_rules(index, before_rule=True):
-                try:
-                    if rule.evaluate(env):
-                        target = rule.next_q
-                        break
-                except Exception:
-                    continue
+                if self._fires(rule, env):
+                    target = rule.next_q
+                    break
             if target is None:
                 return name
             if target == EndOfSurvey:
@@ -88,7 +107,11 @@ class OrderedRoute:
         try:
             chosen = self.rules.next_question(index, env)
             target = chosen.next_q if chosen.priority > -1 else index + 1
+        except SurveyRuleCollectionHasNoRulesAtNodeError:
+            target = index + 1
         except Exception:
+            if self.strict:
+                raise
             target = index + 1
         if target == EndOfSurvey:
             return None

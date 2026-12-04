@@ -9,6 +9,8 @@ has to name the order it is about.
 
 import json
 
+import pytest
+
 from click.testing import CliRunner
 
 from edsl import QuestionFreeText, Survey
@@ -401,3 +403,64 @@ def test_a_case_whose_block_order_and_question_order_disagree_is_refused(tmp_pat
     assert code == 2
     assert result["error"]["code"] == "INVALID_PATH_CASES"
     assert "'conflicting'" in result["error"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Broken rules and selectors a survey can't produce
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "add_rule",
+    [
+        lambda s: s.add_stop_rule("intro", "{{ intro.answer }} > 0"),
+        lambda s: s.add_skip_rule("b1", "{{ intro.answer }} > 0"),
+    ],
+)
+def test_a_rule_that_cannot_be_evaluated_fails_the_case(tmp_path, add_rule):
+    # Comparing the answer "yes" with 0 is an error, not a missing answer, so
+    # the case must not pass as if the rule weren't there.
+    survey = add_rule(questionnaire(*NAMES)).randomize_block_order("blocks", BLOCKS)
+    code, result = check(
+        survey,
+        tmp_path,
+        [
+            {
+                "name": "broken rule",
+                "block_order": {"blocks": ["A", "B"]},
+                "answers": {"intro": "yes"},
+                "expected_path": NAMES,
+            }
+        ],
+    )
+    assert code == 5
+    assert "Could not evaluate" in result["error"]["details"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        {"block_order": {"blocks": ["B", "A"]}},
+        {"question_order": ["intro", "b1", "a1", "a2", "debrief"]},
+        {"sampled_questions": ["a1"]},
+    ],
+)
+def test_a_survey_without_randomization_refuses_cases_that_name_an_order(
+    tmp_path, selector
+):
+    code, result = check(
+        questionnaire(*NAMES),
+        tmp_path,
+        [{"name": "stale", "answers": {}, "expected_path": NAMES, **selector}],
+    )
+    assert code == 2
+    assert result["error"]["code"] == "INVALID_PATH_CASES"
+
+
+def test_a_survey_without_randomization_accepts_its_written_question_order(tmp_path):
+    code, result = check(
+        questionnaire(*NAMES),
+        tmp_path,
+        [{"name": "written", "question_order": NAMES, "answers": {}, "expected_path": NAMES}],
+    )
+    assert code == 0, result
