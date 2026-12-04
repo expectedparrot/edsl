@@ -55,6 +55,7 @@ def test_complete_objects_across_histories_and_formats(tmp_path, monkeypatch):
     assert same["matches"] and same["difference_count"] == 0
     expected = {
         "path": ["agent_list", 3, "traits_presentation_template"],
+        "agent_names": {"reference": "K19", "candidate": "K19"},
         "before": "{{ role }}",
         "after": "{{ desk }}",
     }

@@ -262,6 +262,7 @@ def agents(ctx):
 
     \b
     Examples:
+      ep compare approved-panel.ep proposed-panel.ep
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep

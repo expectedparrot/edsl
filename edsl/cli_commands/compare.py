@@ -78,6 +78,18 @@ def _differences(before, after, path=()):
         yield change
 
 
+def _agent_names(path, before, after):
+    if len(path) < 2 or path[0] != "agent_list" or not isinstance(path[1], int):
+        return {}
+    index = path[1]
+    names = {}
+    for side, definition in (("reference", before), ("candidate", after)):
+        rows = definition["agent_list"]
+        if index < len(rows) and rows[index].get("name") is not None:
+            names[side] = _preview(rows[index]["name"])
+    return {"agent_names": names} if names else {}
+
+
 @click.command(
     short_help="Compare complete saved EDSL definitions, including entry order and settings."
 )
@@ -102,7 +114,8 @@ def compare(reference, candidates, max_differences, require_match):
 
     Paths in the report use field names and zero-based list positions. Added or removed
     subtrees count once. Lists are compared in order. A missing field is distinct
-    from a field whose value is null.
+    from a field whose value is null. The comparison uses each object's standard
+    JSON export. Git history and optional runtime diagnostics are outside its scope.
     """
     reference_type, before = _read_definition(reference)
     comparisons = []
@@ -123,6 +136,8 @@ def compare(reference, candidates, max_differences, require_match):
         else:
             for count, change in enumerate(_differences(before, after), start=1):
                 if count <= max_differences:
+                    if reference_type == "AgentList":
+                        change.update(_agent_names(change["path"], before, after))
                     examples.append(change)
         comparisons.append(
             {
