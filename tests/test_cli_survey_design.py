@@ -292,3 +292,57 @@ def test_instruction_scope_survives_reopening_and_preserves_blind_questions(tmp_
             ok=False,
         )
         assert revised.read_bytes() == before
+
+
+def test_update_instruction_reuses_name_and_preserves_other_scopes(tmp_path):
+    from edsl import ChangeInstruction
+
+    a, b, c, d = [choice(name, name.upper()) for name in "abcd"]
+    source = tmp_path / "source.ep"
+    destination = tmp_path / "updated.ep"
+    cue = Instruction("period", "Monthly.", preamble="Recall window")
+    survey = Survey([
+        Instruction("units", "Use litres."), a, b, cue, c,
+        ChangeInstruction(drop=["period", "units"]), d,
+    ])
+    survey.add_targeted_memory("d", "b")
+    survey.add_stop_rule("a", "{{ a.answer }} == 'No'")
+    survey.git.save(source, sync_coop=False)
+    source_bytes = source.read_bytes()
+    receipt = invoke("update-instruction", source, "period", "--text", "Weekly.",
+                     "--for-question", "c", "--for-question", "a", "-o", destination)
+    assert receipt["instruction_questions"] == ["a", "c"]
+    revised = Survey.git.load(destination, sync_coop=False)
+    assert list(revised._instruction_names_to_instructions).count("period") == 1
+    for question, names in zip("abcd", [["units", "period"], ["units"], ["units", "period"], []]):
+        assert [i.name for i in revised._relevant_instructions(question)] == names
+    assert revised._instruction_names_to_instructions["period"].preamble == "Recall window"
+    assert revised.memory_plan.to_dict() == survey.memory_plan.to_dict()
+    assert revised.rule_collection.to_dict() == survey.rule_collection.to_dict()
+    assert source.read_bytes() == source_bytes
+
+    # Scope-only edits are safe to repeat and never append another marker chain.
+    before = revised.to_dict()
+    invoke("update-instruction", destination, "period", "--for-question", "a", "--for-question", "c")
+    assert Survey.git.load(destination, sync_coop=False).to_dict() == before
+
+
+def test_wording_only_update_preserves_placement_and_rejects_invalid_edits(tmp_path):
+    from edsl import ChangeInstruction
+
+    source = tmp_path / "source.ep"
+    path = tmp_path / "wording.txt"
+    path.write_text("Use seven days.")
+    cue = Instruction("period", "Use a month.")
+    survey = Survey([cue, choice("a", "A"), ChangeInstruction(drop=["period"]), choice("b", "B"),
+                     ChangeInstruction(keep=["period"]), choice("c", "C")])
+    survey.git.save(source, sync_coop=False)
+    receipt = invoke("update-instruction", source, "period", "--text", path, "--preamble", "Period")
+    assert receipt["instruction_questions"] == ["a", "c"]
+    expected = survey.to_dict()
+    expected["questions"][0].update(text="Use seven days.", preamble="Period")
+    assert Survey.git.load(source, sync_coop=False).to_dict() == expected
+    saved = source.read_bytes()
+    for args in [("a", "--text", "oops"), ("period",), ("period", "--for-question", "unknown")]:
+        invoke("update-instruction", source, *args, ok=False)
+        assert source.read_bytes() == saved

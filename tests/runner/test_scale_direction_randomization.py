@@ -240,6 +240,11 @@ def test_cli_sets_and_clears_scale_direction_policy(tmp_path):
     )
 
     assert configured.exit_code == 0, configured.output
+    evidence = json.loads(configured.output)["data"]["scale_direction_results"]
+    assert evidence["human_assignment_unit"] == "human_response"
+    assert evidence["model_assignment_unit"] == "agent_scenario_iteration"
+    shown = runner.invoke(app, ["surveys", "show", str(survey_path)])
+    assert json.loads(shown.output)["data"]["scale_direction_results"] == evidence
     assert Survey.from_dict(
         json.loads(survey_path.read_text())
     ).scale_direction_randomization
@@ -258,6 +263,7 @@ def test_cli_sets_and_clears_scale_direction_policy(tmp_path):
     )
 
     assert cleared.exit_code == 0, cleared.output
+    assert "scale_direction_results" not in json.loads(cleared.output)["data"]
     assert (
         Survey.from_dict(
             json.loads(survey_path.read_text())

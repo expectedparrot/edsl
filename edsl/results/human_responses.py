@@ -73,6 +73,10 @@ class HumanResponseRow(BaseModel):
     agent_traits_json_string: Optional[str] = None
     # JSON of the scenario the respondent saw.
     scenario_json_string: Optional[str] = None
+    # JSON of what the response's randomization drew, under the keys of the Result's
+    # randomization record (such as scale_directions). Merged into the record built
+    # from the entries, its keys winning.
+    randomization_json_string: Optional[str] = None
 
     @classmethod
     def coerce(cls, row: Union["HumanResponseRow", Mapping[str, object]]) -> "HumanResponseRow":
@@ -93,6 +97,9 @@ class HumanResponseRow(BaseModel):
         if self.scenario_json_string is None:
             return None
         return JSON_OBJECT.validate_json(self.scenario_json_string)
+
+    def randomization(self) -> dict[str, JsonValue]:
+        return JSON_OBJECT.validate_json(self.randomization_json_string or "{}")
 
 
 class HumanResponsesBuilder:
@@ -162,9 +169,10 @@ class HumanResponsesBuilder:
                         entry.voice_recordings
                     )
                     raw_model_response[f"{qn}_voice_option"] = entry.voice_option
-                attributes[qn] = dict(question_attributes[qn])
-                if entry.question_options is not None:
-                    attributes[qn]["question_options"] = entry.question_options
+                attributes[qn] = {
+                    **question_attributes[qn],
+                    "question_options": None if entry.question_presented is False else entry.question_options,
+                }
                 if entry.question_presented is True and entry.question_options is not None:
                     presented_options[qn] = entry.question_options
                 exposure_events[qn] = {
@@ -196,6 +204,8 @@ class HumanResponsesBuilder:
                     survey=survey,
                     question_to_attributes=attributes,
                     comments_dict=comments,
+                    # The row's own record wins over what is derived here: it is what
+                    # was actually drawn.
                     randomization={
                         "schema_version": 1,
                         "design_version": 1,
@@ -211,6 +221,7 @@ class HumanResponsesBuilder:
                             for qn, event in exposure_events.items()
                             if event["presented"] is False
                         ],
+                        **row.randomization(),
                     },
                     # No indices: Results would write its own position into
                     # agent.agent_index over the respondent's agent_index trait.

@@ -217,6 +217,10 @@ def register(humanize: click.Group) -> None:
     def humanize_css(ctx):
         """Manage survey CSS. For a horizontal radio scale, use schema create --inline-options QUESTION.
 
+        Style question wording with .edsl-question-text and choice labels with
+        .edsl-option-label. For the available selectors, run ep skills show
+        edsl-human-survey-css.
+
         For local settings, use ep humanize schema create --survey survey.ep
         --base-schema approved.json --append-css designer.css -o pilot.json.
         """
@@ -884,10 +888,11 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet with this file.")
+    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
     @click.option("--inline-options", "inline_questions", multiple=True, metavar="QUESTION", help="Arrange the radio options of a linear scale or multiple-choice question in a horizontal row that wraps on smaller screens. Repeat for additional questions.")
     @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
+    @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, metavar="QUESTION", help="Remove this question's JavaScript from the local settings. Repeat for additional questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Not available here: upload with 'ep humanize assets upload', then pass --logo-asset.")
     @click.option("--logo-alt", "logo_alt", default=None, help="Alt text naming the organization the logo identifies, e.g. \"Acme Research logo\".")
@@ -920,6 +925,7 @@ def register(humanize: click.Group) -> None:
         append_css_paths,
         inline_questions,
         javascript_specs,
+        clear_javascript_questions,
         logo_asset,
         logo_file,
         logo_alt,
@@ -939,6 +945,7 @@ def register(humanize: click.Group) -> None:
           ep humanize schema create --survey survey.ep --interview-mode interview=both --text-language interview=spanish --voice-language interview=spanish
           ep humanize schema create --survey survey.ep --logo-asset <asset-uuid> --logo-alt "Acme Research logo"
           ep humanize schema create --survey survey.ep --javascript rating:question.ready=rating.js --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema pilot.json.gz --clear-javascript rating --output public.json
         """
         _validate_logo_flags(
             allow_logo_file=False,
@@ -977,6 +984,7 @@ def register(humanize: click.Group) -> None:
                 append_css_paths=append_css_paths,
                 inline_questions=inline_questions,
                 javascript_specs=javascript_specs,
+                clear_javascript_questions=clear_javascript_questions,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
                 logo_decorative=logo_decorative,
@@ -1190,6 +1198,11 @@ def register(humanize: click.Group) -> None:
     @click.option("--include-previews", is_flag=True, default=False, help="Also include events from preview links, each marked is_preview.")
     def humanize_events(human_survey_uuid, after, limit, fetch_all, output_path, count_only, include_previews):
         """Get the events a human survey's custom JavaScript logged, oldest first.
+
+        A question hook records an event with ep.log(eventName, payload). Each
+        downloaded event includes its question_name and response_uuid so you can
+        associate it with the respondent's answers. For a hook example, run
+        ep skills show edsl-human-survey-javascript --reference references/detailed-guide.md.
 
         Events from preview links are left out unless --include-previews. Each result
         carries next_cursor: pass it back as --after, with the same --include-previews,
@@ -1919,8 +1932,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="CSS file to store in survey.custom_css.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="Replace the deployed stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
     @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, help="Question whose JavaScript to remove. Repeat for multiple questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Image to upload and use as the logo, in one step.")
