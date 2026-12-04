@@ -148,3 +148,23 @@ def test_unsupported_excel_badge_reports_row_before_saving(tmp_path, value, fmt)
     assert result.exit_code == 5, result.output
     assert "row 2" in json.loads(result.output)["error"]["message"]
     assert not path.exists()
+
+
+def test_badge_import_reads_past_stale_worksheet_dimensions(workbook, tmp_path):
+    from zipfile import ZipFile
+
+    copied = tmp_path / "stale-range.xlsx"
+    with ZipFile(workbook) as source, ZipFile(copied, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "xl/worksheets/sheet2.xml":
+                assert b'<dimension ref="A1:E3"' in data
+                data = data.replace(b'<dimension ref="A1:E3"', b'<dimension ref="A1:A1"')
+            target.writestr(entry, data)
+    path = tmp_path / "panel.ep"
+    result = CliRunner().invoke(app, [
+        "agents", "create", "--from-xlsx", str(copied), "--sheet", "Approved",
+        "--name-field", "visit", "--excel-name-padding", "--output", str(path),
+    ])
+    assert result.exit_code == 0, result.output
+    assert AgentList.git.load(path, sync_coop=False).names[0] == "001"
