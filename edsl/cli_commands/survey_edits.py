@@ -305,8 +305,8 @@ def register(group):
                         "message": "Respondent wording needs review after the option rename.",
                         "suggestion": (
                             "Inspect the fields in data.option_rename.wording_to_review. "
-                            "For an answer_label_comparison, change the comparison to use the new label. "
-                            "Preserve the wording shown to respondents and rehearse both answers."
+                            "Check comparisons to the old label, including through local aliases. "
+                            "Preserve participant-facing text. Verify both answers with ep surveys check-wording SURVEY --answers JSON --expect QUESTION TEXT."
                         ),
                     })
                 _output_saved_survey(survey, saved, warnings=warnings, option_rename=receipt)

@@ -606,3 +606,12 @@ def test_rename_option_locates_wording_without_rewriting_approved_copy(tmp_path)
     assert stored["method"].question_text == other
     wording, _ = describe_survey_context(stored, {}, {"pickup":"Desk", "returns":"Counter"})
     assert wording["rendered_question_texts"]["signage"] == "Use the locker."
+
+
+def test_choice_wording_review_finds_local_alias_without_flagging_independent_question():
+    from edsl.cli_commands.option_wording import option_wording_reviews
+    item = {"question_name": "when", "question_text": "{% set picks = channels.answer %}{% if 'Call' in picks %}Call 4{% endif %}"}
+    independent = {**item, "question_name":"other", "question_text":item["question_text"].replace("channels.answer", "reminder.answer")}
+    assert option_wording_reviews([item, independent], "channels", "Call") == [
+        {"item":"when", "field":"question_text", "line":1, "reason":"possible_alias_comparison"}
+    ]

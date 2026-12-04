@@ -237,10 +237,19 @@ For a wording change to one fixed answer, `rename-option` updates the label in i
 original slot, preserves a pin on that choice, and updates direct equality or
 membership routing comparisons for that question. The same words on another
 question keep their meaning. The JSON receipt lists the changed rules and any
-rules referencing the question that still contain the old label as a literal. The `wording_to_review` list gives the item, field and line of Jinja comparisons
-that still test the old label in wording, choices or instructions. Update the
-comparison while keeping the approved wording. Check custom expressions, then run
-`ep surveys check-paths` on the saved revision.
+rules referencing the question that still contain the old label as a literal.
+The `wording_to_review` list identifies Jinja comparisons by item, field and line.
+A `possible_alias_comparison` uses a variable assigned from the earlier answer.
+Review the comparison while keeping the approved wording. To check what a
+participant sees after a particular answer, run:
+
+```bash
+ep surveys check-wording revised.ep --answers '{"method":"Staffed desk"}' --expect followup "Did the Counter 4 sign match your ticket?"
+```
+
+Repeat with another answer to exercise the other branch. Use `--schema web.json`
+for specific browser settings, or `--cases approved.json` to run a saved suite.
+Use `ep surveys check-paths` to verify which questions appear.
 
 
 Repeated `--option` flags supply the complete ordered choice list. For typed values or other question fields, pass a JSON object or filename with `--patch`. Renaming updates references inside the survey, including answer piping, memory, and skip rules. Review any separate settings files or scripts that refer to the old name.
