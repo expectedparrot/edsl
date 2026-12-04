@@ -179,17 +179,17 @@ class EditSurvey:
             raise SurveyCreationError(f"Index {index} is less than 0.")
 
         plan = getattr(self.survey, "_question_order", {})
-        if "block_order" in plan:
-            moving = plan["block_order"]["blocks"]
+        for policy in plan.get("block_order", []):
             positions = [
                 self.survey.question_name_to_index[q]
                 for block in plan["blocks"]
-                if block["name"] in moving
+                if block["name"] in policy["blocks"]
                 for q in block["questions"]
             ]
             if min(positions) < index <= max(positions):
                 raise SurveyError(
-                    "Inserting a question here would split the whole-block order."
+                    "Inserting a question here would split block order "
+                    f"{policy['name']!r}."
                 )
 
         interior_insertion = index != len(self.survey.questions)
@@ -283,7 +283,9 @@ class EditSurvey:
     def _remove_randomization_target(self, name: str) -> None:
         survey = self.survey
         order = survey.question_order
-        moving = order.get("block_order", {}).get("blocks", [])
+        moving = {
+            block for policy in order.get("block_order", []) for block in policy["blocks"]
+        }
         for block in order["blocks"]:
             if block["name"] in moving and block["questions"] == [name]:
                 raise SurveyError(

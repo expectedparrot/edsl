@@ -848,6 +848,7 @@ class RenderWorker:
                         cached_question_index_map=cached_question_index_map,
                         cached_answers=cached_answers,
                         cached_task_def=task_def,
+                        cached_interview_def=interview_defs.get(interview_id),
                     )
                 except Exception as skip_exc:
                     # Defense-in-depth: skip-rule evaluation must never take down

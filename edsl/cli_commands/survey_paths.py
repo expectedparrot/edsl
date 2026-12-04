@@ -1,6 +1,8 @@
 """Replay brief-derived expectations against a local Survey's routing rules."""
 
 import json
+from itertools import combinations, permutations, product
+from math import comb, factorial, prod
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from edsl.cli_shared import EXIT_USAGE, EXIT_VALIDATION, error, output
 from edsl.surveys.base import EndOfSurvey
+from edsl.surveys.block_order import arrange
+from edsl.surveys.ordered_route import OrderedRoute
+
+# A case that leaves the order open is checked in every permitted order, up to
+# this many. Past it, the case must name the order it is about.
+MAX_ROUTES = 24
 
 
 class PathCase(BaseModel):
@@ -18,6 +26,9 @@ class PathCase(BaseModel):
     answers: dict[str, Any] = Field(default_factory=dict)
     scenario: dict[str, Any] = Field(default_factory=dict)
     agent: dict[str, Any] = Field(default_factory=dict)
+    block_order: dict[str, list[str]] | list[str] | None = None
+    question_order: list[str] | None = None
+    sampled_questions: list[str] | None = None
 
 
 class PathSuite(BaseModel):
@@ -26,11 +37,231 @@ class PathSuite(BaseModel):
     cases: list[PathCase] = Field(min_length=1)
 
 
-def _replay(survey, case, routing_inputs):
+class _WrittenRoute:
+    """The survey's own navigation, for a survey asked in written order."""
+
+    def __init__(self, survey):
+        self.survey = survey
+
+    def _name(self, question):
+        return None if question == EndOfSurvey else question.question_name
+
+    def first(self, context):
+        question = self.survey.next_question()
+        if (
+            question != EndOfSurvey
+            and self.survey.rule_collection.skip_question_before_running(0, context)
+        ):
+            question = self.survey.next_question(question, context)
+        return self._name(question)
+
+    def next(self, current, context):
+        return self._name(self.survey.next_question(current, context))
+
+
+class _CaseError(ValueError):
+    def __init__(self, message, suggestion):
+        super().__init__(message)
+        self.suggestion = suggestion
+
+
+def _routes(survey, case):
+    """Each order or sample the case is checked in: (labels, OrderedRoute).
+
+    A case can fix the block orders, the full question order, or the sample.
+    Whatever it leaves open is checked in every permitted way, up to
+    MAX_ROUTES; past that the case must say which one it means.
+    """
+    plan = survey.question_order
+    names = survey.question_names
+    policies = {policy["name"]: policy for policy in plan.get("block_order", [])}
+    sampling = survey.question_sampling
+    shuffled_blocks = [b for b in plan["blocks"] if b["method"] == "permute"]
+    members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
+
+    def check_sequence(order_name, sequence):
+        policy = policies[order_name]
+        if sorted(sequence) != sorted(policy["blocks"]):
+            raise _CaseError(
+                f"Case {case.name!r} has {order_name} order {sequence}; it must list "
+                f"each of {policy['blocks']} once.",
+                "Name every block exactly once.",
+            )
+        allowed = policy["allowed_orders"]
+        if allowed is not None and list(sequence) not in allowed:
+            raise _CaseError(
+                f"Case {case.name!r} has {order_name} order {sequence}, which the "
+                "survey's allowed_orders don't include.",
+                f"Use one of {allowed}.",
+            )
+
+    named = {}
+    if case.block_order is not None:
+        if not policies:
+            raise _CaseError(
+                f"Case {case.name!r} gives block_order, but the survey doesn't move whole blocks.",
+                "Remove block_order from the case.",
+            )
+        if isinstance(case.block_order, list):
+            if len(policies) > 1:
+                raise _CaseError(
+                    f"Case {case.name!r} gives block_order as a list, but the survey "
+                    f"has {len(policies)} block orders.",
+                    "Give block_order as a mapping of order name to blocks, for "
+                    + ", ".join(policies)
+                    + ".",
+                )
+            named = {next(iter(policies)): list(case.block_order)}
+        else:
+            unknown = [n for n in case.block_order if n not in policies]
+            if unknown:
+                raise _CaseError(
+                    f"Case {case.name!r} names block order {unknown[0]!r}, which the "
+                    "survey doesn't have.",
+                    f"Use the survey's block orders: {', '.join(policies)}.",
+                )
+            named = {n: list(seq) for n, seq in case.block_order.items()}
+        for order_name, sequence in named.items():
+            check_sequence(order_name, sequence)
+
+    if case.question_order is not None:
+        order = list(case.question_order)
+        if sorted(order) != sorted(names):
+            raise _CaseError(
+                f"Case {case.name!r}: question_order must list every question once.",
+                "List each question in the order the respondent sees it.",
+            )
+        drawn = {
+            order_name: sorted(
+                policy["blocks"],
+                key=lambda b: min(order.index(q) for q in members_of[b]),
+            )
+            for order_name, policy in policies.items()
+        }
+        for order_name, sequence in drawn.items():
+            check_sequence(order_name, sequence)
+            if order_name in named and named[order_name] != sequence:
+                raise _CaseError(
+                    f"Case {case.name!r}: block_order gives {order_name} as "
+                    f"{named[order_name]}, but question_order puts its blocks in "
+                    f"the order {sequence}.",
+                    "Make them agree, or give only question_order.",
+                )
+        shuffled = {
+            b["name"]: [q for q in order if q in b["questions"]] for b in shuffled_blocks
+        }
+        if arrange(plan, names, shuffled, drawn) != order:
+            raise _CaseError(
+                f"Case {case.name!r}: question_order isn't an order this survey can produce.",
+                "Keep fixed questions in place and blocks together.",
+            )
+        orders = [(drawn, shuffled)]
+        open_orders = []
+        order_count = 1
+    else:
+        open_orders = [n for n in policies if n not in named]
+        order_count = prod(
+            len(policies[n]["allowed_orders"])
+            if policies[n]["allowed_orders"] is not None
+            else factorial(len(policies[n]["blocks"]))
+            for n in open_orders
+        ) * prod(factorial(len(b["questions"])) for b in shuffled_blocks)
+
+    if case.sampled_questions is not None:
+        if not sampling:
+            raise _CaseError(
+                f"Case {case.name!r} gives sampled_questions, but the survey doesn't sample.",
+                "Remove sampled_questions from the case.",
+            )
+        picked = list(case.sampled_questions)
+        eligible = sampling["eligible_questions"]
+        if (
+            len(set(picked)) != len(picked)
+            or not set(picked) <= set(eligible)
+            or len(picked) != sampling["sample_size"]
+            or not set(sampling["required_questions"]) <= set(picked)
+        ):
+            raise _CaseError(
+                f"Case {case.name!r} has sampled_questions {picked}; it must be "
+                f"{sampling['sample_size']} of {eligible}, including "
+                f"{sampling['required_questions']}.",
+                "Name a sample the survey can draw.",
+            )
+        sample_count = 1
+    elif sampling:
+        required = list(sampling["required_questions"])
+        optional = [q for q in sampling["eligible_questions"] if q not in required]
+        extra = sampling["sample_size"] - len(required)
+        sample_count = comb(len(optional), extra)
+    else:
+        sample_count = 1
+
+    total = order_count * sample_count
+    if total > MAX_ROUTES:
+        missing = []
+        if open_orders:
+            missing.append(
+                '"block_order" for '
+                + ", ".join(f"{n} (e.g. {policies[n]['blocks']})" for n in open_orders)
+            )
+        if shuffled_blocks and case.question_order is None:
+            missing.append('"question_order", listing every question in order')
+        if sampling and case.sampled_questions is None:
+            missing.append(f'"sampled_questions", {sampling["sample_size"]} of {sampling["eligible_questions"]}')
+        raise _CaseError(
+            f"Case {case.name!r} doesn't say which order to check, and this survey "
+            f"has {total} possible orders.",
+            "Add " + " or ".join(missing) + ".",
+        )
+
+    if case.question_order is None:
+        order_options = []
+        for order_name, policy in policies.items():
+            if order_name in named:
+                sequences = [named[order_name]]
+            elif policy["allowed_orders"] is not None:
+                sequences = [list(o) for o in policy["allowed_orders"]]
+            else:
+                sequences = [list(o) for o in permutations(policy["blocks"])]
+            order_options.append([(order_name, seq) for seq in sequences])
+        shuffle_options = [
+            [(b["name"], list(p)) for p in permutations(b["questions"])]
+            for b in shuffled_blocks
+        ]
+        orders = [
+            (dict(drawn), dict(choice))
+            for drawn in product(*order_options)
+            for choice in product(*shuffle_options)
+        ]
+    if case.sampled_questions is not None:
+        samples = [list(case.sampled_questions)]
+    elif sampling:
+        samples = [required + list(more) for more in combinations(optional, extra)]
+    else:
+        samples = [None]
+
+    routes = []
+    for drawn, shuffled in orders:
+        order = arrange(plan, names, shuffled, drawn) if plan["blocks"] else names
+        for sample in samples:
+            labels = {}
+            if policies:
+                labels["block_order"] = drawn
+            if shuffled_blocks or case.question_order is not None:
+                labels["question_order"] = order
+            unselected = ()
+            if sample is not None:
+                labels["sampled_questions"] = sample
+                unselected = [q for q in sampling["eligible_questions"] if q not in sample]
+            routes.append((labels, OrderedRoute(survey, order, unselected)))
+    return routes
+
+
+def _replay(survey, case, routing_inputs, route, labels=None):
     context = {f"scenario.{k}": v for k, v in case.scenario.items()}
     context.update({f"agent.{k}": v for k, v in case.agent.items()})
     visited = []
-    record = {"name": case.name, "passed": False, "visited": visited}
+    record = {"name": case.name, "passed": False, "visited": visited, **(labels or {})}
 
     unknown = case.answers.keys() - set(survey.question_names) - set(case.expected_path)
     if unknown:
@@ -40,16 +271,10 @@ def _replay(survey, case, routing_inputs):
         }
 
     try:
-        question = survey.next_question()
-        if (
-            question != EndOfSurvey
-            and survey.rule_collection.skip_question_before_running(0, context)
-        ):
-            question = survey.next_question(question, context)
+        actual = route.first(context)
 
         # Compare the end as a final step; a matching prefix alone cannot pass.
         for expected in [*case.expected_path, None]:
-            actual = None if question == EndOfSurvey else question.question_name
             previous = visited[-1] if visited else None
             if actual is not None:
                 visited.append(actual)
@@ -74,7 +299,7 @@ def _replay(survey, case, routing_inputs):
                     **record,
                     "message": f"Supply an answer for routing input {actual!r}.",
                 }
-            question = survey.next_question(question, context)
+            actual = route.next(actual, context)
     except Exception as exc:
         return {
             **record,
@@ -104,21 +329,33 @@ def check_question_paths(survey, cases_path: Path):
             EXIT_USAGE,
         )
 
-    if survey.question_order.get("blocks") or survey.question_sampling:
-        error(
-            "UNSUPPORTED_ROUTING",
-            "The survey assigns randomized question order or samples questions.",
-            "Use check-paths for fixed-order, question-level routing.",
-            EXIT_USAGE,
-        )
-
     names = survey.question_names
     routing_inputs = {
         names[index]
         for rule in survey.rule_collection
         for index in rule.named_questions_by_index
     }
-    checked = [_replay(survey, case, routing_inputs) for case in suite.cases]
+
+    if not (survey.question_order.get("blocks") or survey.question_sampling):
+        written = _WrittenRoute(survey)
+        checked = [
+            _replay(survey, case, routing_inputs, written) for case in suite.cases
+        ]
+    else:
+        try:
+            routes = [_routes(survey, case) for case in suite.cases]
+        except _CaseError as exc:
+            error("INVALID_PATH_CASES", str(exc), exc.suggestion, EXIT_USAGE)
+        checked = []
+        for case, case_routes in zip(suite.cases, routes):
+            # The case must hold in every order it covers; report the first
+            # order where it doesn't.
+            replays = [
+                _replay(survey, case, routing_inputs, route, labels)
+                for labels, route in case_routes
+            ]
+            failed = [replay for replay in replays if not replay["passed"]]
+            checked.append(failed[0] if failed else replays[0])
     failures = [case for case in checked if not case["passed"]]
     if failures:
         first = failures[0]
