@@ -115,7 +115,7 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(survey_diff)
     surveys_group.add_command(find_revisions)
 
-    from .survey_answers import check_answers, response_schema
+    from .survey_answers import check_answers, menu_contract_guidance, response_schema
 
     surveys_group.add_command(check_answers)
     surveys_group.add_command(response_schema)
@@ -867,6 +867,8 @@ def register(surveys_group: click.Group) -> None:
                 return
             mismatch = package_content_warning(source, survey_path)
             data = {"source_object_type": type(source).__name__}
+            if source is survey and Path(survey_path).is_file():
+                data.update(menu_contract_guidance(survey_path, survey.questions))
             if source is survey and survey.question_groups and Path(survey_path).is_file():
                 from shlex import join
 
@@ -973,12 +975,16 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            guidance = {}
+            if ref is None and source is survey and Path(survey_path).is_file():
+                guidance = menu_contract_guidance(survey_path, questions)
             output(
                 {
                     "object_type": "Survey",
                     "commands": _WORDING_COMMANDS,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
+                    **guidance,
                     "question_count": len(questions),
                     "questions": [
                         q.to_dict(add_edsl_version=False) if full or names else _question_summary(q)

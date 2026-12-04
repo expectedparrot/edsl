@@ -209,6 +209,12 @@ def test_runtime_menus_bind_schemas_and_checks_without_editing_the_survey(tmp_pa
     source, menus, contracts = [tmp_path / name for name in ("survey.ep", "menu.json", "contracts.json")]
     survey.git.save(source, sync_coop=False)
     before = source.read_bytes()
+    for command in ("questions", "show"):
+        detail = CliRunner().invoke(app, ["surveys", command, str(source)])
+        assert detail.exit_code == 0, detail.output
+        hint = json.loads(detail.output)["data"]["raw_reply_schemas"]
+        assert hint["questions_requiring_displayed_options"] == ["service", "faults"]
+        assert "--displayed-options" in hint["command_template"]
     menus.write_text(json.dumps({"service": ["07", "007", "Lift"], "faults": ["Hinge", "Bell"]}))
     contracts.write_text("previous export")
     runner = CliRunner()

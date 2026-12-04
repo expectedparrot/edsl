@@ -53,15 +53,37 @@ def _read_menus(path, survey):
     return menus
 
 
-def _response_model(question, menus):
-    from edsl.questions.question_base import QuestionBase
+def has_dynamic_options(question):
     from edsl.questions.question_base_gen_mixin import TemplateRenderer
 
     declared = getattr(question, "question_options", None)
-    name = question.question_name
-    dynamic = isinstance(declared, (str, dict)) or (
+    return isinstance(declared, (str, dict)) or (
         isinstance(declared, list) and any(TemplateRenderer.has_jinja_syntax(v) for v in declared)
     )
+
+
+def menu_contract_guidance(path, questions):
+    """Describe how to obtain raw reply schemas for a local saved survey."""
+    from shlex import join
+
+    dynamic = [q.question_name for q in questions if has_dynamic_options(q)]
+    if not dynamic:
+        return {}
+    return {"raw_reply_schemas": {
+        "questions_requiring_displayed_options": dynamic,
+        "description": "Export one JSON Schema per selected question. Supply each interview's menu file to preserve the raw answer encoding, including numeric checkbox codes.",
+        "command_template": join(["ep", "surveys", "response-schema", "--displayed-options",
+                                  "MENUS.json", "-o", "CONTRACTS.json", "--", str(path)]),
+        "selection": "Append the desired question names after the survey path, or omit them for all questions.",
+    }}
+
+
+def _response_model(question, menus):
+    from edsl.questions.question_base import QuestionBase
+
+    declared = getattr(question, "question_options", None)
+    name = question.question_name
+    dynamic = has_dynamic_options(question)
     if name not in menus:
         if dynamic:
             error(
