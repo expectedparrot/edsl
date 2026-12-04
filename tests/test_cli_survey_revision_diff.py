@@ -260,7 +260,7 @@ def test_changed_rules_offer_replay_for_the_exact_revisions(tmp_path):
     data = invoke(path)["data"]
     args = shlex.split(data["route_rehearsal"]["command_template"])
     assert args == ["ep", "surveys", "diff", str(path), str(path), "--from-ref", old, "--to-ref", new,
-                    "--routes", "ANSWERS.json", "--route-csv", "paths.csv"]
-    args[-3:] = ['{"example":{"screen":"stop"}}', "--route-csv", str(tmp_path / "report.csv")]
+                    "--routes", "ANSWERS.json"]
+    args[-1] = '{"example":{"screen":"stop"}}'
     compared = invoke(*args[3:])["data"]
     assert "route_rehearsal" not in compared and compared["routes"][0]["changed"]

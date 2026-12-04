@@ -98,8 +98,9 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, rou
                             "command_template": shlex.join([
                                 "ep", "surveys", "diff", before["path"], after["path"],
                                 "--from-ref", before["commit"], "--to-ref", after["commit"],
-                                "--routes", "ANSWERS.json", "--route-csv", "paths.csv",
+                                "--routes", "ANSWERS.json",
                             ]),
+                            "csv_option": "To save a spreadsheet, add --route-csv OUTPUT.csv and optionally --route-headers ROUTE BEFORE AFTER.",
                         }
                     comparison["changes"] = changes
                     if definitions is not None:
