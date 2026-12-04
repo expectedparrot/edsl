@@ -1159,6 +1159,17 @@ def test_inspect_and_inventory_before_field_page_arrives(tmp_path, exported):
     # Structural inventory succeeds even though this answer cannot pass route validation.
     assert invoke("import-offline", html, *paths[:2], "-o", output, "--dry-run", code=5)["code"] == "VALIDATION_ERROR"
 
+    # Once the matching page arrives, the suggested command can be run verbatim
+    # after filling in the page path. Two copies represent one finished interview.
+    del first["sessions"][0]["answers"]["note"]
+    for path in paths[:2]:
+        path.write_text(json.dumps(first))
+    args[3] = str(html)
+    with CliRunner().isolated_filesystem(temp_dir=tmp_path):
+        receipt = invoke(*args[2:])
+        assert (receipt["new"], receipt["duplicates"]) == (1, 1)
+        assert not Path("responses-1.ep").exists()
+
     first["session_count"] = 12
     paths[0].write_text(json.dumps(first))
     assert invoke("offline-inventory", *paths, code=5)["code"] == "VALIDATION_ERROR"

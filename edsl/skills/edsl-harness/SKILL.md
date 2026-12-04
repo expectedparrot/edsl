@@ -16,6 +16,8 @@ For study design, instrument review, or analysis of existing responses, start wi
 requires blind judgments. For a routine count, export, or question rename,
 go directly to the relevant CLI or skill.
 
+For fieldworker backups, run `ep surveys offline-inventory BACKUP.json ...` to get counts and questionnaire versions without reading individual answers. With the matching field page, use `ep surveys import-offline SURVEY.html BACKUP.json ... -o responses.ep --dry-run` to preview recovery.
+
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
 contribute to the decision, read both.
