@@ -395,6 +395,12 @@ If each participant has a column per visit, create one scenario per participant 
 ep scenarios unpivot counts.ep --id participant --id district --value baseline --value followup --name-column visit --value-column score -o visits.ep
 ```
 
+For a workbook, pass the Excel file directly and use the worksheet headers printed by `ep inspect`. This skips an intermediate package and preserves text IDs, numeric cells and blank readings.
+
+```bash
+ep scenarios unpivot counts.xlsx --sheet Counts --id participant --value baseline --value followup --name-column visit --value-column score -o visits.ep
+```
+
 Only identifiers and the two named output fields are included. A zero stays zero and an explicit null still gets a row. Choose a new output file for an extract with a fresh history.
 
 To reverse the layout, specify the fields that identify a participant and the field that supplies column names. Groups appear in first-seen order. Every row contains all observed visit columns, with null for an absent visit.

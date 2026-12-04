@@ -30,4 +30,4 @@ Use scenario rows for the situations respondents evaluate. Pipe each detail need
 
 See the [detailed construction patterns](references/detailed-guide.md). Related bundles: `edsl:edsl-file-store`, `edsl:edsl-study-files`.
 
-Import a worksheet with `ep scenarios create --from-xlsx stops.xlsx --sheet "Approved stops" --output stops.ep`. Excel text IDs such as `007` and codes such as `NA` stay text. Numeric cells retain their values, including cells with a custom display format.
+Import a worksheet with `ep scenarios create --from-xlsx stops.xlsx --sheet "Approved stops" --output stops.ep`. Excel text IDs such as `007` and codes such as `NA` stay text. Numeric cells retain their values, including cells with a custom display format. For repeated measurement columns in Excel, turn the worksheet into rows directly with `ep scenarios unpivot counts.xlsx --sheet Counts --id site --value jan --value feb --name-column month --value-column visits -o visits.ep`. Repeat `--id` for each identifier to keep. Use exact worksheet headers.

@@ -119,3 +119,36 @@ def test_typed_groups_and_identical_duplicates(tmp_path):
         "details"
     ]
     assert detail["rows"] == [1, 4] and detail["values"] == [2, 2]
+
+
+def test_direct_workbook_preserves_headers_ids_and_nulls(tmp_path):
+    import pytest
+
+    book = pytest.importorskip("openpyxl").Workbook()
+    pytest.importorskip("pandas")
+    path = tmp_path / "measurements.xlsx"
+    sheet = book.create_sheet("Counts")
+    sheet.append(["site code", "visit one", "visit two"])
+    sheet.append(["007", None, 0])
+    sheet.append(["NA", 14, 2])
+    book.save(path)
+    args = [
+        "unpivot",
+        path,
+        "--id",
+        "site code",
+        "--value",
+        "visit one",
+        "--value",
+        "visit two",
+        "-o",
+        "-",
+    ]
+    assert "Counts" in invoke(*args, code=5)["error"]["message"]
+    result = ScenarioList.from_dict(invoke(*args, "--sheet", "counts"))
+    assert [dict(row) for row in result] == [
+        {"site code": "007", "variable": "visit one", "value": None},
+        {"site code": "007", "variable": "visit two", "value": 0},
+        {"site code": "NA", "variable": "visit one", "value": 14},
+        {"site code": "NA", "variable": "visit two", "value": 2},
+    ]

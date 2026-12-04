@@ -1,5 +1,6 @@
 """Reshape a ScenarioList for longitudinal or repeated-measures studies."""
 
+from math import isnan
 from pathlib import Path
 
 import click
@@ -15,7 +16,7 @@ from edsl.cli_shared import (
 )
 
 
-def _source(path, fields, destination):
+def _source(path, fields, destination, sheet):
     from edsl import ScenarioList
 
     if (
@@ -29,7 +30,25 @@ def _source(path, fields, destination):
             "Write the reshaped table to a separate output file.",
             exit_code=EXIT_USAGE,
         )
-    scenarios = load_any_object(path, preview=True)
+    if Path(path).suffix.lower() == ".xlsx":
+        scenarios = ScenarioList.from_source(
+            "excel", path, sheet_name=sheet, snakify=False
+        )
+        # Excel imports use a pandas missing-value marker. Keep JSON and .ep
+        # consistent when the intermediate table has never been serialized.
+        for row in scenarios:
+            for field in fields:
+                value = row.get(field)
+                if isinstance(value, float) and isnan(value):
+                    row[field] = None
+    else:
+        if sheet is not None:
+            error(
+                "USAGE_ERROR",
+                "--sheet applies to an Excel .xlsx workbook.",
+                exit_code=EXIT_USAGE,
+            )
+        scenarios = load_any_object(path, preview=True)
     if not isinstance(scenarios, ScenarioList):
         raise ValueError(f"Expected a ScenarioList, found {type(scenarios).__name__}.")
     if len(set(fields)) != len(fields):
@@ -56,6 +75,10 @@ def _receipt(result, source_count, destination):
 @click.command()
 @click.argument("path", type=click.Path(exists=True))
 @click.option(
+    "--sheet",
+    help="Worksheet to read from an .xlsx input. Use headers as printed by ep inspect.",
+)
+@click.option(
     "--id",
     "ids",
     multiple=True,
@@ -81,10 +104,14 @@ def _receipt(result, source_count, destination):
     help="Output field holding the original measurement.",
 )
 @click.option("-o", "--output", "destination", required=True)
-def unpivot(path, ids, measures, name_column, value_column, destination):
-    """Turn wide measurement columns into long rows, retaining only selected fields."""
+def unpivot(path, sheet, ids, measures, name_column, value_column, destination):
+    """Make one row per observation from a workbook or a saved ScenarioList.
+
+    \b
+    ep scenarios unpivot counts.xlsx --sheet Counts --id site --value jan --value feb --name-column month --value-column count -o observations.ep
+    """
     try:
-        source = _source(path, (*ids, *measures), destination)
+        source = _source(path, (*ids, *measures), destination, sheet)
         result = source.unpivot(
             list(ids), list(measures), var_name=name_column, value_name=value_column
         )
@@ -100,6 +127,10 @@ def unpivot(path, ids, measures, name_column, value_column, destination):
 
 @click.command()
 @click.argument("path", type=click.Path(exists=True))
+@click.option(
+    "--sheet",
+    help="Worksheet to read from an .xlsx input. Use headers as printed by ep inspect.",
+)
 @click.option(
     "--id",
     "ids",
@@ -122,7 +153,7 @@ def unpivot(path, ids, measures, name_column, value_column, destination):
 @click.option(
     "--check-only", is_flag=True, help="Check the mapping without writing a file."
 )
-def pivot(path, ids, name_column, value_column, destination, check_only):
+def pivot(path, sheet, ids, name_column, value_column, destination, check_only):
     """Turn long records into wide rows. Report duplicate cells and fill missing cells with null."""
     from edsl.scenarios.transforms.reshape import DuplicatePivotCell
 
@@ -133,7 +164,7 @@ def pivot(path, ids, name_column, value_column, destination, check_only):
             exit_code=EXIT_USAGE,
         )
     try:
-        source = _source(path, (*ids, name_column, value_column), destination)
+        source = _source(path, (*ids, name_column, value_column), destination, sheet)
         result = source.pivot(list(ids), name_column, value_column, strict=True)
         _receipt(result, len(source), destination)
     except DuplicatePivotCell as exc:
