@@ -201,6 +201,8 @@ ep schema show --class Jobs
 ep schema show --question_type multiple_choice
 ```
 
+A question example shows one configuration. For the full list of explicitly named constructor settings in your installation, read `data.constructor_parameters`. For example, `ep schema show --question-type list` includes `min_list_items` and `max_list_items`, even though the example sets neither. To require two to four responses in a saved list question named `suggestions`, run `ep surveys update-question survey.ep suggestions --patch '{"min_list_items":2,"max_list_items":4}'`. Reopen it with `ep surveys questions survey.ep --question suggestions` to inspect the saved limits.
+
 For a ratings grid, `ep schema show --question-type checkbox_matrix` also lists
 the related `matrix` type. Choose `matrix` for one choice per row and
 `checkbox_matrix` for multiple choices per fixed row.

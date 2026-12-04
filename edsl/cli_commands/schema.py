@@ -9,6 +9,22 @@ import click
 from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
 
 
+def _constructor_parameters(cls):
+    """Describe explicitly named keyword parameters of the installed question type."""
+    parameters = {}
+    for param in inspect.signature(cls.__init__).parameters.values():
+        if param.name == "self" or param.kind not in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY):
+            continue
+        field = {"required": param.default is param.empty}
+        if param.annotation is not param.empty:
+            field["annotation"] = (param.annotation if isinstance(param.annotation, str)
+                                   else inspect.formatannotation(param.annotation))
+        if param.default is not param.empty:
+            field["default"] = param.default
+        parameters[param.name] = field
+    return parameters
+
+
 def register(schema: click.Group) -> None:
     # ---------------------------------------------------------------------------
     # ep schema
@@ -87,7 +103,7 @@ def register(schema: click.Group) -> None:
     @click.option("--class", "class_name", default=None, help="EDSL class to inspect (e.g. Agent, ScenarioList, Survey, Jobs).")
     @click.option("--question-type", "--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
     def schema_show(class_name, question_type):
-        """Show the serialized schema of an EDSL type via its .example().to_dict().
+        """Show a serialized example and, for questions, the named constructor parameters.
 
         \b
         Examples:
@@ -128,6 +144,8 @@ def register(schema: click.Group) -> None:
                    exit_code=EXIT_ERROR)
 
         data = {"type": schema_type, "description": desc, "example": serialized}
+        if schema_type[0].islower():
+            data["constructor_parameters"] = _constructor_parameters(cls)
         if question_type:
             related = [
                 {"name": name, "description": description}

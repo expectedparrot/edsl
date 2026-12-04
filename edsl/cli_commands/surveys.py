@@ -583,7 +583,11 @@ def register(surveys_group: click.Group) -> None:
         add: bool,
         output_path: str | None,
     ):
-        """Configure per-interview answer-option randomization.
+        """Shuffle the order of answer choices for each interview.
+
+        To change which choices appear, inspect the question's own settings
+        with ep schema show --question-type multiple_choice and apply the
+        relevant field with ep surveys update-question --patch.
 
         \b
         Examples:
@@ -693,7 +697,12 @@ def register(surveys_group: click.Group) -> None:
         required_questions: tuple[str, ...],
         output_path: str | None,
     ):
-        """Configure exact-count sampling without replacement for survey questions."""
+        """Draw a subset of whole questions from the survey.
+
+        For a subset of choices inside a question, inspect that type's settings
+        with ep schema show --question-type multiple_choice. Apply a supported
+        field with ep surveys update-question --patch.
+        """
         try:
             survey = _load_survey(survey_path, preview=True)
             survey.sample_questions(
@@ -973,10 +982,13 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            commands = dict(_WORDING_COMMANDS)
+            if len(questions) == 1:
+                commands["question_schema"] = f"ep schema show --question-type {questions[0].question_type}"
             output(
                 {
                     "object_type": "Survey",
-                    "commands": _WORDING_COMMANDS,
+                    "commands": commands,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),
