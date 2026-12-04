@@ -4330,6 +4330,9 @@ class Survey(Base):
         current_group: Optional[str] = None,
         answers: Optional[Dict[str, Any]] = None,
         include_instructions: bool = True,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Return the next renderable group for human-facing grouped survey presentation.
@@ -4345,6 +4348,9 @@ class Survey(Base):
             answers: Answers collected so far, including answers from current_group.
             include_instructions: Whether to include instructions that fall before or
                 inside the returned group.
+            order: For a respondent whose questions were shuffled, their stored
+                question order. Pages then follow it.
+            unselected: The questions sampling left out for this respondent.
 
         Returns:
             A dictionary with ``group_name``, ``items``, ``question_names``, and
@@ -4364,6 +4370,8 @@ class Survey(Base):
             current_group=current_group,
             answers=answers,
             include_instructions=include_instructions,
+            order=order,
+            unselected=unselected,
         )
 
     def get_question_group(self, question: Union[str, "QuestionBase"]) -> Optional[str]:
@@ -4397,6 +4405,9 @@ class Survey(Base):
         self,
         current_item: Optional[Union[str, "QuestionBase", "Instruction"]] = None,
         answers: Optional[Dict[str, Any]] = None,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Union["QuestionBase", "Instruction", EndOfSurveyParent]:
         """
         Return the next question or instruction in a survey, including instructions in sequence.
@@ -4413,6 +4424,14 @@ class Survey(Base):
         - For questions, it uses the rule logic to determine the next question, then returns any
           instructions that come before that target question, or the target question itself.
         - If the next item would be past the end of the survey, an EndOfSurvey object is returned.
+
+        For a respondent whose questions were shuffled or sampled, pass their
+        stored order as ``order`` and the questions sampling left out as
+        ``unselected``. Rules then apply in that order, unselected questions are
+        never returned, and a rule that reads one sees no answer (None).
+        Instructions keep their written places, so one just before a shuffled
+        region shows before whichever question comes first. Without either,
+        navigation follows the written order.
 
         Returns:
             Union["QuestionBase", "Instruction", EndOfSurveyParent]: The next question, instruction, or EndOfSurvey.
@@ -4432,7 +4451,9 @@ class Survey(Base):
             >>> hasattr(next_item, 'question_name')  # Questions have question_name attribute
             True
         """
-        return self._navigator.next_question_with_instructions(current_item, answers)
+        return self._navigator.next_question_with_instructions(
+            current_item, answers, order=order, unselected=unselected
+        )
 
     def start_session(self, humanize_schema=None):
         """Start a stateful local session using human navigation policy."""
