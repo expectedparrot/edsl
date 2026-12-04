@@ -978,10 +978,17 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            commands = dict(_WORDING_COMMANDS)
+            if source is survey and ref is None and Path(survey_path).is_file():
+                from shlex import join
+
+                commands["review_web_pages_and_assistant"] = join([
+                    "ep", "humanize", "schema", "validate", "--survey", survey_path, "--schema", "SETTINGS.json",
+                ])
             output(
                 {
                     "object_type": "Survey",
-                    "commands": _WORDING_COMMANDS,
+                    "commands": commands,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),

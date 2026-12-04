@@ -119,6 +119,19 @@ interviewer and therefore hides the helper. A warning names any override that
 doesn't match an item in the saved survey. Survey-wide answer filling is
 reported separately under `data.layout.assistant.can_fill_answers`.
 
+If your protocol requires chat on the first screen and a private attention check
+on the second, assert those settings explicitly:
+
+```sh
+ep humanize schema validate --survey survey.ep --schema settings.json \
+  --expect-assistant-page 1 shown included \
+  --expect-assistant-page 2 hidden excluded
+```
+
+Page numbers are one-based. A mismatch returns exit code 5 with the requested
+and actual chat and context values. A disabled assistant or missing screen has
+no active page settings and fails the assertion.
+
 This local report describes the planned screens. To see which screens were
 actually served and with which settings, use the assistant page records below.
 
