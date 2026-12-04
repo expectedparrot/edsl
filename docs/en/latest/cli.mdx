@@ -1081,6 +1081,29 @@ or compute a pooled total in the same report.
 ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
 ```
 
+When comparing survey waves, `ep inspect march.ep` reports the number of rows
+with stored and missing agent names. Select the stored name beside the answer.
+
+```bash
+ep results select march.ep --column agent.name --column answer.pass_choice
+```
+
+If the researcher recorded membership IDs as agent names, use `agent.name`
+as the candidate linkage field and check that it is unique per wave. Unnamed
+agents have a null value. The display column `agent.agent_name` generates a
+label when a saved name is absent. The spelling alone cannot establish whether
+a label was saved. A researcher can explicitly name an agent `Agent_23`.
+
+After confirming that the saved identifiers refer to the same people across
+waves and occur once in each file, join the two waves. This writes one row per
+matched member. SQL equality leaves unnamed respondents out of the match.
+
+```bash
+ep results sql march.ep --as march --table june june.ep \
+  --query 'SELECT m.[agent.name] AS membership, m.[answer.pass_choice] AS march, j.[answer.pass_choice] AS june FROM march AS m JOIN june AS j ON m.[agent.name] = j.[agent.name] ORDER BY membership' \
+  --output matched.csv
+```
+
 Use `--query-file analysis.sql` to rerun a calculation on a new file.
 Brackets and double quotes both identify columns. Use single quotes for text
 values. A misspelled column such as `COUNT("answer.ratng")` returns a validation
