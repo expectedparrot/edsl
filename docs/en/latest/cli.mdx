@@ -392,6 +392,9 @@ The output preserves the order and multiplicity of visits. A missing rate leaves
 A website might accept one JSON array while a partner wants one JSON object per
 line. Both commands below read the same local ScenarioList in its saved order
 and return the count in `data.exported_rows`.
+When you start with an unfamiliar local package, `ep inspect listings.ep`
+lists ready-to-run exports in `data.commands.export_json` and
+`data.commands.export_ndjson`.
 
 ```sh
 ep scenarios export listings.ep -o website.json
@@ -403,6 +406,7 @@ and values such as zero, null, and empty arrays keep their JSON representations.
 Use a saved `.ep` to share the EDSL object with its codebook and history.
 For a preview, `ep scenarios show listings.ep` returns up to ten rows;
 `--offset` and `--limit` select a page, including when saving it with `-o`.
+A partial selection includes a `PARTIAL_SCENARIO_ROWS` warning and the total row count.
 
 ### Import an Excel worksheet
 
