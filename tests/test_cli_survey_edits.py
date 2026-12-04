@@ -573,3 +573,36 @@ def test_rename_option_handles_quoted_piping_but_leaves_computed_rules_for_revie
     _, receipt = rename_option(survey, "gate", "Counter", "Staffed desk")
     assert receipt["updated_rules"][0]["expression"] == '\"{{ gate.answer }}\" == \'Staffed desk\''
     assert [(r["question"], r["expression"]) for r in receipt["rules_to_review"]] == [("two", computed)]
+
+
+def test_rename_option_locates_wording_without_rewriting_approved_copy(tmp_path):
+    from edsl import Instruction
+    from edsl.cli_commands.humanize_interviews import describe_survey_context
+
+    def choice(name):
+        return QuestionMultipleChoice(question_name=name, question_text=name, question_options=["Counter", "Locker"])
+
+    text = "{% if pickup['answer'] == 'Counter' %}Find Counter 4.{% else %}Use the locker.{% endif %}"
+    option = "{{ 'Get a slip' if pickup.answer in ['Counter', 'Lobby'] else 'Use the app' }}"
+    other = "{{ 'Counter' if returns.answer == 'Counter' else 'By post' }}"
+    survey = Survey([
+        choice("pickup"), choice("returns"),
+        Instruction(name="sign", text="{% if pickup.answer == 'Counter' %}Read the Counter 4 sign.{% endif %}"),
+        QuestionFreeText(question_name="signage", question_text=text),
+        QuestionMultipleChoice(question_name="method", question_text=other, question_options=[option, "Other"]),
+    ])
+    source, out = tmp_path / "old.ep", tmp_path / "new.ep"
+    survey.git.save(source, sync_coop=False)
+    receipt = invoke("surveys", "rename-option", source, "pickup", "Counter", "Desk", "-o", out)
+    findings = receipt["data"]["option_rename"]["wording_to_review"]
+    assert {w["code"] for w in receipt["warnings"]} == {"REVIEW_OPTION_WORDING"}
+    assert {(f["item"], f["field"], f["line"], f["reason"]) for f in findings} == {
+        ("sign", "text", 1, "answer_label_comparison"),
+        ("signage", "question_text", 1, "answer_label_comparison"),
+        ("method", "question_options[0]", 1, "answer_label_comparison"),
+    }
+    stored = Survey.git.load(out, sync_coop=False)
+    assert stored["signage"].question_text == text
+    assert stored["method"].question_text == other
+    wording, _ = describe_survey_context(stored, {}, {"pickup":"Desk", "returns":"Counter"})
+    assert wording["rendered_question_texts"]["signage"] == "Use the locker."

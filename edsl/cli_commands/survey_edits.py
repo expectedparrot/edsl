@@ -53,6 +53,7 @@ def rename_option(survey, name, old, new):
     """Change one fixed choice and its explicit pin and routing references."""
     from copy import deepcopy
     from .routing_labels import _static_text, rename_rule_label
+    from .option_wording import option_wording_reviews
 
     question = survey.get(name)
     options = getattr(question, "question_options", None)
@@ -90,6 +91,7 @@ def rename_option(survey, name, old, new):
     return type(survey).from_dict(data), {
         "question": name, "old": old, "new": new, "updated_pin": pinned, "updated_rules": changed,
         "rules_to_review": review,
+        "wording_to_review": option_wording_reviews(data["questions"], name, old),
     }
 
 
@@ -296,6 +298,16 @@ def register(group):
                         "code": "REVIEW_ROUTING_LABEL",
                         "message": "Some rules that read this answer still contain the old label.",
                         "suggestion": "Review data.option_rename.rules_to_review and rehearse the affected paths.",
+                    })
+                if receipt["wording_to_review"]:
+                    warnings.append({
+                        "code": "REVIEW_OPTION_WORDING",
+                        "message": "Respondent wording needs review after the option rename.",
+                        "suggestion": (
+                            "Inspect the fields in data.option_rename.wording_to_review. "
+                            "For an answer_label_comparison, change the comparison to use the new label. "
+                            "Preserve the wording shown to respondents and rehearse both answers."
+                        ),
                     })
                 _output_saved_survey(survey, saved, warnings=warnings, option_rename=receipt)
         except Exception as exc:
