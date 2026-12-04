@@ -572,6 +572,9 @@ def test_audit_active_file_receipts_in_relocated_folder(tmp_path):
     card.unlink()
     card.symlink_to(outside)
     assert workflow("audit-files")[1]["error"]["details"][0]["finding"] == "outside_root"
-    assert workflow("status")[1]["data"]["all_gates_passed"] is True
+    status = workflow("status")[1]["data"]
+    assert status["all_gates_passed"] is True
+    import shlex
+    assert shlex.split(status["file_audit_command"]) == ["ep", "workflow", "audit-files", "--root", str(root)]
     assert log.read_text().splitlines() == ["checked", "checked"]
     assert before == {p.name: p.read_bytes() for p in history.iterdir()}

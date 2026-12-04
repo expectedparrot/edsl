@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import click
@@ -101,7 +102,11 @@ def register(workflow_group: click.Group, gate_group: click.Group) -> None:
     def workflow_status(root):
         """Show recorded gate progress. Use audit-files to check the current signed-off files."""
         try:
-            output(load_status(resolve_root(root)))
+            directory = resolve_root(root)
+            status = load_status(directory)
+            if any(gate["passed"] and gate["verification"]["type"] in {"file-exists", "artifact"} for gate in status["gates"]):
+                status["file_audit_command"] = shlex.join(["ep", "workflow", "audit-files", "--root", str(directory)])
+            output(status)
         except WorkflowError as exc:
             _fail(exc)
 
