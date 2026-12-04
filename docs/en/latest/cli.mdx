@@ -758,7 +758,9 @@ Check `data.meta.completion.answered_interviews` for the number of rows with at 
 
 To disable remote inference, add `--local`. This runs execution on your machine but can still call a model provider over the network and incur charges. Provider credentials or a configured local model server are required for real model calls. See [Connect to your own model server](/en/latest/language_models#connect-to-your-own-model-server) for endpoint configuration.
 
-When overriding a saved job, `--agent_list`, `--scenario_list`, and `--model_list` replace the corresponding component. `--model` replaces the model list with one model; it cannot be combined with `--model_list`.
+To exercise a job with the saved settings of two offline test readers, run `ep run study.ep --models readers.ep --local --output rehearsal.ep`. The job supplies the questionnaire and assignments. The ModelList supplies each reader’s settings, including different replies for two entries with the same model name. `ep jobs test-case --responses replies.json` gives every selected assignment the new scripted replies instead.
+
+Use `--agents`, `--scenarios`, and `--models` to replace those components for one run. The original `--agent_list`, `--scenario_list`, and `--model_list` spellings also work. Use `--model NAME` to construct a single model by name. Choose either `--model` or `--models` per run.
 
 ## Submit a background job
 
