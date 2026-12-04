@@ -223,3 +223,27 @@ def test_trace_shared_answer_sheet_across_revisions(tmp_path):
     assert data["changes"] and path.read_bytes() == original
     bad = invoke(path, "--routes", '{"test":{"typo":1}}', code=5)["error"]
     assert bad["code"] == "ROUTE_TRACE_FAILED" and "typo" in bad["message"]
+
+
+def test_route_csv_is_atomic_and_uses_requested_headings(tmp_path):
+    import csv
+
+    path = tmp_path / "intake.ep"
+    Survey.example().git.save(path, sync_coop=False)
+    args = [path, path, "--routes", '{"Harbor, North":{"q0":"yes"}}']
+    destination = tmp_path / "paths.csv"
+    envelope = invoke(*args, "--route-csv", destination, "--route-headers", "applicant", "previous", "current")["data"]
+    expected, = envelope["routes"]
+    with destination.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["applicant", "previous", "current"],
+            [expected["name"], " ".join(expected["before"]), " ".join(expected["after"])],
+        ]
+    assert envelope["saved"]["rows"] == 1
+    before = destination.read_bytes()
+    invoke(path, path, "--routes", '{"bad":{"typo":1}}', "--route-csv", destination, code=5)
+    assert before == destination.read_bytes()
+    answers = tmp_path / "inputs.csv"
+    answers.write_text('{"case":{}}')
+    invoke(path, path, "--routes", answers, "--route-csv", answers, code=2)
+    assert answers.read_text() == '{"case":{}}'

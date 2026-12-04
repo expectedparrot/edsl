@@ -1,12 +1,13 @@
 """Read-only comparison of saved survey revisions."""
 
+import csv
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
 
 import click
 
-from edsl.cli_shared import EXIT_VALIDATION, error, load_json_object, output
+from edsl.cli_shared import EXIT_USAGE, EXIT_VALIDATION, error, load_json_object, output, private_output
 
 
 @click.command(
@@ -29,7 +30,11 @@ from edsl.cli_shared import EXIT_VALIDATION, error, load_json_object, output
     help="Require exactly these existing question fields to change. Repeat for additional fields. Check the resulting values in changes.",
 )
 @click.option("--routes", help="Trace the same named sample answers (JSON or file) through both revisions and report each before/after path.")
-def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, routes):
+@click.option("--route-csv", type=click.Path(dir_okay=False, path_type=Path),
+              help="Write one CSV row per respondent for a single comparison: route, before, after.")
+@click.option("--route-headers", nargs=3, metavar="ROUTE BEFORE AFTER",
+              help="Choose the three headings for --route-csv.")
+def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, routes, route_csv, route_headers):
     """Show what changed in the saved survey definition, including assignment policies.
 
     Use --routes applicants.json to see which questions each applicant would reach
@@ -42,6 +47,24 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, rou
     """
     from edsl.surveys.revision_diff import survey_changes
 
+    if route_headers and route_csv is None:
+        error("USAGE_ERROR", "--route-headers requires --route-csv.", exit_code=EXIT_USAGE)
+    if route_csv is not None:
+        if routes is None or len(after_paths) > 1:
+            error("USAGE_ERROR", "--route-csv requires --routes and one pair of revisions.", exit_code=EXIT_USAGE)
+        headers = route_headers or ("route", "before", "after")
+        if not all(h.strip() for h in headers) or len({h.strip().casefold() for h in headers}) != 3:
+            error("USAGE_ERROR", "Choose three distinct, nonblank route headers.", exit_code=EXIT_USAGE)
+        inputs = [before_path, *after_paths]
+        try:
+            if Path(routes).is_file():
+                inputs.append(Path(routes))
+        except OSError:
+            pass  # Long inline JSON exceeds filesystem path limits.
+        if route_csv.suffix.lower() != ".csv" or any(
+            route_csv.resolve().is_relative_to(path.resolve()) for path in inputs
+        ):
+            error("USAGE_ERROR", "Use a separate .csv outside all inputs.", exit_code=EXIT_USAGE)
     start_ref = from_ref or ("HEAD" if after_paths else to_ref + "^")
     source_path = before_path.resolve()
     comparisons = []
@@ -90,6 +113,16 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, rou
                 suggestion="Read each field_check for missing or unexpected edits. Inspect the before and after values in changes.",
                 details=[data], exit_code=EXIT_VALIDATION,
             )
+    if route_csv is not None:
+        try:
+            with private_output(route_csv) as tmp, tmp.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                for route in data["routes"]:
+                    writer.writerow([route["name"], " ".join(route["before"]), " ".join(route["after"])])
+        except OSError as exc:
+            error("WRITE_ERROR", f"Could not write {route_csv}: {exc}")
+        data["saved"] = {"path": str(route_csv), "format": "csv", "rows": len(data["routes"])}
     output(data)
 
 

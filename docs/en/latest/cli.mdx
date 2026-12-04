@@ -570,9 +570,10 @@ To see what a revision changes for specific respondents, provide named sample an
 ep surveys check-paths intake.ep --routes applicants.json
 ep surveys diff intake.ep --routes applicants.json
 ep surveys diff approved.ep proposed.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json --route-csv paths.csv --route-headers applicant previous current
 ```
 
-The first command returns the visited question names for each respondent. The comparisons return `data.routes` with the route name, ordered `before` and `after` sequences, and whether those sequences changed. For several candidate packages, read each entry in `data.comparisons`. A path can stay the same when wording changes. The ordinary definition diff still reports that edit.
+The first command returns the visited question names for each respondent. The comparisons return `data.routes` with the route name, ordered `before` and `after` sequences, and whether those sequences changed. For several candidate packages, read each entry in `data.comparisons`. For one pair of revisions, `--route-csv` saves one row per route with space-separated question names. Default headers are `route,before,after`. A path can stay the same when wording changes. The ordinary definition diff still reports that edit.
 
 Answer-only traces follow fixed question order and answer-dependent rules. Supply answers for reached routing inputs. A question exclusive to one revision can appear in the shared answer sheet. Use `--cases` with scenario and agent context to check expected paths for rules that depend on those inputs.
 
