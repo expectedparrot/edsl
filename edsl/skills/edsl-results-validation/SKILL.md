@@ -1,6 +1,6 @@
 ---
 name: edsl-results-validation
-description: Audit assignment coverage in saved EDSL Results against the planned Jobs, or item completion by wave using exposure and answer records. Compare simulated EDSL survey results with human responses. Check survey compatibility, choose population or record-level comparisons, and create a reproducible study-specific analysis script with clear uncertainty and limitations.
+description: Draw a stratified sample of complete interviews from saved Results for review. Audit assignment coverage in saved EDSL Results against the planned Jobs, or item completion by wave using exposure and answer records. Compare simulated EDSL survey results with human responses. Check survey compatibility, choose population or record-level comparisons, and create a reproducible study-specific analysis script with clear uncertainty and limitations.
 tags: [edsl, results, human-data, validation, analysis]
 ---
 
@@ -20,6 +20,8 @@ answer like real respondents, or wants to compare model-generated answers with
 human judgments. The first task is to identify what kind of comparison their
 study supports. Do not assume every human-versus-simulation comparison is the
 same problem.
+
+For stratified sampling and reproducible spot checks, use `ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 -o review.ep`. The saved Results retains the survey and full selected interviews. Use the receipt’s per-group eligible and sampled counts in the handoff. Repeat the grouping flag for crossed strata. A different seed gives a separate draw that can overlap the first. Match records across packets with a saved study ID. An unnamed agent’s generated display label can change when inspecting a subset.
 
 For item completion by wave, read the [exposure and answer audit](references/item-completion.md). For known complete exposure lists, run the [bundled numeric audit](scripts/item_completion.py) to compute the CSV from the saved rows. It counts zero-valued ratings and includes items that nobody saw.
 

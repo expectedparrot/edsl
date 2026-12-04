@@ -894,6 +894,31 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+To give a reviewer a random set of **complete interviews**, draw from a saved
+Results file. This example selects up to three consenting visits per site.
+
+```bash
+ep results sample visits.ep --filter "answer.followup == 'Yes'" --group-by scenario.site --rows 3 --seed 41 --output review.ep
+```
+
+The packet contains the original questionnaire and the selected Result rows,
+including their answers and model records. The receipt lists the eligible and
+selected counts for each site, including sites with zero eligible visits.
+Sampling is without replacement within a draw. A site with two eligible rows
+contributes both. To make another draw, change the seed and destination. Two
+independent draws can overlap. The same file, filter, grouping and seed reproduce
+the same ordered rows. Repeat `--group-by` to draw within combinations such as
+site and shift. For a single draw from the whole file, omit `--group-by`.
+
+To match a sampled row back to its source, use a saved visit or participant ID.
+When an agent has no saved name, EDSL assigns a display name such as `Agent_0`
+during inspection. The same interview can have a different display name in a
+smaller packet.
+
+For an inline preview, omit `--output` and select the fields to display with
+repeated `--column` options. To make a spreadsheet of the saved draw, use
+`ep results export review.ep --column answer.remark --output remarks.csv`.
+
 For a categorical response, use `ep results rate` to count the total result rows,
 answered rows, rows matching one value, and percent matching among answered
 rows. Each result row is one observation. A group with zero replies has a

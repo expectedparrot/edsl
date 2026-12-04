@@ -728,42 +728,9 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Review failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("sample")
-    @_results_input()
-    @click.option("--column", multiple=True, help="Column to include. Repeat for multiple columns.")
-    @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
-    @click.option("--rows", "--limit", default=5, type=int, show_default=True, help="Number of rows.")
-    @click.option("--seed", default=42, type=int, show_default=True, help="Random seed.")
-    def results_sample(file_path, column, filter_expr, rows, seed):
-        """Return a reproducible random sample from a Results file.
+    from .results_sample import sample
 
-        \b
-        Examples:
-          ep results sample results.ep
-          ep results sample results.ep --rows 20 --seed 123
-          ep results sample results.ep --column answer.q0 --column agent.age
-          ep results sample results.ep --filter "model.model == 'gpt-4o'"
-        """
-        try:
-            import random
-
-            results_obj = load_results_object(file_path)
-            dataset = _select_dataset(results_obj, column, filter_expr, None)
-            data = dataset.to_dicts(remove_prefix=False)
-            rng = random.Random(seed)
-            sample_size = min(max(0, rows), len(data))
-            output(
-                {
-                    "data": rng.sample(data, sample_size) if sample_size else [],
-                    "seed": seed,
-                    "row_count": len(data),
-                    "sample_count": sample_size,
-                }
-            )
-        except SystemExit:
-            raise
-        except Exception as e:
-            error("RUN_ERROR", f"Sample failed: {e}", exit_code=EXIT_ERROR)
+    results_group.add_command(sample)
 
     @results_group.command("values")
     @_results_input()
