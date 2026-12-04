@@ -453,7 +453,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--order_by", default=None, help="Sort by column.")
     @click.option("--csv", "as_csv", is_flag=True, default=False, help="Output as CSV.")
     @click.option("--limit", default=None, type=int, help="Max rows.")
-    def results_select(file_path, column, filter_expr, order_by, as_csv, limit):
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_select(file_path, column, filter_expr, order_by, as_csv, limit, ref):
         """Extract columns from a Results file with optional filtering.
 
         \b
@@ -467,7 +468,7 @@ def register(results_group: click.Group) -> None:
         See ep skills show edsl-results-validation --reference references/item-completion.md.
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
         except Exception as e:
             error("VALIDATION_ERROR", f"Failed to load Results: {e}", exit_code=EXIT_ERROR)
 
@@ -679,9 +680,10 @@ def register(results_group: click.Group) -> None:
         "--group-by", multiple=True,
         help="Group counts and numeric means by a field. Supply two fields for separate and joint breakdowns.",
     )
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
     def results_review(
         file_path, requested_columns, max_rows, max_columns, max_values, text_chars,
-        group_by,
+        group_by, ref,
     ):
         """Return bounded, agent-oriented diagnostics for a Results file.
 
@@ -698,7 +700,7 @@ def register(results_group: click.Group) -> None:
           ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
             output(_review(
                 results_obj, max_rows=max_rows, max_columns=max_columns,
                 max_values=max_values, text_chars=text_chars,

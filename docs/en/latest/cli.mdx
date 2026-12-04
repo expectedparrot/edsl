@@ -887,6 +887,24 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+To check what a model actually saw in an earlier version of a local Results
+package, find the signed-off revision with `ep log`, then inspect that revision.
+The JSON field `commands.inspect_recorded_prompts` gives a copyable command
+with the full commit ID. It still reads the signed prompts and answers after
+another revision is saved.
+
+```bash
+ep log "station signs.ep"
+ep inspect "station signs.ep" --ref HEAD~1
+```
+
+You can also pass the commit ID to `ep results select` or `ep results review`
+yourself. For example, replace `COMMIT` below with the ID from the log.
+
+```bash
+ep results select "station signs.ep" --ref COMMIT --column scenario.station --column prompt.decision_user_prompt --column answer.decision
+```
+
 For a categorical response, use `ep results rate` to count the total result rows,
 answered rows, rows matching one value, and percent matching among answered
 rows. Each result row is one observation. A group with zero replies has a

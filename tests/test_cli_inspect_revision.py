@@ -112,3 +112,92 @@ def test_historical_filestore_bytes_follow_selected_revision(tmp_path):
     assert (
         json.loads(inspect(package, "--ref", "HEAD~1", "--save", "-")) == old.to_dict()
     )
+
+
+def test_results_followups_keep_the_inspected_commit(tmp_path, monkeypatch):
+    from edsl import Agent, Model, Results, Scenario
+    from edsl.prompts import Prompt
+    from edsl.results.result import Result
+
+    path = tmp_path / "board results.ep"
+    survey = Survey(
+        [QuestionFreeText(question_name="feedback", question_text="Review the sign.")]
+    )
+
+    def save(label):
+        row = Result(
+            agent=Agent(),
+            model=Model("test"),
+            scenario=Scenario({"site": "West"}),
+            iteration=0,
+            survey=survey,
+            answer={"feedback": label},
+            prompt={"feedback_user_prompt": Prompt(f"Prompt for {label}.")},
+        )
+        Results(survey=survey, data=[row]).git.save(
+            path, message=label, sync_coop=False, allow_new_commit=True
+        )
+
+    def reject_sync(*args, **kwargs):
+        raise AssertionError("Reading a historical Results commit contacted Coop")
+
+    monkeypatch.setattr(
+        GitBackedInstanceAccessor, "_coop_pull_if_remote_updated", reject_sync
+    )
+    save("signed")
+    save("replacement")
+    receipt = json.loads(inspect(path, "--ref", "HEAD~1"))["data"]
+    commit = receipt["revision"]["commit"]
+    save("later update")
+    original = path.read_bytes()
+
+    def follow(command):
+        words = shlex.split(command)
+        assert words[words.index("--ref") + 1] == commit
+        result = CliRunner().invoke(app, words[1:])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]
+
+    prompts = follow(receipt["commands"]["inspect_recorded_prompts"])["data"]
+    assert prompts[0]["answer.feedback"] == "signed"
+    assert "Prompt for signed." in str(prompts[0]["prompt.feedback_user_prompt"])
+    assert (
+        follow(receipt["commands"]["review"])["representative_rows"][0][
+            "answer.feedback"
+        ]
+        == "signed"
+    )
+    for command in receipt["command_templates"].values():
+        cmd = (
+            command.replace("ANSWER_COLUMN", "answer.feedback")
+            .replace("SECOND_GROUP_COLUMN", "model.model")
+            .replace("GROUP_COLUMN", "scenario.site")
+        )
+        assert follow(cmd)["representative_rows"][0]["answer.feedback"] == "signed"
+    assert path.read_bytes() == original
+    monkeypatch.undo()
+    ordinary = json.loads(inspect(path))["data"]["commands"]
+    assert all("--ref" not in cmd for cmd in ordinary.values())
+    fresh = CliRunner().invoke(
+        app, shlex.split(ordinary["inspect_recorded_prompts"])[1:]
+    )
+    assert (
+        json.loads(fresh.output)["data"]["data"][0]["answer.feedback"] == "later update"
+    )
+
+    for cmd in ["review", "select"]:
+        runner = CliRunner()
+        invalid = runner.invoke(app, ["results", cmd, str(path), "--ref", "--invalid"])
+        assert invalid.exit_code == 2 and "ep log" in invalid.output
+        missing = runner.invoke(
+            app, ["results", cmd, str(path), "--ref", "unknown-revision"]
+        )
+        assert missing.exit_code != 0
+        serialized = tmp_path / "responses.json"
+        serialized.write_text("{}")
+        incompatible = runner.invoke(
+            app, ["results", cmd, str(serialized), "--ref", "HEAD"]
+        )
+        assert (
+            incompatible.exit_code == 2 and "local Results .ep" in incompatible.output
+        )
