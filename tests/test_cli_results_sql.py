@@ -249,3 +249,47 @@ def test_column_hint_respects_named_input(tmp_path):
     assert result.exit_code == 5
     hint = json.loads(result.output)["error"]["suggestion"]
     assert '"id"' in hint and "scenario.absent" not in hint
+
+
+def test_join_overlapping_jsonl_events_and_empty_log(tmp_path):
+    results = tmp_path / "responses.ep"
+    Results.example().git.save(results, sync_coop=False)
+    early, late = tmp_path / "early.jsonl", tmp_path / "late.ndjson"
+    first = '{"id":"001","row":1,"payload":{"ms":33.5}}'
+    early.write_text("\ufeff" + first + "\n\n")
+    late.write_text(first + '\n{"id":"002","row":2,"is_preview":true}\n')
+    query = """WITH logs AS (
+        SELECT record FROM early UNION ALL SELECT record FROM late
+    )
+    SELECT s.rowid AS rider, COUNT(DISTINCT json_extract(record, '$.id')) AS opens,
+           MAX(json_extract(record, '$.payload.ms')) AS ms
+    FROM self AS s LEFT JOIN logs
+      ON json_extract(record, '$.row') = s.rowid
+     AND COALESCE(json_extract(record, '$.is_preview'), 0) = 0
+    GROUP BY s.rowid ORDER BY rider"""
+    command = ["results", "sql", str(results), "--table", "early", str(early),
+               "--table", "late", str(late), "--query", query]
+    runner = CliRunner()
+    def rows():
+        result = runner.invoke(app, command)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]["rows"]
+    output_rows = rows()
+    assert output_rows[0] == {"rider": 1, "opens": 1, "ms": 33.5}
+    assert all(row["opens"] == 0 and row["ms"] is None for row in output_rows[1:])
+    bad = runner.invoke(app, [*command[:-1], "SELECT early.id FROM early"])
+    assert bad.exit_code == 5
+    assert "json_extract(table_alias.record, '$.id')" in json.loads(bad.output)["error"]["suggestion"]
+    early.write_text("")
+    late.write_text("\n")
+    assert len(rows()) == 4
+    assert all(row["opens"] == 0 for row in rows())
+
+    output = tmp_path / "report.csv"
+    output.write_text("previous report\n")
+    for invalid in ["{broken", "[]", "null", "42", '{"id":NaN}']:
+        late.write_text(first + "\n\n" + invalid + "\n")
+        result = runner.invoke(app, [*command, "--output", str(output)])
+        assert result.exit_code == 5, result.output
+        assert "line 3" in json.loads(result.output)["error"]["message"]
+        assert output.read_text() == "previous report\n"

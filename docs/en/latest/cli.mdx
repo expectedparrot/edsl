@@ -1018,6 +1018,15 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 `--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
+To join browser event downloads, add `--table events events.jsonl`. Each JSON
+object occupies one row in the column `record`. Use SQLite's `json_extract`
+for nested fields. An absent field yields SQL NULL. An empty download has zero
+rows and can still participate in a left join. For example:
+
+```sh
+ep results sql responses.ep --table events events.jsonl --query "SELECT r.[agent.response_uuid] AS rider, COUNT(DISTINCT json_extract(e.record, '$.id')) AS logged_events FROM self AS r LEFT JOIN events AS e ON json_extract(e.record, '$.response_uuid') = r.[agent.response_uuid] GROUP BY rider"
+```
+
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 

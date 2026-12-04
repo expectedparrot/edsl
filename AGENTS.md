@@ -504,6 +504,15 @@ Rules:
 - Use `results export` for CSV or other file outputs.
 - Keep result-heavy data out of stdout unless a results subcommand intentionally returns a small selected subset.
 
+For browser events saved by `ep humanize events`, join the original JSON Lines
+exports directly. The named table exposes a JSON `record` per line. For example,
+`json_extract(events.record, '$.response_uuid')` joins to `[agent.response_uuid]`.
+Use a left join from eligible respondents to retain people with no events.
+
+```bash
+ep results sql responses.ep --table events events.jsonl --query-file analysis.sql --output report.csv
+```
+
 ## Models
 
 Discover available models and capabilities:

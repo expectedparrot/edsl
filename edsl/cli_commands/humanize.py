@@ -1168,7 +1168,8 @@ def register(humanize: click.Group) -> None:
 
         Events from preview links are left out unless --include-previews. Each result
         carries next_cursor: pass it back as --after, with the same --include-previews,
-        to get only newer events.
+        to get only newer events. Join a saved JSON Lines download to response Results
+        locally with ep results sql responses.ep --table events events.jsonl --query-file analysis.sql.
 
         \b
         Examples:

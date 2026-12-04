@@ -138,6 +138,28 @@ def _sql_identifier(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def _add_jsonl_table(database, name, path):
+    """Stream one JSON object per row into a stable, possibly empty record column."""
+    table = _sql_identifier(name)
+    # Validate with the same SQLite JSON functions the analysis will use.
+    database.execute(
+        f"CREATE TABLE {table} (record TEXT NOT NULL CHECK "
+        "(CASE WHEN json_valid(record) THEN json_type(record) = 'object' ELSE 0 END))"
+    )
+    insert = f"INSERT INTO {table} VALUES (?)"
+    with path.open(encoding="utf-8-sig") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                database.execute(insert, (line.strip(),))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"Cannot load {path} as table {name!r}: expected one JSON object on line {number}."
+                ) from exc
+    return ["record"]
+
+
 def _column_hint(missing, columns_by_table, file_path):
     qualifier, dot, suffix = missing.partition(".")
     source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
@@ -178,7 +200,7 @@ def _column_hint(missing, columns_by_table, file_path):
 
 @click.command(
     "sql",
-    short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
+    short_help="Join Results, CSVs and JSON Lines, group answers, or score responses with SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
 @click.option(
@@ -194,7 +216,7 @@ def _column_hint(missing, columns_by_table, file_path):
     type=(str, click.Path(exists=True, path_type=Path)),
     multiple=True,
     metavar="NAME FILE",
-    help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
+    help="Add Results, a UTF-8 CSV, or JSON Lines (.jsonl/.ndjson) as a named table. Use json_extract(record, ...) for JSON fields.",
 )
 @click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
 @click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
@@ -234,6 +256,9 @@ def results_sql(
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
+    Each JSON Lines object is one row with a JSON column named record. For
+    --table events events.jsonl, json_extract(events.record, '$.response_uuid')
+    joins to self.[agent.response_uuid]. Missing properties return SQL NULL.
 
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
@@ -304,6 +329,8 @@ def results_sql(
             for name, path in tables:
                 if path.suffix.lower() == ".csv":
                     columns_by_table[name] = _add_csv_table(database, name, path)
+                elif path.suffix.lower() in {".jsonl", ".ndjson"}:
+                    columns_by_table[name] = _add_jsonl_table(database, name, path)
                 else:
                     columns_by_table[name] = _add_results_table(database, name, path)
             if pair:
@@ -353,6 +380,14 @@ def results_sql(
                 missing = missing.split(' - should this be a string literal in single-quotes?')[0]
                 missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
             suggestion = _column_hint(missing, columns_by_table, file_path)
+            json_tables = [name for name, path in tables if path.suffix.lower() in {".jsonl", ".ndjson"}]
+            if json_tables:
+                field = missing.rsplit(".", 1)[-1]
+                key = field if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field) else "field"
+                suggestion += (
+                    f" JSON Lines inputs ({', '.join(json_tables)}) expose one column, record."
+                    f" For JSON properties use json_extract(table_alias.record, '$.{key}')."
+                )
         elif "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "
