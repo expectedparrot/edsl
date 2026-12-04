@@ -850,3 +850,13 @@ def test_agent_list_git_preserves_agent_file_ids_on_insert(tmp_path):
     assert _package_json(package_path, "agents/000001.json") == alice_file
     assert _package_json(package_path, "agents/000002.json") == bob_file
     assert _package_json(package_path, "agents/000003.json")["name"] == "cara"
+
+@pytest.mark.parametrize("name", [0, "", None, "00"])
+def test_falsy_agent_names_round_trip_in_dictionary_and_package(tmp_path, name):
+    agent = Agent(name=name, traits={"role": "dispatcher"})
+    serialized = agent.to_dict()
+    assert ("name" in serialized) == (name is not None)
+    assert Agent.from_dict(serialized).name == name
+    path = tmp_path / "panel.ep"
+    AgentList([agent]).git.save(path)
+    assert AgentList.git.load(path, sync_coop=False)[0].name == name

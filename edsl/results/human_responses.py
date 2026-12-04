@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Union, cast
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from .exceptions import ResultsError
+from .exposure_order import presentation_order
 
 if TYPE_CHECKING:
     from ..language_models import LanguageModel
@@ -71,6 +72,10 @@ class HumanResponseRow(BaseModel):
     agent_traits_json_string: Optional[str] = None
     # JSON of the scenario the respondent saw.
     scenario_json_string: Optional[str] = None
+    # JSON of what the response's randomization drew, under the keys of the Result's
+    # randomization record (such as scale_directions). Merged into the record built
+    # from the entries, its keys winning.
+    randomization_json_string: Optional[str] = None
 
     @classmethod
     def coerce(cls, row: Union["HumanResponseRow", Mapping[str, object]]) -> "HumanResponseRow":
@@ -91,6 +96,9 @@ class HumanResponseRow(BaseModel):
         if self.scenario_json_string is None:
             return None
         return JSON_OBJECT.validate_json(self.scenario_json_string)
+
+    def randomization(self) -> dict[str, JsonValue]:
+        return JSON_OBJECT.validate_json(self.randomization_json_string or "{}")
 
 
 class HumanResponsesBuilder:
@@ -156,9 +164,10 @@ class HumanResponsesBuilder:
                         entry.voice_recordings
                     )
                     raw_model_response[f"{qn}_voice_option"] = entry.voice_option
-                attributes[qn] = dict(question_attributes[qn])
-                if entry.question_options is not None:
-                    attributes[qn]["question_options"] = entry.question_options
+                attributes[qn] = {
+                    **question_attributes[qn],
+                    "question_options": None if entry.question_presented is False else entry.question_options,
+                }
                 if entry.question_presented is True and entry.question_options is not None:
                     presented_options[qn] = entry.question_options
                 exposure_events[qn] = {
@@ -168,14 +177,7 @@ class HumanResponsesBuilder:
                     "answered_at": entry.answered_at,
                 }
 
-            observed_order = [
-                qn
-                for qn, entry in sorted(
-                    ((qn, entries.get(qn, no_entry)) for qn in question_names),
-                    key=lambda pair: pair[1].started_at or "\uffff",
-                )
-                if entry.question_presented is True and entry.started_at is not None
-            ]
+            start_groups = presentation_order(exposure_events, question_names)["start_time_groups"]
 
             data.append(
                 Result(
@@ -194,19 +196,24 @@ class HumanResponsesBuilder:
                     survey=survey,
                     question_to_attributes=attributes,
                     comments_dict=comments,
+                    # The row's own record wins over what is derived here: it is what
+                    # was actually drawn.
                     randomization={
                         "schema_version": 1,
                         "design_version": 1,
                         "assignment_id": row.response_uuid,
                         "assignment_unit": "human_response",
                         "presented_options": presented_options,
-                        "exposure_order": observed_order,
+                        "exposure_order": [name for group in start_groups for name in group],
+                        "exposure_order_basis": "question_start_time",
+                        "exposure_order_ties": [group for group in start_groups if len(group) > 1],
                         "exposure_events": exposure_events,
                         "not_presented_questions": [
                             qn
                             for qn, event in exposure_events.items()
                             if event["presented"] is False
                         ],
+                        **row.randomization(),
                     },
                     # No indices: Results would write its own position into
                     # agent.agent_index over the respondent's agent_index trait.

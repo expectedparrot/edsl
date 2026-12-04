@@ -500,14 +500,18 @@ def unpack_package_archive(
         raise FileNotFoundError(f"No EDSL package archive at {archive_path}")
     worktree = new_package_worktree(archive_path)
     try:
-        with zipfile.ZipFile(archive_path) as archive:
-            for member in archive.infolist():
-                _validate_archive_member(member.filename)
-            archive.extractall(worktree)
-    except zipfile.BadZipFile as exc:
-        raise ValueError(f"{archive_path} is not a valid EDSL package archive") from exc
-    ensure_package_repo(worktree)
-    return worktree
+        try:
+            with zipfile.ZipFile(archive_path) as archive:
+                for member in archive.infolist():
+                    _validate_archive_member(member.filename)
+                archive.extractall(worktree)
+        except zipfile.BadZipFile as exc:
+            raise ValueError(f"{archive_path} is not a valid EDSL package archive") from exc
+        ensure_package_repo(worktree, display_path=archive_path)
+        return worktree
+    except BaseException:
+        shutil.rmtree(worktree, ignore_errors=True)
+        raise
 
 
 def pack_package_archive(
@@ -563,11 +567,11 @@ def _validate_archive_member(name: str) -> None:
         raise ValueError(f"Unsafe path in EDSL package archive: {name!r}")
 
 
-def ensure_package_repo(path: Path) -> None:
+def ensure_package_repo(path: Path, *, display_path: Optional[Path] = None) -> None:
     if not path.is_dir():
         raise FileNotFoundError(f"No EDSL git package at {path}")
     if not (path / ".git").is_dir():
-        raise ValueError(f"{path} is not a Git-backed EDSL package")
+        raise ValueError(f"{display_path or path} is not a Git-backed EDSL package")
 
 
 def init_package(path: Path, *, error_cls: Type[Exception] = GitPackageError) -> None:
@@ -724,6 +728,51 @@ def has_staged_changes(path: Path) -> bool:
         capture_output=True,
     )
     return result.returncode == 1
+
+
+def archived_content_changes(worktree: Path, commit: str) -> list[str]:
+    """Compare the extracted files with the saved tree, using a fresh index.
+
+    The archive's Git configuration and index describe its author's checkout.
+    A review needs the committed files regardless of local filters or index flags.
+    """
+    with tempfile.TemporaryDirectory(prefix="edsl-package-check-") as scratch:
+        repo = Path(scratch)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1"
+        )
+
+        def query(*args):
+            return subprocess.run(
+                ["git", *args], cwd=repo, env=env, check=True, capture_output=True
+            ).stdout
+
+        format_args = ["--object-format=sha256"] if len(commit) == 64 else []
+        query("init", "--bare", "--template=", *format_args)
+        env.update(
+            GIT_DIR=str(repo),
+            GIT_WORK_TREE=str(worktree.resolve()),
+            GIT_OBJECT_DIRECTORY=str((worktree / ".git" / "objects").resolve()),
+        )
+        query("read-tree", commit)
+        changes = os.fsdecode(
+            query(
+                "-c",
+                "core.filemode=false",
+                "-c",
+                "core.autocrlf=true",
+                "diff",
+                "--name-only",
+                "-z",
+                "--ignore-submodules=all",
+                "--no-ext-diff",
+                "--no-textconv",
+                commit,
+                "--",
+            )
+        )
+        return changes.rstrip("\0").split("\0") if changes else []
 
 
 def status_lines(

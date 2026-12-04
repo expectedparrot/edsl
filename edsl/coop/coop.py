@@ -202,7 +202,7 @@ class Coop(CoopFunctionsMixin):
     _class_api_key: Optional[str] = None
 
     def __init__(
-        self, api_key: Optional[str] = None, url: Optional[str] = None
+        self, api_key: Optional[str] = None, url: Optional[str] = None, *, interactive: bool = True
     ) -> None:
         """
         Initialize the Expected Parrot API client.
@@ -219,6 +219,7 @@ class Coop(CoopFunctionsMixin):
                 environment, or stored location.
             url (str, optional): Base URL for the Expected Parrot service.
                 If not provided, uses the default from configuration.
+            interactive (bool): Allow browser login on an invalid API key. Disable for automation.
 
         Notes:
             - The API key is stored in the EXPECTED_PARROT_API_KEY environment variable
@@ -233,6 +234,7 @@ class Coop(CoopFunctionsMixin):
             >>> Coop._class_api_key = "my-key"  # Set class-level default
             >>> coop = Coop()  # Will use "my-key"
         """
+        self.interactive = interactive
         self.ep_key_handler = ExpectedParrotKeyHandler()
         # Priority: instance parameter > class-level setting > environment/stored
         self.api_key = (
@@ -561,9 +563,9 @@ class Coop(CoopFunctionsMixin):
                 self._logger.error(
                     f"Failed to decode server error response: {decode_error}"
                 )
-                raise CoopServerResponseError(decode_error)
+                raise CoopServerResponseError(decode_error, status_code=response.status_code)
             # print(response.text)
-            if "The API key you provided is invalid" in message and check_api_key and _interactive_prompts.get():
+            if "The API key you provided is invalid" in message and check_api_key and self.interactive and _interactive_prompts.get():
                 import secrets
 
                 self._logger.info("Invalid API key detected, starting login flow")
@@ -595,7 +597,7 @@ class Coop(CoopFunctionsMixin):
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
-            raise CoopServerResponseError(message)
+            raise CoopServerResponseError(message, status_code=response.status_code)
 
     def _resolve_gcs_response(self, response: requests.Response) -> None:
         """
@@ -2966,10 +2968,6 @@ class Coop(CoopFunctionsMixin):
         if scenario_list is None and scenario_list_method is not None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
-            )
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before creating a human survey."
             )
         if scenario_list is not None and scenario_list_method is None:
             raise CoopValueError(
@@ -5831,10 +5829,6 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before previewing a human survey."
-            )
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()

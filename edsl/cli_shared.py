@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import json
 import os
@@ -20,6 +21,18 @@ EXIT_NOT_FOUND = 3
 EXIT_AUTH = 4
 EXIT_VALIDATION = 5
 EXIT_REMOTE = 6
+
+
+def read_text_or_value(value: str) -> str:
+    """Read an existing regular file, or keep an inline CLI argument verbatim."""
+    path = Path(value)
+    try:
+        is_file = path.is_file()
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return value
+        raise
+    return path.read_text(encoding="utf-8") if is_file else value
 
 
 def output(data: dict, warnings: Optional[list] = None) -> None:
@@ -102,6 +115,38 @@ def private_output(path) -> Iterator[Path]:
         raise
 
 
+def json_values_match(expected, actual):
+    if type(expected) in (float, int) and type(actual) in (float, int):
+        return expected == actual
+    if type(expected) is not type(actual):
+        return False
+    if isinstance(expected, list):
+        return len(expected) == len(actual) and all(
+            json_values_match(x, y) for x, y in zip(expected, actual)
+        )
+    if isinstance(expected, dict):
+        return expected.keys() == actual.keys() and all(
+            json_values_match(v, actual[k]) for k, v in expected.items()
+        )
+    return expected == actual
+
+
+def load_json_object(value: str) -> dict:
+    path = Path(value)
+    try:
+        is_file = path.is_file()
+    except OSError:
+        is_file = False
+    raw = path.read_text(encoding="utf-8") if is_file else value
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        error("INVALID_JSON", f"Failed to parse JSON: {e}", exit_code=EXIT_USAGE)
+    if not isinstance(data, dict):
+        error("USAGE_ERROR", "JSON input must be an object.", exit_code=EXIT_USAGE)
+    return data
+
+
 def read_json_file(path: str) -> dict:
     """Read and parse a JSON file, or emit an error."""
     if path == "-":
@@ -149,6 +194,32 @@ def read_package_manifest(path: Path) -> dict:
             return json.loads(manifest_file.read().decode("utf-8"))
 
 
+def load_survey_docx(path):
+    """Read the visible Word questionnaire fields for import and validation."""
+    from edsl.surveys import Survey
+    from edsl.surveys.survey_export import InvalidDocxResponseCode, UnrecognizedSurveyDocx
+
+    if not Path(path).is_file():
+        error("FILE_NOT_FOUND", f"Word document not found: {path}", exit_code=EXIT_NOT_FOUND)
+    try:
+        return Survey.from_docx(path)
+    except InvalidDocxResponseCode as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Match the intended answer to its coding in the proof and correct the visible routing instruction.",
+              exit_code=EXIT_VALIDATION, details=[exc.details])
+    except UnrecognizedSurveyDocx as exc:
+        error("VALIDATION_ERROR", str(exc),
+              "Read the questionnaire wording and field notes, then use 'ep surveys create' and "
+              "'ep surveys add-question' to build a Survey. The preview contains body paragraphs only.",
+              exit_code=EXIT_VALIDATION, details=[exc.preview])
+    except ImportError as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Install the edsl[file-formats] extra.", EXIT_ERROR)
+    except ValueError as exc:
+        error("VALIDATION_ERROR", str(exc), "Check the question IDs, response codes and visible routing instructions in the Word proof.", EXIT_VALIDATION)
+    except Exception as exc:
+        error("SURVEYS_DOCX_IMPORT_ERROR", str(exc), "Check that the file is a readable .docx document.", EXIT_ERROR)
+
+
 def read_serialized_object(path: Path) -> dict:
     if str(path) == "-":
         return read_json_file("-")
@@ -162,6 +233,7 @@ GIT_OBJECT_MODULES = {
     "Survey": "edsl.surveys",
     "AgentList": "edsl.agents",
     "Jobs": "edsl.jobs",
+    "Evaluation": "edsl.evaluations",
     "Results": "edsl.results",
     "Collection": "edsl.collections",
     "ScenarioList": "edsl.scenarios",
@@ -169,7 +241,7 @@ GIT_OBJECT_MODULES = {
 }
 
 
-def load_git_object(path: Path, *, sync_coop: bool = True):
+def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     import importlib
 
     manifest = read_package_manifest(path)
@@ -177,18 +249,63 @@ def load_git_object(path: Path, *, sync_coop: bool = True):
     module_name = GIT_OBJECT_MODULES.get(class_name)
     if module_name:
         object_class = getattr(importlib.import_module(module_name), class_name)
-        return object_class.git.load(path, sync_coop=sync_coop)
+        return object_class.git.load(path, ref=ref, sync_coop=sync_coop)
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
-        suggestion="Currently supported package types: Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection. Prompts use JSON files instead.",
+        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
 
 
+def package_content_warning(obj, source, *, ref=None):
+    """Compare an archive's tracked working files with its committed content."""
+    path = Path(source)
+    if ref not in (None, "HEAD") or path.suffix != ".ep" or not path.is_file():
+        return None
+
+    from edsl.base.git_package import archived_content_changes
+
+    changes = archived_content_changes(obj.git.worktree_path, obj.git.commit)
+    if not changes:
+        return None
+    if type(obj).__name__ == "Survey":
+        suggestion = ("Use ep surveys questions to read the committed questions. Reapply the intended "
+                      "edits with ep surveys (see ep surveys --help), save a separate revision, "
+                      "then run ep validate --file on it.")
+    else:
+        suggestion = ("Reapply the intended edits with the object's ep commands, save a separate "
+                      "revision, then run ep validate --file on it.")
+    return {
+        "code": "PACKAGE_CONTENT_MISMATCH",
+        "message": "Tracked files in the archive differ from its saved revision. EDSL reopens the committed object.",
+        "commit": obj.git.commit,
+        "changed_files": changes,
+        "suggestion": suggestion,
+    }
+
+
+def coop_content_identifier(identifier: str, expected_parrot_url: str) -> str:
+    """Expand an owner/alias for the Coop client. UUIDs and URLs pass through."""
+    if "/" in identifier and not identifier.startswith(("http://", "https://")):
+        return f"{expected_parrot_url.rstrip('/')}/content/{identifier.strip('/')}"
+    return identifier
+
+
 def load_any_object(
-    target: str, expected_object_type: str | None = None, *, preview: bool = False
+    target: str, expected_object_type: str | None = None, *,
+    preview: bool = False, ref: str | None = None,
 ):
+    if ref is not None:
+        path = Path(target)
+        if not (path.is_dir() or (path.is_file() and path.suffix == ".ep")):
+            error(
+                "USAGE_ERROR", "--ref requires a local git-backed package.",
+                suggestion="Pass the local .ep path and a commit from ep log.", exit_code=EXIT_USAGE,
+            )
+        if not ref or ref.startswith("-"):
+            error("USAGE_ERROR", "Invalid revision.", suggestion="Use a commit from ep log.", exit_code=EXIT_USAGE)
+        return load_git_object(path, sync_coop=False, ref=ref)
     if target == "-":
         return load_openable_json(Path("-"), preview=preview)
     path = Path(target)
@@ -197,9 +314,22 @@ def load_any_object(
             return load_git_object(path, sync_coop=not preview)
         return load_openable_json(path, preview=preview)
 
+    from edsl.config import CONFIG
     from edsl.coop import Coop
 
-    return Coop().pull(target, expected_object_type=expected_object_type)
+    # Only the two-part library shorthand is an alias here. Preserve how missing
+    # filesystem paths are passed to Coop by callers of this general loader.
+    parts = target.rstrip("/").split("/")
+    identifier = target
+    if len(parts) == 2 and all(part and part not in {".", ".."} for part in parts):
+        identifier = coop_content_identifier(target, CONFIG.EXPECTED_PARROT_URL)
+    if expected_object_type:
+        from edsl.coop.utils import ObjectRegistry
+
+        expected_object_type = ObjectRegistry().edsl_class_to_object_type.get(
+            expected_object_type, expected_object_type
+        )
+    return Coop().pull(identifier, expected_object_type=expected_object_type)
 
 
 def load_openable_json(path: Path, *, preview: bool = False):
@@ -213,6 +343,10 @@ def load_openable_json(path: Path, *, preview: bool = False):
         from edsl.agents import AgentList
 
         return AgentList.from_dict(data)
+    if class_name == "Evaluation":
+        from edsl.evaluations import Evaluation
+
+        return Evaluation.from_dict(data)
     if class_name == "Jobs":
         from edsl.jobs import Jobs
 
@@ -338,7 +472,7 @@ def save_results(results_obj, output_path: str) -> dict:
     return {"path": str(path), "format": "json", "object_type": "Results"}
 
 
-def save_edsl_object(obj, output_path: str, object_type: str | None = None) -> dict:
+def save_edsl_object(obj, output_path: str, object_type: str | None = None, *, sync_coop: bool = True) -> dict:
     class_name = object_type or type(obj).__name__
     if output_path == "-":
         _write_raw_object_json(obj)
@@ -360,7 +494,7 @@ def save_edsl_object(obj, output_path: str, object_type: str | None = None) -> d
         )
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix == ".ep":
-        info = obj.git.save(path)
+        info = obj.git.save(path) if sync_coop else obj.git.save(path, sync_coop=False)
         return {
             "path": info.get("path", str(path)),
             "format": "ep",
@@ -392,7 +526,7 @@ def _write_raw_object_json(obj) -> None:
     sys.stdout.write("\n")
 
 
-def load_results_object(file_path: str):
+def load_results_object(file_path: str, *, sync_coop: bool = True):
     from edsl.results import Results
 
     if file_path == "-":
@@ -400,7 +534,7 @@ def load_results_object(file_path: str):
         return Results.from_dict(data)
     path = Path(file_path)
     if path.is_dir() or path.suffix == ".ep":
-        return Results.git.load(path)
+        return Results.git.load(path, sync_coop=sync_coop)
     if path.name.endswith(".json.gz"):
         data = read_serialized_object(path)
     else:

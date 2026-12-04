@@ -1,0 +1,376 @@
+"""Run a read-only analysis against a saved Results object."""
+
+import csv
+import re
+import sqlite3
+from contextlib import closing
+from difflib import get_close_matches
+from shlex import quote
+from pathlib import Path
+
+import click
+
+from .results_pairs import add_pairs
+from edsl.cli_shared import (
+    EXIT_ERROR,
+    EXIT_USAGE,
+    EXIT_VALIDATION,
+    error,
+    load_results_object,
+    output,
+    private_output,
+)
+
+
+# SQLite quotes/comments that can contain a literal double quote. On Python
+# 3.10/3.11 there is no Connection.setconfig to turn off legacy DQS handling.
+_SQL_TOKENS = re.compile(
+    r"""--[^\n]*|/\*[\s\S]*?(?:\*/|$)|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]"""
+    r'|"(?:""|[^"])*"'
+)
+
+
+def _check_quoted_columns(database, statement):
+    if '"' not in statement:
+        return
+    if hasattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML"):
+        database.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
+        return
+
+    identifiers = {}
+
+    def strict_identifier(match):
+        token = match[0]
+        if token.startswith(("--", "/*")):
+            return " "
+        if token.startswith('"'):
+            name = token[1:-1].replace('""', '"')
+            identifiers[token] = name
+            return "`" + name.replace("`", "``") + "`"
+        return token
+
+    def compile_only(sql):
+        sql = sql.lstrip(" \t\r\n\f;\ufeff")
+        if not re.match(r"EXPLAIN\b", sql, re.IGNORECASE):
+            sql = "EXPLAIN " + sql
+        database.execute(sql)
+
+    strict_sql = _SQL_TOKENS.sub(strict_identifier, statement)
+    if not identifiers:
+        return
+    try:
+        compile_only(strict_sql)
+    except sqlite3.OperationalError as exc:
+        if not str(exc).startswith("no such column: ") or '"' not in str(exc):
+            raise
+        # An outer query may refer to an implicit header like [count("id")].
+        # Requoting the inner expression changes that header in the probe.
+        # Check each spelling in isolation against the original query scopes.
+        # Two occurrences of the same name may belong to different query scopes.
+        for occurrence in _SQL_TOKENS.finditer(statement):
+            spelling = occurrence[0]
+            if spelling not in identifiers:
+                continue
+            name = identifiers[spelling]
+            def check_one(match):
+                token = match[0]
+                return strict_identifier(match) if match.start() == occurrence.start() or token.startswith(("--", "/*")) else token
+
+            try:
+                compile_only(_SQL_TOKENS.sub(check_one, statement))
+            except sqlite3.OperationalError as probe_error:
+                missing = str(probe_error).removeprefix("no such column: ")
+                if missing == name or missing.endswith("." + name):
+                    raise
+    # The caller executes the original query, preserving expression headers.
+
+
+
+def _read_only(action, arg1, arg2, database, source):
+    allowed = (
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        sqlite3.SQLITE_RECURSIVE,
+    )
+    return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+
+def _add_results_table(database, name, path, selected=()):
+    from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
+
+    dataset = load_results_object(str(path), sync_coop=False).select(*selected)
+    columns, rows = dataset.make_tabular(remove_prefix=False)
+    _add_sqlite_table(database, name, columns, rows)
+    return columns
+
+
+def _add_csv_table(database, name, path):
+    from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
+
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            headers = next(reader, [])
+            if not headers or any(not col.strip() for col in headers):
+                raise ValueError("CSV requires a nonblank header for every column.")
+            if len({col.casefold() for col in headers}) != len(headers):
+                raise ValueError("CSV column names must be unique.")
+
+            def records():
+                for number, row in enumerate(reader, 1):
+                    if not row:
+                        continue
+                    if len(row) != len(headers):
+                        raise ValueError(
+                            f"CSV data record {number} (ending on line {reader.line_num}) "
+                            f"has {len(row)} fields; expected {len(headers)}."
+                        )
+                    yield row
+
+            _add_sqlite_table(database, name, headers, records())
+            return headers
+    except (csv.Error, ValueError, OSError, sqlite3.Error) as exc:
+        raise ValueError(f"Cannot load {path} as table {name!r}: {exc}") from exc
+
+
+def _sql_identifier(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _column_hint(missing, columns_by_table, file_path):
+    qualifier, dot, suffix = missing.partition(".")
+    source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
+    if source and dot:
+        columns = columns_by_table[source]
+        by_name = {c.lower(): c for c in columns}
+        # A CSV may use the bare header where Results uses a namespace prefix.
+        for candidate in (suffix, suffix.rsplit(".", 1)[-1]):
+            field = by_name.get(candidate.lower())
+            if field is not None:
+                expression = _sql_identifier(source) + "." + _sql_identifier(field)
+                return f"The loaded table {source!r} has column {field!r}. Use {expression} when referring to that input."
+        matches = get_close_matches(suffix, columns, n=3, cutoff=0.65)
+        fields = ", ".join(_sql_identifier(c) for c in (matches or columns[:5]))
+        return f"Check the column on the loaded table {source!r}. Its fields include {fields}."
+
+    available = {field for fields in columns_by_table.values() for field in fields}
+    for candidate in (missing, suffix):
+        if "." in candidate and candidate in available:
+            identifier = _sql_identifier(candidate)
+            if candidate == missing:
+                return f"Use {identifier} to quote the entire loaded column name, including its dot."
+            owners = ", ".join(repr(t) for t, fields in columns_by_table.items() if candidate in fields)
+            return (
+                f"The column {candidate!r} is present in {owners}. If {qualifier!r} aliases "
+                f"one of those inputs, use {_sql_identifier(qualifier)}.{identifier}."
+            )
+
+    suggestion = (
+        f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
+        "Use single quotes for text literals."
+    )
+    matches = get_close_matches(missing, available, n=3, cutoff=0.65)
+    if matches:
+        suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+    return suggestion
+
+
+@click.command(
+    "sql",
+    short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
+)
+@click.argument("file_path", type=click.Path(exists=True, path_type=Path))
+@click.option(
+    "--as",
+    "primary_name",
+    default="self",
+    show_default=True,
+    help="Use this SQL table name for the primary Results file.",
+)
+@click.option(
+    "--table",
+    "tables",
+    type=(str, click.Path(exists=True, path_type=Path)),
+    multiple=True,
+    metavar="NAME FILE",
+    help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
+)
+@click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
+@click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
+@click.option("--levels", nargs=2, metavar="LEFT RIGHT", help="Choose the two levels explicitly. By default use the two stored levels in lexical order.")
+@click.option("--on", "pair_keys", multiple=True, help="Pairing field such as agent.id, scenario.id or iteration.iteration. Repeat for composite keys.")
+@click.option("--query", help="A SQLite SELECT or WITH query on the loaded tables.")
+@click.option(
+    "--query-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Read the query from a UTF-8 SQL file.",
+)
+@click.option(
+    "--column",
+    multiple=True,
+    help="Load only these columns from the primary Results table. Repeat for additional columns.",
+)
+@click.option(
+    "--output",
+    "-o",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write every query row to a CSV file.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1),
+    help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
+)
+def results_sql(
+    file_path, primary_name, tables, query, query_file, column, output_path, limit,
+    pair, pair_keys, across, levels,
+):
+    """Query one row per Results record using SQLite, without running inference.
+
+    The primary Results table is self by default. Use --as spring to run an
+    existing query that calls it spring. For another wave or recruitment roster,
+    use --table followup after.ep --table roster roster.csv and JOIN by ID.
+    Results keep native types. CSV cells are text, including leading zeros and
+    empty strings. Cast numeric measures in your query when needed.
+
+    Use brackets or double quotes around column names, and single quotes for text.
+    A missing quoted column is an error.
+    To see available fields, use ep results columns --file RESULTS.ep.
+    Use AS to name calculated columns in the exported report. List answers are
+    JSON arrays. For individual choices join json_each([answer.choices]); its
+    key is the zero-based position and its value is the choice.
+
+    Compare answers for matched participants, conditions and simulation tries:
+
+    \b
+    ep results sql pilot.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration --query 'SELECT * FROM pairs WHERE left_value <> right_value' -o changes.csv
+
+    The pairs table contains the --on fields, left_rows, right_rows, left_value
+    and right_value. Include subgroup fields among the keys when needed. Check
+    the pairing summary for excluded pairs. The default query previews pairs.
+    """
+    if pair and not query_file and query is None:
+        query = "SELECT * FROM pairs"
+    if (pair_keys or levels or across) and not pair:
+        error("USAGE_ERROR", "Supply --pair ANSWER when using pairing options.", exit_code=EXIT_USAGE)
+    if (query is None) == (query_file is None):
+        error(
+            "USAGE_ERROR",
+            "Supply exactly one of --query or --query-file.",
+            exit_code=EXIT_USAGE,
+        )
+    if output_path and limit is not None:
+        error(
+            "USAGE_ERROR",
+            "Use LIMIT inside the SQL to restrict a CSV export.",
+            exit_code=EXIT_USAGE,
+        )
+    names = set()
+    for name in [primary_name, *(alias for alias, _ in tables)]:
+        if pair and name.casefold() == "pairs":
+            error("USAGE_ERROR", "The name 'pairs' is reserved when using --pair.", exit_code=EXIT_USAGE)
+        if (
+            not name.isidentifier()
+            or name.casefold() in names
+            or name.casefold().startswith("sqlite_")
+        ):
+            error(
+                "USAGE_ERROR",
+                f"Invalid or duplicate table name {name!r}.",
+                suggestion="Use distinct table names, starting with a letter or underscore. The sqlite_ prefix is reserved.",
+                exit_code=EXIT_USAGE,
+            )
+        names.add(name.casefold())
+    if output_path:
+        target = output_path.resolve()
+        sources = [file_path.resolve(), *(path.resolve() for _, path in tables)]
+        if (
+            target.suffix.lower() != ".csv"
+            or (query_file and target == query_file.resolve())
+            or any(target == source or source in target.parents for source in sources)
+        ):
+            error(
+                "USAGE_ERROR",
+                "Choose a separate .csv output outside the input package.",
+                exit_code=EXIT_USAGE,
+            )
+    columns_by_table = {}
+    try:
+        statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
+        with closing(sqlite3.connect(":memory:")) as database:
+            columns_by_table[primary_name] = _add_results_table(database, primary_name, file_path, column)
+            for name, path in tables:
+                if path.suffix.lower() == ".csv":
+                    columns_by_table[name] = _add_csv_table(database, name, path)
+                else:
+                    columns_by_table[name] = _add_results_table(database, name, path)
+            if pair:
+                columns_by_table["pairs"], pairing = add_pairs(
+                    database, primary_name, columns_by_table[primary_name],
+                    across or "model.model", levels, pair, pair_keys,
+                )
+            # SQLite connects JSON virtual tables lazily and reads their schema.
+            # Initialize the available modules before making the connection read-only.
+            for module, in database.execute("SELECT name FROM pragma_module_list WHERE name IN ('json_each','json_tree')"):
+                database.execute(f"SELECT * FROM {module}('[]') LIMIT 0")
+            database.set_authorizer(_read_only)
+            _check_quoted_columns(database, statement)
+            cursor = database.execute(statement)
+            if cursor.description is None:
+                raise ValueError("The query must return a table.")
+            names = [item[0] for item in cursor.description]
+            if len(set(names)) != len(names):
+                raise ValueError("Use unique AS aliases for duplicate output columns.")
+            if output_path:
+                with private_output(output_path) as temporary, temporary.open(
+                    "w", encoding="utf-8", newline=""
+                ) as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(names)
+                    count = 0
+                    for row in cursor:
+                        writer.writerow(row)
+                        count += 1
+                data = {"columns": names, "row_count": count, "path": str(output_path)}
+            else:
+                limit = limit or 20
+                rows = cursor.fetchmany(limit + 1)
+                data = {
+                    "columns": names,
+                    "rows": [dict(zip(names, row)) for row in rows[:limit]],
+                    "truncated": len(rows) > limit,
+                }
+        if pair:
+            data["pairing"] = pairing
+        output(data)
+    except sqlite3.Error as exc:
+        suggestion = "Use one read-only query on the primary Results table and any named --table inputs. Check the available fields with ep results columns --file."
+        if str(exc).startswith("no such column: "):
+            missing = str(exc).removeprefix("no such column: ")
+            if missing.endswith(' - should this be a string literal in single-quotes?'):
+                missing = missing.split(' - should this be a string literal in single-quotes?')[0]
+                missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
+            suggestion = _column_hint(missing, columns_by_table, file_path)
+        elif "ORDER BY term does not match any column in the result set" in str(exc):
+            suggestion = (
+                "After UNION, INTERSECT or EXCEPT, sort by a result column. "
+                "For a custom sorting expression, wrap the combined query: "
+                "SELECT * FROM ( ... ) AS report ORDER BY expression."
+            )
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion=suggestion,
+            exit_code=EXIT_VALIDATION,
+        )
+    except OSError as exc:
+        error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
+    except Exception as exc:
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion="Use one read-only query on the primary Results table and any named --table inputs. Check qualified Results column names with ep results columns --file.",
+            exit_code=EXIT_VALIDATION,
+        )

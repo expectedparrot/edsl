@@ -64,6 +64,22 @@ ep schema list
 
 `ep info` reports version and configuration diagnostics and redacts credentials.
 
+## Use EDSL Skills And Package Guidance
+
+Before relying on remembered EDSL APIs, discover guidance from the installed,
+version-matched skill catalog:
+
+```bash
+ep skills search "<task topic>" --snippets
+ep skills show <skill-name>
+```
+
+Parse the JSON response and inspect `status` and `warnings`. Load only skills
+relevant to the task. For harness setup and the `edsl-harness` routing skill, see
+[`harnesses/README.md`](harnesses/README.md). For work requiring a specialized
+Expected Parrot package, use the [package directory](https://github.com/expectedparrot/directory),
+then follow that package repository's own README and agent guidance.
+
 ## Command Inventory
 
 Top-level commands available in the CLI:
@@ -95,7 +111,8 @@ Top-level commands available in the CLI:
 | `run` | Run jobs/questions. |
 | `scenarios` | Create or transform `ScenarioList` objects. |
 | `schema` | Introspect object and question schemas. |
-| `search` | Search shared Expected Parrot objects. |
+| `search` | Discover skills, packages, playbooks and objects with positional search terms. Use `--query` for object-only search. |
+| `search-sources` | Inspect or replace the collections and playbooks used for discovery. |
 | `settings` | Show remote EDSL settings and rate-limit diagnostics. |
 | `share` | Share an object with a user. |
 | `shared` | List users an object is shared with. |
@@ -125,7 +142,7 @@ ep workflow status
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,
 and clearing an earlier gate invalidates passed downstream gates.
 
-Many remote object commands are available both at top level and under `ep objects`, for example `ep search` and `ep objects search`.
+For research discovery, run `ep search "<research decision>"` and follow the relevant `data.results[].next_command`. Use `ep search-sources` to inspect the default sources and `ep search-sources --help` to configure them. For object-only search, `ep search --query TEXT` and `ep objects search --query TEXT` return the same paginated envelope.
 
 ## Schemas And Validation
 
@@ -150,6 +167,10 @@ ep validate --file survey.json
 ep validate --file jobs.json
 ep validate --json '{"type":"free_text","question_text":"Say hi"}'
 ```
+
+For a saved judgment Evaluation, `ep validate --file review.ep --type evaluation` compiles the workload locally and reports the number of result rows, provider requests, and judgments. Restrict the compiled scenario field names with repeated `--allow-scenario-field` options when testing a blinded evaluation.
+
+For a saved `.ep`, `ep validate --file` checks tracked archive files against the committed version that EDSL reopens. A `PACKAGE_CONTENT_MISMATCH` includes the changed paths and commit. Use a native edit command to save the intended revision and validate that copy. JSON output from `ep inspect`, `ep surveys questions`, and `ep surveys show` also reports this discrepancy in `warnings`.
 
 If validation fails, use the JSON error envelope. Do not continue by trying to run the same invalid input.
 
@@ -238,9 +259,18 @@ ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_
 ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
 ```
 
+To look up or correct a person in a saved panel, use the printed agent name.
+The edit receipt reports the previous and saved values for the requested fields.
+
+```bash
+ep agents show panel.ep --name 007
+ep agents edit-item panel.ep --name 007 --patch '{"traits":{"depot":"East Quay"}}' --output revised.ep
+```
+
 Transform existing agent lists:
 
 ```bash
+ep agents edit-item agents.ep --index 0 --patch '{"traits":{"city":"Boston"}}'
 ep agents transform agents.ep --help
 ```
 
@@ -253,12 +283,16 @@ Create `ScenarioList` objects from CSV, Excel, or image inputs.
 ```bash
 ep scenarios create --from-csv topics.csv --output scenarios.ep
 ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
+ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
 ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+ep scenarios create --from-file blue.pdf --from-file amber.pdf --file-key artwork --output proofs.ep
+ep scenarios create --from-csv handoff/placements.csv --file-column artwork --output placements.ep
 ```
 
 Transform existing scenario lists:
 
 ```bash
+ep scenarios edit-item scenarios.ep --insert '{"city":"Boston"}'
 ep scenarios transform scenarios.ep --help
 ```
 
@@ -271,19 +305,28 @@ Survey commands let agents construct surveys without writing Python.
 ```bash
 ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
 ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
+ep surveys update-question survey.ep q1 --option A --option B --option C
+ep surveys update-question survey.ep debrief --interview-guide-file moderator.md --max-turns 3 --output review.ep
+ep surveys questions review.ep
+ep surveys rename-question survey.ep q0 introduction --output renamed.ep
 ep surveys questions survey.ep
+ep surveys questions pilot.ep --question day_passes
 ep surveys show survey.ep
 ep surveys show survey.ep --markdown
 ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
+ep surveys replace-rule survey.ep --question q1 --expression "{{ q0.answer }} in ['skip', 'pass']" --output revised.ep
+ep surveys check-paths revised.ep --cases paths.json
 ep surveys add-stop-rule survey.ep --question q1 --expression "{{ q1.answer }} == 'done'"
-ep surveys add-instruction survey.ep --text "Answer as briefly as possible."
+ep surveys add-instruction survey.ep --name response_style --text "Answer as briefly as possible." --before q1
 ep surveys set-memory survey.ep --help
 ep surveys add-question-group survey.ep --help
 ep surveys move-question survey.ep --help
 ep surveys drop-question survey.ep --help
 ```
 
-Use `ep surveys show survey.ep --markdown` to present the questionnaire in a terminal. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout contains Markdown. On failure, inspect the JSON error envelope.
+Use `ep surveys show survey.ep --markdown` to present the questionnaire in a terminal. The same command on Jobs or Results reads the saved survey, including routing, separately from the response rows. Add `--with-question-names` or `--with-question-types` to label the headings. Add `--expand-options` to list every dropdown choice. On success, stdout contains Markdown. On failure, inspect the JSON error envelope.
+
+For an independent judge or other per-question model, use `ep surveys set-question-model survey.ep NAME --service openai --model gpt-4o-mini --system-prompt "Apply the rubric."` and keep the original answer type. Pipe or configure memory for any prior answer the judge needs. Inspect the saved override and rendered prompts with `ep surveys preview-prompt survey.ep NAME --answers '{"q0":"sample answer"}'`. For grouped page directions, check `data.item_order` in `ep surveys show survey.ep`.
 
 Use `ep surveys review survey.ep` only when a local review UI is appropriate for the task.
 
@@ -352,7 +395,7 @@ Rules:
 - `ep run jobs.ep` without `--output` should return `USAGE_ERROR`.
 - Use `--output results.ep` for a package.
 - Use `--output results.json` for serialized JSON.
-- Use `--local` to disable remote inference.
+- Use `--local` to run EDSL on this machine. Hosted models still call their providers.
 - Use `--fresh` to ignore cache.
 - Use `--n N` for iterations.
 - Use `--progress` only when human-facing progress on stderr is acceptable.
@@ -410,6 +453,22 @@ Rules:
 
 ## Jobs Commands
 
+For local study design, `ep jobs build` reports the assignment mode and planned interviews per iteration. Pass `--expect-interviews` to catch unintended combinations before writing the job. For one scenario per agent, align the two files in the same respondent order and pair them explicitly.
+
+```bash
+ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --pair-agents-scenarios --expect-interviews 24 --output jobs.ep
+ep jobs preview-prompt jobs.ep clarity --interview-index 0 --expect-text "assigned lesson" --forbid-text "other lesson"
+```
+
+Use literal phrases from the study when checking prompts. Each expectation is tested against the selected interview’s system and user text. A count or text mismatch returns a JSON error and exit code 5.
+
+To rehearse with scripted replies before fieldwork, use the saved job's assignment plan. The replies JSON maps question names to raw test-model replies. Use `--expect` for decoded answers. Results include each row's displayed options and answers.
+
+```bash
+ep jobs test-case jobs.ep --interview-index 1 --responses replies.json --expect expected.json
+ep jobs test-case jobs.ep --all --iterations 4 --responses replies.json -o rehearsal.ep
+```
+
 Remote job management:
 
 ```bash
@@ -421,6 +480,7 @@ ep jobs errors <job_uuid> --output error.md
 ep jobs manifest <job_uuid>
 ep jobs page <job_uuid> --page 0 --page_size 100
 ep jobs cancel <job_uuid> --yes
+ep jobs edit jobs.ep --survey revised.ep --output revised.jobs.ep
 ep jobs cost jobs.ep --iterations 3
 ```
 

@@ -139,9 +139,10 @@ If an assignment unit includes iterations, `planned_iterations` must match the r
 
 ## Randomize a linear scale's direction
 
-`QuestionLinearScale` displays options in their declared order. For a model-run
-experiment, you can randomize whether each selected scale appears in that order
-or in reverse. The numeric values and their labels stay together: if `1` means
+`QuestionLinearScale` displays options in their declared order, which may run
+low to high or high to low. For a model run or a [human survey](#in-a-human-survey),
+you can randomize whether each selected scale appears in that order or in
+reverse. The numeric values and their labels stay together: if `1` means
 "Very dissatisfied", it still means that when the display starts at `5`. This
 changes presentation order; it does not reverse-score responses.
 
@@ -203,6 +204,33 @@ agent/scenario/iteration assignment. `scale_direction_seeds` records the draw
 seeds for audit. The ordinary interview `randomization.assignment_id` remains
 unique to each model interview.
 
+### In a human survey
+
+Publish the survey with the policy as usual (see [Humanize](/en/latest/humanize)).
+Each response gets its own draw: a respondent who leaves and comes back sees
+the same directions, and a respondent who takes the survey again gets a new
+draw. A preview draws again each time it opens, so you can check both
+directions. Scales answered by a model inside the survey follow the policy too.
+
+Responses you retrieve record the draw in the same columns as a model run:
+
+```python
+results = coop.get_human_survey_responses("your-human-survey-uuid")
+results.select(
+    "agent.response_uuid",
+    "answer.satisfaction",
+    "randomization.scale_directions",
+    "randomization.scale_direction_seeds",
+    "randomization.scale_direction_assignment_id",
+    "question_options.satisfaction_question_options",
+)
+```
+
+Each result row is one response. `scale_direction_assignment_id` is the
+response's ID, because nothing else shares its draw.
+`question_options.satisfaction_question_options` shows the values in the order
+the respondent saw them.
+
 ### Save or edit the policy with the CLI
 
 The survey policy is serialized with JSON and `.ep` surveys. Set it on a saved
@@ -222,10 +250,9 @@ Remove the policy with `--clear`:
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
-This policy currently applies to model runs through the local runner. Full
-remote job offload and Humanize deployments do not support it; a survey with
-the policy is rejected before either unsupported path starts. The local runner
-can still use an API proxy for model calls.
+Model runs apply this policy through the local runner. Full remote job offload
+does not support it, and a job whose survey has the policy is rejected before
+offload starts. The local runner can still use an API proxy for model calls.
 
 ## Sample questions per respondent
 Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
@@ -358,7 +385,7 @@ renamed.codebook()
 
 | Task | Method and behavior |
 | --- | --- |
-| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. |
+| Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
 | Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
 | Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
 | Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders a flow diagram and may require Graphviz. |
@@ -366,6 +393,43 @@ renamed.codebook()
 | Prepare execution without added components | `survey.to_jobs()` returns Jobs. `survey.run(...)` and `await survey.run_async(...)` execute the survey with run options. |
 
 For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
+
+### Apply a reminder to selected simulated questions
+
+To show the same budget cue at two price ratings and keep an intervening taste rating blind, save the approved sentence in `budget.txt` and run:
+
+```sh
+ep surveys add-instruction menu.ep --name budget --text budget.txt --for-question price_first --for-question price_revised --output pilot.ep
+```
+
+The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
+
+You can revise an existing instruction by the name shown in `ep surveys show`.
+For example, a driver study used a monthly reminder for fuel and repairs. The
+new weekly reminder applies to mileage and fuel, with a route question in between.
+
+```bash
+ep surveys update-instruction fleet.ep reporting_period \
+  --text "Use the last seven days, including today." \
+  --for-question miles --for-question fuel --output weekly.ep
+```
+
+The receipt lists `miles` and `fuel` in `instruction_questions`. The named
+questions are the complete new scope. For a wording-only edit, omit the
+`--for-question` flags to retain the existing placements. `--text` also
+accepts a text file and `--preamble` changes the instruction's introductory
+line. Reopen the survey with `ep surveys check-prompts` to verify what the
+model receives at a target question and at a question in between.
+
+## Prepare a translation worksheet
+
+To give a translator a blank worksheet from a saved survey, run the following command.
+
+```bash
+ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
+```
+
+Each row carries the saved question or instruction ID, an optional scale-point code, the original wording and an empty translation cell. The worksheet follows the authored question and instruction order and includes stems, text choices, matrix rows and scale anchors. It preserves line breaks and template expressions such as `{{ city }}`. The command reports dynamic choice templates that need review with actual study data. Messages configured separately on a human survey deployment live in the deployment settings.
 
 ## Import, save, and reuse
 

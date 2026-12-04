@@ -31,6 +31,8 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 | `scenario.condition` | Which message condition was evaluated. |
 | `scenario.record_id` | Which source record the answer belongs to. |
 | `model.model` | Which model generated it. |
+| `agent.name` | The name saved on the agent, or `None` for an unnamed agent. |
+| `agent.agent_name` | The display name, including a generated label for an unnamed agent. |
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
 
@@ -45,18 +47,31 @@ for the same agent/scenario/iteration assignment; the interview-level
 sampling records the realized sample in `randomization.sampled_questions` and
 planned omissions in `randomization.unselected_questions`, separately from
 selected questions left unanswered.
-Randomized surveys also expose `randomization.*` provenance in each result. The versioned record includes an assignment ID and unit, realized option and matrix row orders (when randomized), and available seeds. Question-sampling runs record the eligible sample in `randomization.sampled_questions` and planned omissions in `randomization.unselected_questions`; these are distinct from questions selected but left unanswered. Human responses include the options shown to each respondent and question presentation times. `randomization.exposure_order` is ordered by observed question start times for human responses; for model runs it is answer completion order, which can differ from prompt order when tasks run concurrently. `randomization.not_presented_questions` lists questions known to have been skipped or intentionally omitted; for model runs, a missing exposure event stays unknown when the task status cannot establish whether it was shown. Older Results files return an empty randomization record. Inspect and export these fields with `ep results columns --file results.ep` and `ep results select --file results.ep --column randomization.assignment_id --column randomization.sampled_questions --column randomization.unselected_questions --column randomization.exposure_order`.
-Randomized surveys also expose `randomization.*` provenance in each result. The versioned record includes an assignment ID and unit, realized option and matrix row orders (when randomized), and available seeds. Surveys with question-order blocks record the complete `randomization.planned_question_order`, its named blocks, and block seeds; the assignment ID is shared across models for the same respondent, scenario, and iteration. Human responses include the options shown to each respondent and question presentation times. `randomization.exposure_order` is ordered by observed question start times for human responses; for model runs it is answer completion order, which can differ from prompt order when tasks run concurrently. `randomization.not_presented_questions` lists questions known to have been skipped; for model runs, a missing exposure event stays unknown when the task status cannot establish whether it was shown. Older Results files return an empty randomization record. Inspect and export these fields with `ep results columns --file results.ep` and `ep results select --file results.ep --column randomization.assignment_id --column randomization.planned_question_order --column randomization.exposure_order`.
 
-Human responses include the options shown to each respondent and question
-presentation times. `randomization.exposure_order` is ordered by observed
-question start times for human responses; for model runs it is answer
-completion order, which can differ from prompt order when tasks run
-concurrently. `randomization.not_presented_questions` lists questions known to
-have been skipped or intentionally omitted; for model runs, a missing exposure
-event stays unknown when the task status cannot establish whether it was shown.
-Older Results files return an empty randomization record. Inspect and export
-these fields with:
+Question-order blocks record their complete assigned order in
+`randomization.planned_question_order`. Human responses record the options
+shown and question start times. Compare a pair of questions for each respondent
+with the CLI:
+
+```bash
+ep results exposure responses.ep --question shade --question lights --column scenario.session
+```
+
+`first_question` names the earlier question when both have recorded
+presentation and distinct start times. A simultaneous start, a missing time,
+or uncertain presentation yields `null`. An explicit skip sets
+`all_presented` to `false`. Unknown presentation leaves it `null` unless a skip
+is already known. The report reads the original events even in older packages.
+
+New human imports sort `randomization.exposure_order` by the start instant in
+UTC. Questions tied at the same instant appear in survey order within the flat
+list and are recorded together in `randomization.exposure_order_ties`.
+For model runs the runner records answer completion order, which can differ
+from prompt order when tasks run concurrently. The exposure report labels that
+sequence `answer_completion_order`. Questions known to have been skipped or
+omitted are listed in `randomization.not_presented_questions`.
+
+Inspect the full provenance with:
 
 ```bash
 ep results columns --file results.ep
@@ -76,6 +91,21 @@ Inspect prompts and raw responses when diagnosing validation failures. Report mi
 Filter a Results object before selecting columns when you need to preserve its study context. Use a Dataset or pandas DataFrame for grouping and reshaping. Export to CSV with `results.select(...).to_csv("answers.csv")` or use the [CLI Guide](/en/latest/cli) for bounded previews and file exports.
 
 Use [Dataset](/en/latest/dataset) for tabular transformations. Put record identifiers and treatment labels in scenarios before execution; they remain available in results even if they are not inserted into question text. [Human validation](/en/latest/research/human_validation#match-predictions-to-reviewed-labels) demonstrates matching external labels by record identifier and checking for duplicate matches.
+
+### Compare two models on the same decisions
+
+Two models can choose pickup equally often and still disagree about which shoppers would choose it. To check agreement in a saved simulation, match answers from the same participant, offer and iteration. Replace the field names below with identifiers from your study.
+
+```bash
+ep results sql pilot.ep --pair answer.choice \
+  --on agent.badge --on scenario.offer --on iteration.iteration \
+  --query 'SELECT [agent.badge] AS shopper, [scenario.offer] AS offer, [iteration.iteration] AS attempt, left_value, right_value FROM pairs WHERE left_value <> right_value' \
+  --output disagreements.csv
+```
+
+The JSON response identifies the models assigned to `left_value` and `right_value`. It counts all distinct keys observed on either side, how many have two answers, how many lack a model record, and how many have two records with a missing answer. A combination absent from both models requires a separate study roster to detect. For agreement rates, use only pairs where both values are non-NULL. Text identifiers keep their leading zeros. If multiple observations share the same key and side, the CLI returns the key and counts so you can check your matching fields.
+
+With exactly two stored model names, the CLI uses their lexical order. To specify the order or compare two of several models, add `--levels FIRST_MODEL SECOND_MODEL`. Use `--across scenario.condition` to compare two text conditions instead. Include subgroup fields among the keys if you want to group the matched results by them.
 
 ## Human responses and saved work
 

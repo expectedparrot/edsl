@@ -230,7 +230,9 @@ class Selector:
                 data_type, key = self._parse_column(column)
                 self._process_column(data_type, key, to_fetch)
 
-        return to_fetch
+        # Overlapping selectors can repeat a column in the requested output.
+        # Fetch each source column once while preserving items_in_order.
+        return {kind: list(dict.fromkeys(keys)) for kind, keys in to_fetch.items()}
 
     def _find_matching_columns(self, partial_name: str) -> List[str]:
         """
@@ -264,7 +266,12 @@ class Selector:
         if "." in partial_name:
             search_in_list = self.columns
         else:
-            search_in_list = [s.split(".")[1] for s in self.columns]
+            # Match bare prefixes and wildcards against the pre-existing names.
+            # agent.name is a qualified-only projection of the saved Agent.
+            search_in_list = [
+                s.split(".")[1] for s in self.columns
+                if s != "agent.name" or self._key_to_data_type.get("name") == "agent"
+            ]
 
         # Handle wildcard patterns
         if "*" in partial_name:
