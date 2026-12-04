@@ -337,6 +337,18 @@ def check_question_paths(survey, cases_path: Path):
     }
 
     if not (survey.question_order.get("blocks") or survey.question_sampling):
+        # A case can't ask for an order or sample this survey doesn't draw;
+        # checking it against the written order would hide that.
+        try:
+            for case in suite.cases:
+                if (
+                    case.block_order is not None
+                    or case.question_order is not None
+                    or case.sampled_questions is not None
+                ):
+                    _routes(survey, case)
+        except _CaseError as exc:
+            error("INVALID_PATH_CASES", str(exc), exc.suggestion, EXIT_USAGE)
         written = _WrittenRoute(survey)
         checked = [
             _replay(survey, case, routing_inputs, written) for case in suite.cases

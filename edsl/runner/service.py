@@ -1538,7 +1538,11 @@ class JobService:
                 interview_def = self._interviews.get_definition(job_id, interview_id)
             order = getattr(interview_def, "question_order", None) or None
             unselected = getattr(interview_def, "unselected_questions", None) or ()
-        route = OrderedRoute(survey, order=order, unselected=unselected)
+        # Lenient, as the runner has always been: a rule that can't be evaluated
+        # doesn't fire.
+        route = OrderedRoute(
+            survey, order=order, unselected=unselected, strict=False
+        )
         if not route.reaches(task_def.question_name, combined_answers):
             return True, "Skip rule: the respondent's route does not reach this question"
 
