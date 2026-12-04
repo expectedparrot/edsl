@@ -264,3 +264,133 @@ def test_changed_rules_offer_replay_for_the_exact_revisions(tmp_path):
     args[-1] = '{"example":{"screen":"stop"}}'
     compared = invoke(*args[3:])["data"]
     assert "route_rehearsal" not in compared and compared["routes"][0]["changed"]
+
+
+def test_instruction_diff_reopened_history_and_csv(tmp_path):
+    import csv
+    from edsl import ChangeInstruction, Instruction
+
+    a, b, c = [QuestionFreeText(question_name=n, question_text=n) for n in "abc"]
+    archive = tmp_path / "rounds.ep"
+    before = Survey(
+        [
+            Instruction("unit", "Use kilograms."),
+            a,
+            Instruction("recall", "Last month.", preamble="Old period"),
+            b,
+            ChangeInstruction(drop=["recall", "unit"]),
+            c,
+        ]
+    )
+    after = Survey(
+        [
+            Instruction("recall", "Last week.", preamble="New period"),
+            a,
+            ChangeInstruction(drop=["recall"]),
+            Instruction("unit", "Use kilograms.", preamble="New units"),
+            b,
+            ChangeInstruction(keep=["recall"], drop=["unit", "recall"]),
+            c,
+        ]
+    )
+    first = before.git.save(archive, sync_coop=False)["commit"]
+    last = after.git.save(archive, sync_coop=False)["commit"]
+    report = tmp_path / "files" / "review.csv"
+    data = invoke(archive, "--from-ref", first, "--to-ref", last, "--instruction-csv", report)[
+        "data"
+    ]
+    expected = [
+        {"question": "a", "reminder": "recall", "change": "added"},
+        {"question": "a", "reminder": "unit", "change": "removed"},
+        {"question": "b", "reminder": "unit", "change": "reworded"},
+        {"question": "b", "reminder": "recall", "change": "removed"},
+        {"question": "c", "reminder": "recall", "change": "added"},
+    ]
+    assert data["instruction_changes"] == expected
+    assert data["instruction_csv"]["row_count"] == 5
+    with report.open(newline="") as fh:
+        assert list(csv.DictReader(fh)) == expected
+    csv_before = report.read_bytes()
+    invoke(archive, "--to-ref", "absent", "--instruction-csv", report, code=5)
+    assert report.read_bytes() == csv_before
+    saved = archive.read_bytes()
+    invoke(archive, "--instruction-csv", archive, code=2)
+    assert archive.read_bytes() == saved
+    identical = invoke(archive, "--from-ref", last, "--instruction-csv", report)["data"]
+    assert identical["instruction_changes"] == [] and identical["instruction_csv"]["row_count"] == 0
+    assert report.read_text().splitlines() == ["question,reminder,change"]
+
+
+def test_multi_copy_reminder_changes_keep_source_and_handle_retired_questions(tmp_path):
+    import csv
+    from edsl import Instruction
+
+    archive, changed, fresh = [tmp_path / p for p in ("master.ep", "short.ep", "copy.ep")]
+
+    def form(name):
+        return Survey(
+            [
+                Instruction("intro", "Think locally."),
+                QuestionFreeText(question_name=name, question_text="Where?"),
+            ]
+        )
+
+    form("old").git.save(archive, sync_coop=False)
+    form("replacement").git.save(changed, sync_coop=False)
+    form("old").git.save(fresh, sync_coop=False)
+    out = tmp_path / "changes.csv"
+    data = invoke(archive, changed, fresh, "--instruction-csv", out)["data"]
+    assert data["comparisons"][1]["instruction_changes"] == []
+    with out.open(newline="") as fh:
+        assert list(csv.DictReader(fh)) == [
+            {
+                "after_path": str(changed),
+                "question": "replacement",
+                "reminder": "intro",
+                "change": "added",
+            },
+            {
+                "after_path": str(changed),
+                "question": "old",
+                "reminder": "intro",
+                "change": "removed",
+            },
+        ]
+    assert "instruction_changes" not in invoke(archive, changed)["data"]
+
+
+def test_reordered_instructions_and_unseen_copy_changes_do_not_change_placement(tmp_path):
+    from edsl import Instruction
+
+    a = QuestionFreeText(question_name="a", question_text="Where?")
+    x, y = Instruction("x", "First."), Instruction("y", "Second.")
+    paths = [tmp_path / n for n in ("a.ep", "b.ep")]
+    for path, items in zip(
+        paths,
+        ([x, y, a, Instruction("future", "Before.")], [y, x, a, Instruction("future", "After.")]),
+    ):
+        Survey(items).git.save(path, sync_coop=False)
+    data = invoke(*paths, "--instructions")["data"]
+    assert data["changed"] and data["instruction_changes"] == []
+
+
+def test_route_and_instruction_reports_can_be_saved_together(tmp_path):
+    from edsl import Instruction
+
+    question = QuestionFreeText(question_name="weight", question_text="How heavy?")
+    master, release = (tmp_path / name for name in ("master.ep", "release.ep"))
+    Survey([question]).git.save(master, sync_coop=False)
+    Survey([Instruction("units", "Use kg."), question]).git.save(release, sync_coop=False)
+    answers = tmp_path / "example.json"
+    answers.write_text('{"example":{}}')
+    route = tmp_path / "paths.csv"
+    reminders = tmp_path / "instructions.csv"
+    args = [master, release, "--routes", answers, "--route-csv", route, "--instruction-csv"]
+    result = invoke(*args, reminders)["data"]
+    assert route.read_text().splitlines() == ["route,before,after", "example,weight,weight"]
+    assert reminders.read_text().splitlines() == ["question,reminder,change", "weight,units,added"]
+    assert result["instruction_csv"]["row_count"] == result["saved"]["rows"] == 1
+    saved = route.read_bytes()
+    invoke(*args, route, code=2)
+    invoke(*args, answers, code=2)
+    assert route.read_bytes() == saved and answers.read_text() == '{"example":{}}'
