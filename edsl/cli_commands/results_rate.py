@@ -320,6 +320,13 @@ def results_rate(
                 writer = csv.writer(stream)
                 writer.writerow([label for _, label in requested])
                 writer.writerows([row[key] for key, _ in requested] for row in rows)
+            if not report_column:
+                example = shlex.join(["--report-column", fields[0], "First heading",
+                                      "--report-column", "percent", "Share"])
+                receipt["column_help"] = (
+                    "To choose and rename CSV columns, repeat --report-column FIELD HEADING "
+                    f"in output order on this command. For example: {example}."
+                )
             # Each option repeats the same group denominator in the CSV.
             group_rows = rows[::len(values)]
             receipt.update(

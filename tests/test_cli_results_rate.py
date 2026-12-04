@@ -48,6 +48,7 @@ def test_csv_rates_include_unanswered_and_preserve_codes(tmp_path):
     )["data"]
     assert receipt["group_count"] == 3
     assert receipt["columns"] == ["scenario.site", "total", "answered", "matched", "percent"]
+    assert "--report-column scenario.site" in receipt["column_help"]
     with out.open(newline="") as source:
         assert list(csv.reader(source)) == [
             ["scenario.site", "total", "answered", "matched", "percent"],
