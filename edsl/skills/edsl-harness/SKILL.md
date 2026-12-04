@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Inventory fieldworker JSON backups with ep surveys offline-inventory. To recover completed interviews, use ep surveys import-offline with the matching field page. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
