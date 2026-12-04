@@ -891,7 +891,8 @@ To check what a model actually saw in an earlier version of a local Results
 package, find the signed-off revision with `ep log`, then inspect that revision.
 The JSON field `commands.inspect_recorded_prompts` gives a copyable command
 with the full commit ID. It still reads the signed prompts and answers after
-another revision is saved.
+another revision is saved. The Markdown preview also prints this command when
+the selected revision contains recorded user prompts.
 
 ```bash
 ep log "station signs.ep"

@@ -148,6 +148,7 @@ def register(app: click.Group) -> None:
                 obj = load_git_object(source, ref=ref, sync_coop=False)
             if markdown:
                 from edsl.jobs import Jobs
+                from edsl.results import Results
 
                 rendered = markdown_page(obj, page, page_size)
                 if isinstance(obj, Jobs) and ref is None and Path(target).exists():
@@ -156,6 +157,13 @@ def register(app: click.Group) -> None:
                         "list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
                     )
+                if isinstance(obj, Results) and ref is not None:
+                    prompts = _recorded_prompts_command(target, obj.columns, obj.git.commit, 3)
+                    if prompts:
+                        rendered += (
+                            "\n\nTo read the actual user prompts recorded alongside these answers, run"
+                            "\n\n    " + prompts
+                        )
                 if save_path:
                     _save_inspected(obj, save_path, ref)
                 click.echo(rendered)
@@ -186,14 +194,11 @@ def register(app: click.Group) -> None:
                 revision_args = ["--ref", obj.git.commit] if ref is not None else []
                 review = shlex.join(["ep", "results", "review", local_target, *revision_args])
                 commands = {"review": review}
-                columns = data["columns"]
-                if any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
-                    command = ["ep", "results", "select", "--file", local_target, *revision_args]
-                    for family in ("scenario", "answer"):
-                        if any(c.startswith(family + ".") for c in columns):
-                            command.extend(["--column", family + ".*"])
-                    command.extend(["--column", "prompt.*_user_prompt", "--limit", str(sample if sample is not None and sample > 0 else 3)])
-                    commands["inspect_recorded_prompts"] = shlex.join(command)
+                prompts = _recorded_prompts_command(
+                    local_target, data["columns"], obj.git.commit if ref is not None else None, sample
+                )
+                if prompts:
+                    commands["inspect_recorded_prompts"] = prompts
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
                     "commands": commands,
@@ -249,6 +254,20 @@ def register(app: click.Group) -> None:
                 ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _recorded_prompts_command(target, columns, commit, sample):
+    if not any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
+        return None
+    command = ["ep", "results", "select", "--file", target]
+    if commit:
+        command.extend(["--ref", commit])
+    for family in ("scenario", "answer"):
+        if any(c.startswith(family + ".") for c in columns):
+            command.extend(["--column", family + ".*"])
+    limit = sample if sample is not None and sample > 0 else 3
+    command.extend(["--column", "prompt.*_user_prompt", "--limit", str(limit)])
+    return shlex.join(command)
 
 
 def _workbook_summary(path: Path, sheet: str | None, sample: int) -> dict:

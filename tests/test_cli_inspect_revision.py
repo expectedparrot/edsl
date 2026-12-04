@@ -148,6 +148,8 @@ def test_results_followups_keep_the_inspected_commit(tmp_path, monkeypatch):
     save("replacement")
     receipt = json.loads(inspect(path, "--ref", "HEAD~1"))["data"]
     commit = receipt["revision"]["commit"]
+    markdown = inspect(path, "--ref", "HEAD~1", "--markdown")
+    assert receipt["commands"]["inspect_recorded_prompts"] in markdown
     save("later update")
     original = path.read_bytes()
 
