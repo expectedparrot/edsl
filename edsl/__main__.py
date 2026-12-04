@@ -284,7 +284,7 @@ def agents(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def scenarios(ctx):
-    """Create and inspect ScenarioList objects.
+    """Create, preview and export scenario rows (JSON or JSON Lines).
 
     \b
     Examples:
@@ -292,6 +292,7 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios export scenarios.ep --output rows.ndjson
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep

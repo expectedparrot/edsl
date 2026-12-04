@@ -89,3 +89,23 @@ def test_show_retains_pagination_and_flags_incomplete_selections(tmp_path):
     assert result.exit_code == 0, result.output
     assert len(json.loads(dest.read_text())) == 10
     assert json.loads(result.stdout)["warnings"][0]["code"] == "PARTIAL_SCENARIO_ROWS"
+
+
+@pytest.mark.parametrize("command", ["inspect", "unpack"])
+def test_export_commands_from_package_receipt_are_runnable(tmp_path, command):
+    import shlex
+
+    path = tmp_path / "desk's listings.ep"
+    source(path, [{"beds": 0}])
+    cli = CliRunner()
+    receipt = cli.invoke(app, [command, str(path)])
+    assert receipt.exit_code == 0, receipt.output
+    commands = json.loads(receipt.stdout)["data"]["commands"]
+    for suffix in ("json", "ndjson"):
+        args = shlex.split(commands[f"export_{suffix}"])
+        assert args[0] == "ep"
+        exported = cli.invoke(app, args[1:])
+        assert exported.exit_code == 0, exported.output
+        assert json.loads(exported.stdout)["data"]["exported_rows"] == 1
+        restored = json.loads(path.with_suffix(f".rows.{suffix}").read_text())
+        assert restored == ([{"beds": 0}] if suffix == "json" else {"beds": 0})

@@ -1,6 +1,7 @@
 """Read tabular records from a saved ScenarioList."""
 
 import json
+import shlex
 from pathlib import Path
 
 import click
@@ -14,6 +15,25 @@ from edsl.cli_shared import (
     private_output,
     write_json_rows,
 )
+
+
+def scenario_export_commands(source):
+    """Suggest complete data exports alongside a local package preview."""
+    path = Path(source)
+    return {
+        f"export_{suffix}": shlex.join(
+            [
+                "ep",
+                "scenarios",
+                "export",
+                "-o",
+                str(path.with_suffix(f".rows.{suffix}")),
+                "--",
+                str(path),
+            ]
+        )
+        for suffix in ("json", "ndjson")
+    }
 
 
 @click.command("show")
