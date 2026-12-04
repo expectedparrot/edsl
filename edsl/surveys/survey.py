@@ -2767,6 +2767,32 @@ class Survey(Base):
         self._question_order = candidate
         return self
 
+    def draw_question_plan(self, seed: Optional[int] = None) -> dict:
+        """Draw which questions one respondent is asked, and in what order.
+
+        Applies question sampling first, then every block order and every
+        shuffle inside a block, the same way model runs do. The same seed
+        always gives the same plan; without one, a fresh seed is drawn and
+        returned in the plan so it can be stored and reproduced.
+
+        Returns a dict with ``seed``, ``order`` (the questions asked, in the
+        order shown), ``sampled``, ``unselected`` and ``block_order`` (each
+        block order's blocks as drawn). Pass ``order`` and ``unselected`` to
+        ``next_question_with_instructions`` or ``next_group`` to navigate it.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("pair", ["q1", "q2"])
+        >>> plan = s.draw_question_plan(seed=7)
+        >>> plan["order"][0], sorted(plan["order"][1:])
+        ('q0', ['q1', 'q2'])
+        >>> s.draw_question_plan(seed=7) == plan
+        True
+        """
+        from .question_plan import draw_question_plan
+
+        return draw_question_plan(self, seed)
+
     def randomize_block_order(
         self,
         name: str,

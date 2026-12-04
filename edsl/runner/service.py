@@ -8,7 +8,6 @@ Handles:
 """
 
 import logging
-import hashlib
 import uuid
 import time
 from datetime import datetime
@@ -56,7 +55,7 @@ from ..language_models import LanguageModel
 from ..surveys import Survey
 from ..surveys.dag.execution import execution_dependencies
 from ..surveys.ordered_route import OrderedRoute
-from ..surveys.block_order import arrange
+from ..surveys.question_plan import draw_order, draw_sample
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -3985,18 +3984,8 @@ class JobService:
         if policy is None:
             return [], [], None
         if assignment_unit not in samples_by_unit:
-            eligible = list(policy["eligible_questions"])
-            required = set(policy["required_questions"])
             seed = random.getrandbits(64)
-            optional = [name for name in eligible if name not in required]
-            chosen = set(required)
-            chosen.update(
-                random.Random(seed).sample(
-                    optional, policy["sample_size"] - len(required)
-                )
-            )
-            sampled = [name for name in eligible if name in chosen]
-            unselected = [name for name in eligible if name not in chosen]
+            sampled, unselected = draw_sample(policy, seed)
             samples_by_unit[assignment_unit] = (seed, sampled, unselected)
 
         seed, sampled, unselected = samples_by_unit[assignment_unit]
@@ -4017,32 +4006,8 @@ class JobService:
             seeds_by_unit[assignment_unit] = secrets.randbits(64) if orders else random.getrandbits(64)
         seed = seeds_by_unit[assignment_unit]
         names = [self._get_question_name(q) for q in questions]
-        present = set(names)
-        block_seeds = {}
-        shuffled = {}
-        for block in plan["blocks"]:
-            if block["method"] != "permute":
-                continue
-            name = block["name"]
-            digest = hashlib.sha256(
-                f"question-order-v1:{seed}:{name}".encode()
-            ).digest()
-            block_seeds[name] = int.from_bytes(digest[:8], "big")
-            chunk = [q for q in block["questions"] if q in present]
-            random.Random(block_seeds[name]).shuffle(chunk)
-            shuffled[name] = chunk
-
-        # One draw per block order, in the plan's order, from one generator.
-        drawn = {}
-        rng = random.Random(f"whole-block-order-v1:{seed}")
-        for policy in orders:
-            if policy["allowed_orders"] is None:
-                sequence = list(policy["blocks"])
-                rng.shuffle(sequence)
-            else:
-                sequence = list(rng.choice(policy["allowed_orders"]))
-            drawn[policy["name"]] = sequence
-        return arrange(plan, names, shuffled, drawn), block_seeds
+        order, block_seeds, _ = draw_order(plan, names, seed)
+        return order, block_seeds
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""
