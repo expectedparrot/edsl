@@ -32,31 +32,36 @@ class PathSuite(BaseModel):
     cases: list[PathCase] = Field(min_length=1)
 
 
+def _question_sequence(survey, answers, context, routing_inputs):
+    """Ask the navigator for each reachable question using only answers seen so far."""
+    question = survey.next_question(answers=context)
+    while question != EndOfSurvey:
+        name = question.question_name
+        yield name
+        if name in answers:
+            context[f"{name}.answer"] = answers[name]
+        elif name in routing_inputs:
+            raise ValueError(f"Supply an answer for routing input {name!r}.")
+        question = survey.next_question(question, context)
+
+
 def _route_steps(survey, case, routing_inputs, blocks):
     context = {f"scenario.{k}": v for k, v in case.scenario.items()}
     context.update({f"agent.{k}": v for k, v in case.agent.items()})
-    question = survey.next_question()
-    if question != EndOfSurvey and survey.rule_collection.skip_question_before_running(
-        0, context
-    ):
-        question = survey.next_question(question, context)
-
-    while question != EndOfSurvey:
-        first = question.question_name
-        members = blocks.get(first)
-        yield {"any_order": members} if members else first
-        # The survey validates that the only branch within a shuffle block is
-        # at its exit. Walk its declared slots, supplying answers by name.
-        for name in members or [first]:
-            if question == EndOfSurvey or question.question_name != name:
+    questions = _question_sequence(survey, case.answers, context, routing_inputs)
+    for name in questions:
+        members = blocks.get(name)
+        if not members:
+            yield name
+            continue
+        # Validated blocks can branch only at their exit. Check membership in
+        # the navigator's declared order before reporting the unordered step.
+        for expected in members[1:]:
+            if next(questions, None) != expected:
                 raise ValueError(
-                    f"Routing left the shuffled block before reaching {name!r}."
+                    f"Routing left the shuffled block before reaching {expected!r}."
                 )
-            if name in case.answers:
-                context[f"{name}.answer"] = case.answers[name]
-            elif name in routing_inputs:
-                raise ValueError(f"Supply an answer for routing input {name!r}.")
-            question = survey.next_question(question, context)
+        yield {"any_order": members}
 
 
 def _replay(survey, case, routing_inputs, blocks):

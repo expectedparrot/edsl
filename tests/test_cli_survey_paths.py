@@ -135,6 +135,23 @@ def test_context_first_skip_and_answers_from_skipped_questions(tmp_path):
     )
 
 
+def test_first_question_can_be_conditionally_skipped_before_shuffled_block(tmp_path):
+    survey = Survey([question(name) for name in ["consent", "fresh", "late"]])
+    survey.add_skip_rule("consent", "'{{ scenario.channel }}' != 'web'")
+    survey.randomize_question_order("screeners", ["fresh", "late"])
+    path = tmp_path / "entry.ep"
+    survey.git.save(path, sync_coop=False)
+    block = {"any_order": ["fresh", "late"]}
+    code, result = check(
+        path,
+        [
+            {**case("web", ["consent", block]), "scenario": {"channel": "web"}},
+            {**case("phone", [block]), "scenario": {"channel": "phone"}},
+        ],
+    )
+    assert code == 0 and result["data"]["passed"] == 2
+
+
 def test_missing_routing_answer_cannot_pass_by_default(tmp_path):
     survey = Survey([question("signed"), question("end")])
     survey.add_stop_rule("signed", "{{ signed.answer }} == 'no'")

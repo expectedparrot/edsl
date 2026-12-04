@@ -439,7 +439,11 @@ def register(group):
 
         Use --cases for question-level assertions with optional scenario and agent
         context. A path step such as {"any_order":["a","b"]} matches one complete
-        shuffled block. Write expected paths from the study brief. With grouped Humanize settings,
+        shuffled block. Write each expectation from the research brief. When two
+        follow-ups are alternatives, each path should contain exactly the one
+        intended for that respondent. A mismatch identifies a release blocker.
+
+        With grouped Humanize settings,
         --routes traces the visible screens for each set of sample answers. Use
         --paths to assert an expected sequence of pages. A background-only group
         is traversed without serving a screen. Model outcomes are supplied locally.

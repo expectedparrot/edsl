@@ -28,7 +28,7 @@ ep surveys check-paths final.ep --cases paths.json
 
 The edit preserves the rule’s priority, evaluation phase, and destination. If the question has several custom rules, select one using `--when before|after`, `--priority`, or `--match-expression` with the exact old condition. For an after-answer rule, `--next` can change the destination to another question or `EndOfSurvey`. Omit `--output` to update the source package.
 
-If two screeners are shuffled, group their names into one `any_order` step. For example, the path below requires both screeners, followed immediately by the equipment question and the closing. Seeing a second follow-up also fails the check.
+If two screeners are shuffled, group their names into one `any_order` step. For example, the path below requires both screeners, followed immediately by the equipment question and the closing. Seeing a second follow-up also fails the check. A skip rule can send one group past a question while the other group still gets both consecutive questions. Give each group its own expected path from the brief; keep those expectations when checking a repaired file.
 
 ```json
 {"cases":[{"name":"power loss and restart","answers":{"outage":"Yes","restart":"Yes"},"expected_path":[{"any_order":["outage","restart"]},"equipment","closing"]}]}
