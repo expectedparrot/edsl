@@ -240,7 +240,8 @@ def register(jobs_group: click.Group) -> None:
     @click.option("--scenarios", type=local_file, help="Replace the entire scenario list.")
     @click.option("--models", type=local_file, help="Replace the entire model list.")
     @click.option("--output", "-o", "destination", type=click.Path(dir_okay=False), help="Defaults to the input file.")
-    def edit_job(path, survey, agents, scenarios, models, destination):
+    @click.option("--cross-models", is_flag=True, help="Use each replacement model once per distinct assigned agent/scenario pair, in first-seen pair order.")
+    def edit_job(path, survey, agents, scenarios, models, destination, cross_models):
         """Replace components of a saved job locally without running it."""
         from edsl import AgentList, Jobs, ModelList, ScenarioList, Survey
 
@@ -248,6 +249,8 @@ def register(jobs_group: click.Group) -> None:
             ("survey", survey, Survey), ("agents", agents, AgentList),
             ("scenarios", scenarios, ScenarioList), ("models", models, ModelList),
         )
+        if cross_models and (not models or agents or scenarios):
+            error("USAGE_ERROR", "--cross-models requires --models and the existing agents and scenarios.", exit_code=EXIT_USAGE)
         if not any(source for _, source, _ in components):
             error("USAGE_ERROR", "Supply at least one component to replace.", exit_code=EXIT_USAGE)
         try:
@@ -261,13 +264,27 @@ def register(jobs_group: click.Group) -> None:
                 component = load_any_object(source, preview=True)
                 if not isinstance(component, expected):
                     raise ValueError(f"--{name} requires {expected.__name__}, got {type(component).__name__}.")
-                setattr(job, name, component)
+                if name == "models" and cross_models:
+                    job.cross_models_with_assigned_pairs(component)
+                elif (name == "models" and len(component) != len(job.models)
+                      and job.assignment_summary()["assignment_mode"] in ("explicit", "zip")):
+                    error(
+                        "VALIDATION_ERROR", "Changing the panel size requires a new interview assignment.",
+                        suggestion="Add --cross-models to use each model once per existing agent/scenario pair. For model-specific assignments, build a new assignment plan.",
+                        exit_code=EXIT_VALIDATION,
+                    )
+                else:
+                    setattr(job, name, component)
                 changed.append(name)
             if job.treatment_assignment is not None:
                 job.set_treatment_assignment(job.treatment_assignment)
+            summary = job.assignment_summary()
             saved = save_edsl_object(job, destination or path, sync_coop=False)
             if not raw_output_written(saved):
-                output({"object_type": "Jobs", "replaced": changed, "saved": saved}, warnings=scenario_field_warnings(job))
+                output(
+                    {"object_type": "Jobs", "replaced": changed, "saved": saved, **summary},
+                    warnings=scenario_field_warnings(job),
+                )
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
