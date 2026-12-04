@@ -172,3 +172,71 @@ def test_agents_entry_point_reads_the_same_roster(tmp_path, mapping):
     for group in ("agents", "humanize"):
         menu = CliRunner().invoke(app, [group])
         assert "check-contacts" in json.loads(menu.output)["data"]["commands"]
+
+
+@pytest.mark.parametrize("unique", [False, True])
+def test_malformed_text_is_invalid_before_duplicate_check(
+    tmp_path, mapping, unique, monkeypatch
+):
+    import socket
+
+    def offline(*args, **kwargs):
+        raise AssertionError("The local format check attempted DNS resolution")
+
+    monkeypatch.setattr(socket, "getaddrinfo", offline)
+    src = tmp_path / "invitations.ep"
+    panel(
+        "Ask the coordinator",
+        "Ask the coordinator",
+        "evening@@example.org",
+        "ac+1@example.org",
+        "ac+2@example.org",
+        " café@bücher.de ",
+        "CAFÉ@BÜCHER.DE",
+        "choir@rehearsal.test",
+        '"two words"@example.org',
+    ).git.save(src, sync_coop=False)
+    dest = tmp_path / "flagged.csv"
+    flags = ["--unique-email"] if unique else []
+    code, env = invoke(src, mapping, "--output", dest, *flags)
+    assert code == 5
+    summary = env["error"]["details"][0]
+    assert (
+        summary["invalid"],
+        summary["shared_groups"],
+        summary["shared_respondents"],
+    ) == (3, 1, 2)
+    assert summary["clear"] == (4 if unique else 6)
+    with dest.open(newline="") as stream:
+        assert [r["issue"] for r in csv.DictReader(stream)] == ["invalid"] * 3 + [
+            "shared"
+        ] * 2
+    assert "Ask the coordinator" not in dest.read_text() + json.dumps(env)
+
+
+@pytest.mark.parametrize(
+    "address, expected_code", [("call later", 5), ("solo@example.org", 0)]
+)
+def test_summary_only_avoids_individuals_and_saves_counts(
+    tmp_path, mapping, address, expected_code
+):
+    src = tmp_path / "roster.json"
+    src.write_text(
+        json.dumps(
+            AgentList([Agent(name="CHOIR-123", traits={"inbox": address})]).to_dict()
+        )
+    )
+    dest = tmp_path / "slide.csv"
+    code, env = invoke(src, mapping, "--summary-only", "--output", dest)
+    assert code == expected_code
+    summary = env["error"]["details"][0] if code else env["data"]
+    assert "issue_sample" not in summary and summary["ready"] == (not code)
+    with dest.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 1 and int(rows[0]["respondents"]) == 1
+    assert int(rows[0]["invalid"]) == bool(code) and int(rows[0]["clear"]) == (not code)
+    assert not ({"agent_index", "respondent_id", "shared_group"} & rows[0].keys())
+    assert all(
+        value not in json.dumps(env) + dest.read_text()
+        for value in ("CHOIR-123", address)
+    )

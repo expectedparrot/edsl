@@ -197,8 +197,10 @@ def register(scenarios_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    from .scenario_cross import cross_scenarios
     from .scenario_join import join_scenarios
 
+    scenarios_group.add_command(cross_scenarios)
     scenarios_group.add_command(join_scenarios)
 
     @scenarios_group.command("transform")
