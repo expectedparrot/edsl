@@ -58,7 +58,15 @@ Order events within a session by `client_seq`, not by timestamp.
 
 ## Join saved downloads to survey responses
 
-For a local analysis, load each JSON Lines export directly alongside the human
+To count who logged a particular event, start with the saved response roster and full event downloads after fielding. This runs locally:
+
+```sh
+ep results event-summary responses.ep --events early.jsonl --events late.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+Report `observed` out of `eligible_responses` and give the `inconclusive` count. `distinct_events` counts repeated actions by the same person separately. The CSV records the count and finding for each response UUID. `no_recorded_event` requires complete session evidence across all supplied log records for that response. A full download matters because server session state describes the whole session even when only part of it was downloaded.
+
+For a custom local analysis, load each JSON Lines export directly alongside the human
 survey Results. Each event is a JSON object in the SQL column `record`.
 
 ```sh

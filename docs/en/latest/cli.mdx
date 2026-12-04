@@ -1009,6 +1009,28 @@ The command works locally, respects the job's assignment plan and ignores Result
 
 Success returns the planned and recorded counts. Exit code 5 includes counts and examples of missing, duplicate or unexpected assignments, rows with changed component data, and rows whose identities could not be resolved. `--limit` bounds examples per category. Validate answer completion and the survey definition separately.
 
+### Count respondents who logged a browser event
+
+Suppose you want to know how many finished riders opened a route map. Save the Humanize responses as Results and download the full browser logs when fielding has ended. Use `--events` once per JSON Lines file. Downloads may overlap.
+
+```bash
+ep humanize responses <uuid> --output responses.ep
+ep humanize events <uuid> --all --output events.jsonl
+ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+The denominator is the number of distinct completed response UUIDs matching the optional Results filter. Add `--include-partial` to also include in-progress responses. The command ignores preview events. Use the Results filter to exclude any staff or test responses present in your roster.
+
+The JSON response reports `eligible_responses`, `distinct_events`, and the number of responses in each category below. For example, four distinct map openings by three of eight riders give `observed_fraction` of 0.375. Omitting `-o` prints the summary alone. Supplying it also writes a CSV with `response_uuid`, `event_count`, and `finding`.
+
+| Finding | Evidence in the supplied downloads |
+| --- | --- |
+| `observed` | At least one distinct event ID matched the question and event name, even if another event is missing. |
+| `no_recorded_event` | The response has log records, all identify a session and report it complete, and none match. |
+| `inconclusive` | No match was observed and there are no log records, or some session evidence is incomplete. |
+
+Completeness uses log events from every question. Supply full downloads from the same survey, including the other event names. A filtered file or single page can omit a matching event even if the server marked the session complete. If overlapping downloads disagree on a session's completeness, the command treats absence conservatively. A fresh full download after fielding gives the latest state.
+
 ### Calculate a report with SQL
 
 `ep results sql` loads a saved Results file into a local SQLite table named

@@ -15,7 +15,9 @@ For study design, instrument review, or analysis of existing responses, start wi
 `ep search "<decision or method>"`. Search before previewing rows if the method
 requires blind judgments. For a routine count, export, or question rename,
 go directly to the relevant CLI or skill.
-For a report joining saved Results to other Results, CSVs, or JSON Lines event
+For counts of human respondents who logged a particular browser event, use
+`ep results event-summary --help` with the saved Results and full event downloads.
+For a custom report joining saved Results to other Results, CSVs, or JSON Lines event
 logs, use `ep results sql --help`. It can run a saved query and write the full
 report from the original files.
 

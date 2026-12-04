@@ -504,7 +504,13 @@ Rules:
 - Use `results export` for CSV or other file outputs.
 - Keep result-heavy data out of stdout unless a results subcommand intentionally returns a small selected subset.
 
-For browser events saved by `ep humanize events`, join the original JSON Lines
+For respondent counts, use full Humanize event downloads from the same survey. The JSON summary distinguishes people observed, people with complete logs and no match, and people with inconclusive logs.
+
+```bash
+ep results event-summary responses.ep --events early.jsonl --events late.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+For custom analyses of browser events saved by `ep humanize events`, join the original JSON Lines
 exports directly. The named table exposes a JSON `record` per line. For example,
 `json_extract(events.record, '$.response_uuid')` joins to `[agent.response_uuid]`.
 Use a left join from eligible respondents to retain people with no events.
