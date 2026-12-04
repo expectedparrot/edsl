@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import csv
 import json
+import os
 import shlex
 from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, EXIT_VALIDATION, error, output
+from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, EXIT_VALIDATION, error, output, private_output
 
 from .state import (
     WorkflowError,
@@ -25,6 +27,7 @@ from .state import (
     validate_spec,
     verify,
     verify_remaining,
+    workflow_path,
 )
 
 
@@ -52,6 +55,27 @@ def _spec(spec_path: str | None, inline_json: str | None) -> dict:
         raise WorkflowError(
             "WORKFLOW_SPEC_INVALID", f"Cannot read gate specification: {exc}"
         ) from exc
+
+
+def _write_file_audit(report: Path, root: Path, gates: list[dict], rows: list[dict]) -> None:
+    target = report.resolve()
+    records = workflow_path(root)
+    inputs = (
+        root / gate["verification"]["path"] for gate in gates
+        if gate["verification"]["type"] in {"file-exists", "artifact"}
+    )
+    if (target.is_relative_to(records.resolve()) or report.absolute().is_relative_to(records)
+            or any(target == Path(os.path.realpath(path)) for path in inputs)):
+        raise WorkflowError(
+            "WORKFLOW_REPORT_CONFLICT",
+            "The report path would overwrite a workflow record or declared study file.",
+            "Choose a separate CSV path.",
+        )
+    with private_output(target) as temporary:
+        with temporary.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["file", "finding"])
+            writer.writerows((row["path"], row["finding"]) for row in rows)
 
 
 def register(workflow_group: click.Group, gate_group: click.Group) -> None:
@@ -112,7 +136,8 @@ def register(workflow_group: click.Group, gate_group: click.Group) -> None:
 
     @workflow_group.command("audit-files")
     @click.option("--root", default=None, type=click.Path(file_okay=False))
-    def workflow_audit_files(root):
+    @click.option("--csv", "report", type=click.Path(dir_okay=False, path_type=Path), help="Save a file,finding report, including discrepancies.")
+    def workflow_audit_files(root, report):
         """Compare current files with their latest active approval hashes.
 
         Reads the passed artifact and file-exists gates in this workflow. The
@@ -121,9 +146,14 @@ def register(workflow_group: click.Group, gate_group: click.Group) -> None:
         """
         try:
             directory = resolve_root(root)
-            rows = audit_files(directory)
+            gates = load_status(directory)["gates"]
+            rows = audit_files(directory, gates)
+            if report and rows:
+                _write_file_audit(report, directory, gates, rows)
         except WorkflowError as exc:
             _fail(exc)
+        except (OSError, RuntimeError) as exc:
+            error("WORKFLOW_AUDIT_ERROR", str(exc), suggestion="Check the workflow and report paths.")
         if not rows:
             error("WORKFLOW_NO_FILE_RECEIPTS", "There are no passed file gates to compare.",
                   suggestion="Use ep workflow status to inspect the recorded gates.", exit_code=EXIT_VALIDATION)
@@ -131,7 +161,10 @@ def register(workflow_group: click.Group, gate_group: click.Group) -> None:
             error("WORKFLOW_FILE_MISMATCH", "Current files could not all be matched to their approved receipts.",
                   suggestion="Inspect the gate, path, finding and hashes in error.details.",
                   details=rows, exit_code=EXIT_VALIDATION)
-        output({"root": str(directory), "files": rows})
+        result = {"root": str(directory), "files": rows}
+        if report:
+            result["csv"] = str(report)
+        output(result)
 
     @workflow_group.command("verify")
     @click.option("--root", default=None, type=click.Path(file_okay=False))

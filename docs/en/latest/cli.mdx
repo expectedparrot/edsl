@@ -68,12 +68,12 @@ A workflow can record an approval for a questionnaire, print proof, or other fil
 
 ```bash
 ep workflow status --root ferry-study
-ep workflow audit-files --root ferry-study
+ep workflow audit-files --root ferry-study --csv release-check.csv
 ```
 
 The first command shows historical sign-offs. The second reads the files and compares SHA-256 hashes, including same-length edits. It checks each passed `artifact` or `file-exists` gate against its active receipt. Relative paths use the supplied workflow root. A cleared gate counts again after it passes a new check.
 
-A successful audit returns one row per file gate in `data.files`. A discrepancy returns exit code 5 with every row in `error.details`, including the files that still match. Each row carries the gate name, path, finding, expected hash and current hash when available. A workflow with no passed file gates reports that there are no receipts. Auditing leaves approval history intact and runs no study commands.
+A successful audit returns one row per file gate in `data.files`. A discrepancy returns exit code 5 with every row in `error.details`, including the files that still match. Each row carries the gate name, path, finding, expected hash and current hash when available. A workflow with no passed file gates reports that there are no receipts. The optional CSV contains `file` and `finding` in gate order and is written even when files differ. Use the JSON for hashes and to distinguish multiple gates on one path. Auditing leaves approval history intact and runs no study commands.
 
 ## Try a local example
 

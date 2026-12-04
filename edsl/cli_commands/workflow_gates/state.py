@@ -430,10 +430,10 @@ def _compare_file(root: Path, name: str, expected: str) -> tuple[str, str | None
     return ("matches" if actual == expected else "changed"), actual
 
 
-def audit_files(root: Path) -> list[dict[str, Any]]:
+def audit_files(root: Path, gates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Compare active file receipts with the current contents under the workflow root."""
     rows = []
-    for gate in load_status(root)["gates"]:
+    for gate in gates:
         verification = gate["verification"]
         if not gate["passed"] or verification["type"] not in {"file-exists", "artifact"}:
             continue
