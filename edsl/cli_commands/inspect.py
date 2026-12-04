@@ -162,6 +162,8 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if local_file and Path(target).is_file():
+                data["compare_command"] = shlex.join(["ep", "compare", "--", target, "CANDIDATE_FILE"])
             if data["object_type"] == "Jobs" and local_file:
                 data["commands"] = {
                     **data.get("commands", {}),

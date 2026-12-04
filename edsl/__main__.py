@@ -10,6 +10,7 @@ import click
 from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
+from edsl.cli_commands.compare import compare
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
 from edsl.cli_commands import discovery
@@ -432,6 +433,7 @@ def research_agent(ctx):
 
 
 
+app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
 auth_commands.register(app, auth)

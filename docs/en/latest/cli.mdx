@@ -364,6 +364,14 @@ ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
 
+A replication team may receive several copies of a saved panel or model lineup. Compare the complete definitions with one command:
+
+```bash
+ep compare approved/staff.ep alder/staff.ep birch/staff.ep
+```
+
+Each candidate gets a match flag, the number of differences and up to 20 examples. A path such as `["agent_list", 16, "traits_presentation_template"]` locates a change on the seventeenth worker. Use `ep agents show birch/staff.ep --index 16` to get the worker's name. Mapping key order and archive history do not affect equality. List order and JSON value types do. Comparisons read local files without syncing or running them. For an automated release check, add `--require-match`; a mismatch returns exit code 5 with the same report in the error details. Use `--max-differences 0` for counts only.
+
 To see how a model will be told about each worker, run `ep inspect people.ep --sample 5`. Each sample includes `traits_presentation_template` alongside the stored traits, codebook and answering instructions. For example, two workers can have both `station` and `relief_contact` in their profiles while only one worker’s template mentions the relief contact. A partial sample reports whether templates differ anywhere in the panel. Follow `panel_variation.inspect_all` to see each worker’s template.
 
 The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.

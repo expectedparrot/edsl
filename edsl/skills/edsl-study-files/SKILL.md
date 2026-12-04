@@ -13,7 +13,7 @@ Choose the input object by what one row represents:
 
 For a pilot, inspect a saved decision prompt for one respondent. Check the system and user prompts for the profile details or stimulus that should influence that decision. A name or a Results column alone only identifies the row.
 
-When checking whether two independently saved files reopen to the same definition, compare the complete JSON from `ep inspect FILE --save -` for each object. Compare parsed values, including list order. Archive bytes and commit IDs can differ across equivalent saves. The default inspection samples are previews. For a survey revision review, `ep surveys diff` gives a question-level comparison.
+To verify a handoff, use `ep compare approved/staff.ep alder/staff.ep birch/staff.ep`. This checks the complete reopened definitions, including list order. Read each candidate's `matches` and `differences`. For a change at an agent list index, use `ep agents show FILE --index N` to get the printed name. Add `--require-match` to enforce equality in a script. For a question-level survey revision review, use `ep surveys diff`.
 
 For a previous version of a local `.ep` file, use `ep log survey.ep` to identify the commit. Use `ep inspect survey.ep --ref COMMIT --markdown` to read it, or `ep inspect survey.ep --ref COMMIT --save fielded.ep` to give a colleague an independent copy containing only that revision.
 
