@@ -1065,6 +1065,21 @@ itself with `json_each(r.[answer.ratings])` and select its key and value.
 
 Use `ORDER BY` when the report requires a particular order.
 
+For completion reports, a submitted text field can contain only a tab or a
+line break. SQLite's one-argument `trim` removes ordinary spaces. To count
+responses with at least one character outside ASCII whitespace, use:
+
+```sql
+SELECT COUNT(*) AS responses_with_comments
+FROM self
+WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''
+```
+
+The filter excludes SQL NULL, empty strings, spaces, tabs and line breaks.
+A response containing the text `0` counts. If the analyst already has the
+same tables in SQLite, they can also run a saved query directly. For example,
+`sqlite3 -header -csv feedback.db < report.sql > report.csv` writes a fresh CSV.
+
 ## Automation conventions
 
 - Discover commands and schemas from the installed version before generating inputs.

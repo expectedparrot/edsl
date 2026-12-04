@@ -41,6 +41,13 @@ The primary wave is `self`. Use `--as spring` if an existing query calls it
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
 On a missing-column error, read the suggested field for that input. If the query
 uses an alias such as `s`, check which table the alias names before applying the hint.
+For comment completion, exclude NULL and ASCII whitespace-only replies with
+`WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''`. SQLite's
+one-argument `trim` handles ordinary spaces only. For a portable query handoff,
+include the command the analyst can rerun, such as
+`sqlite3 -header -csv feedback.db < reminders.sql > reminders.csv`,
+using the analyst's database filename.
+
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
 

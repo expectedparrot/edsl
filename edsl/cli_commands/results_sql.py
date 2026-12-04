@@ -254,6 +254,11 @@ def results_sql(
     Save the SELECT in a file and use --query-file report.sql -o report.csv
     to repeat the export on another Results package.
 
+    When counting nonblank comments, SQLite's one-argument trim removes only
+    ordinary spaces. To exclude empty replies, tabs, and line breaks, use
+    WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''. NULL also
+    falls out of this filter. Keep site and respondent identifiers as recorded.
+
     Compare answers for matched participants, conditions and simulation tries:
 
     \b
