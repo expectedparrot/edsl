@@ -363,10 +363,10 @@ def costs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def workflow(ctx):
-    """Manage evidence-backed task workflow gates."""
+    """Track task approvals and audit signed-off files."""
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["setup", "init", "status", "verify", "freeze", "repair", "gate"],
+            "commands": ["setup", "init", "status", "audit-files", "verify", "freeze", "repair", "gate"],
             "help": "Use 'ep workflow <command> --help' for details.",
         })
 

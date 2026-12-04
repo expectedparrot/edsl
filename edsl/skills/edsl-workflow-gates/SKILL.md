@@ -11,6 +11,8 @@ Gates can require user approval, agent attestation, a file or artifact, or a
 command. Freeze the gate set before work begins; attest approval gates with
 evidence and verify automatic gates against the project state.
 
+When reviewing a signed-off project folder, run `ep workflow audit-files --root .` to compare the current files with the active file-gate receipts. Parse `data.files` on success or `error.details` on a mismatch (exit 5). Each row identifies the gate, path, finding and hashes. The check preserves the approval ledger and runs no command gates.
+
 This CLI feature tracks task evidence. It is separate from respondent
 orchestration in `edsl.workflows` and shared-state machines used during survey
 execution. See `edsl:edsl-orchestration` for respondent workflows and

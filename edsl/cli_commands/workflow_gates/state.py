@@ -407,6 +407,50 @@ def attest(root: Path, name: str, evidence: str, by: str) -> dict[str, Any]:
     return load_status(root)
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _compare_file(root: Path, name: str, expected: str) -> tuple[str, str | None]:
+    try:
+        path = (root / name).resolve(strict=True)
+        if not path.is_relative_to(root):
+            return "outside_root", None
+        if not path.is_file():
+            return "not_a_file", None
+        actual = _file_sha256(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", None
+    except (OSError, RuntimeError):
+        return "unreadable", None
+    return ("matches" if actual == expected else "changed"), actual
+
+
+def audit_files(root: Path) -> list[dict[str, Any]]:
+    """Compare active file receipts with the current contents under the workflow root."""
+    rows = []
+    for gate in load_status(root)["gates"]:
+        verification = gate["verification"]
+        if not gate["passed"] or verification["type"] not in {"file-exists", "artifact"}:
+            continue
+        receipt = gate["evidence"] if isinstance(gate["evidence"], dict) else {}
+        name = verification["path"]
+        expected = receipt.get("sha256")
+        if isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected) and receipt.get("path") == name:
+            finding, actual = _compare_file(root, name, expected)
+        else:
+            finding, actual = "unrecorded", None
+        rows.append({
+            "gate": gate["name"], "path": name, "finding": finding,
+            "expected_sha256": expected, "actual_sha256": actual,
+        })
+    return rows
+
+
 def verify(root: Path, name: str) -> dict[str, Any]:
     status = load_status(root)
     existing = next((gate for gate in status["gates"] if gate["name"] == name), None)
@@ -447,7 +491,7 @@ def verify(root: Path, name: str) -> dict[str, Any]:
         evidence = {
             "verification_type": kind,
             "path": verification["path"],
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sha256": _file_sha256(path),
             "size": size,
         }
     else:

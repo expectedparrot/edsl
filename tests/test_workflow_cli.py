@@ -517,3 +517,61 @@ def test_repair_rejects_gate_semantic_changes(tmp_path: Path) -> None:
 
     assert code == 1
     assert result["error"]["code"] == "WORKFLOW_REPAIR_INVALID"
+
+
+def test_audit_active_file_receipts_in_relocated_folder(tmp_path):
+    import hashlib
+
+    runner = CliRunner()
+    root = tmp_path / "original"
+    root.mkdir()
+    card = root / "participant card.md"
+    card.write_bytes(b"Gate A")
+    (root / "sampling.csv").write_bytes(b"east,2")
+    gates = gate_spec(
+        {"name": "card", "verification": {"type": "file-exists", "path": card.name}},
+        {"name": "sheet", "verification": {"type": "artifact", "path": "sampling.csv"}},
+        {"name": "printed", "verification": {"type": "command", "command": "echo checked >> print.log"}},
+    )
+    def workflow(*args):
+        return invoke(runner, ["workflow", *args, "--root", str(root)])
+
+    assert workflow("setup", "--name", "release", "--json", gates, "--evidence", "Approved")[0] == 0
+    code, empty = workflow("audit-files")
+    assert code == cli_module.EXIT_VALIDATION
+    assert empty["error"]["code"] == "WORKFLOW_NO_FILE_RECEIPTS"
+    assert workflow("verify")[0] == 0
+    assert workflow("gate", "clear", "card", "--reason", "Revising the meeting point")[0] == 0
+    assert workflow("audit-files")[1]["error"]["code"] == "WORKFLOW_NO_FILE_RECEIPTS"
+    card.write_bytes(b"Gate B")
+    assert workflow("verify")[0] == 0
+    root = root.rename(tmp_path / "moved")
+    card = root / card.name
+    log = root / "print.log"
+    history = root / ".ep-workflow" / "events"
+    before = {p.name: p.read_bytes() for p in history.iterdir()}
+    code, clean = workflow("audit-files")
+    assert code == 0
+    rows = clean["data"]["files"]
+    assert [(r["gate"], r["finding"]) for r in rows] == [("card", "matches"), ("sheet", "matches")]
+    assert rows[0]["expected_sha256"] == hashlib.sha256(b"Gate B").hexdigest()
+
+    card.write_bytes(b"Gate A")
+    (root / "sampling.csv").unlink()
+    code, audit = workflow("audit-files")
+    assert code == cli_module.EXIT_VALIDATION
+    assert audit["error"]["code"] == "WORKFLOW_FILE_MISMATCH"
+    card_row, sheet_row = audit["error"]["details"]
+    assert card_row["finding"] == "changed"
+    assert card_row["actual_sha256"] == hashlib.sha256(b"Gate A").hexdigest()
+    assert sheet_row["finding"] == "missing"
+    assert sheet_row["actual_sha256"] is None
+
+    outside = tmp_path / "other.md"
+    outside.write_bytes(b"Gate B")
+    card.unlink()
+    card.symlink_to(outside)
+    assert workflow("audit-files")[1]["error"]["details"][0]["finding"] == "outside_root"
+    assert workflow("status")[1]["data"]["all_gates_passed"] is True
+    assert log.read_text().splitlines() == ["checked", "checked"]
+    assert before == {p.name: p.read_bytes() for p in history.iterdir()}

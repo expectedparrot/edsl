@@ -7,11 +7,12 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
+from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, EXIT_VALIDATION, error, output
 
 from .state import (
     WorkflowError,
     attest,
+    audit_files,
     clear,
     freeze,
     initialize,
@@ -98,11 +99,34 @@ def register(workflow_group: click.Group, gate_group: click.Group) -> None:
     @workflow_group.command("status")
     @click.option("--root", default=None, type=click.Path(file_okay=False))
     def workflow_status(root):
-        """Show current gate progress and evidence."""
+        """Show recorded gate progress. Use audit-files to check the current signed-off files."""
         try:
             output(load_status(resolve_root(root)))
         except WorkflowError as exc:
             _fail(exc)
+
+    @workflow_group.command("audit-files")
+    @click.option("--root", default=None, type=click.Path(file_okay=False))
+    def workflow_audit_files(root):
+        """Compare current files with their latest active approval hashes.
+
+        Reads the passed artifact and file-exists gates in this workflow. The
+        complete comparison is in data.files on success or error.details on
+        a discrepancy (exit 5). Approval history and command gates are untouched.
+        """
+        try:
+            directory = resolve_root(root)
+            rows = audit_files(directory)
+        except WorkflowError as exc:
+            _fail(exc)
+        if not rows:
+            error("WORKFLOW_NO_FILE_RECEIPTS", "There are no passed file gates to compare.",
+                  suggestion="Use ep workflow status to inspect the recorded gates.", exit_code=EXIT_VALIDATION)
+        if any(row["finding"] != "matches" for row in rows):
+            error("WORKFLOW_FILE_MISMATCH", "Current files could not all be matched to their approved receipts.",
+                  suggestion="Inspect the gate, path, finding and hashes in error.details.",
+                  details=rows, exit_code=EXIT_VALIDATION)
+        output({"root": str(directory), "files": rows})
 
     @workflow_group.command("verify")
     @click.option("--root", default=None, type=click.Path(file_okay=False))
