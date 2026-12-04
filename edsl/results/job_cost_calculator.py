@@ -113,14 +113,19 @@ class JobCostCalculator:
             pass
         return False
 
-    def recorded_cost_evidence(self, issue_limit: int = 10) -> dict:
+    def recorded_cost_evidence(self, issue_limit: int = 10, *, by_question: bool = False) -> dict:
         """Attribute recorded model-response prices using explicit cache flags."""
         if issue_limit < 0:
             raise ValueError("issue_limit must be nonnegative")
-        groups = {
-            kind: {"recorded_usd": 0.0, "priced": 0, "unpriced": 0}
-            for kind in ("fresh", "cached", "unknown")
-        }
+        def buckets():
+            return {kind: {"recorded_usd": 0.0, "priced": 0, "unpriced": 0}
+                    for kind in ("fresh", "cached", "unknown")}
+
+        groups = buckets()
+        survey = getattr(self.results, "survey", None)
+        question_groups = {
+            name: buckets() for name in survey.question_names
+        } if by_question and survey is not None else {}
         issues = []
         issue_count = 0
         rows_without_evidence = 0
@@ -134,6 +139,10 @@ class JobCostCalculator:
                     if key.endswith(suffix):
                         questions.add(key.removesuffix(suffix))
                         break
+            if by_question:
+                for name in sorted(questions.union(row.get("answer") or {})):
+                    if name not in question_groups:
+                        question_groups[name] = buckets()
             if not questions:
                 rows_without_evidence += 1
             for question in sorted(questions):
@@ -154,16 +163,19 @@ class JobCostCalculator:
                     if flag is True
                     else "fresh" if flag is False else "unknown"
                 )
-                group = groups[status]
                 value = raw.get(f"{question}_cost")
                 priced = (
                     type(value) in (int, float) and math.isfinite(value) and value >= 0
                 )
-                if priced:
-                    group["recorded_usd"] += value
-                    group["priced"] += 1
-                else:
-                    group["unpriced"] += 1
+                destinations = [groups[status]]
+                if by_question:
+                    destinations.append(question_groups[question][status])
+                for bucket in destinations:
+                    if priced:
+                        bucket["recorded_usd"] += value
+                        bucket["priced"] += 1
+                    else:
+                        bucket["unpriced"] += 1
                 if not priced or status == "unknown":
                     issue_count += 1
                     if len(issues) < issue_limit:
@@ -179,6 +191,7 @@ class JobCostCalculator:
                         )
         return {
             "by_cache_status": groups,
+            **({"by_question": question_groups} if by_question else {}),
             "issue_count": issue_count,
             "issues": issues,
             "rows_without_evidence": rows_without_evidence,

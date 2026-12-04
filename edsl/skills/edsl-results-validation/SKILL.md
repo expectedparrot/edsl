@@ -196,4 +196,4 @@ cannot establish.
 Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
 
-For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps.
+For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps. For question-level budget comparisons, use `ep results cost results.ep --by-question` or `-o costs.csv`. Repeat `--report-column FIELD HEADING` to select the CSV columns. Use `fresh_recorded_usd` for the known new subtotal and `fresh_unpriced` for the number of new replies still missing a price.

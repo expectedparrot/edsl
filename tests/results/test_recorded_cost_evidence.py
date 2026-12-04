@@ -133,3 +133,46 @@ def test_unsent_tasks_do_not_hide_a_genuinely_missing_response_price():
     assert report["by_cache_status"]["fresh"]["recorded_usd"] == 1.25
     skipped = JobCostCalculator([dict(raw_model_response={"a_response_metadata": raw["a_response_metadata"]})]).recorded_cost_evidence()
     assert skipped["issue_count"] == 0 and skipped["rows_without_evidence"] == 0
+
+
+def test_question_cost_export_crosses_prices_with_cache_flags(tmp_path):
+    import csv
+
+    results = sample()
+    results.survey = Survey([*results.survey.questions,
+                             QuestionFreeText(question_name="unused", question_text="Anything else?")])
+    path = tmp_path / "pilot.ep"
+    results.git.save(path, sync_coop=False)
+    output_path = tmp_path / "question-costs.csv"
+    cli = CliRunner()
+    args = ["results", "cost", str(path)]
+    report = cli.invoke(app, [*args, "--by-question", "--issue-limit", "0"])
+    assert report.exit_code == 0, report.output
+    data = json.loads(report.output)["data"]
+    assert list(data["by_question"]) == ["trip", "unused"]
+    assert data["by_question"]["trip"] == data["by_cache_status"]
+    assert data["issue_count"] == 2 and data["issues"] == []
+    assert all(bucket == {"priced": 0, "unpriced": 0, "recorded_usd": 0}
+               for bucket in data["by_question"]["unused"].values())
+    written = cli.invoke(app, [*args, "-o", str(output_path),
+                               "--report-column", "question", "Question",
+                               "--report-column", "fresh_unpriced", "Missing new price"])
+    assert written.exit_code == 0, written.output
+    saved = json.loads(written.output)["data"]
+    assert saved["saved"]["row_count"] == 2 and "by_question" not in saved
+    with output_path.open(newline="") as f:
+        assert list(csv.reader(f)) == [["Question", "Missing new price"], ["trip", "1"], ["unused", "0"]]
+    original = output_path.read_bytes()
+    bad = cli.invoke(app, [*args, "-o", str(output_path), "--report-column", "bad", "Bad"])
+    assert bad.exit_code == 2 and output_path.read_bytes() == original
+    assert "by_question" not in json.loads(cli.invoke(app, args).output)["data"]
+
+
+def test_question_costs_for_legacy_rows_without_a_survey():
+    rows = [{"raw_model_response": {"q_cost": 2, "never_response_metadata": {
+        "task_status": "blocked", "provider_calls_attempted": 0}},
+        "answer": {"derived": 1}, "cache_used_dict": {}}]
+    grouped = JobCostCalculator(rows).recorded_cost_evidence(by_question=True)["by_question"]
+    assert grouped["q"]["unknown"] == {"recorded_usd": 2, "priced": 1, "unpriced": 0}
+    assert all(not bucket["priced"] and not bucket["unpriced"]
+               for q in ("never", "derived") for bucket in grouped[q].values())
