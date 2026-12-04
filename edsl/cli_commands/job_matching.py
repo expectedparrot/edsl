@@ -52,10 +52,10 @@ def match_scenario_owners(job, field_pairs):
         problems[key]["scenarios"].append({"index": index, "ids": identifiers})
     if problems:
         count = len(job.scenarios) - len(matches)
-        fields = ", ".join(f"{scenario!r} to {agent!r}" for agent, scenario in field_pairs)
+        field_description = ", ".join(f"{scenario!r} to {agent!r}" for agent, scenario in field_pairs)
         error("ASSIGNMENT_MATCH_ERROR",
               f"{count} of {len(job.scenarios)} scenarios did not match exactly one agent.",
-              f"Check the scenario-to-agent field matches: {fields}. Resolve missing or competing matches before building.",
+              f"Check the scenario-to-agent field matches: {field_description}. Resolve missing or competing matches before building.",
               details=list(problems.values()), exit_code=EXIT_VALIDATION)
 
     model_count = len(job.models) or 1
@@ -63,9 +63,9 @@ def match_scenario_owners(job, field_pairs):
                for scenario, owner in enumerate(matches)
                for model in range(model_count))
     used = len(set(matches))
-    fields = [{"agent_field": agent, "scenario_field": scenario} for agent, scenario in field_pairs]
+    matching_fields = [{"agent_field": agent, "scenario_field": scenario} for agent, scenario in field_pairs]
     return {
-        **(fields[0] if len(fields) == 1 else {"field_pairs": fields}),
+        **(matching_fields[0] if len(matching_fields) == 1 else {"field_pairs": matching_fields}),
         "matched_scenarios": len(matches),
         "assigned_agents": used,
         "unused_agents": len(job.agents) - used,
