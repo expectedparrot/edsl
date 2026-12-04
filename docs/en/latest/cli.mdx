@@ -953,6 +953,26 @@ ep results export visitors.ep --filter "answer.share == 'Yes'" \
   --field answer.follow_up requests --output referrals.ndjson
 ```
 
+To give coders one row per written response, use `--long` and select the
+question types in the saved Results. The same command works when the next
+survey uses different question names.
+
+```bash
+ep results export visits.ep --long --question-type free_text --answered-only \
+  --field scenario.ticket ticket --field question_name question \
+  --field answer response --output coding.csv
+```
+
+For each recorded answer the default long-format columns are `question_name`,
+`question_type`, and `answer`. Add exact interview columns with `--column` or
+`--field` to carry respondent, scenario or model identifiers. Question type
+comes from the interview metadata when available, then from the saved survey.
+An unknown type is null and is omitted by a type filter. A missing answer key
+produces no row. A recorded null produces a row unless `--answered-only` is
+set. That option also skips whitespace-only strings and preserves zero, empty
+lists, and the exact text of every nonblank reply. `--filter` operates on
+interviews first and `--limit` counts exported answer rows.
+
 JSON Lines keeps ordered arrays, nulls, numbers, and strings with leading zeros.
 A newline in a response is escaped inside that record. No matching rows produces
 an empty file. The receipt includes the row count and final field names.

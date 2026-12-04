@@ -6,6 +6,12 @@ tags: [edsl, results, human-data, validation, analysis]
 
 # Audit saved Results and compare simulated results with human responses
 
+For a coding sheet with one row per written reply, use
+`ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv`.
+Choose the actual identifier column from the file. This discovers the questions
+in each batch, keeps the original response text, and reports the exported count.
+
+
 Use this skill when a user wants to understand whether simulated respondents
 answer like real respondents, or wants to compare model-generated answers with
 human judgments. The first task is to identify what kind of comparison their

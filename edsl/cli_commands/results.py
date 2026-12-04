@@ -30,6 +30,10 @@ def _sheet_titles(results, filtered, field):
         error("USAGE_ERROR", f"Unknown worksheet grouping column: {field}.",
               "Use a fully qualified column from ep results columns.", exit_code=EXIT_USAGE)
     values = filtered.select(field).to_list() if filtered else []
+    return _titles_from_values(values, field)
+
+
+def _titles_from_values(values, field):
     titles = []
     seen = {}
     for row, value in enumerate(values, 1):
@@ -520,9 +524,12 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("export", short_help="Export Excel tabs by group (--sheet-by), CSV, JSON or JSON Lines.")
+    @results_group.command("export", short_help="Export interviews or long answer rows to CSV, Excel (--sheet-by), JSON or JSON Lines.")
     @_results_input()
     @click.option("--column", multiple=True, help="Column to include. Repeat in the desired output order.")
+    @click.option("--long", "long_rows", is_flag=True, help="Write one row per saved question answer. Select question_name, question_type, answer and exact interview fields.")
+    @click.option("--question-type", "types", multiple=True, help="With --long, include this type of question. Repeat for several types.")
+    @click.option("--answered-only", is_flag=True, help="With --long, omit null and blank text. Preserve all other answers verbatim.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", type=click.IntRange(min=0), help="Maximum rows to export after filtering, in input order.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx"]), help="Defaults to the output extension for .csv, .json, .jsonl, .ndjson and .xlsx, or CSV otherwise.")
@@ -533,18 +540,22 @@ def register(results_group: click.Group) -> None:
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
         Examples:
           ep results export results.ep --output results.csv
+          ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
           ep results export results.ep --filter "answer.share == 'Yes'" --field answer.q0 reply --output partner.ndjson
           ep results export results.ep --column answer.q0 --header answer.q0 Rating --sheet-name Feedback --output responses.xlsx
         """
         try:
+            if (types or answered_only) and not long_rows:
+                error("USAGE_ERROR", "--question-type and --answered-only apply to --long exports.",
+                      suggestion="Add --long to export individual question answers.", exit_code=EXIT_USAGE)
             if named_fields:
                 if column or headers:
                     error("USAGE_ERROR", "--field already selects and renames columns.",
@@ -570,12 +581,16 @@ def register(results_group: click.Group) -> None:
             if sheet_name is not None and sheet_by is not None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
-            if not filtered and results_obj:
-                dataset = results_obj.select(*column).head(0)
+            if long_rows:
+                from .results_answer_rows import answer_dataset
+
+                dataset, sheet_values = answer_dataset(
+                    results_obj, filtered, column, types, answered_only, limit, sheet_by
+                )
             else:
-                dataset = filtered.select(*column)
-            if limit is not None:
-                dataset = dataset.head(limit)
+                dataset = results_obj.select(*column).head(0) if not filtered and results_obj else filtered.select(*column)
+                if limit is not None:
+                    dataset = dataset.head(limit)
             labels = _export_labels(dataset.keys(), headers)
             path.parent.mkdir(parents=True, exist_ok=True)
             if export_format == "xlsx":
@@ -583,9 +598,12 @@ def register(results_group: click.Group) -> None:
 
                 if sheet_name is not None:
                     _validate_sheet_name(sheet_name)
-                titles = _sheet_titles(results_obj, filtered, sheet_by) if sheet_by is not None else None
-                if titles is not None and limit is not None:
-                    titles = titles[:limit]
+                titles = None
+                if sheet_by is not None:
+                    if long_rows:
+                        titles = _titles_from_values(sheet_values, sheet_by)
+                    else:
+                        titles = _sheet_titles(results_obj, filtered, sheet_by)[:limit]
                 try:
                     exporter = ExcelExport(dataset, pretty_labels=labels, sheet_name=sheet_name)
                     workbook = exporter.format_data(literal_strings=True, sheet_titles=titles)
