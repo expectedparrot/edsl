@@ -217,6 +217,10 @@ def register(app: click.Group) -> None:
                 {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
                 for message in token_limit_warnings(getattr(obj, "models", []))
             ]
+            if data["object_type"] == "Results":
+                from .results_answer_rows import recorded_type_warnings
+
+                warnings.extend(recorded_type_warnings(obj))
             mismatch = package_content_warning(obj, target, ref=ref)
             if mismatch:
                 warnings.append(mismatch)

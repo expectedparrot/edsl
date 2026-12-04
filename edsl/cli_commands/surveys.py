@@ -31,6 +31,7 @@ from edsl.cli_shared import (
 )
 
 from .option_order import review_option_order
+from .results_answer_rows import recorded_type_warnings
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
@@ -896,7 +897,7 @@ def register(surveys_group: click.Group) -> None:
             option_scope, option_findings = review_option_order(survey)
             summary = {**data, "routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}
             summary["commands"] = _WORDING_COMMANDS
-            output(summary, warnings=[*findings, *option_findings, *([mismatch] if mismatch else [])])
+            output(summary, warnings=[*findings, *option_findings, *recorded_type_warnings(source), *([mismatch] if mismatch else [])])
         except SystemExit:
             raise
         except Exception as e:
@@ -1007,7 +1008,7 @@ def register(surveys_group: click.Group) -> None:
                         for q in questions
                     ],
                 },
-                warnings=[mismatch] if mismatch else None,
+                warnings=[*([mismatch] if mismatch else []), *recorded_type_warnings(source, names)],
             )
         except SystemExit:
             raise
