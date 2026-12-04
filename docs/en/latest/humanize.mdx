@@ -373,9 +373,11 @@ Each completed response is one result, oldest first. Retrieving data reads the r
 | `agent.expectedparrot_username` | The respondent's Expected Parrot username, when the survey requires account sign-in. |
 | `raw_model_response.{question}_started_at`, `_answered_at` | When the respondent reached and answered the question. |
 | `raw_model_response.{question}_question_presented` | `False` if survey logic skipped the question, so a skipped question can be told from one left blank. |
-| `question_options.{question}_question_options` | The options as the respondent saw them, after piping and any randomized order. |
+| `question_options.{question}_question_options` | The options recorded for the response, after piping and any randomized order. A missing display is null. Use the question’s presentation flag to distinguish an explicitly skipped question from a response with no recorded order. |
 | `randomization.scale_directions`, `randomization.scale_direction_seeds`, `randomization.scale_direction_assignment_id` | For a survey that [randomizes a scale's direction](/en/latest/surveys#randomize-a-linear-scales-direction): `forward` or `reverse` for each such scale, the seed of each draw, and the response's ID. |
 | `agent.external_platform`, `agent.prolific_*` | The Prolific submission, study and participant IDs, when any response came through Prolific. |
+
+For older saved Results, a row can contain the questionnaire's default options. When EDSL has an explicit presentation flag and a recorded options map, it uses that evidence when reopening the package. If a historical row lacks that evidence, its option column alone cannot establish which order the person saw. Check `randomization.presented_options` and the question’s presentation flag before counting display orders.
 
 Fields that show how a response was collected, such as `agent.collection_interface`, are listed under [AI agent access](/en/latest/humanize_agent_access#in-results). The `model.*` columns describe a placeholder model: a human response has no model, but every result records one.
 
