@@ -203,27 +203,40 @@ def check_session(s, spec):
         raise ValueError("Invalid draft at the current position.")
 
 
-def read_archive(path, spec):
+def parse_archive(path, data=None):
     try:
-        archive = Archive.model_validate_json(path.read_bytes())
+        if data is None:
+            return Archive.model_validate_json(path.read_bytes())
+        return Archive.model_validate(data)
     except ValidationError as exc:
         issues = [
             f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
             for item in exc.errors(include_input=False)
         ]
         raise ValueError(f"{path.name}: " + "; ".join(issues)) from exc
+
+
+def read_archive(path, spec):
+    archive = parse_archive(path)
     validate_archive(archive, spec)
     return archive
+
+
+def validate_archive_header(archive):
+    if len(archive.sessions) != archive.session_count:
+        raise ValueError("Archive session count differs from its contents.")
+    _time(archive.exported_at)
+    if any((s.survey_id, s.survey_version) != (archive.survey_id, archive.survey_version)
+           for s in archive.sessions):
+        raise ValueError("Session survey ID or version differs from the archive header.")
 
 
 def validate_archive(archive, spec):
     """Validate identity, execution state and answers against the immutable survey."""
     if archive.schema_version != spec["runtime_version"]:
         raise ValueError("Archive schema version differs from the HTML runtime.")
-    if len(archive.sessions) != archive.session_count:
-        raise ValueError("Archive session count differs from its contents.")
+    validate_archive_header(archive)
     _identity(archive, spec)
-    _time(archive.exported_at)
     for session in archive.sessions:
         try:
             check_session(session, spec)

@@ -1,6 +1,8 @@
 """Local offline HTML and session archive interchange."""
 
+from collections import Counter
 from pathlib import Path
+from shlex import join
 
 import click
 from filelock import FileLock
@@ -27,6 +29,63 @@ def _destination(path, suffix, sources):
             f"Choose a separate {suffix} output file.",
             exit_code=EXIT_USAGE,
         )
+
+
+def _import_preview(paths, destination="responses.ep"):
+    # Leave the HTML as a placeholder until the researcher supplies the matching page.
+    def argument(path):
+        value = str(path)
+        return "./" + value if value.startswith("-") else value
+
+    return join(["ep", "surveys", "import-offline", "SURVEY.html", *map(argument, paths),
+                 "-o", argument(destination), "--dry-run"])
+
+
+def archive_record(path, data=None):
+    from edsl.surveys.offline.archive import parse_archive, validate_archive_header
+
+    try:
+        archive = parse_archive(path, data)
+        validate_archive_header(archive)
+    except ValueError as exc:
+        error("VALIDATION_ERROR", f"Invalid offline archive {path}: {exc}",
+              suggestion="Inspect the original backup or re-export it from the field page.",
+              exit_code=EXIT_VALIDATION)
+    statuses = Counter(s.status for s in archive.sessions)
+    return {
+        "format": archive.format, "path": str(path), "fieldworker_id": archive.fieldworker_id,
+        "schema_version": archive.schema_version, "survey_id": archive.survey_id,
+        "survey_version": archive.survey_version, "exported_at": archive.exported_at,
+        "session_count": archive.session_count,
+        "status_counts": {status: statuses[status] for status in ("completed", "in_progress", "abandoned")},
+    }
+
+
+@click.command("offline-inventory")
+@click.argument("archives", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def offline_inventory(archives):
+    """Count sessions per backup and group files that need the same offline HTML.
+
+    Counts are per file. A session backed up twice appears in both file counts.
+    Supply the matching field page to import-offline --dry-run to validate routes
+    and deduplicate completed sessions before importing.
+    """
+    records = [archive_record(path) for path in archives]
+    groups = {}
+    for record in records:
+        key = (record["survey_id"], record["survey_version"], record["schema_version"])
+        groups.setdefault(key, []).append(record["path"])
+    output({
+        "archives": records,
+        "snapshot_groups": [
+            {"survey_id": sid, "survey_version": version, "schema_version": schema,
+             "archives": paths, "dry_run_template": _import_preview(
+                 paths, "responses.ep" if len(groups) == 1 else f"responses-{index}.ep"
+             )}
+            for index, ((sid, version, schema), paths) in enumerate(groups.items(), 1)
+        ],
+        "validated_against_html": False,
+    })
 
 
 @click.command("export-offline")

@@ -28,6 +28,8 @@ Chrome saves the collection and current form draft to local storage as they chan
 
 Put the HTML and one or more fieldworker JSON archives in the same directory. In that directory, run the preview, inspect the counts, then import to a local Results package.
 
+For incoming fieldworker backups, `ep inspect backup.json` identifies one file. Use `ep surveys offline-inventory first.json second.json` to compare the recorded statuses and identify matching questionnaire versions across files before requesting the matching HTML. Group counts describe backup records and can include repeated sessions. The group's dry-run template shows how to validate and deduplicate once the field page is available.
+
 ```bash
 ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep --dry-run
 ep surveys import-offline survey.html fw01.json fw02.json -o responses.ep

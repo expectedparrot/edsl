@@ -1125,3 +1125,40 @@ def test_fieldwork_results_keep_frozen_questions():
     )
     assert restored[0].data["randomization"]["exposure_order"] == ["old_name"]
     assert restored[1].answer == {"new_name": None}
+
+
+def test_inspect_and_inventory_before_field_page_arrives(tmp_path, exported):
+    import shlex
+
+    html, identity = exported
+    first = collection(identity)
+    first["sessions"][0]["answers"]["note"] = "private-note-sentinel"
+    paths = [tmp_path / n for n in ("card A.json", "card B.json", "card C.json")]
+    for path in paths[:2]:
+        path.write_text(json.dumps(first))
+    other = collection({**identity, "survey_version": "a" * 64})
+    paths[2].write_text(json.dumps(other))
+    inspect = CliRunner().invoke(app, ["inspect", str(paths[0])])
+    assert inspect.exit_code == 0, inspect.output
+    single = json.loads(inspect.output)["data"]
+    assert single["status_counts"] == {"completed": 1, "in_progress": 0, "abandoned": 0}
+    assert single["validated_against_html"] is False
+    assert "private-note-sentinel" not in inspect.output
+    output = tmp_path / "week end.ep"
+    probe = CliRunner().invoke(app, ["inspect", str(paths[0]), "--save", str(output)])
+    assert probe.exit_code == 2 and not output.exists()
+    assert "import-offline" in json.loads(probe.output)["error"]["suggestion"]
+
+    inventory = invoke("offline-inventory", *paths)
+    assert "private-note-sentinel" not in json.dumps(inventory)
+    groups = inventory["snapshot_groups"]
+    assert [g["archives"] for g in groups] == [[str(p) for p in paths[:2]], [str(paths[2])]]
+    assert all(r["session_count"] == 1 for r in inventory["archives"])
+    args = shlex.split(groups[0]["dry_run_template"])
+    assert args[:4] == ["ep", "surveys", "import-offline", "SURVEY.html"]
+    # Structural inventory succeeds even though this answer cannot pass route validation.
+    assert invoke("import-offline", html, *paths[:2], "-o", output, "--dry-run", code=5)["code"] == "VALIDATION_ERROR"
+
+    first["session_count"] = 12
+    paths[0].write_text(json.dumps(first))
+    assert invoke("offline-inventory", *paths, code=5)["code"] == "VALIDATION_ERROR"

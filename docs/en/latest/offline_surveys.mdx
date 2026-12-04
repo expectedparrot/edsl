@@ -75,6 +75,15 @@ If the server cannot issue a grant, the export command reports a pairing error. 
 
 The dashboard’s **How this survey was made and how to import responses with ep** tutorial walks through exporting the survey, collecting interviews, downloading a JSON archive, importing completed interviews, and reading the answers. The commands use the current HTML filename and, after you download or open an archive, its suggested download name or selected filename. Run the import commands in the directory containing both files.
 
+If the JSON backups arrive before the field page, you can still inventory them locally. The receipt lists the exporting fieldworker, export time, and session counts by recorded status for each file. It groups paths by survey ID, survey version and archive schema version. A session present in two backups counts once in each. The inventory excludes answers and draft text.
+
+```bash
+ep inspect fw01.json
+ep surveys offline-inventory fw01.json fw02.json
+```
+
+Each group includes a dry-run command template. Replace `SURVEY.html` with the field page for that group. The importer checks the saved routes and answers against the page, detects duplicate and conflicting completed sessions, and reports the number of new interviews.
+
 ```bash
 # Recover the EDSL Survey from its HTML snapshot.
 ep surveys import-offline survey.html -o restored-survey.ep

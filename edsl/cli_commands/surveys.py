@@ -109,9 +109,9 @@ class SurveyEditCommand(click.Command):
 
 
 def register(surveys_group: click.Group) -> None:
-    from .survey_offline import archive_schema, export_offline, import_offline
+    from .survey_offline import archive_schema, export_offline, import_offline, offline_inventory
 
-    for command in (archive_schema, export_offline, import_offline):
+    for command in (archive_schema, export_offline, import_offline, offline_inventory):
         surveys_group.add_command(command)
 
     from .survey_diff import survey_diff
