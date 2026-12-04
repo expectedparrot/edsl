@@ -210,6 +210,7 @@ def results(ctx):
       ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
+      ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results columns --file results.ep
