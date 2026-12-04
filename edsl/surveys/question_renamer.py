@@ -56,21 +56,30 @@ class QuestionRenamer:
         if old_name not in survey.question_name_to_index:
             raise SurveyError(f"Question '{old_name}' not found in survey.")
 
-        if new_name in survey.question_name_to_index:
+        if old_name == new_name:
             raise SurveyError(f"Question name '{new_name}' already exists in survey.")
 
-        if (
-            new_name in survey.question_groups
-            or new_name in survey._instruction_names_to_instructions
-        ):
-            raise SurveyError(
-                f"Name {new_name!r} already belongs to a group or instruction."
-            )
+        return QuestionRenamer.with_renamed_questions(survey, {old_name: new_name})
 
-        if not new_name.isidentifier():
-            raise SurveyError(
-                f"New question name '{new_name}' is not a valid Python identifier."
-            )
+    @staticmethod
+    def with_renamed_questions(survey: "Survey", names: dict[str, str]) -> "Survey":
+        """Apply the mapping once to the original names, including for swaps."""
+        from .exceptions import SurveyError
+
+        existing = set(survey.question_names)
+        missing = names.keys() - existing
+        if missing:
+            raise ValueError(f"The following question names in rename_dict do not exist in the survey: {missing}")
+
+        occupied = existing.difference(names)
+        for new_name in names.values():
+            if not isinstance(new_name, str) or not new_name.isidentifier():
+                raise SurveyError(f"New question name '{new_name}' is not a valid Python identifier.")
+            if new_name in occupied:
+                raise SurveyError(f"Question name '{new_name}' already exists in survey or is used twice in this rename.")
+            if new_name in survey.question_groups or new_name in survey._instruction_names_to_instructions:
+                raise SurveyError(f"Name {new_name!r} already belongs to a group or instruction.")
+            occupied.add(new_name)
 
         # Work on serialized data so construction rebuilds rule and name caches.
         from copy import deepcopy
@@ -78,7 +87,7 @@ class QuestionRenamer:
         data = deepcopy(survey.to_dict())
 
         def rename(name):
-            return new_name if name == old_name else name
+            return names.get(name, name)
 
         def rename_keys(mapping):
             return {rename(name): value for name, value in mapping.items()}
@@ -127,8 +136,8 @@ class QuestionRenamer:
 
         items = data["questions"] = update_templates(data["questions"])
         for item in items:
-            if item.get("question_name") == old_name:
-                item["question_name"] = new_name
+            if "question_name" in item:
+                item["question_name"] = rename(item["question_name"])
 
         data["question_groups"] = rename_keys(data["question_groups"])
         collection = data["rule_collection"]

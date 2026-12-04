@@ -4770,7 +4770,9 @@ class Survey(Base):
         """Return a new Survey with the specified questions renamed.
 
         Args:
-            rename_dict: A dictionary mapping old question names to new question names.
+            rename_dict: Original question names mapped to their final names. Swaps
+                and cycles are applied simultaneously. Rule references, piped answers,
+                memory, and randomization settings follow the renamed questions.
 
         Returns:
             A new Survey instance with the renamed questions.
@@ -4793,37 +4795,9 @@ class Survey(Base):
             ...
             ValueError: The following question names in rename_dict do not exist in the survey: {'nonexistent'}
         """
-        # Validate that all keys in rename_dict exist in the survey
-        existing_question_names = set(self.question_names)
-        rename_keys = set(rename_dict.keys())
-        invalid_keys = rename_keys - existing_question_names
+        from .question_renamer import QuestionRenamer
 
-        if invalid_keys:
-            raise ValueError(
-                f"The following question names in rename_dict do not exist in the survey: {invalid_keys}"
-            )
-
-        new_questions = []
-        for question in self.questions:
-            new_question = question.duplicate()
-            if question.question_name in rename_dict:
-                new_question.question_name = rename_dict[question.question_name]
-            new_questions.append(new_question)
-        scale_policy = self.scale_direction_randomization
-        if scale_policy is not None:
-            scale_policy["questions"] = [
-                rename_dict.get(name, name) for name in scale_policy["questions"]
-            ]
-        question_sampling = copy.deepcopy(self._question_sampling)
-        if question_sampling is not None:
-            for key in ("eligible_questions", "required_questions"):
-                question_sampling[key] = [rename_dict.get(name, name) for name in question_sampling[key]]
-        question_order = copy.deepcopy(self._question_order)
-        for block in question_order["blocks"]:
-            block["questions"] = [rename_dict.get(name, name) for name in block["questions"]]
-        return Survey(questions=new_questions, scale_direction_randomization=scale_policy,
-                      question_sampling=question_sampling,
-                      question_order=question_order if question_order["blocks"] else None)
+        return QuestionRenamer.with_renamed_questions(self, rename_dict)
 
     def with_edited_question(
         self,

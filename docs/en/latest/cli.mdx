@@ -232,6 +232,23 @@ ep surveys rename-question revised.ep mode commute_mode
 ep surveys show revised.ep --markdown --with-question-names
 ```
 
+If two fields were labeled backwards, swap their **identifiers** in one revision.
+For example, the trip to work was called `homeward` and the trip home was called
+`outbound` in an approved survey:
+
+```bash
+ep surveys rename-questions commute.ep --rename homeward outbound --rename outbound homeward -o field.ep
+```
+
+Each pair names an original field and its final name. The questions keep their
+positions, and later questions that read the trip to work now read
+`{{ outbound.answer }}`. Rules, piped wording, memory, and randomization settings
+follow the questions. An existing destination name can be reused if its question
+also moves in the mapping. A duplicate final name is an error.
+In Python the equivalent is `field = survey.rename({"homeward": "outbound", "outbound": "homeward"})`.
+Renaming a survey creates the revised questionnaire for future runs. Historical Results
+retain the field names recorded at the time.
+
 Repeated `--option` flags supply the complete ordered choice list. For typed values or other question fields, pass a JSON object or filename with `--patch`. Renaming updates references inside the survey, including answer piping, memory, and skip rules. Review any separate settings files or scripts that refer to the old name.
 
 For a survey with questions named `channel`, `receipt`, and `notes`, this example shows the receipt page only to in-store respondents. It carries existing browser settings into a new local file.
