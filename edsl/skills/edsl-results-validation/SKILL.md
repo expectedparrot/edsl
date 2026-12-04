@@ -27,6 +27,13 @@ headings with SQL aliases.
 
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
+For longitudinal matching across saved Results, inspect `agent_names` with
+`ep inspect WAVE.ep`. Select `agent.name` for the stored name or null. The
+display field `agent.agent_name` fills missing names at inspection time.
+An explicitly saved name may itself look like `Agent_23`. Link on recorded
+study identifiers, check uniqueness within each wave, and report how many
+unlinked rows remain. A net change in uptake can hide switches in both directions.
+
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
 The primary wave is `self`. Use `--as spring` if an existing query calls it

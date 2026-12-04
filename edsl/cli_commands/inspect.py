@@ -415,6 +415,14 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
         answers = [c for c in columns if c.startswith("answer.")]
+        named_rows = sum(row.agent.name is not None for row in obj)
+        data["agent_names"] = {
+            "stored_column": "agent.name",
+            "stored_rows": named_rows,
+            "unnamed_rows": len(obj) - named_rows,
+            "display_column": "agent.agent_name",
+            "description": "agent.name is null for unnamed agents. Their display labels are generated during inspection and can change across files.",
+        }
         if explicit_sample:
             data["sample"] = [
                 {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}

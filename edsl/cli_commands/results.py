@@ -489,7 +489,11 @@ def register(results_group: click.Group) -> None:
                 sys.stdout.write(buffer.getvalue())
                 return
 
-            output({"data": rows})
+            warnings = []
+            if ("agent.agent_name" in dataset.keys() and "agent.name" not in dataset.keys()
+                    and any(row.agent.name is None for row in results_obj)):
+                warnings.append("This file contains unnamed agents. agent.agent_name includes generated display labels. Select agent.name for saved names and nulls.")
+            output({"data": rows}, warnings=warnings)
 
         except SystemExit:
             raise
