@@ -330,3 +330,46 @@ def test_all_options_preserves_numeric_scale_values_and_filtered_base(tmp_path):
     data = run(path, "--all-options", "--filter", "scenario.site == 'A'")["data"]
     assert data["values"] == [0, 1, 2]
     assert [r["percent"] for r in data["rows"]] == [50, 0, 50]
+
+
+def test_among_offered_requires_display_answer_and_menu(tmp_path):
+    from edsl import QuestionCheckBox, Survey
+
+    question = QuestionCheckBox(question_name="choice", question_text="Pick any.",
+                                question_options=["Handle", "Wheel", "Strap"])
+    cases = [
+        (["Handle"], ["Handle", "Wheel"], True, 2),
+        ([], ["Handle"], True, 3),
+        (["Wheel"], ["Wheel"], True, 2),
+        (["Strap"], None, True, None),
+        ([], ["Wheel"], False, None),
+        (None, ["Wheel"], True, None),
+        (["Strap"], ["Strap"], None, None),
+    ]
+    data = results_data([("A", answer) for answer, *_ in cases], weights=[c[3] for c in cases])
+    data["survey"] = Survey([question]).to_dict()
+    for idx, (row, (_, menu, shown, _)) in enumerate(zip(data["data"], cases)):
+        row["raw_model_response"] = {"choice_question_presented": True}
+        row["randomization"] = {"exposure_events": {"choice": {"presented": shown}},
+                                "presented_options": {"choice": menu}}
+        if idx == 1:
+            # Legacy display flag, and per-prompt attributes from the model runner.
+            row["randomization"] = {}
+            row["question_to_attributes"] = {"choice": {
+                "question_options": menu, "presentation": {"version": 1, "source": "prompt"}}}
+    path = tmp_path / "records.json"
+    path.write_text(json.dumps(data))
+    args = ["--all-options", "--among-offered", "--weight", "scenario.w", "--group-by", "scenario.site"]
+    receipt = run(path, *args)["data"]
+    assert (receipt["eligible_rows"], receipt["excluded_rows"]) == (3, 4)
+    assert [(r["offered"], r["matched"], r["offered_weight"], r["percent"]) for r in receipt["rows"]] == [
+        (2, 1, 5, 40), (2, 1, 4, 50), (0, 0, 0, None)]
+    out = tmp_path / "demand.csv"
+    receipt = run(path, *args, "-o", out, "--report-column", "offered", "Offered",
+                  "--report-column", "matched", "Chosen")["data"]
+    assert receipt["eligible_rows"] == 3 and out.read_text().splitlines() == ["Offered,Chosen", "2,1", "2,1", "0,0"]
+    original = out.read_bytes()
+    data["data"][0]["answer"]["choice"] = ["Strap"]
+    path.write_text(json.dumps(data))
+    assert "outside its recorded menu" in run(path, *args, "-o", out, success=False)["error"]["message"]
+    assert out.read_bytes() == original

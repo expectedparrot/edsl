@@ -58,7 +58,32 @@ def _survey_options(results, column):
     return options
 
 
-def _response_rates(results, column, group_by, values, filter_expr, weight=None, *, all_options=False):
+def _recorded_menu(record, question):
+    """Read either a human display record or a captured model prompt menu."""
+    from edsl.results.exposure_order import recorded_exposure
+
+    if recorded_exposure(record, question)["presented"] is not True:
+        return None
+    provenance = record.get("randomization") or {}
+    menus = provenance.get("presented_options") or {}
+    if question in menus:
+        return menus[question]
+    attributes = (record.get("question_to_attributes") or {}).get(question) or {}
+    if (attributes.get("presentation") or {}).get("version") == 1:
+        return attributes.get("question_options")
+    return None
+
+
+def _choice_keys(choices, context):
+    if any(isinstance(v, (dict, list)) for v in choices):
+        raise ValueError(f"{context} contains structured answers. Choose a scalar answer or a flat list of choices.")
+    return {(isinstance(v, bool), v) for v in choices}
+
+
+def _response_rates(results, column, group_by, values, filter_expr, weight=None, *, all_options=False, among_offered=False):
+    from edsl.results.completion_summary import _answer_present
+
+    question = column.removeprefix("answer.")
     columns = list(dict.fromkeys([*group_by, column]))
     if weight is not None and weight not in columns:
         columns.append(weight)
@@ -80,7 +105,10 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None,
             "total": 0,
             "answered": 0,
             "matched": [0] * len(values),
-            **({"answered_weight": 0.0, "matched_weight": [0.0] * len(values)} if weight else {}),
+            **({"eligible": 0, "offered": [0] * len(values)} if among_offered else {}),
+            **({"matched_weight": [0.0] * len(values)} if weight else {}),
+            **({"answered_weight": 0.0} if weight and not among_offered else {}),
+            **({"offered_weight": [0.0] * len(values)} if weight and among_offered else {}),
         }
 
     groups = {} if group_by else {(): new_group(())}
@@ -106,19 +134,38 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None,
         if answer is None:
             continue
         counts["answered"] += 1
-        if weight:
-            amount = _response_weight(row[weight], weight, row_number)
+        if among_offered:
+            menu = _recorded_menu(record, question)
+            if menu is None or not _answer_present(answer):
+                continue
+            if not isinstance(menu, list):
+                raise ValueError(f"Expected a recorded option list for {column} on filtered row {row_number}.")
+            offered = _choice_keys(menu, f"Recorded menu on filtered row {row_number}")
+            if any(v is None or isinstance(v, float) and not isfinite(v) for v in menu):
+                raise ValueError(f"Invalid option in recorded menu for {column} on filtered row {row_number}.")
+            if all_options and offered.difference(targets):
+                raise ValueError(f"Filtered result row {row_number} offered choices outside the saved options for {column}.")
+            counts["eligible"] += 1
+
+        amount = _response_weight(row[weight], weight, row_number) if weight else None
+        if among_offered:
+            for choice_key in offered.intersection(targets):
+                index = targets[choice_key]
+                counts["offered"][index] += 1
+                if weight:
+                    counts["offered_weight"][index] += amount
+                    if not isfinite(counts["offered_weight"][index]):
+                        raise ValueError(f"Total of {weight} exceeds the supported numeric range.")
+        elif weight:
             counts["answered_weight"] += amount
             if not isfinite(counts["answered_weight"]):
-                raise ValueError(
-                    f"Total of {weight} exceeds the supported numeric range."
-                )
+                raise ValueError(f"Total of {weight} exceeds the supported numeric range.")
+
         choices = answer if isinstance(answer, list) else [answer]
-        if any(isinstance(choice, (dict, list)) for choice in choices):
-            raise ValueError(
-                f"{column} contains structured answers. Choose a scalar answer or a flat list of choices."
-            )
-        for choice_key in {(isinstance(choice, bool), choice) for choice in choices}:
+        choice_keys = _choice_keys(choices, column)
+        if among_offered and choice_keys.difference(offered):
+            raise ValueError(f"Filtered result row {row_number} selected a choice outside its recorded menu for {column}.")
+        for choice_key in choice_keys:
             index = targets.get(choice_key)
             if index is None and all_options:
                 raise ValueError(
@@ -136,11 +183,16 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None,
             row = {**counts, "matched": counts["matched"][i]}
             if all_options or len(values) > 1:
                 row["value"] = value
+            if among_offered:
+                row["offered"] = counts["offered"][i]
+                if weight:
+                    row["offered_weight"] = counts["offered_weight"][i]
+            base_field = "offered" if among_offered else "answered"
             if weight:
                 row["matched_weight"] = counts["matched_weight"][i]
-                matched, base = row["matched_weight"], row["answered_weight"]
+                matched, base = row["matched_weight"], row[base_field + "_weight"]
             else:
-                matched, base = row["matched"], row["answered"]
+                matched, base = row["matched"], row[base_field]
             row["percent"] = (matched / base) * 100 if base else None
             rows.append(row)
     return rows
@@ -152,7 +204,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
 
 @click.command(
     "rate",
-    short_help="Report counts and percentages for selected or all survey options by group.",
+    short_help="Report choice rates among all replies or among those offered each choice.",
 )
 @click.argument("file_path", type=click.Path(exists=True))
 @click.option(
@@ -161,6 +213,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     metavar="ANSWER_COLUMN",
     help="Qualified answer column, e.g. answer.approved.",
 )
+@click.option("--among-offered", is_flag=True, help="Use each choice’s recorded offers to answering respondents as its denominator. Report eligible and excluded row counts.")
 @click.option("--all-options", is_flag=True, help="Report every option defined by the saved question, including choices nobody selected.")
 @click.option(
     "--value",
@@ -193,12 +246,13 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     multiple=True,
     nargs=2,
     metavar="FIELD HEADING",
-    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets or --all-options), total, answered, matched, and percent. With --weight, answered_weight and matched_weight are also available.",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets or --all-options), total, answered, matched, and percent. With --among-offered, eligible and offered are available. With --weight, use matched_weight and either answered_weight or offered_weight.",
 )
 def results_rate(
     file_path,
     column,
     all_options,
+    among_offered,
     value,
     value_json,
     group_by,
@@ -216,6 +270,11 @@ def results_rate(
     Each result row counts once. For checkbox answers, match if the label is
     selected. An empty list is an answered row with no selections. With --weight,
     percent is the share of answering weight that matched. A zero base has no percent.
+
+    For a different menu per respondent, add --among-offered. A row needs a
+    recorded display, submitted answer, and recorded menu. Only respondents
+    offered the choice count in its denominator. Empty checkbox submissions
+    qualify. A choice with zero offers has no percentage.
 
     To rename columns, pass the stored field and its new heading as two arguments
     to each --report-column. The field for a group is its qualified column name.
@@ -276,8 +335,10 @@ def results_rate(
     if all_options or len(values) > 1:
         fields.append("value")
     fields.extend(["total", "answered", "matched", "percent"])
+    if among_offered:
+        fields.extend(["eligible", "offered"])
     if weight:
-        fields.extend(["answered_weight", "matched_weight"])
+        fields.extend(["offered_weight" if among_offered else "answered_weight", "matched_weight"])
     requested = report_column or [(field, field) for field in fields]
     if report_column:
         if not output_path:
@@ -302,7 +363,7 @@ def results_rate(
         if all_options:
             values = _survey_options(results, column)
         rows = _response_rates(
-            results, column, group_by, values, filter_expr, weight, all_options=all_options
+            results, column, group_by, values, filter_expr, weight, all_options=all_options, among_offered=among_offered
         )
         receipt = {
             "column": column,
@@ -310,6 +371,11 @@ def results_rate(
             "group_by": list(group_by),
             "group_count": len(rows) // len(values),
         }
+        group_rows = rows[::len(values)]
+        if among_offered:
+            eligible = sum(row["eligible"] for row in group_rows)
+            receipt.update(denominator="offered", eligible_rows=eligible,
+                           excluded_rows=sum(row["total"] for row in group_rows) - eligible)
         if weight:
             receipt["weight"] = weight
         if output_path:
@@ -327,8 +393,6 @@ def results_rate(
                     "To choose and rename CSV columns, repeat --report-column FIELD HEADING "
                     f"in output order on this command. For example: {example}."
                 )
-            # Each option repeats the same group denominator in the CSV.
-            group_rows = rows[::len(values)]
             receipt.update(
                 path=str(output_path),
                 columns=[heading for _, heading in requested],

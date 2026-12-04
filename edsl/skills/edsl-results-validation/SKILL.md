@@ -67,12 +67,19 @@ including options nobody selected. For example, `ep results rate results.ep
 can be reused when next month's service menu changes. An empty checkbox list
 counts as an answer and a null does not.
 
+When a researcher asks which choices people selected **when offered**, use
+`ep results rate results.ep --column answer.services --all-options --among-offered -o services.csv`.
+Use `offered` as the CSV base and `matched` as the count selected. The receipt
+reports eligible and excluded respondents. Each eligible respondent has a
+confirmed display, a submitted answer (including an empty checklist), and a
+recorded menu. A choice nobody was offered has a blank percent.
+
 For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
 weight column from the data). Report `answered` for the number of actual replies,
 `answered_weight` for the represented base, and `percent` for the weighted share.
 Repeat `--value` for several choices in the same table, for example `--value Walking --value Cycling`.
 Each group gets one row per requested choice, including choices selected by nobody.
-Use `--report-column value Choice` to label the option in a CSV. Each percentage
+Use `--report-column value Choice` to label the option in a CSV. By default each percentage
 uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
 The CSV receipt reports output rows, filtered Results rows and answering rows; the latter two count each source row once across choices.
 A recorded reply with weight zero still counts toward the number of replies.
