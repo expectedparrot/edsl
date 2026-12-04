@@ -120,7 +120,7 @@ class ResultsProperties:
             >>> from edsl.results import Results
             >>> r = Results.example()
             >>> r.agent_keys
-            ['agent_index', 'agent_instruction', 'agent_name', 'status']
+            ['agent_index', 'agent_instruction', 'agent_name', 'name', 'status']
         """
         return sorted(self._results._cache_manager.data_type_to_keys["agent"])
 

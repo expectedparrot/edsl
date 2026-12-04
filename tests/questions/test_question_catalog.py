@@ -62,3 +62,43 @@ def test_matrix_variants_explain_selections_per_row():
     ]:
         related = schema("show", "--question-type", kind)["related_question_types"]
         assert any(item["name"] == other and phrase in item["description"] for item in related)
+
+
+def test_schema_shows_omitted_settings_and_they_work_on_a_saved_question(tmp_path):
+    from edsl import QuestionList, Survey
+
+    runner = CliRunner()
+    src = tmp_path / "ideas.ep"
+    Survey(
+        [QuestionList(question_name="suggestions", question_text="What should we try?")]
+    ).git.save(src, sync_coop=False)
+    args = ["surveys", "questions", str(src)]
+    question = json.loads(runner.invoke(app, args).output)["data"]
+    assert "min_list_items" in question["optional_parameters"]
+    assert "question_name" not in question["optional_parameters"]
+    command = question["commands"]["question_schema"].split()
+    show = schema(*command[2:])
+    fields = show["constructor_parameters"]
+    assert "min_list_items" not in show["example"]
+    assert (
+        fields["question_name"]["required"] and "default" not in fields["question_name"]
+    )
+    assert (
+        fields["min_list_items"]["default"] is None
+        and not fields["min_list_items"]["required"]
+    )
+    assert "int" in fields["min_list_items"]["annotation"]
+    patch = '{"min_list_items":2,"max_list_items":4}'
+    edited = runner.invoke(
+        app, ["surveys", "update-question", str(src), "suggestions", "--patch", patch]
+    )
+    assert edited.exit_code == 0, edited.output
+    saved = json.loads(runner.invoke(app, [*args, "--question", "suggestions"]).output)[
+        "data"
+    ]["questions"][0]
+    assert (saved["min_list_items"], saved["max_list_items"]) == (2, 4)
+    assert "constructor_parameters" not in schema("show", "--class", "Survey")
+    assert (
+        "kwargs"
+        not in schema("show", "--question-type", "dropdown")["constructor_parameters"]
+    )

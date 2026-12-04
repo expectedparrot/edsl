@@ -210,6 +210,7 @@ def results(ctx):
       ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
+      ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results columns --file results.ep
@@ -219,6 +220,7 @@ def results(ctx):
       ep results export results.ep --field scenario.code id --field answer.q0 reply -o partner.ndjson
       ep results export results.ep --column answer.q0 --header answer.q0 Rating --output answers.xlsx
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
+      ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results cost results.ep
@@ -292,6 +294,7 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios cross sites.ep messages.ep time_slots.ep -o design.ep
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep
