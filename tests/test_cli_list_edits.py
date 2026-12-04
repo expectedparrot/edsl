@@ -272,3 +272,17 @@ def test_agent_variants_reject_whole_invalid_batch_and_support_unnamed_source(tm
     after = path.read_bytes()
     assert runner.invoke(app, args).exit_code == 5
     assert path.read_bytes() == after
+
+
+def test_agent_variant_error_suggests_a_replayable_variant(tmp_path):
+    path = tmp_path / "panel.ep"
+    AgentList([Agent(name="007", traits={"shift": "day"})]).git.save(path, sync_coop=False)
+    cli = CliRunner()
+    args = ["agents", "variants", str(path), "--name", "007"]
+    failed = cli.invoke(app, [*args, "--variant", '{"name":"late","shift":"evening"}'])
+    assert failed.exit_code == 5
+    flag, spec = shlex.split(json.loads(failed.output)["error"]["suggestion"].removeprefix("Use "))
+    assert flag == "--variant"
+    assert cli.invoke(app, [*args, flag, spec]).exit_code == 0
+    late = AgentList.git.load(path, sync_coop=False)[1]
+    assert late.name == "late" and late.traits == {"shift": "evening"}

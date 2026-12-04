@@ -132,19 +132,19 @@ def register(group, object_type):
         )
 
 
-def patched_item(object_type, original, fields):
+def patched_item(object_type, original, fields, *, option="--patch"):
     merged = _merge_fields(original, fields)
     item = _item_from_dict(object_type, merged.copy())
     # Some native deserializers silently ignore unrecognized fields.
     recorded = item.to_dict(add_edsl_version=False)
     if _merge_fields(recorded, fields) != recorded:
         if object_type == "AgentList" and original:
-            _explain_misplaced_traits(original, recorded, fields)
+            _explain_misplaced_traits(original, recorded, fields, option)
         raise ValueError(f"The supplied fields cannot be stored on this {object_type} item.")
     return item, recorded
 
 
-def _explain_misplaced_traits(original, recorded, fields):
+def _explain_misplaced_traits(original, recorded, fields, option):
     misplaced = fields.keys() - recorded.keys()
     if not misplaced or not misplaced.issubset(original["traits"]):
         return
@@ -159,7 +159,7 @@ def _explain_misplaced_traits(original, recorded, fields):
     error(
         "VALIDATION_ERROR",
         f"Put the following agent traits under 'traits': {', '.join(sorted(misplaced))}.",
-        suggestion=f"Use --patch {argument}",
+        suggestion=f"Use {option} {argument}",
         exit_code=EXIT_VALIDATION,
     )
 

@@ -45,7 +45,7 @@ def variants(path, name, index, specs, output_path):
                 raise ValueError("Each --variant needs a nonblank string name.")
             if new_name in used:
                 raise ValueError(f"Respondent name {new_name!r} is already in the panel or another variant.")
-            agent, recorded = patched_item("AgentList", source, fields)
+            agent, recorded = patched_item("AgentList", source, fields, option="--variant")
             changed = {key: value for key, value in fields.items() if key != "name"}
             added.append({
                 "name": new_name,
