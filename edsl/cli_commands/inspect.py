@@ -164,6 +164,14 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if data["object_type"] == "Jobs" and path.is_file():
+                data = {
+                    "command_templates": {
+                        "extract_component": _extract_command(target, "COMPONENT", "OUTPUT.ep", ref)
+                    },
+                    "extractable_components": ["survey", "agents", "scenarios", "models"],
+                    **data,
+                }
             if data["object_type"] == "Jobs" and local_file:
                 data["commands"] = {
                     **data.get("commands", {}),
@@ -289,9 +297,16 @@ def _remote_results_uuid(target):
         return None
 
 
+def _extract_command(target, component, destination, ref):
+    args = ["ep", "jobs", "extract", "--output", destination]
+    if ref is not None:
+        args.extend(["--ref", ref])
+    return shlex.join([*args, "--", target, component])
+
+
 def _check_local_type(obj, requested, target, save_path, ref):
     actual = type(obj).__name__
-    if requested == actual:
+    if requested.casefold() == actual.casefold():
         return
 
     from edsl.coop.utils import ObjectRegistry
@@ -306,10 +321,7 @@ def _check_local_type(obj, requested, target, save_path, ref):
     component = {"survey": "survey", "agent_list": "agents", "scenario_list": "scenarios",
                  "model_list": "models"}.get(type_name)
     if actual == "Jobs" and component and Path(target).is_file():
-        args = ["ep", "jobs", "extract", "--output", save_path or f"{component}.ep"]
-        if ref is not None:
-            args.extend(["--ref", ref])
-        suggestion = shlex.join([*args, "--", target, component])
+        suggestion = _extract_command(target, component, save_path or f"{component}.ep", ref)
     error("OBJECT_TYPE_MISMATCH", f"Expected {requested}, found {actual}.",
           suggestion=suggestion, exit_code=EXIT_VALIDATION)
 

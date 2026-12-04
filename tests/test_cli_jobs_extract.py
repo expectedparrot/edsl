@@ -83,6 +83,13 @@ def test_inspect_constraint_prevents_saving_entire_job_as_roster(tmp_path, job):
     path = tmp_path / "depot pilot.ep"
     dest = tmp_path / "staff panel.ep"
     job.git.save(path, sync_coop=False)
+    receipt = runner.invoke(app, ["inspect", str(path), "--ref", "HEAD", "--type", "jobs"])
+    assert receipt.exit_code == 0
+    data = json.loads(receipt.stdout)["data"]
+    assert data["extractable_components"] == ["survey", "agents", "scenarios", "models"]
+    assert shlex.split(data["command_templates"]["extract_component"]) == [
+        "ep", "jobs", "extract", "--output", "OUTPUT.ep", "--ref", "HEAD", "--", str(path), "COMPONENT"
+    ]
     failed = runner.invoke(app, ["inspect", str(path), "--type", "agent_list", "--ref", "HEAD", "--save", str(dest)])
     assert failed.exit_code == 5
     detail = json.loads(failed.stdout)["error"]
