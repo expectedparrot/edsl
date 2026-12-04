@@ -292,3 +292,23 @@ def test_count_by_uses_final_csv_cells_and_preserves_prior_exports(tmp_path):
     receipt = json.loads(result.output)["data"]
     assert receipt["row_count"] == 2
     assert receipt["count_by"]["counts"] == [{"value": "OK", "rows": 1}, {"value": "Great", "rows": 1}]
+
+
+def test_count_by_counts_exported_long_answers(tmp_path):
+    source = tmp_path / "input.ep"
+    Results.example().git.save(source, sync_coop=False)
+    target = tmp_path / "answers.csv"
+    result = CliRunner().invoke(app, [
+        "results", "export", str(source), "--long", "--answered-only",
+        "--field", "question_name", "question", "--field", "answer", "response",
+        "--limit", "5", "--count-by", "question", "--output", str(target),
+    ])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    with target.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert receipt["row_count"] == len(rows) == 5
+    counts = Counter(row["question"] for row in rows)
+    assert receipt["count_by"]["counts"] == [
+        {"value": value, "rows": count} for value, count in counts.most_common()
+    ]

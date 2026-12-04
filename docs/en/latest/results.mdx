@@ -31,6 +31,8 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 | `scenario.condition` | Which message condition was evaluated. |
 | `scenario.record_id` | Which source record the answer belongs to. |
 | `model.model` | Which model generated it. |
+| `agent.name` | The name saved on the agent, or `None` for an unnamed agent. |
+| `agent.agent_name` | The display name, including a generated label for an unnamed agent. |
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
 
