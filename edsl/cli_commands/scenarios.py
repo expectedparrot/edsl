@@ -17,11 +17,12 @@ from .csv_inspection import CSVRecordError, report_csv_error
 def register(scenarios_group: click.Group) -> None:
     from . import list_edits
     from .scenario_checks import check_rows
-    from .scenario_rows import show
+    from .scenario_rows import export_scenarios, show
 
     list_edits.register(scenarios_group, "ScenarioList")
     scenarios_group.add_command(check_rows)
     scenarios_group.add_command(show)
+    scenarios_group.add_command(export_scenarios)
 
     from .scenario_files import embed_file_columns, scenario_files
 

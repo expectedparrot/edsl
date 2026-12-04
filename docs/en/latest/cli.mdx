@@ -387,6 +387,23 @@ ep scenarios join visits.ep rates.ep --on site --on period \
 
 The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must match a lookup key. To release a table only if every visit has a recorded fee, add `--require-value fee_cents`. Repeat the flag for additional mandatory lookup fields. Missing fields, nulls and whitespace-only strings fail this check. Zero and false are valid. The JSON receipt distinguishes unmatched inputs from matched rows with missing values, and gives field counts and bounded examples. Without the flag, missing values remain permitted and the receipt reports gaps across all lookup fields. Use `--check-only` in place of `--output` for a local audit. The first duplicate lookup key fails with both lookup row positions, a sample of differing scalar values, and a count and sample of the affected input rows. Non-key fields must have distinct names across inputs.
 
+### Export all scenario rows
+
+A website might accept one JSON array while a partner wants one JSON object per
+line. Both commands below read the same local ScenarioList in its saved order
+and return the count in `data.exported_rows`.
+
+```sh
+ep scenarios export listings.ep -o website.json
+ep scenarios export listings.ep -o partner.ndjson
+```
+
+Each record contains the fields from that scenario. Missing fields remain absent,
+and values such as zero, null, and empty arrays keep their JSON representations.
+Use a saved `.ep` to share the EDSL object with its codebook and history.
+For a preview, `ep scenarios show listings.ep` returns up to ten rows;
+`--offset` and `--limit` select a page, including when saving it with `-o`.
+
 ### Import an Excel worksheet
 
 ```bash
