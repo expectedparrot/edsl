@@ -38,7 +38,7 @@ BLOCKS = {"A": ["a1", "a2"], "B": ["b1"]}
 
 def stop_survey():
     survey = questionnaire(*NAMES).add_stop_rule("b1", "{{ b1.answer }} == 'No'")
-    return survey.randomize_block_order(BLOCKS)
+    return survey.randomize_block_order("blocks", BLOCKS)
 
 
 def test_case_with_a_named_block_order_follows_that_order(tmp_path):
@@ -82,12 +82,12 @@ def test_case_without_an_order_must_hold_in_every_permitted_order(tmp_path):
     assert result["error"]["code"] == "PATH_CHECK_FAILED"
     failure = result["error"]["details"][0]
     assert failure["name"] == "agrees"
-    assert failure["block_order"] == ["B", "A"]
+    assert failure["block_order"] == {"blocks": ["B", "A"]}
 
 
 def test_case_without_an_order_passes_when_it_holds_in_every_order(tmp_path):
     survey = questionnaire(*NAMES).add_rule("intro", "{{ intro.answer }} == 'out'", "debrief")
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
     code, result = check(
         survey,
         tmp_path,
@@ -122,7 +122,7 @@ def test_unknown_block_in_a_case_is_a_usage_error(tmp_path):
 def test_too_many_orders_requires_the_case_to_name_one(tmp_path):
     names = ["intro", "p1", "p2", "p3", "p4", "p5", "debrief"]
     blocks = {f"P{i}": [f"p{i}"] for i in range(1, 6)}  # 120 orders
-    survey = questionnaire(*names).randomize_block_order(blocks)
+    survey = questionnaire(*names).randomize_block_order("blocks", blocks)
     code, result = check(
         survey,
         tmp_path,
@@ -148,7 +148,7 @@ def test_the_limit_counts_only_the_orders_the_survey_allows(tmp_path):
     names = ["intro", "p1", "p2", "p3", "p4", "p5", "debrief"]
     blocks = {f"P{i}": [f"p{i}"] for i in range(1, 6)}
     survey = questionnaire(*names).randomize_block_order(
-        blocks, allowed_orders=[list(blocks), list(reversed(list(blocks)))]
+        "blocks", blocks, allowed_orders=[list(blocks), list(reversed(list(blocks)))],
     )
     code, result = check(
         survey,
@@ -164,7 +164,9 @@ def test_the_limit_counts_only_the_orders_the_survey_allows(tmp_path):
     # Two permitted orders, so the case is checked in both, and fails in the
     # reversed one.
     assert code == 5
-    assert result["error"]["details"][0]["block_order"] == ["P5", "P4", "P3", "P2", "P1"]
+    assert result["error"]["details"][0]["block_order"] == {
+        "blocks": ["P5", "P4", "P3", "P2", "P1"]
+    }
 
 
 def test_case_with_a_named_question_order_inside_a_shuffled_block(tmp_path):
@@ -209,3 +211,177 @@ def test_case_with_named_sampled_questions(tmp_path):
         ],
     )
     assert code == 0, result
+
+
+# ---------------------------------------------------------------------------
+# Several block orders
+# ---------------------------------------------------------------------------
+
+NESTED_NAMES = ["intro", "pick", "x1", "y1", "y2", "z1", "b1", "debrief"]
+
+
+def nested_survey():
+    survey = questionnaire(*NESTED_NAMES)
+    survey.add_skip_rule("y2", "{{ pick.answer }} != 'y'")
+    survey.randomize_block_order(
+        "sections", {"A": ["x1", "y1", "y2", "z1"], "B": ["b1"]},
+    )
+    return survey.randomize_block_order(
+        "pages", {"X": ["x1"], "Y": ["y1", "y2"], "Z": ["z1"]},
+    )
+
+
+def test_case_names_each_order_in_a_mapping(tmp_path):
+    code, result = check(
+        nested_survey(),
+        tmp_path,
+        [
+            {
+                "name": "B first, Z first, picks y",
+                "block_order": {"sections": ["B", "A"], "pages": ["Z", "Y", "X"]},
+                "answers": {"pick": "y"},
+                "expected_path": ["intro", "pick", "b1", "z1", "y1", "y2", "x1", "debrief"],
+            }
+        ],
+    )
+    assert code == 0, result
+    assert result["data"]["cases"][0]["block_order"] == {
+        "sections": ["B", "A"],
+        "pages": ["Z", "Y", "X"],
+    }
+
+
+def test_orders_a_case_leaves_out_are_checked_in_every_permitted_way(tmp_path):
+    # sections fixed; pages open: 6 orders, and the case fails in all but one.
+    code, result = check(
+        nested_survey(),
+        tmp_path,
+        [
+            {
+                "name": "assumes written pages",
+                "block_order": {"sections": ["A", "B"]},
+                "answers": {"pick": "x"},
+                "expected_path": ["intro", "pick", "x1", "y1", "z1", "b1", "debrief"],
+            }
+        ],
+    )
+    assert code == 5
+    failure = result["error"]["details"][0]
+    assert failure["block_order"]["sections"] == ["A", "B"]
+    assert failure["block_order"]["pages"] != ["X", "Y", "Z"]
+
+
+def test_a_case_that_holds_in_every_order_passes(tmp_path):
+    # 2 sections x 6 page orders = 12, under the limit; stopping at pick
+    # gives the same path in all of them.
+    survey = nested_survey().add_stop_rule("pick", "{{ pick.answer }} == 'stop'")
+    code, result = check(
+        survey,
+        tmp_path,
+        [{"name": "stops", "answers": {"pick": "stop"}, "expected_path": ["intro", "pick"]}],
+    )
+    assert code == 0, result
+
+
+def test_a_plain_list_is_accepted_when_the_survey_has_one_order(tmp_path):
+    code, result = check(
+        stop_survey(),
+        tmp_path,
+        [
+            {
+                "name": "as a mapping",
+                "block_order": {"blocks": ["B", "A"]},
+                "answers": {"b1": "No"},
+                "expected_path": ["intro", "b1"],
+            }
+        ],
+    )
+    assert code == 0, result
+
+
+def test_a_plain_list_is_refused_when_the_survey_has_several_orders(tmp_path):
+    code, result = check(
+        nested_survey(),
+        tmp_path,
+        [{"name": "ambiguous", "block_order": ["B", "A"], "answers": {}, "expected_path": []}],
+    )
+    assert code == 2
+    assert result["error"]["code"] == "INVALID_PATH_CASES"
+    assert "sections" in result["error"]["suggestion"]
+
+
+def test_an_unknown_order_name_is_refused(tmp_path):
+    code, result = check(
+        nested_survey(),
+        tmp_path,
+        [
+            {
+                "name": "typo",
+                "block_order": {"section": ["B", "A"]},
+                "answers": {},
+                "expected_path": [],
+            }
+        ],
+    )
+    assert code == 2
+    assert "'section'" in result["error"]["message"]
+
+
+def test_the_limit_multiplies_across_orders(tmp_path):
+    # 5 sections x 4! pages = 120 x 24 orders: the case must name both.
+    names = ["intro", "w1", "x1", "y1", "z1", "p2", "p3", "p4", "p5", "debrief"]
+    survey = questionnaire(*names)
+    survey.randomize_block_order(
+        "sections", {"P1": ["w1", "x1", "y1", "z1"], **{f"P{i}": [f"p{i}"] for i in range(2, 6)}},
+    )
+    survey.randomize_block_order(
+        "pages", {"W": ["w1"], "X": ["x1"], "Y": ["y1"], "Z": ["z1"]},
+    )
+    code, result = check(
+        survey,
+        tmp_path,
+        [
+            {
+                "name": "sections only",
+                "block_order": {"sections": ["P1", "P2", "P3", "P4", "P5"]},
+                "answers": {},
+                "expected_path": names,
+            }
+        ],
+    )
+    assert code == 2
+    assert "24" in result["error"]["message"]
+    assert "pages" in result["error"]["suggestion"]
+
+
+# ---------------------------------------------------------------------------
+# set-block-order with names
+# ---------------------------------------------------------------------------
+
+
+def test_set_block_order_adds_and_clears_named_orders(tmp_path):
+    path = tmp_path / "survey.ep"
+    questionnaire(*NESTED_NAMES).git.save(path, sync_coop=False)
+    runner = CliRunner()
+
+    def call(*args):
+        reply = runner.invoke(app, ["surveys", "set-block-order", str(path), *args])
+        return reply.exit_code, json.loads(reply.output)
+
+    code, _ = call("--name", "sections", "--blocks", json.dumps({"A": ["x1", "y1", "y2", "z1"], "B": ["b1"]}))
+    assert code == 0
+    code, reply = call("--name", "pages", "--blocks", json.dumps({"X": ["x1"], "Y": ["y1", "y2"], "Z": ["z1"]}))
+    assert code == 0, reply
+    assert [o["name"] for o in reply["data"]["question_order"]["block_order"]] == ["sections", "pages"]
+
+    code, reply = call("--blocks", json.dumps({"P": ["intro"], "Q": ["pick"]}))
+    assert code == 2
+    assert "--name" in reply["error"]["message"]
+
+    code, reply = call("--clear", "--name", "pages")
+    assert code == 0, reply
+    assert [o["name"] for o in Survey.git.load(path, sync_coop=False).question_order["block_order"]] == ["sections"]
+
+    code, _ = call("--clear")
+    assert code == 0
+    assert "block_order" not in Survey.git.load(path, sync_coop=False).question_order

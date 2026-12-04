@@ -25,11 +25,11 @@ def expected(order):
 
 
 def test_all_permutations_and_independent_within_block_draw():
-    survey = questionnaire().randomize_block_order(BLOCKS)
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS)
     shuffled = (
         questionnaire()
         .randomize_question_order("A", BLOCKS["A"])
-        .randomize_block_order(BLOCKS)
+        .randomize_block_order("blocks", BLOCKS)
     )
     service = JobService(InMemoryStorage())
     sequences = set()
@@ -60,7 +60,7 @@ def test_all_permutations_and_independent_within_block_draw():
 
 def test_one_job_one_results_with_order_and_stable_answers(tmp_path, monkeypatch):
     survey = questionnaire().randomize_block_order(
-        BLOCKS, allowed_orders=[list("BCA"), list("CBA")]
+        "blocks", BLOCKS, allowed_orders=[list("BCA"), list("CBA")],
     )
     answers = {name: f"reply to {name}" for name in NAMES}
     job = survey.by(Agent()).by(
@@ -81,7 +81,8 @@ def test_one_job_one_results_with_order_and_stable_answers(tmp_path, monkeypatch
     seen = {}
     for row in results:
         record = row["randomization"]
-        order = record["planned_block_order"]
+        assert list(record["planned_block_order"]) == ["blocks"]
+        order = record["planned_block_order"]["blocks"]
         assert row.answer == answers
         assert (
             expected(order)
@@ -103,7 +104,7 @@ def test_one_job_one_results_with_order_and_stable_answers(tmp_path, monkeypatch
 
 
 def test_round_trips_and_edits(tmp_path):
-    survey = questionnaire().randomize_block_order(BLOCKS, allowed_orders=[list("CBA")])
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, allowed_orders=[list("CBA")])
     assert Survey.from_dict(survey.to_dict()).question_order == survey.question_order
     assert Survey.from_jsonl(survey.to_jsonl()).question_order == survey.question_order
     path = tmp_path / "survey.ep"
@@ -139,7 +140,7 @@ def test_round_trips_and_edits(tmp_path):
 def test_invalid_policy_does_not_change_survey(blocks, orders, message):
     survey = questionnaire()
     with pytest.raises(SurveyError, match=message):
-        survey.randomize_block_order(blocks, allowed_orders=orders)
+        survey.randomize_block_order("blocks", blocks, allowed_orders=orders)
     assert survey.question_order["blocks"] == []
 
 
@@ -147,18 +148,18 @@ def test_dependencies_checked_against_permitted_orders():
     survey = (
         questionnaire().add_targeted_memory("a2", "a1").add_targeted_memory("c1", "b")
     )
-    survey.randomize_block_order(BLOCKS, allowed_orders=[list("BCA"), list("ABC")])
+    survey.randomize_block_order("blocks", BLOCKS, allowed_orders=[list("BCA"), list("ABC")])
     with pytest.raises(SurveyError, match="'c1' depends on 'b'"):
-        survey.randomize_block_order(BLOCKS)
+        survey.randomize_block_order("blocks", BLOCKS)
     with pytest.raises(SurveyError, match="'a2' depends on 'a1'"):
         survey.randomize_question_order("A", BLOCKS["A"])
     questions = questionnaire().questions
     with pytest.raises(SurveyError, match="adjacent"):
         Survey(
             [*questions[:3], Instruction(name="pause", text="Pause"), *questions[3:]]
-        ).randomize_block_order(BLOCKS)
+        ).randomize_block_order("blocks", BLOCKS)
     with pytest.raises(SurveyError, match="sampling can omit"):
-        questionnaire().randomize_block_order(BLOCKS).sample_questions(["a1", "a2"], 1)
+        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "a2"], 1)
 
 
 def test_cli_saved_package_and_failed_replacement(tmp_path):
@@ -172,6 +173,8 @@ def test_cli_saved_package_and_failed_replacement(tmp_path):
         "surveys",
         "set-block-order",
         str(path),
+        "--name",
+        "blocks",
         "--blocks",
         json.dumps(BLOCKS),
         "--allowed-orders",
@@ -181,7 +184,7 @@ def test_cli_saved_package_and_failed_replacement(tmp_path):
     reply = runner.invoke(app, [*args, json.dumps(allowed)])
     assert reply.exit_code == 0, reply.output
     assert (
-        json.loads(reply.output)["data"]["question_order"]["block_order"][
+        json.loads(reply.output)["data"]["question_order"]["block_order"][0][
             "allowed_orders"
         ]
         == allowed
@@ -190,7 +193,8 @@ def test_cli_saved_package_and_failed_replacement(tmp_path):
     assert failed.exit_code == 5, failed.output
     assert json.loads(failed.output)["status"] == "error"
     assert (
-        Survey.git.load(path).question_order["block_order"]["allowed_orders"] == allowed
+        Survey.git.load(path).question_order["block_order"][0]["allowed_orders"]
+        == allowed
     )
 
     cleared = runner.invoke(app, ["surveys", "set-block-order", str(path), "--clear"])
@@ -202,7 +206,7 @@ def test_full_remote_offload_fails_before_submission():
     from edsl.jobs.exceptions import JobsRunError
 
     with pytest.raises(JobsRunError, match="local job execution"):
-        questionnaire().randomize_block_order(BLOCKS).by(Model("test")).run(
+        questionnaire().randomize_block_order("blocks", BLOCKS).by(Model("test")).run(
             offload_execution=True
         )
 
@@ -211,7 +215,7 @@ def test_clear_preserves_shuffling_with_safe_cross_block_memory():
     blocks = {"A": ["a1", "a2"], "C": ["c1", "c2", "c3"]}
     names = blocks["A"] + blocks["C"]
     survey = questionnaire().subset(*names).add_targeted_memory("c1", "a1")
-    survey.randomize_block_order(blocks, allowed_orders=[["A", "C"]])
+    survey.randomize_block_order("blocks", blocks, allowed_orders=[["A", "C"]])
     for name, questions in blocks.items():
         survey.randomize_question_order(name, questions)
 

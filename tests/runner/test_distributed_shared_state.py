@@ -66,11 +66,11 @@ def test_block_order_respects_shared_state_prerequisites(step):
     survey = Survey(items)
     blocks = {"A": ["a"], "B": ["b"], "C": ["c"]}
     with pytest.raises(SurveyError, match="depends on 'a'"):
-        survey.randomize_block_order(blocks, allowed_orders=[list("ABC"), list("BCA")])
+        survey.randomize_block_order("blocks", blocks, allowed_orders=[list("ABC"), list("BCA")])
     with pytest.raises(SurveyError, match="depends on 'a'"):
         survey.randomize_question_order("pair", ["a", "b"])
 
-    survey.randomize_block_order(blocks, allowed_orders=[list("ACB")])
+    survey.randomize_block_order("blocks", blocks, allowed_orders=[list("ACB")])
     restored = Survey.from_dict(survey.to_dict())
     results = restored.by(Model("test", canned_response="ok")).run(
         cache=False,

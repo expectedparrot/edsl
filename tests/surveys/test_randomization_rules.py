@@ -68,7 +68,7 @@ def drawn_orders(survey, draws=96):
 
 # The three ways to randomize, each over block A.
 def block_order(survey):
-    return survey.randomize_block_order(BLOCKS)
+    return survey.randomize_block_order("blocks", BLOCKS)
 
 
 def question_order(survey):
@@ -111,22 +111,22 @@ def test_skip_rule_after_the_region_reading_a_randomized_question_is_accepted(
 def test_skip_rule_reading_another_moving_block_is_rejected():
     survey = standard().add_skip_rule("c1", "{{ a1.answer }} == 'x'")
     with pytest.raises(SurveyError, match="'c1' is skipped based on 'a1'"):
-        survey.randomize_block_order(BLOCKS)
+        survey.randomize_block_order("blocks", BLOCKS)
     assert survey.question_order["blocks"] == []
 
 
 def test_skip_rule_reading_another_block_is_accepted_when_every_order_asks_it_first():
     survey = standard().add_skip_rule("c1", "{{ a1.answer }} == 'x'")
     survey.randomize_block_order(
-        BLOCKS, allowed_orders=[list("ABC"), list("BAC"), list("ACB")]
+        "blocks", BLOCKS, allowed_orders=[list("ABC"), list("BAC"), list("ACB")],
     )
     with pytest.raises(SurveyError, match="'c1' is skipped based on 'a1'"):
-        survey.randomize_block_order(BLOCKS, allowed_orders=[list("ABC"), list("CAB")])
+        survey.randomize_block_order("blocks", BLOCKS, allowed_orders=[list("ABC"), list("CAB")])
 
 
 def test_skip_rule_inside_a_fixed_moving_block_may_read_an_earlier_member():
     survey = standard().add_skip_rule("a2", "{{ a1.answer }} == 'x'")
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
 
 
 def test_skip_rule_inside_a_shuffled_block_may_not_read_another_member():
@@ -137,7 +137,7 @@ def test_skip_rule_inside_a_shuffled_block_may_not_read_another_member():
 
 
 def test_adding_an_unsafe_skip_rule_after_randomizing_is_rejected_and_not_kept():
-    survey = standard().randomize_block_order(BLOCKS)
+    survey = standard().randomize_block_order("blocks", BLOCKS)
     with pytest.raises(SurveyError, match="'c1' is skipped based on 'a1'"):
         survey.add_skip_rule("c1", "{{ a1.answer }} == 'x'")
     assert survey.rule_collection.non_default_rules == []
@@ -165,7 +165,7 @@ def test_jump_over_the_whole_randomized_region_is_accepted(randomize):
 
 def test_jump_within_a_block_that_moves_but_is_not_shuffled_is_accepted():
     survey = standard().add_rule("a1", "{{ a1.answer }} == 'x'", "a3")
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
 
 
 def test_jump_within_a_shuffled_block_is_rejected():
@@ -188,16 +188,16 @@ def test_jump_that_passes_over_different_questions_in_different_orders_is_reject
 ):
     survey = standard().add_rule(source, f"{{{{ {source}.answer }}}} == 'x'", target)
     with pytest.raises(SurveyError, match=f"'{source}' jumps to '{target}'"):
-        survey.randomize_block_order(BLOCKS)
+        survey.randomize_block_order("blocks", BLOCKS)
 
 
 def test_jump_to_end_of_survey_from_a_moving_block_is_accepted():
     survey = standard().add_rule("b1", "{{ b1.answer }} == 'x'", EndOfSurvey)
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
 
 
 def test_adding_an_unsafe_jump_after_randomizing_is_rejected_and_not_kept():
-    survey = standard().randomize_block_order(BLOCKS)
+    survey = standard().randomize_block_order("blocks", BLOCKS)
     with pytest.raises(SurveyError, match="'a1' jumps to 'b1'"):
         survey.add_rule("a1", "{{ a1.answer }} == 'x'", "b1")
     assert survey.rule_collection.non_default_rules == []
@@ -214,7 +214,7 @@ def test_rules_and_block_order_survive_a_round_trip(tmp_path):
         .add_skip_rule("a2", "{{ gate.answer }} != 'Yes'")
         .add_stop_rule("b1", "{{ b1.answer }} == 'No'")
         .add_rule("gate", "{{ gate.answer }} == 'out'", "debrief")
-        .randomize_block_order(BLOCKS)
+        .randomize_block_order("blocks", BLOCKS)
     )
     for reopened in (
         Survey.from_dict(survey.to_dict()),
@@ -274,7 +274,7 @@ def test_a_stop_rule_still_holds_up_later_questions_when_the_order_is_fixed():
 
 
 def test_pages_with_follow_up_skip_rules_can_be_shuffled_into_every_order():
-    survey = followup_survey().randomize_block_order(PAGES)
+    survey = followup_survey().randomize_block_order("blocks", PAGES)
     orders = drawn_orders(survey)
     pages_seen = {
         tuple(page for q in order for page, qs in PAGES.items() if q == qs[0])
@@ -285,7 +285,7 @@ def test_pages_with_follow_up_skip_rules_can_be_shuffled_into_every_order():
 
 def test_a_stop_rule_does_not_limit_which_block_orders_are_allowed():
     survey = standard().add_stop_rule("a1", "{{ a1.answer }} == 'No'")
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
     pages_seen = {
         tuple(b for q in order for b, qs in BLOCKS.items() if q == qs[0])
         for order in drawn_orders(survey)
@@ -310,7 +310,7 @@ STOP_BLOCKS = {"A": ["a1", "a2"], "B": ["b1", "b2"]}
 )
 def test_stop_rule_ends_the_interview_in_the_respondents_order(order, expected):
     survey = questionnaire(*STOP_NAMES).add_stop_rule("b1", "{{ b1.answer }} == 'No'")
-    survey.randomize_block_order(STOP_BLOCKS, allowed_orders=[order])
+    survey.randomize_block_order("blocks", STOP_BLOCKS, allowed_orders=[order])
     result = run(survey, {"b1": "No"})
     assert shown(result) == expected
     assert all(result.answer[q] is None for q in STOP_NAMES if q not in expected)
@@ -324,13 +324,13 @@ def test_stop_rule_ends_the_interview_in_the_respondents_order(order, expected):
     ],
 )
 def test_follow_up_appears_only_on_the_picked_page_in_any_order(order, expected):
-    survey = followup_survey().randomize_block_order(PAGES, allowed_orders=[order])
+    survey = followup_survey().randomize_block_order("blocks", PAGES, allowed_orders=[order])
     assert shown(run(survey, {"pick": "Y"})) == expected
 
 
 def test_skip_rule_reading_an_earlier_block_uses_its_answer():
     survey = questionnaire(*STOP_NAMES).add_skip_rule("b1", "{{ a1.answer }} == 'x'")
-    survey.randomize_block_order(STOP_BLOCKS, allowed_orders=[["A", "B"]])
+    survey.randomize_block_order("blocks", STOP_BLOCKS, allowed_orders=[["A", "B"]])
     assert shown(run(survey, {"a1": "x"})) == ["intro", "a1", "a2", "b2", "debrief"]
 
 
@@ -338,13 +338,13 @@ def test_jump_inside_a_moved_block_continues_in_the_respondents_order():
     names = ["intro", "a1", "a2", "a3", "b1", "debrief"]
     blocks = {"A": ["a1", "a2", "a3"], "B": ["b1"]}
     survey = questionnaire(*names).add_rule("a1", "{{ a1.answer }} == 'skip'", "a3")
-    survey.randomize_block_order(blocks, allowed_orders=[["B", "A"]])
+    survey.randomize_block_order("blocks", blocks, allowed_orders=[["B", "A"]])
     assert shown(run(survey, {"a1": "skip"})) == ["intro", "b1", "a1", "a3", "debrief"]
 
 
 def test_jump_over_the_whole_randomized_region():
     survey = standard().add_rule("gate", "{{ gate.answer }} == 'out'", "debrief")
-    survey.randomize_block_order(BLOCKS)
+    survey.randomize_block_order("blocks", BLOCKS)
     assert shown(run(survey, {"gate": "out"})) == ["intro", "screen", "gate", "debrief"]
 
 
