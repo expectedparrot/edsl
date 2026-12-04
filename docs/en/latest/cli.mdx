@@ -1018,6 +1018,28 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 `--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
+
+A saved AgentList or ScenarioList can serve as a lookup table directly. For example, to find missing receipts, use the driver roster as the source of expected respondents and match the printed badge against the receipt. An AgentList exposes `name` and one column per trait, such as `[traits.depot]`. A ScenarioList uses its original field names. A field present only in later rows is available throughout, with SQL NULL where it is missing.
+
+```bash
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --query-file reminders.sql --output reminders.csv
+```
+
+For instance, this `reminders.sql` returns active drivers who still owe a numeric count at a reporting depot. A zero counts as a response, and repeat receipts do not duplicate a reminder.
+
+```sql
+SELECT d.name AS badge, l.depot, l.coordinator
+FROM drivers AS d JOIN depots AS l ON l.depot = d.[traits.depot]
+WHERE d.[traits.active] = 1 AND l.reporting = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM receipts AS r
+    WHERE r.[scenario.badge] = d.name
+      AND typeof(r.[answer.crates]) IN ('integer', 'real')
+  )
+ORDER BY d.rowid
+```
+
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 

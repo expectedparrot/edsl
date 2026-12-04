@@ -19,6 +19,8 @@ from edsl.cli_shared import (
     load_results_object,
     output,
     private_output,
+    read_package_manifest,
+    read_serialized_object,
 )
 
 
@@ -96,13 +98,63 @@ def _read_only(action, arg1, arg2, database, source):
     return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
 
-def _add_results_table(database, name, path, selected=()):
+def _add_results_table(database, name, results, selected=()):
     from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
 
-    dataset = load_results_object(str(path), sync_coop=False).select(*selected)
+    dataset = results.select(*selected)
     columns, rows = dataset.make_tabular(remove_prefix=False)
     _add_sqlite_table(database, name, columns, rows)
     return columns
+
+
+def _add_named_table(database, name, path):
+    if path.suffix.lower() == ".csv":
+        return _add_csv_table(database, name, path)
+
+    from edsl import AgentList, Results, ScenarioList
+    from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
+
+    package = path.is_dir() or path.suffix == ".ep"
+    data = read_package_manifest(path) if package else read_serialized_object(path)
+    kind = data.get("edsl_class_name") or data.get("object_type")
+    if kind is None:
+        # to_dict(add_edsl_version=False) omits the class marker.
+        if "data" in data:
+            kind = "Results"
+        elif "agent_list" in data:
+            kind = "AgentList"
+        elif "scenarios" in data:
+            kind = "ScenarioList"
+    classes = {"Results": Results, "AgentList": AgentList, "ScenarioList": ScenarioList}
+    if kind not in classes:
+        raise ValueError(f"Table {name!r}: expected Results, AgentList, ScenarioList or a CSV. Found {kind!r}.")
+    cls = classes[kind]
+    obj = cls.git.load(path, sync_coop=False) if package else cls.from_dict(data)
+    if isinstance(obj, Results):
+        return _add_results_table(database, name, obj)
+
+    if isinstance(obj, AgentList):
+        records = [
+            {"name": agent.name, **{f"traits.{key}": value for key, value in agent.traits.items()}}
+            for agent in obj
+        ]
+        columns = {"name": None}
+    else:
+        records = obj
+        columns = {}
+    for record in records:
+        columns.update(dict.fromkeys(record))
+    if not columns:
+        columns.update(dict.fromkeys(obj.codebook or {}))
+    if not columns:
+        raise ValueError(f"Table {name!r}: the ScenarioList has no fields to use as SQLite columns.")
+    fields = list(columns)
+    rows = ([record.get(key) for key in fields] for record in records)
+    try:
+        _add_sqlite_table(database, name, fields, rows)
+    except sqlite3.OperationalError as exc:
+        raise ValueError(f"Table {name!r}: {exc}") from exc
+    return fields
 
 
 def _add_csv_table(database, name, path):
@@ -178,7 +230,7 @@ def _column_hint(missing, columns_by_table, file_path):
 
 @click.command(
     "sql",
-    short_help="Join Results and CSVs, group answers, or score responses with SQLite.",
+    short_help="Join Results with rosters, scenarios or CSVs using SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path))
 @click.option(
@@ -194,12 +246,13 @@ def _column_hint(missing, columns_by_table, file_path):
     type=(str, click.Path(exists=True, path_type=Path)),
     multiple=True,
     metavar="NAME FILE",
-    help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
+    help="Add an AgentList, ScenarioList, Results or UTF-8 CSV as a named table. Repeat for additional inputs.",
 )
 @click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
 @click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
 @click.option("--levels", nargs=2, metavar="LEFT RIGHT", help="Choose the two levels explicitly. By default use the two stored levels in lexical order.")
 @click.option("--on", "pair_keys", multiple=True, help="Pairing field such as agent.id, scenario.id or iteration.iteration. Repeat for composite keys.")
+@click.option("--describe", is_flag=True, help="List loaded table names, columns and row counts without a query.")
 @click.option("--query", help="A SQLite SELECT or WITH query on the loaded tables.")
 @click.option(
     "--query-file",
@@ -225,13 +278,16 @@ def _column_hint(missing, columns_by_table, file_path):
 )
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels,
+    pair, pair_keys, across, levels, describe,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
     The primary Results table is self by default. Use --as spring to run an
     existing query that calls it spring. For another wave or recruitment roster,
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
+    A saved AgentList exposes name and [traits.FIELD] columns. A ScenarioList
+    exposes its stored field names. Missing fields are NULL. Rows retain input
+    order (ORDER BY rowid). Use --describe to list the columns of every input.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
 
@@ -251,11 +307,13 @@ def results_sql(
     and right_value. Include subgroup fields among the keys when needed. Check
     the pairing summary for excluded pairs. The default query previews pairs.
     """
-    if pair and not query_file and query is None:
+    if describe and any(value is not None for value in (query, query_file, output_path, limit)):
+        error("USAGE_ERROR", "Use --describe without a query, output, or preview limit.", exit_code=EXIT_USAGE)
+    if pair and not describe and not query_file and query is None:
         query = "SELECT * FROM pairs"
     if (pair_keys or levels or across) and not pair:
         error("USAGE_ERROR", "Supply --pair ANSWER when using pairing options.", exit_code=EXIT_USAGE)
-    if (query is None) == (query_file is None):
+    if not describe and (query is None) == (query_file is None):
         error(
             "USAGE_ERROR",
             "Supply exactly one of --query or --query-file.",
@@ -300,17 +358,22 @@ def results_sql(
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
         with closing(sqlite3.connect(":memory:")) as database:
-            columns_by_table[primary_name] = _add_results_table(database, primary_name, file_path, column)
+            results = load_results_object(str(file_path), sync_coop=False)
+            columns_by_table[primary_name] = _add_results_table(database, primary_name, results, column)
             for name, path in tables:
-                if path.suffix.lower() == ".csv":
-                    columns_by_table[name] = _add_csv_table(database, name, path)
-                else:
-                    columns_by_table[name] = _add_results_table(database, name, path)
+                columns_by_table[name] = _add_named_table(database, name, path)
             if pair:
                 columns_by_table["pairs"], pairing = add_pairs(
                     database, primary_name, columns_by_table[primary_name],
                     across or "model.model", levels, pair, pair_keys,
                 )
+            if describe:
+                schema = {}
+                for name, fields in columns_by_table.items():
+                    count, = database.execute(f"SELECT COUNT(*) FROM {_sql_identifier(name)}").fetchone()
+                    schema[name] = {"columns": fields, "row_count": count}
+                output({"tables": schema})
+                return
             # SQLite connects JSON virtual tables lazily and reads their schema.
             # Initialize the available modules before making the connection read-only.
             for module, in database.execute("SELECT name FROM pragma_module_list WHERE name IN ('json_each','json_tree')"):
@@ -371,6 +434,6 @@ def results_sql(
         error(
             "VALIDATION_ERROR",
             str(exc),
-            suggestion="Use one read-only query on the primary Results table and any named --table inputs. Check qualified Results column names with ep results columns --file.",
+            suggestion="Use one read-only query on the primary Results table and any named --table inputs. Use --describe with the same inputs to check table and column names.",
             exit_code=EXIT_VALIDATION,
         )

@@ -25,6 +25,8 @@ can write the table directly. Query `self` and use qualified names such as
 `ep results columns --file feedback.ep`. Give report columns their desired
 headings with SQL aliases.
 
+For reminders or coverage from a saved roster, inspect the fields available for a direct join with `ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe`. AgentLists expose `name` and `[traits.FIELD]`. ScenarioLists expose their stored field names. Reuse the same inputs with `--query-file reminders.sql -o reminders.csv`. Anchor the query on the expected roster so a respondent with no receipt can appear in the output. Use `ORDER BY drivers.rowid` when the handoff needs roster order.
+
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
 For a panel or roster comparison, load the other inputs in the same query with

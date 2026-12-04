@@ -249,3 +249,108 @@ def test_column_hint_respects_named_input(tmp_path):
     assert result.exit_code == 5
     hint = json.loads(result.output)["error"]["suggestion"]
     assert '"id"' in hint and "scenario.absent" not in hint
+
+
+def test_sql_joins_native_rosters_and_directories_without_losing_types(tmp_path):
+    from edsl import Agent, AgentList, Scenario, ScenarioList
+
+    base = tmp_path / "feedback.ep"
+    panel = tmp_path / "panel.ep"
+    lookup = tmp_path / "directory.ep"
+    Results.example().git.save(base, sync_coop=False)
+    AgentList(
+        [
+            Agent(name="007", traits={"site": "05", "weight": 0}),
+            Agent(name="7", traits={"site": "5", "tags": ["new", "east"]}),
+        ]
+    ).git.save(panel, sync_coop=False)
+    ScenarioList(
+        [Scenario({"site": "5"}), Scenario({"site": "05", "label": "A"})]
+    ).git.save(lookup, sync_coop=False)
+    before = [p.read_bytes() for p in (panel, lookup)]
+    runner = CliRunner()
+    args = [
+        "results",
+        "sql",
+        str(base),
+        "--table",
+        "drivers",
+        str(panel),
+        "--table",
+        "sites",
+        str(lookup),
+    ]
+    schema = runner.invoke(app, [*args, "--describe"])
+    assert schema.exit_code == 0, schema.output
+    tables = json.loads(schema.output)["data"]["tables"]
+    assert set(tables) == {"self", "drivers", "sites"}
+    assert tables["drivers"]["row_count"] == 2
+    assert set(tables["drivers"]["columns"]) == {
+        "name",
+        "traits.site",
+        "traits.weight",
+        "traits.tags",
+    }
+    assert set(tables["sites"]["columns"]) == {"site", "label"}
+    result = runner.invoke(
+        app,
+        [
+            *args,
+            "--query",
+            """
+        SELECT name, typeof([traits.weight]) AS kind, [traits.tags] AS tags, label
+        FROM drivers JOIN sites ON [traits.site] = site ORDER BY drivers.rowid
+    """,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    first, second = json.loads(result.output)["data"]["rows"]
+    assert first == {"name": "007", "kind": "integer", "tags": None, "label": "A"}
+    assert (
+        second["name"] == "7" and second["kind"] == "null" and second["label"] is None
+    )
+    assert json.loads(second["tags"]) == ["new", "east"]
+    assert [p.read_bytes() for p in (panel, lookup)] == before
+
+
+def test_sql_named_json_and_empty_rosters(tmp_path):
+    from edsl import AgentList, ScenarioList
+
+    results = Results.example()
+    target = tmp_path / "primary.ep"
+    results.git.save(target, sync_coop=False)
+    for filename, obj, columns in [
+        ("panel.json", AgentList([]), {"name"}),
+        ("empty.json", ScenarioList([], codebook={"badge": "Text ID"}), {"badge"}),
+    ]:
+        path = tmp_path / filename
+        path.write_text(json.dumps(obj.to_dict(add_edsl_version=False)))
+        flags = ["results", "sql", str(target), "--table", "roster", str(path)]
+        r = CliRunner().invoke(app, [*flags, "--describe"])
+        assert r.exit_code == 0, r.output
+        table = json.loads(r.output)["data"]["tables"]["roster"]
+        assert set(table["columns"]) == columns and table["row_count"] == 0
+        assert (
+            CliRunner()
+            .invoke(app, [*flags, "--describe", "--query", "SELECT 1"])
+            .exit_code
+            == 2
+        )
+
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(results.to_dict(add_edsl_version=False)))
+    r = CliRunner().invoke(
+        app,
+        [
+            "results",
+            "sql",
+            str(target),
+            "--table",
+            "other",
+            str(legacy),
+            "--query",
+            "SELECT COUNT(*) AS n FROM other",
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.output)["data"]["rows"] == [{"n": len(results)}]
