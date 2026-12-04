@@ -9,7 +9,14 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, output, private_output
+from edsl.cli_shared import (
+    EXIT_ERROR,
+    EXIT_USAGE,
+    EXIT_VALIDATION,
+    error,
+    output,
+    private_output,
+)
 from .job_prompt_preview import assigned_interviews
 from .job_variants import field_value
 
@@ -42,23 +49,62 @@ def _compare(candidate, expected, fields, limit, writer):
         changed += 1
         values = json.loads(key)
         if len(examples) < limit:
-            examples.append({"values": dict(zip(fields, values)), "reference_count": before, "candidate_count": after})
+            examples.append(
+                {
+                    "values": dict(zip(fields, values)),
+                    "reference_count": before,
+                    "candidate_count": after,
+                }
+            )
         if writer is not None:
-            cells = [json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value for value in values]
+            cells = [
+                (
+                    json.dumps(value, ensure_ascii=False)
+                    if isinstance(value, (list, dict))
+                    else value
+                )
+                for value in values
+            ]
             writer.writerow([candidate, *cells, before, after])
-    return {"candidate": str(candidate), "planned_interviews": sum(actual.values()), "matches": changed == 0,
-            "different_groups": changed, "differences": examples, "truncated": changed > len(examples)}
+    return {
+        "candidate": str(candidate),
+        "planned_interviews": sum(actual.values()),
+        "matches": changed == 0,
+        "different_groups": changed,
+        "differences": examples,
+        "truncated": changed > len(examples),
+    }
 
 
-@click.command("compare-assignments", short_help="Compare scheduled interview counts by reviewer, case, model setting or other assignment fields.")
+@click.command(
+    "compare-assignments",
+    short_help="Compare scheduled interview counts by reviewer, case, model setting or other assignment fields.",
+)
 @click.argument("reference", type=click.Path(exists=True, path_type=Path))
-@click.argument("candidates", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
-@click.option("--by", "fields", required=True, multiple=True, metavar="FIELD",
-              help="Count interviews jointly by these fields. Repeat for each assignment field.")
-@click.option("--csv", "csv_path", type=click.Path(dir_okay=False, path_type=Path),
-              help="Write every differing group with candidate path, selected fields, reference_count and candidate_count.")
-@click.option("--limit", type=click.IntRange(min=0), default=10, show_default=True,
-              help="Maximum examples per candidate in stdout. The CSV includes every difference.")
+@click.argument(
+    "candidates", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path)
+)
+@click.option(
+    "--by",
+    "fields",
+    required=True,
+    multiple=True,
+    metavar="FIELD",
+    help="Count interviews jointly by these fields. Repeat for each assignment field.",
+)
+@click.option(
+    "--csv",
+    "csv_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write every differing group with candidate path, selected fields, reference_count and candidate_count.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=0),
+    default=10,
+    show_default=True,
+    help="Maximum examples per candidate in stdout. The CSV includes every difference.",
+)
 def compare_assignments(reference, candidates, fields, csv_path, limit):
     """Compare scheduled work across local Jobs. Row order is ignored and repeats count.
 
@@ -71,25 +117,50 @@ def compare_assignments(reference, candidates, fields, csv_path, limit):
     if csv_path:
         dest = csv_path.resolve()
         for source in (reference, *candidates):
-            if source.resolve() in dest.parents or (dest.exists() and source.samefile(dest)):
-                error("USAGE_ERROR", "Choose a CSV separate from all input jobs.", exit_code=EXIT_USAGE)
+            if source.resolve() in dest.parents or (
+                dest.exists() and source.samefile(dest)
+            ):
+                error(
+                    "USAGE_ERROR",
+                    "Choose a CSV separate from all input jobs.",
+                    exit_code=EXIT_USAGE,
+                )
     try:
         expected = _counts(reference, fields)
         with ExitStack() as stack:
             writer = None
             if csv_path:
                 temporary = stack.enter_context(private_output(csv_path))
-                stream = stack.enter_context(temporary.open("w", newline="", encoding="utf-8"))
+                stream = stack.enter_context(
+                    temporary.open("w", newline="", encoding="utf-8")
+                )
                 writer = csv.writer(stream)
-                writer.writerow(["candidate", *fields, "reference_count", "candidate_count"])
-            reports = [_compare(path, expected, fields, limit, writer) for path in candidates]
+                writer.writerow(
+                    ["candidate", *fields, "reference_count", "candidate_count"]
+                )
+            reports = [
+                _compare(path, expected, fields, limit, writer) for path in candidates
+            ]
     except OSError as exc:
         error("IO_ERROR", str(exc), exit_code=EXIT_ERROR)
     except ValueError as exc:
-        error("VALIDATION_ERROR", str(exc), suggestion="List assignment fields with ep jobs variants FILE.", exit_code=EXIT_VALIDATION)
+        error(
+            "VALIDATION_ERROR",
+            str(exc),
+            suggestion="List assignment fields with ep jobs variants FILE.",
+            exit_code=EXIT_VALIDATION,
+        )
 
-    report = {"reference": str(reference), "reference_interviews": sum(expected.values()), "by": fields,
-              "all_match": all(row["matches"] for row in reports), "comparisons": reports}
+    report = {
+        "reference": str(reference),
+        "reference_interviews": sum(expected.values()),
+        "by": fields,
+        "all_match": all(row["matches"] for row in reports),
+        "comparisons": reports,
+    }
     if csv_path:
-        report["saved"] = {"path": str(csv_path), "rows": sum(row["different_groups"] for row in reports)}
+        report["saved"] = {
+            "path": str(csv_path),
+            "rows": sum(row["different_groups"] for row in reports),
+        }
     output(report)

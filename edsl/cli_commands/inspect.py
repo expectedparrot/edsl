@@ -155,6 +155,7 @@ def register(app: click.Group) -> None:
                         "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
                         "list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
+                        + "\n\nTo compare repeat counts across rebuilt jobs, use `ep jobs compare-assignments --help`."
                     )
                 if save_path:
                     _save_inspected(obj, save_path, ref)
@@ -166,6 +167,7 @@ def register(app: click.Group) -> None:
                 data["commands"] = {
                     **data.get("commands", {}),
                     **_schedule_commands(obj, target, data["assignment_mode"]),
+                    "compare_assignments": "ep jobs compare-assignments --help",
                 }
             if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
                 source = quote(target)
