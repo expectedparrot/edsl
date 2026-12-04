@@ -99,13 +99,21 @@ def _compare(candidate, expected, fields, limit, writer):
     help="Write every differing group with candidate path, selected fields, reference_count and candidate_count.",
 )
 @click.option(
+    "--heading",
+    "headings",
+    multiple=True,
+    nargs=2,
+    metavar="COLUMN LABEL",
+    help="Give a CSV column a handoff label, e.g. --heading agent.name reviewer. Repeat as needed.",
+)
+@click.option(
     "--limit",
     type=click.IntRange(min=0),
     default=10,
     show_default=True,
     help="Maximum examples per candidate in stdout. The CSV includes every difference.",
 )
-def compare_assignments(reference, candidates, fields, csv_path, limit):
+def compare_assignments(reference, candidates, fields, csv_path, headings, limit):
     """Compare scheduled work across local Jobs. Row order is ignored and repeats count.
 
     Use ep jobs variants FILE to discover field names. Include iteration or
@@ -114,6 +122,24 @@ def compare_assignments(reference, candidates, fields, csv_path, limit):
     """
     if len(set(fields)) != len(fields):
         error("USAGE_ERROR", "Specify each --by field only once.", exit_code=EXIT_USAGE)
+    columns = ["candidate", *fields, "reference_count", "candidate_count"]
+    aliases = dict(headings)
+    if headings and (
+        not csv_path or len(aliases) != len(headings) or aliases.keys() - set(columns)
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use --heading once per selected column with --csv.",
+            suggestion="CSV columns are: " + ", ".join(columns),
+            exit_code=EXIT_USAGE,
+        )
+    labels = [aliases.get(column, column) for column in columns]
+    if any(not label.strip() for label in labels) or len(labels) != len(set(labels)):
+        error(
+            "USAGE_ERROR",
+            "CSV headings must be distinct and nonblank.",
+            exit_code=EXIT_USAGE,
+        )
     if csv_path:
         dest = csv_path.resolve()
         for source in (reference, *candidates):
@@ -135,9 +161,7 @@ def compare_assignments(reference, candidates, fields, csv_path, limit):
                     temporary.open("w", newline="", encoding="utf-8")
                 )
                 writer = csv.writer(stream)
-                writer.writerow(
-                    ["candidate", *fields, "reference_count", "candidate_count"]
-                )
+                writer.writerow(labels)
             reports = [
                 _compare(path, expected, fields, limit, writer) for path in candidates
             ]
@@ -161,6 +185,7 @@ def compare_assignments(reference, candidates, fields, csv_path, limit):
     if csv_path:
         report["saved"] = {
             "path": str(csv_path),
+            "columns": labels,
             "rows": sum(row["different_groups"] for row in reports),
         }
     output(report)

@@ -149,12 +149,58 @@ def test_crossover_rounds_matter_only_when_selected(tmp_path):
 
 
 def test_numeric_keys_match_without_collapsing_booleans_or_text_ids(tmp_path):
-    mixed = write_job(tmp_path / "mixed.ep", [1, 1.0, True, "1", {"v": [1.0]}], range(5))
+    mixed = write_job(
+        tmp_path / "mixed.ep", [1, 1.0, True, "1", {"v": [1.0]}], range(5)
+    )
     whole = write_job(tmp_path / "whole.ep", [1, 1, True, "1", {"v": [1]}], range(5))
     assert compare(mixed, whole, "--by", "scenario.id")["all_match"]
-    result = CliRunner().invoke(app, ["jobs", "variants", str(mixed), "--group-by", "scenario.id",
-                                      "--unique-by", "scenario.id"])
+    result = CliRunner().invoke(
+        app,
+        [
+            "jobs",
+            "variants",
+            str(mixed),
+            "--group-by",
+            "scenario.id",
+            "--unique-by",
+            "scenario.id",
+        ],
+    )
     assert result.exit_code == 5
     details = json.loads(result.output)["error"]["details"][0]
     assert details["unique_keys"] == 4
-    assert details["duplicate_examples"] == [{"values": {"scenario.id": 1}, "interviews": 2}]
+    assert details["duplicate_examples"] == [
+        {"values": {"scenario.id": 1}, "interviews": 2}
+    ]
+
+
+def test_handoff_headings_preserve_raw_ids_and_report_all_default_columns(tmp_path):
+    a = write_job(tmp_path / "a.ep", ["07", "007"], [0])
+    b = write_job(tmp_path / "b.ep", ["07", "007"], [1])
+    csv_path = tmp_path / "out.csv"
+    args = [a, b, "--by", "scenario.id", "--csv", csv_path]
+    data = compare(
+        *args,
+        "--heading",
+        "scenario.id",
+        "incident",
+        "--heading",
+        "reference_count",
+        "approved",
+    )
+    with csv_path.open(newline="") as stream:
+        heading, *rows = csv.reader(stream)
+    assert (
+        heading
+        == data["saved"]["columns"]
+        == ["candidate", "incident", "approved", "candidate_count"]
+    )
+    assert rows == [[str(b), "07", "1", "0"], [str(b), "007", "0", "1"]]
+    original = csv_path.read_bytes()
+    for extra in [
+        ["nope", "unknown"],
+        ["scenario.id", "candidate"],
+        ["scenario.id", " "],
+    ]:
+        compare(*args, "--heading", *extra, code=2)
+        assert csv_path.read_bytes() == original

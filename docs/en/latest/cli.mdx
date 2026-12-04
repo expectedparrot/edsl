@@ -541,6 +541,8 @@ ep jobs compare-assignments approved.ep cedar.ep maple.ep \
   --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv
 ```
 
+For a coordinator’s column labels, add options such as `--heading agent.name reviewer --heading reference_count approved_count`. Each CSV row retains the candidate path supplied on the command line.
+
 The report gives a verdict for each candidate. Every discrepancy in the CSV includes the candidate path, the selected field values and the two interview counts. A group present in only one job has a zero count in the other. Numeric values `1` and `1.0` share a group, while text identifiers such as `"07"` and `"007"` remain distinct. Repeated interviews count separately and a change of running order is allowed. If the round, model identity or treatment arm matters, include `iteration`, `model.model`, `model.inference_service` or `treatment.condition` as appropriate. Fields omitted from the grouping can differ even when all counts match. The default JSON preview shows up to ten differing groups per candidate; `--limit` controls that preview. The CSV contains all differences.
 
 ### Review saved survey revisions
