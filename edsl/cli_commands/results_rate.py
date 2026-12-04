@@ -216,6 +216,13 @@ def results_rate(
     Each result row counts once. For checkbox answers, match if the label is
     selected. An empty list is an answered row with no selections. With --weight,
     percent is the share of answering weight that matched. A zero base has no percent.
+
+    To rename columns, pass the stored field and its new heading as two arguments
+    to each --report-column. The field for a group is its qualified column name.
+
+    \b
+    Example:
+      ep results rate poll.ep --column answer.topic --all-options --group-by scenario.region --output topics.csv --report-column scenario.region Region --report-column value Topic --report-column matched Count --report-column percent Share
     """
     if all_options and (value or value_json):
         error("USAGE_ERROR", "Choose --all-options or explicit --value/--value-json targets.", exit_code=EXIT_USAGE)
@@ -317,6 +324,7 @@ def results_rate(
             group_rows = rows[::len(values)]
             receipt.update(
                 path=str(output_path),
+                columns=[heading for _, heading in requested],
                 row_count=len(rows),
                 result_rows=sum(row["total"] for row in group_rows),
                 answered_rows=sum(row["answered"] for row in group_rows),
