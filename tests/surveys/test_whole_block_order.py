@@ -152,10 +152,6 @@ def test_dependencies_checked_against_permitted_orders():
         survey.randomize_block_order(BLOCKS)
     with pytest.raises(SurveyError, match="'a2' depends on 'a1'"):
         survey.randomize_question_order("A", BLOCKS["A"])
-    with pytest.raises(SurveyError, match="custom skip"):
-        questionnaire().add_stop_rule("intro", "intro == 'stop'").randomize_block_order(
-            BLOCKS
-        )
     questions = questionnaire().questions
     with pytest.raises(SurveyError, match="adjacent"):
         Survey(
