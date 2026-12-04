@@ -184,6 +184,10 @@ def register(app: click.Group) -> None:
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
                 review = f"ep results review {shlex.quote(local_target)}"
+                if local_file and any(q.question_type == "interview" for q in getattr(obj.survey, "questions", ())):
+                    data.setdefault("commands", {})["export_interview_quotes_guide"] = (
+                        "ep skills show edsl-results-validation --reference references/interview-quotes.md"
+                    )
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
                     "commands": {"review": review, **data.pop("commands", {})},
