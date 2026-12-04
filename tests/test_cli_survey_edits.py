@@ -506,3 +506,70 @@ def test_rename_preserves_jinja_test_names(tmp_path):
         Template(edited.get("detail").question_text).render(response={"answer": "OK"})
         == "OKTrue"
     )
+
+
+def test_rename_one_choice_preserves_independent_routes_and_pins(tmp_path):
+    source = tmp_path / "pickup.ep"
+    out = tmp_path / "spring.ep"
+    survey = Survey([
+        QuestionMultipleChoice(question_name=n, question_text=n,
+                               question_options=["Counter", "Locker", "Porch"])
+        for n in ("pickup", "returns", "follow")
+    ], questions_to_randomize=["pickup", "returns"],
+       options_to_pin={"pickup": ["Counter"], "returns": ["Locker"]})
+    survey.add_skip_rule("follow", "{{ pickup.answer }} in ['Café', 'Counter'] and {{ returns.answer }} != 'Counter'")
+    survey.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    receipt = invoke("surveys", "rename-option", source, "pickup", "Counter", "Staffed desk", "-o", out)
+    change = receipt["data"]["option_rename"]
+    assert change["updated_pin"] and len(change["updated_rules"]) == 1
+    rule = change["updated_rules"][0]
+    assert rule["expression"] == "{{ pickup.answer }} in ['Café', 'Staffed desk'] and {{ returns.answer }} != 'Counter'"
+    reopened = Survey.git.load(out, sync_coop=False)
+    assert reopened.options_to_pin == {"pickup": ["Staffed desk"], "returns": ["Locker"]}
+    assert reopened.questions_to_randomize == ["pickup", "returns"]
+    assert reopened.get("pickup").question_options == ["Staffed desk", "Locker", "Porch"]
+    assert reopened.get("returns").question_options == ["Counter", "Locker", "Porch"]
+    assert source.read_bytes() == original
+
+    previous = out.read_bytes()
+    error = invoke("surveys", "rename-option", source, "pickup", "Counter", "Porch",
+                   "-o", out, success=False)["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert out.read_bytes() == previous
+
+
+def test_rename_checkbox_membership_and_shared_chained_literal():
+    from edsl import QuestionCheckBox
+    from edsl.cli_commands.survey_edits import rename_option
+    import pytest
+
+    survey = Survey([
+        QuestionCheckBox(question_name="uses", question_text="Uses?", question_options=["Bus", "Bike"]),
+        QuestionFreeText(question_name="why", question_text="Why?"),
+    ], questions_to_randomize=["uses"], options_to_pin={"uses": ["Bus"]})
+    survey.add_skip_rule("why", "'Bus' not in {{ uses.answer }}")
+    revised, receipt = rename_option(survey, "uses", "Bus", "City bus")
+    assert receipt["updated_rules"][0]["expression"] == "'City bus' not in {{ uses.answer }}"
+    assert revised.options_to_pin["uses"] == ["City bus"]
+    assert survey.options_to_pin["uses"] == ["Bus"]
+
+    from edsl.cli_commands.routing_labels import rename_rule_label
+    with pytest.raises(ValueError, match="shared literal"):
+        rename_rule_label("{{ a.answer }} == 'Old' == {{ b.answer }}", "a", "multiple_choice", "Old", "New")
+
+
+def test_rename_option_handles_quoted_piping_but_leaves_computed_rules_for_review():
+    from edsl.cli_commands.survey_edits import rename_option
+
+    survey = Survey([
+        QuestionMultipleChoice(question_name="gate", question_text="Which?", question_options=["Counter", "Locker"]),
+        QuestionFreeText(question_name="one", question_text="First"),
+        QuestionFreeText(question_name="two", question_text="Second"),
+    ])
+    survey.add_skip_rule("one", "\"{{ gate.answer }}\" == 'Counter'")
+    computed = "{{ gate.answer }}.strip() == 'Counter'"
+    survey.add_skip_rule("two", computed)
+    _, receipt = rename_option(survey, "gate", "Counter", "Staffed desk")
+    assert receipt["updated_rules"][0]["expression"] == '\"{{ gate.answer }}\" == \'Staffed desk\''
+    assert [(r["question"], r["expression"]) for r in receipt["rules_to_review"]] == [("two", computed)]

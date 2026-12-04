@@ -51,6 +51,8 @@ for individually specified rows. Test with someone who picked two services and c
 that they can give each service a different rating. A `NESTED_MATRIX_ROWS` warning
 includes a JSON patch for `ep surveys update-question`.
 
+To rename a fixed text choice, use `ep surveys rename-option pickup.ep method "Counter" "Staffed desk" -o revised.ep`. This updates its slot, its pin, and direct routing comparisons to that question. Inspect `data.option_rename` and use `ep surveys check-paths` to rehearse the routes. Check custom expressions and conditional wording separately.
+
 For local edits, start with `ep surveys questions survey.ep`. Change wording or choices with `ep surveys update-question survey.ep NAME --question-text "..."` or repeated `--option` flags (the full ordered list). Use `--patch` for other fields, and `rename-question` for names used in piping, memory, or rules. Add `--output revised.ep` to keep the source. Use `ep surveys set-groups` to replace page boundaries, `ep humanize schema create --base-schema existing.json` to preserve browser settings, and `ep surveys check-paths survey.ep --schema humanize.json --routes routes.json --page-csv screens.csv` to trace the visible pages for named sets of sample answers, including fixed outcomes for staff-only routing questions.
 
 For a fixed allocation such as 60 points across three programs, use `budget` with `budget_sum=60`. Check a valid split such as 0/20/40 and a split totaling 59. Use `distribution` for probability shares and `demand` for quantities at specified prices. Get the installed example with `ep schema show --question_type budget`.
