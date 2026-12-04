@@ -9,7 +9,7 @@ import click
 from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
 
 
-def _constructor_parameters(cls):
+def question_constructor_parameters(cls):
     """Describe explicitly named keyword parameters of the installed question type."""
     parameters = {}
     for param in inspect.signature(cls.__init__).parameters.values():
@@ -145,7 +145,7 @@ def register(schema: click.Group) -> None:
 
         data = {"type": schema_type, "description": desc, "example": serialized}
         if schema_type[0].islower():
-            data["constructor_parameters"] = _constructor_parameters(cls)
+            data["constructor_parameters"] = question_constructor_parameters(cls)
         if question_type:
             related = [
                 {"name": name, "description": description}

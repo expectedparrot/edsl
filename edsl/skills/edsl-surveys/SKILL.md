@@ -6,7 +6,7 @@ tags: [edsl, surveys]
 
 # Build an EDSL survey
 
-Before changing how a question works, run `ep schema show --question-type TYPE`. Read `constructor_parameters` for optional settings absent from the example. Apply the intended field with `ep surveys update-question FILE NAME --patch JSON`, then reopen the saved question to check it.
+Before changing how a question works, run `ep schema show --question-type TYPE`. Read `constructor_parameters` for optional settings absent from the example. Apply the intended field with `ep surveys update-question FILE NAME --patch JSON`, then reopen the saved question to check it. A single-question response from `ep surveys questions` also lists its optional parameter names.
 
 Web presentation and respondent navigation (pages, styling, the Back button) are configured in a Humanize schema. Use `ep humanize schema create --help` for local edits to those settings.
 

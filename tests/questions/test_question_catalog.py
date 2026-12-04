@@ -74,6 +74,8 @@ def test_schema_shows_omitted_settings_and_they_work_on_a_saved_question(tmp_pat
     ).git.save(src, sync_coop=False)
     args = ["surveys", "questions", str(src)]
     question = json.loads(runner.invoke(app, args).output)["data"]
+    assert "min_list_items" in question["optional_parameters"]
+    assert "question_name" not in question["optional_parameters"]
     command = question["commands"]["question_schema"].split()
     show = schema(*command[2:])
     fields = show["constructor_parameters"]

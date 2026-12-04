@@ -11,6 +11,7 @@ from pathlib import Path
 import click
 
 from .matrix_rows import matrix_row_warnings
+from .schema import question_constructor_parameters
 
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -983,12 +984,17 @@ def register(surveys_group: click.Group) -> None:
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
             commands = dict(_WORDING_COMMANDS)
+            settings = {}
             if len(questions) == 1:
-                commands["question_schema"] = f"ep schema show --question-type {questions[0].question_type}"
+                question = questions[0]
+                commands["question_schema"] = f"ep schema show --question-type {question.question_type}"
+                fields = question_constructor_parameters(type(question))
+                settings["optional_parameters"] = [name for name, field in fields.items() if not field["required"]]
             output(
                 {
                     "object_type": "Survey",
                     "commands": commands,
+                    **settings,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),
