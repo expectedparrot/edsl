@@ -246,7 +246,7 @@ def response_rates(results, column, group_by, value, filter_expr, weight=None):
     multiple=True,
     nargs=2,
     metavar="FIELD HEADING",
-    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets or --all-options), total, answered, matched, and percent. With --among-offered, eligible and offered are available. With --weight, use matched_weight and either answered_weight or offered_weight.",
+    help="Write this field under this CSV heading. Repeat in output order. Fields are the group columns, value (for multiple targets or --all-options), total, answered, matched, and percent. With --among-offered, offered is the headcount who saw this choice. With --weight, use matched_weight and either answered_weight or offered_weight.",
 )
 def results_rate(
     file_path,
@@ -274,7 +274,9 @@ def results_rate(
     For a different menu per respondent, add --among-offered. A row needs a
     recorded display, submitted answer, and recorded menu. Only respondents
     offered the choice count in its denominator. Empty checkbox submissions
-    qualify. A choice with zero offers has no percentage.
+    qualify. Use --report-column offered "People offered" to export the
+    per-choice headcount. The receipt gives eligible_rows and excluded_rows
+    for the entire filtered sample. A choice with zero offers has no percentage.
 
     To rename columns, pass the stored field and its new heading as two arguments
     to each --report-column. The field for a group is its qualified column name.
@@ -336,7 +338,7 @@ def results_rate(
         fields.append("value")
     fields.extend(["total", "answered", "matched", "percent"])
     if among_offered:
-        fields.extend(["eligible", "offered"])
+        fields.append("offered")
     if weight:
         fields.extend(["offered_weight" if among_offered else "answered_weight", "matched_weight"])
     requested = report_column or [(field, field) for field in fields]
@@ -376,6 +378,9 @@ def results_rate(
             eligible = sum(row["eligible"] for row in group_rows)
             receipt.update(denominator="offered", eligible_rows=eligible,
                            excluded_rows=sum(row["total"] for row in group_rows) - eligible)
+            # Eligibility describes the cohort. Only offers vary by choice.
+            for row in rows:
+                del row["eligible"]
         if weight:
             receipt["weight"] = weight
         if output_path:

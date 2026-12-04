@@ -367,6 +367,7 @@ def test_among_offered_requires_display_answer_and_menu(tmp_path):
     out = tmp_path / "demand.csv"
     receipt = run(path, *args, "-o", out, "--report-column", "offered", "Offered",
                   "--report-column", "matched", "Chosen")["data"]
+    assert "eligible" not in receipt["columns"]
     assert receipt["eligible_rows"] == 3 and out.read_text().splitlines() == ["Offered,Chosen", "2,1", "2,1", "0,0"]
     original = out.read_bytes()
     data["data"][0]["answer"]["choice"] = ["Strap"]
