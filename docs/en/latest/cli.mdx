@@ -1019,6 +1019,8 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
 
+When the analyst supplies a SQL file with named tables, use one `--table NAME FILE` for each input. For example, `ep results sql --table spring before.ep --table fall after.ep --query-file compare.sql -o changes.csv` runs their query unchanged. To inspect a lookup on its own, use `ep results sql --table sites directory.ep --describe`. A positional input creates the table `self` by default. Use `--as NAME` to give it another name.
+
 A saved AgentList or ScenarioList can serve as a lookup table directly. For example, to find missing receipts, use the driver roster as the source of expected respondents and match the printed badge against the receipt. An AgentList exposes `name` and one column per trait, such as `[traits.depot]`. A ScenarioList uses its original field names. A field present only in later rows is available throughout, with SQL NULL where it is missing.
 
 ```bash

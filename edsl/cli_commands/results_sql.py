@@ -5,7 +5,6 @@ import re
 import sqlite3
 from contextlib import closing
 from difflib import get_close_matches
-from shlex import quote
 from pathlib import Path
 
 import click
@@ -16,7 +15,6 @@ from edsl.cli_shared import (
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
-    load_results_object,
     output,
     private_output,
     read_package_manifest,
@@ -107,8 +105,10 @@ def _add_results_table(database, name, results, selected=()):
     return columns
 
 
-def _add_named_table(database, name, path):
+def _add_named_table(database, name, path, selected=()):
     if path.suffix.lower() == ".csv":
+        if selected:
+            raise ValueError("--column selects fields on a Results file. Select CSV fields in the query.")
         return _add_csv_table(database, name, path)
 
     from edsl import AgentList, Results, ScenarioList
@@ -119,7 +119,7 @@ def _add_named_table(database, name, path):
     kind = data.get("edsl_class_name") or data.get("object_type")
     if kind is None:
         # to_dict(add_edsl_version=False) omits the class marker.
-        if "data" in data:
+        if "data" in data or package:
             kind = "Results"
         elif "agent_list" in data:
             kind = "AgentList"
@@ -131,7 +131,9 @@ def _add_named_table(database, name, path):
     cls = classes[kind]
     obj = cls.git.load(path, sync_coop=False) if package else cls.from_dict(data)
     if isinstance(obj, Results):
-        return _add_results_table(database, name, obj)
+        return _add_results_table(database, name, obj, selected)
+    if selected:
+        raise ValueError(f"--column selects fields on a Results file. Select {kind} fields in the query.")
 
     if isinstance(obj, AgentList):
         records = [
@@ -190,7 +192,7 @@ def _sql_identifier(name):
     return '"' + name.replace('"', '""') + '"'
 
 
-def _column_hint(missing, columns_by_table, file_path):
+def _column_hint(missing, columns_by_table):
     qualifier, dot, suffix = missing.partition(".")
     source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
     if source and dot:
@@ -219,7 +221,7 @@ def _column_hint(missing, columns_by_table, file_path):
             )
 
     suggestion = (
-        f"Check stored field names with ep results columns --file {quote(str(file_path))}. "
+        "Use --describe with the same inputs to check stored field names. "
         "Use single quotes for text literals."
     )
     matches = get_close_matches(missing, available, n=3, cutoff=0.65)
@@ -232,13 +234,11 @@ def _column_hint(missing, columns_by_table, file_path):
     "sql",
     short_help="Join Results with rosters, scenarios or CSVs using SQLite.",
 )
-@click.argument("file_path", type=click.Path(exists=True, path_type=Path))
+@click.argument("file_path", type=click.Path(exists=True, path_type=Path), required=False)
 @click.option(
     "--as",
     "primary_name",
-    default="self",
-    show_default=True,
-    help="Use this SQL table name for the primary Results file.",
+    help="Name the positional input table (default: self).",
 )
 @click.option(
     "--table",
@@ -280,11 +280,14 @@ def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
     pair, pair_keys, across, levels, describe,
 ):
-    """Query one row per Results record using SQLite, without running inference.
+    """Query saved EDSL tables or CSV files locally using SQLite.
 
-    The primary Results table is self by default. Use --as spring to run an
+    An unnamed positional input is self by default. Use --as spring to run an
     existing query that calls it spring. For another wave or recruitment roster,
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
+    You can also name every input with --table, including the first one.
+    For example, ep results sql --table spring before.ep --table fall after.ep
+    --query-file compare.sql -o changes.csv uses the table names in the SQL file.
     A saved AgentList exposes name and [traits.FIELD] columns. A ScenarioList
     exposes its stored field names. Missing fields are NULL. Rows retain input
     order (ORDER BY rowid). Use --describe to list the columns of every input.
@@ -307,6 +310,14 @@ def results_sql(
     and right_value. Include subgroup fields among the keys when needed. Check
     the pairing summary for excluded pairs. The default query previews pairs.
     """
+    inputs = list(tables)
+    if file_path is not None:
+        primary_name = "self" if primary_name is None else primary_name
+        inputs.insert(0, (primary_name, file_path))
+    elif primary_name is not None or column or pair:
+        error("USAGE_ERROR", "Supply a positional file when using --as, --column, or --pair.", exit_code=EXIT_USAGE)
+    if not inputs:
+        error("USAGE_ERROR", "Provide a file or at least one --table NAME FILE.", exit_code=EXIT_USAGE)
     if describe and any(value is not None for value in (query, query_file, output_path, limit)):
         error("USAGE_ERROR", "Use --describe without a query, output, or preview limit.", exit_code=EXIT_USAGE)
     if pair and not describe and not query_file and query is None:
@@ -326,7 +337,7 @@ def results_sql(
             exit_code=EXIT_USAGE,
         )
     names = set()
-    for name in [primary_name, *(alias for alias, _ in tables)]:
+    for name, path in inputs:
         if pair and name.casefold() == "pairs":
             error("USAGE_ERROR", "The name 'pairs' is reserved when using --pair.", exit_code=EXIT_USAGE)
         if (
@@ -343,7 +354,7 @@ def results_sql(
         names.add(name.casefold())
     if output_path:
         target = output_path.resolve()
-        sources = [file_path.resolve(), *(path.resolve() for _, path in tables)]
+        sources = [path.resolve() for _, path in inputs]
         if (
             target.suffix.lower() != ".csv"
             or (query_file and target == query_file.resolve())
@@ -358,10 +369,9 @@ def results_sql(
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
         with closing(sqlite3.connect(":memory:")) as database:
-            results = load_results_object(str(file_path), sync_coop=False)
-            columns_by_table[primary_name] = _add_results_table(database, primary_name, results, column)
-            for name, path in tables:
-                columns_by_table[name] = _add_named_table(database, name, path)
+            for name, path in inputs:
+                selected = column if name == primary_name else ()
+                columns_by_table[name] = _add_named_table(database, name, path, selected)
             if pair:
                 columns_by_table["pairs"], pairing = add_pairs(
                     database, primary_name, columns_by_table[primary_name],
@@ -409,13 +419,21 @@ def results_sql(
             data["pairing"] = pairing
         output(data)
     except sqlite3.Error as exc:
-        suggestion = "Use one read-only query on the primary Results table and any named --table inputs. Check the available fields with ep results columns --file."
+        suggestion = "Use a read-only query. Run --describe with the same inputs to check available tables and fields."
         if str(exc).startswith("no such column: "):
             missing = str(exc).removeprefix("no such column: ")
             if missing.endswith(' - should this be a string literal in single-quotes?'):
                 missing = missing.split(' - should this be a string literal in single-quotes?')[0]
                 missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
-            suggestion = _column_hint(missing, columns_by_table, file_path)
+            suggestion = _column_hint(missing, columns_by_table)
+        elif str(exc).startswith("no such table: "):
+            missing = str(exc).removeprefix("no such table: ")
+            loaded = ", ".join(repr(name) for name in columns_by_table)
+            suggestion = f"Loaded tables: {loaded}. Match the table names used by the query with --table NAME FILE."
+            if missing.isidentifier() and not missing.casefold().startswith("sqlite_"):
+                suggestion += f" Use --table {missing} FILE for the input that contains its rows."
+                if file_path is not None:
+                    suggestion += f" If that input is the positional file, use --as {missing}."
         elif "ORDER BY term does not match any column in the result set" in str(exc):
             suggestion = (
                 "After UNION, INTERSECT or EXCEPT, sort by a result column. "
@@ -434,6 +452,6 @@ def results_sql(
         error(
             "VALIDATION_ERROR",
             str(exc),
-            suggestion="Use one read-only query on the primary Results table and any named --table inputs. Use --describe with the same inputs to check table and column names.",
+            suggestion="Use --describe with the same inputs to check table and column names.",
             exit_code=EXIT_VALIDATION,
         )

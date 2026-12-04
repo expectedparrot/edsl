@@ -354,3 +354,52 @@ def test_sql_named_json_and_empty_rosters(tmp_path):
     )
     assert r.exit_code == 0, r.output
     assert json.loads(r.output)["data"]["rows"] == [{"n": len(results)}]
+
+
+def test_named_inputs_run_an_unchanged_query_without_a_positional_file(tmp_path):
+    from edsl import Scenario, ScenarioList
+
+    directory = tmp_path / "directory.ep"
+    weekly = tmp_path / "readings.csv"
+    query = tmp_path / "approved.sql"
+    out = tmp_path / "report.csv"
+    ScenarioList([Scenario({"code": "02", "room": "West"})]).git.save(
+        directory, sync_coop=False
+    )
+    weekly.write_text("code,n\n02,5\n")
+    query.write_text("SELECT sites.room, self.n FROM sites JOIN self USING (code)")
+    runner = CliRunner()
+    base = ["results", "sql"]
+    tables = ["--table", "self", str(weekly), "--table", "sites", str(directory)]
+    run = runner.invoke(
+        app, [*base, *tables, "--query-file", str(query), "-o", str(out)]
+    )
+    assert run.exit_code == 0, run.output
+    assert out.read_text().splitlines() == ["room,n", "West,5"]
+
+    other = runner.invoke(app, [*base, str(directory), "--describe"])
+    assert other.exit_code == 0, other.output
+    assert json.loads(other.output)["data"]["tables"]["self"]["row_count"] == 1
+
+    args = ["--query", "SELECT * FROM absent"]
+    bad = runner.invoke(app, [*base, *tables, *args])
+    assert bad.exit_code == 5
+    hint = json.loads(bad.output)["error"]["suggestion"]
+    assert "'self'" in hint and "'sites'" in hint and "--table absent FILE" in hint
+    assert "--as" not in hint
+    bad = runner.invoke(app, [*base, str(directory), *args])
+    assert "--as absent" in json.loads(bad.output)["error"]["suggestion"]
+
+    original = weekly.read_bytes()
+    for flags in [
+        [],
+        [*tables, "--as", "main"],
+        [*tables, "--pair", "answer.n"],
+        [*tables, "--column", "n"],
+        [*tables, "--table", "SELF", str(weekly)],
+        [*tables, "-o", str(weekly)],
+    ]:
+        bad = runner.invoke(app, [*base, *flags, "--query", "SELECT 1"])
+        assert bad.exit_code == 2, bad.output
+        assert json.loads(bad.output)["error"]["code"] == "USAGE_ERROR"
+    assert weekly.read_bytes() == original
