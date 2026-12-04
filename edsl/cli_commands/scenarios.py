@@ -18,10 +18,13 @@ def register(scenarios_group: click.Group) -> None:
     from . import list_edits
     from .scenario_checks import check_rows
     from .scenario_rows import show
+    from .scenario_reshape import pivot, unpivot
 
     list_edits.register(scenarios_group, "ScenarioList")
     scenarios_group.add_command(check_rows)
     scenarios_group.add_command(show)
+    scenarios_group.add_command(pivot)
+    scenarios_group.add_command(unpivot)
 
     from .scenario_files import embed_file_columns, scenario_files
 

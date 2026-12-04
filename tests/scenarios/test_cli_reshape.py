@@ -1,0 +1,121 @@
+import json
+
+from click.testing import CliRunner
+
+from edsl import Scenario, ScenarioList
+from edsl.__main__ import app
+
+
+def invoke(*args, code=0):
+    result = CliRunner().invoke(app, ["scenarios", *map(str, args)])
+    assert result.exit_code == code, result.output
+    return json.loads(result.output)
+
+
+def test_long_wide_roundtrip_and_duplicate_diagnostic(tmp_path):
+    source, long, wide = [
+        tmp_path / f"{name}.ep" for name in ("source", "long", "wide")
+    ]
+    rows = [
+        {"badge": "007", "shift": "pm", "after": None, "before": 0, "note": "private"},
+        {"badge": "7", "shift": "pm", "after": 2, "before": 3, "note": ""},
+    ]
+    ScenarioList([Scenario(row) for row in rows]).git.save(source, sync_coop=False)
+    args = [
+        "--id",
+        "badge",
+        "--id",
+        "shift",
+        "--name-column",
+        "visit",
+        "--value-column",
+        "score",
+    ]
+    assert (
+        invoke(
+            "unpivot",
+            source,
+            *args,
+            "--value",
+            "before",
+            "--value",
+            "after",
+            "-o",
+            long,
+        )["data"]["scenario_count"]
+        == 4
+    )
+    reads = ScenarioList.git.load(long, sync_coop=False)
+    assert [(r["visit"], r["score"]) for r in reads] == [
+        ("before", 0),
+        ("after", None),
+        ("before", 3),
+        ("after", 2),
+    ]
+    del reads[2]
+    reads.git.save(long, sync_coop=False)
+    invoke("pivot", long, *args, "-o", wide)
+    assert [dict(r) for r in ScenarioList.git.load(wide, sync_coop=False)] == [
+        {"badge": "007", "shift": "pm", "before": 0, "after": None},
+        {"badge": "7", "shift": "pm", "before": None, "after": 2},
+    ]
+    reads.append(Scenario(dict(reads[0], score=7)))
+    reads.git.save(long, sync_coop=False)
+    previous = wide.read_bytes()
+    failure = invoke("pivot", long, *args, "-o", wide, code=5)["error"]
+    assert failure["code"] == "DUPLICATE_PIVOT_CELL"
+    assert failure["details"] == [
+        dict(
+            identifiers={"badge": "007", "shift": "pm"},
+            field="before",
+            rows=[1, 4],
+            values=[0, 7],
+        )
+    ]
+    assert invoke("pivot", long, *args, "--check-only", code=5)["error"] == failure
+    assert wide.read_bytes() == previous
+    assert reads.pivot(["badge", "shift"], "visit", "score")[0]["before"] == 7
+
+
+def test_names_and_source_protection(tmp_path):
+    path = tmp_path / "source.ep"
+    ScenarioList([Scenario({"id": "x", "variable": "id", "value": 2})]).git.save(
+        path, sync_coop=False
+    )
+    original = path.read_bytes()
+    assert (
+        invoke("pivot", path, "--id", "id", "--check-only", code=5)["status"] == "error"
+    )
+    assert invoke("pivot", path, "-o", path, code=2)["status"] == "error"
+    assert (
+        invoke("unpivot", path, "--value", "absent", "-o", "-", code=5)["status"]
+        == "error"
+    )
+    assert (
+        invoke("unpivot", path, "--id", "value", "--value", "id", "-o", "-", code=5)[
+            "status"
+        ]
+        == "error"
+    )
+    assert original == path.read_bytes()
+
+
+def test_typed_groups_and_identical_duplicates(tmp_path):
+    path = tmp_path / "mixed.ep"
+    rows = ScenarioList(
+        [
+            Scenario({"id": value, "variable": "score", "value": 2})
+            for value in (1, True, "1")
+        ]
+    )
+    rows.git.save(path, sync_coop=False)
+    assert (
+        invoke("pivot", path, "--id", "id", "--check-only")["data"]["scenario_count"]
+        == 3
+    )
+    rows.append(Scenario(dict(rows[0])))
+    rows.git.save(path, sync_coop=False)
+    (detail,) = invoke("pivot", path, "--id", "id", "--check-only", code=5)["error"][
+        "details"
+    ]
+    assert detail["rows"] == [1, 4] and detail["values"] == [2, 2]
