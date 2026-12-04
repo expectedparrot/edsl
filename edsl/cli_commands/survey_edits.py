@@ -197,6 +197,9 @@ def register(group):
     ):
         """Change selected fields while keeping the rest of the question and survey.
 
+        Run ep schema show --question-type TYPE to find the installed settings
+        accepted by that question's constructor, including optional fields.
+
         To keep approved wording and add a reminder to selected model prompts,
         use ep surveys add-instruction with --for-question for each target.
 

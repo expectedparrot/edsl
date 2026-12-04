@@ -42,6 +42,13 @@ ep humanize schema create --survey survey.ep --base-schema approved.json --optio
 
 Use the question name from `ep surveys questions survey.ep`. Both schema paths accept `.json` and `.json.gz`. Omit `--output` to inspect the validated schema in the command's JSON response. These operations run locally.
 
+To retire pilot scripts from selected questions before fieldwork, start from the pilot settings. This command keeps the other questions’ scripts and the survey styling and validates the revised settings before saving them.
+
+```bash
+ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
+  --clear-javascript crossing --clear-javascript reason --output public.json
+```
+
 ## Fields
 
 <ParamField path="questions" type="dict" required={false}>

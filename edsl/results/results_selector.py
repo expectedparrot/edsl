@@ -266,7 +266,12 @@ class Selector:
         if "." in partial_name:
             search_in_list = self.columns
         else:
-            search_in_list = [s.split(".")[1] for s in self.columns]
+            # Match bare prefixes and wildcards against the pre-existing names.
+            # agent.name is a qualified-only projection of the saved Agent.
+            search_in_list = [
+                s.split(".")[1] for s in self.columns
+                if s != "agent.name" or self._key_to_data_type.get("name") == "agent"
+            ]
 
         # Handle wildcard patterns
         if "*" in partial_name:

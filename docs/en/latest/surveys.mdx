@@ -479,6 +479,23 @@ ep surveys add-instruction menu.ep --name budget --text budget.txt --for-questio
 
 The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
 
+You can revise an existing instruction by the name shown in `ep surveys show`.
+For example, a driver study used a monthly reminder for fuel and repairs. The
+new weekly reminder applies to mileage and fuel, with a route question in between.
+
+```bash
+ep surveys update-instruction fleet.ep reporting_period \
+  --text "Use the last seven days, including today." \
+  --for-question miles --for-question fuel --output weekly.ep
+```
+
+The receipt lists `miles` and `fuel` in `instruction_questions`. The named
+questions are the complete new scope. For a wording-only edit, omit the
+`--for-question` flags to retain the existing placements. `--text` also
+accepts a text file and `--preamble` changes the instruction's introductory
+line. Reopen the survey with `ep surveys check-prompts` to verify what the
+model receives at a target question and at a question in between.
+
 ## Prepare a translation worksheet
 
 To give a translator a blank worksheet from a saved survey, run the following command.
