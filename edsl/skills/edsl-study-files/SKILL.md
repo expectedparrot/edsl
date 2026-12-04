@@ -13,6 +13,8 @@ Choose the input object by what one row represents:
 
 For a pilot, inspect a saved decision prompt for one respondent. Check the system and user prompts for the profile details or stimulus that should influence that decision. A name or a Results column alone only identifies the row.
 
+When checking whether two independently saved files reopen to the same definition, compare the complete JSON from `ep inspect FILE --save -` for each object. Compare parsed values, including list order. Archive bytes and commit IDs can differ across equivalent saves. The default inspection samples are previews. For a survey revision review, `ep surveys diff` gives a question-level comparison.
+
 For a previous version of a local `.ep` file, use `ep log survey.ep` to identify the commit. Use `ep inspect survey.ep --ref COMMIT --markdown` to read it, or `ep inspect survey.ep --ref COMMIT --save fielded.ep` to give a colleague an independent copy containing only that revision.
 
 Keep object construction in readable source files, export named EDSL objects, and save durable objects with their supported `.git.save(...)` interface. Build `Jobs` from the saved component objects with `ep jobs build`; run it with `ep run ... --output results.ep`. Do not run inference as an import-time side effect of a Python source file.

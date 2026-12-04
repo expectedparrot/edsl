@@ -363,7 +363,7 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         if 0 < len(records) < len(obj):
             data["panel_variation"] = {
                 "varying_fields": [
-                    field for field in ("instruction", "codebook")
+                    field for field in ("instruction", "codebook", "traits_presentation_template")
                     if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
                 ],
                 "scope": "all agents",
@@ -499,6 +499,7 @@ def _agent_summary(agent) -> dict:
         "has_dynamic_traits": agent.has_dynamic_traits_function,
         "instruction": agent.instruction,
         "instruction_source": "explicit" if agent.set_instructions else "default",
+        "traits_presentation_template": agent.traits_presentation_template,
         "codebook": jsonable(agent.codebook or {}),
     }
 
