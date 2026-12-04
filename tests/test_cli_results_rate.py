@@ -359,6 +359,12 @@ def test_among_offered_requires_display_answer_and_menu(tmp_path):
                 "question_options": menu, "presentation": {"version": 1, "source": "prompt"}}}
     path = tmp_path / "records.json"
     path.write_text(json.dumps(data))
+    import shlex
+    inspection = CliRunner().invoke(app, ["inspect", str(path)])
+    assert inspection.exit_code == 0, inspection.output
+    command = json.loads(inspection.output)["data"]["commands"]["choice_rates_among_offered"]
+    preview = CliRunner().invoke(app, shlex.split(command)[1:])
+    assert preview.exit_code == 0 and json.loads(preview.output)["data"]["eligible_rows"] == 3
     args = ["--all-options", "--among-offered", "--weight", "scenario.w", "--group-by", "scenario.site"]
     receipt = run(path, *args)["data"]
     assert (receipt["eligible_rows"], receipt["excluded_rows"]) == (3, 4)

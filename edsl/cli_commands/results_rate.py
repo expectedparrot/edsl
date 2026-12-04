@@ -18,6 +18,9 @@ from edsl.cli_shared import (
 )
 
 
+_CHOICE_TYPES = {"multiple_choice", "checkbox", "yes_no", "likert_five", "linear_scale", "dropdown", "top_k"}
+
+
 def _response_weight(raw, column, row_number):
     try:
         if raw is None or isinstance(raw, bool):
@@ -37,8 +40,7 @@ def _survey_options(results, column):
     """Read the authored menu, including choices nobody selected."""
     survey = results.survey
     question = survey.question_names_to_questions().get(column.removeprefix("answer.")) if survey is not None else None
-    supported = {"multiple_choice", "checkbox", "yes_no", "likert_five", "linear_scale", "dropdown", "top_k"}
-    if question is None or question.question_type not in supported:
+    if question is None or question.question_type not in _CHOICE_TYPES:
         raise ValueError(
             f"{column} needs a saved single-choice or checkbox question with a fixed menu. "
             "Pass explicit --value or --value-json targets for other answers."
@@ -71,6 +73,32 @@ def _recorded_menu(record, question):
     attributes = (record.get("question_to_attributes") or {}).get(question) or {}
     if (attributes.get("presentation") or {}).get("version") == 1:
         return attributes.get("question_options")
+    return None
+
+
+def offered_rate_command(results, path):
+    """Give inspect one runnable example for a menu recorded in this file."""
+    survey = results.survey
+    if survey is None:
+        return None
+    questions = [q.question_name for q in survey.questions if q.question_type in _CHOICE_TYPES]
+    if not questions:
+        return None
+    for row in results:
+        for question in questions:
+            menu = _recorded_menu(row, question)
+            if not isinstance(menu, list) or not menu:
+                continue
+            column = f"answer.{question}"
+            try:
+                _survey_options(results, column)
+                target = ["--all-options"]
+            except ValueError:
+                first = menu[0]
+                if not isinstance(first, (str, int, float, bool)) or isinstance(first, float) and not isfinite(first):
+                    continue
+                target = ["--value-json", json.dumps(first)]
+            return shlex.join(["ep", "results", "rate", path, "--column", column, *target, "--among-offered"])
     return None
 
 

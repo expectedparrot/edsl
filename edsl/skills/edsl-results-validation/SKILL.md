@@ -72,7 +72,8 @@ When a researcher asks which choices people selected **when offered**, use
 Use `offered` as the CSV base and `matched` as the count selected. The receipt
 reports eligible and excluded respondents. Each eligible respondent has a
 confirmed display, a submitted answer (including an empty checklist), and a
-recorded menu. A choice nobody was offered has a blank percent.
+recorded menu. Local Results inspection can return the runnable
+`data.commands.choice_rates_among_offered` for a saved question. A choice nobody was offered has a blank percent.
 
 For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
 weight column from the data). Report `answered` for the number of actual replies,
