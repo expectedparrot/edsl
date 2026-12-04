@@ -1011,6 +1011,14 @@ Success returns the planned and recorded counts. Exit code 5 includes counts and
 
 ### Calculate a report with SQL
 
+To calculate a response rate among people who actually saw a question, add `--exposure QUESTION`. For a question named `remark`, `[presented.remark]` is 1 for a recorded display, 0 for a recorded non-display, and SQL NULL for unknown. `[has_answer.remark]` is 0 for a missing or whitespace-only answer and 1 for a recorded value, including zero or an empty selection. The two fields are independent. A recorded exposure event takes precedence over the legacy entry flag, including an explicit unknown event flag. Answer text alone cannot establish display.
+
+```bash
+ep results sql checkout.ep --exposure remark --column scenario.site --query 'SELECT [scenario.site] AS Site, count(*) FILTER (WHERE [presented.remark]=1) AS Shown, 100.0*avg([has_answer.remark]) FILTER (WHERE [presented.remark]=1) AS Percent FROM self GROUP BY [scenario.site]'
+```
+
+Repeat `--exposure` for more questions. The extra fields belong to the primary SQL table. Use `ep results outcomes checkout.ep --question remark` to inspect the recorded outcome, display flag, and answer presence per row.
+
 `ep results sql` loads a saved Results file into a local SQLite table named
 `self`, with one row per response. Quote each EDSL column name as a whole, for example
 `[scenario.branch_code]`. In a join, place the SQL table alias outside the

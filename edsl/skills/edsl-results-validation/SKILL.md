@@ -18,6 +18,8 @@ Before handing off a CSV, reopen the delivered file with `ep inspect report.csv`
 
 If the analysis depends on which question a respondent saw first, run `ep results exposure responses.ep --question shade --question lights`. Inspect recorded presentation times, ties and missing evidence. For model interviews, concurrent answers can finish in a different order from their prompts. Use the report’s separate completion-order and presentation fields.
 
+For rates conditional on seeing a question, use `ep results sql results.ep --exposure remark`. Group on the study's site or arm. Count shown rows with `[presented.remark]=1`, keep 0 and NULL separate, and use `AVG([has_answer.remark]) FILTER (WHERE [presented.remark]=1)` for the fraction with substantive replies. Multiply by 100 for percent. This also handles exposure-event records when legacy entry flags are missing.
+
 For a grouped scorecard, cross-tabulation, or pooled comparison from a saved
 Results file, `ep results sql feedback.ep --query-file analysis.sql --output report.csv`
 can write the table directly. Query `self` and use qualified names such as

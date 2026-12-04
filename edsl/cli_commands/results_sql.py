@@ -96,11 +96,33 @@ def _read_only(action, arg1, arg2, database, source):
     return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
 
 
-def _add_results_table(database, name, path, selected=()):
+def _add_results_table(database, name, path, selected=(), exposure=()):
     from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
 
-    dataset = load_results_object(str(path), sync_coop=False).select(*selected)
+    results = load_results_object(str(path), sync_coop=False)
+    dataset = results.select(*selected)
     columns, rows = dataset.make_tabular(remove_prefix=False)
+    if exposure:
+        from edsl.results.completion_summary import _answer_present
+        from edsl.results.exposure_order import recorded_exposure
+
+        from .results_outcomes import recorded_questions
+
+        questions = tuple(dict.fromkeys(exposure))
+        known = recorded_questions(results)
+        if missing := set(questions).difference(known):
+            raise ValueError(f"Unknown exposure questions: {sorted(missing)}. Available: {sorted(known)}.")
+        columns = [*columns, *(f"{field}.{q}" for q in questions for field in ("presented", "has_answer"))]
+
+        def expanded_rows(source_rows):
+            for cells, result in zip(source_rows, results, strict=True):
+                extra = []
+                for q in questions:
+                    extra.append(recorded_exposure(result, q)["presented"])
+                    extra.append(_answer_present((result.get("answer") or {}).get(q)))
+                yield [*cells, *extra]
+
+        rows = expanded_rows(rows)
     _add_sqlite_table(database, name, columns, rows)
     return columns
 
@@ -196,6 +218,7 @@ def _column_hint(missing, columns_by_table, file_path):
     metavar="NAME FILE",
     help="Add a saved Results or UTF-8 CSV as a named table. Repeat to join more inputs.",
 )
+@click.option("--exposure", multiple=True, metavar="QUESTION", help="Add presented.QUESTION (1/0/NULL) and has_answer.QUESTION (1/0) to the primary table. Repeat for more questions.")
 @click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
 @click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
 @click.option("--levels", nargs=2, metavar="LEFT RIGHT", help="Choose the two levels explicitly. By default use the two stored levels in lexical order.")
@@ -225,7 +248,7 @@ def _column_hint(missing, columns_by_table, file_path):
 )
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels,
+    pair, pair_keys, across, levels, exposure,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
@@ -234,6 +257,10 @@ def results_sql(
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
+
+    To count answers only among people shown a question, use --exposure NAME
+    and the fields [presented.NAME] and [has_answer.NAME]. Unknown display
+    is SQL NULL. A shown blank has presented=1 and has_answer=0.
 
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
@@ -300,7 +327,7 @@ def results_sql(
     try:
         statement = query_file.read_text(encoding="utf-8-sig") if query_file else query
         with closing(sqlite3.connect(":memory:")) as database:
-            columns_by_table[primary_name] = _add_results_table(database, primary_name, file_path, column)
+            columns_by_table[primary_name] = _add_results_table(database, primary_name, file_path, column, exposure)
             for name, path in tables:
                 if path.suffix.lower() == ".csv":
                     columns_by_table[name] = _add_csv_table(database, name, path)
