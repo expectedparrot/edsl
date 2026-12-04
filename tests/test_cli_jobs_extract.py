@@ -88,7 +88,7 @@ def test_inspect_constraint_prevents_saving_entire_job_as_roster(tmp_path, job):
     data = json.loads(receipt.stdout)["data"]
     assert data["extractable_components"] == ["survey", "agents", "scenarios", "models"]
     assert shlex.split(data["command_templates"]["extract_component"]) == [
-        "ep", "jobs", "extract", "--output", "OUTPUT.ep", "--ref", "HEAD", "--", str(path), "COMPONENT"
+        "ep", "jobs", "extract", "--output", "OUTPUT.ep", "--ref", data["revision"]["commit"], "--", str(path), "COMPONENT"
     ]
     failed = runner.invoke(app, ["inspect", str(path), "--type", "agent_list", "--ref", "HEAD", "--save", str(dest)])
     assert failed.exit_code == 5
@@ -97,8 +97,12 @@ def test_inspect_constraint_prevents_saving_entire_job_as_roster(tmp_path, job):
     assert not dest.exists()
     command = shlex.split(detail["suggestion"])
     assert command[:3] == ["ep", "jobs", "extract"]
-    assert "--ref" in command
+    assert command[command.index("--ref") + 1] == data["revision"]["commit"]
+    # The handoff should still recover the original staff after the job advances.
+    revised = Jobs(survey=job.survey, agents=AgentList([]))
+    revised.git.save(path, sync_coop=False)
     assert runner.invoke(app, command[1:]).exit_code == 0
+    assert AgentList.git.load(dest, sync_coop=False).to_dict() == job.agents.to_dict()
     for spelling in ("AgentList", "agent_list"):
         result = runner.invoke(app, ["inspect", str(dest), "--type", spelling])
         assert result.exit_code == 0

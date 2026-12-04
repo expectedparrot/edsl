@@ -11,6 +11,8 @@ from shlex import quote
 
 import click
 
+from .jobs import JOB_COMPONENTS
+
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -146,8 +148,9 @@ def register(app: click.Group) -> None:
                         exit_code=EXIT_USAGE,
                     )
                 obj = load_git_object(source, ref=ref, sync_coop=False)
+            inspected_commit = obj.git.commit if ref is not None else None
             if object_type and (path.exists() or target == "-"):
-                _check_local_type(obj, object_type, target, save_path, ref)
+                _check_local_type(obj, object_type, target, save_path, inspected_commit)
             if markdown:
                 from edsl.jobs import Jobs
 
@@ -167,9 +170,9 @@ def register(app: click.Group) -> None:
             if data["object_type"] == "Jobs" and path.is_file():
                 data = {
                     "command_templates": {
-                        "extract_component": _extract_command(target, "COMPONENT", "OUTPUT.ep", ref)
+                        "extract_component": _extract_command(target, "COMPONENT", "OUTPUT.ep", inspected_commit)
                     },
-                    "extractable_components": ["survey", "agents", "scenarios", "models"],
+                    "extractable_components": list(JOB_COMPONENTS.values()),
                     **data,
                 }
             if data["object_type"] == "Jobs" and local_file:
@@ -318,8 +321,7 @@ def _check_local_type(obj, requested, target, save_path, ref):
         return
 
     suggestion = "Inspect the file without --type to see its contents."
-    component = {"survey": "survey", "agent_list": "agents", "scenario_list": "scenarios",
-                 "model_list": "models"}.get(type_name)
+    component = JOB_COMPONENTS.get(type_name)
     if actual == "Jobs" and component and Path(target).is_file():
         suggestion = _extract_command(target, component, save_path or f"{component}.ep", ref)
     error("OBJECT_TYPE_MISMATCH", f"Expected {requested}, found {actual}.",

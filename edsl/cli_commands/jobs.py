@@ -29,6 +29,14 @@ from edsl.cli_shared import (
 )
 
 
+JOB_COMPONENTS = {
+    "survey": "survey",
+    "agent_list": "agents",
+    "scenario_list": "scenarios",
+    "model_list": "models",
+}
+
+
 def scenario_field_warnings(job):
     """Report scenario columns without a direct reference in authored survey templates."""
     fields = job.scenarios.parameters
@@ -236,7 +244,7 @@ def register(jobs_group: click.Group) -> None:
 
     @jobs_group.command("extract")
     @click.argument("path", type=local_file)
-    @click.argument("component", type=click.Choice(["survey", "agents", "scenarios", "models"]))
+    @click.argument("component", type=click.Choice(list(JOB_COMPONENTS.values())))
     @click.option("--output", "-o", "destination", required=True, type=click.Path(dir_okay=False),
                   help="New .ep, .json, or .json.gz file, or - for raw JSON.")
     @click.option("--ref", help="Read a specific revision of a local .ep job.")
