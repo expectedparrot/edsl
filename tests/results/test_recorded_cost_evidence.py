@@ -169,10 +169,11 @@ def test_question_cost_export_crosses_prices_with_cache_flags(tmp_path):
 
 
 def test_question_costs_for_legacy_rows_without_a_survey():
-    rows = [{"raw_model_response": {"q_cost": 2, "never_response_metadata": {
+    rows = [{"raw_model_response": {"q_cost": 2, "human_raw_model_response": "Not Applicable", "never_response_metadata": {
         "task_status": "blocked", "provider_calls_attempted": 0}},
         "answer": {"derived": 1}, "cache_used_dict": {}}]
     grouped = JobCostCalculator(rows).recorded_cost_evidence(by_question=True)["by_question"]
     assert grouped["q"]["unknown"] == {"recorded_usd": 2, "priced": 1, "unpriced": 0}
+    assert "derived" not in grouped
     assert all(not bucket["priced"] and not bucket["unpriced"]
-               for q in ("never", "derived") for bucket in grouped[q].values())
+               for q in ("never", "human") for bucket in grouped[q].values())

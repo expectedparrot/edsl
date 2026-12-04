@@ -140,9 +140,8 @@ class JobCostCalculator:
                         questions.add(key.removesuffix(suffix))
                         break
             if by_question:
-                for name in sorted(questions.union(row.get("answer") or {})):
-                    if name not in question_groups:
-                        question_groups[name] = buckets()
+                for name in sorted(questions.difference(question_groups)):
+                    question_groups[name] = buckets()
             if not questions:
                 rows_without_evidence += 1
             for question in sorted(questions):
@@ -158,6 +157,9 @@ class JobCostCalculator:
                     # Scheduling evidence explicitly accounts for the absent reply.
                     continue
                 flag = flags.get(question)
+                # Historical non-model answers carry the invigilator's explicit sentinel.
+                if flag == "Not Applicable" or raw.get(f"{question}_raw_model_response") == "Not Applicable":
+                    continue
                 status = (
                     "cached"
                     if flag is True
