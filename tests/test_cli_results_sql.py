@@ -90,6 +90,39 @@ def test_cli_preview_csv_and_failure_preserve_output(tmp_path):
     assert src.read_bytes() == original
 
 
+def test_export_preview_matches_csv_and_preserves_unseen_rows(tmp_path):
+    results = tmp_path / "visits.ep"
+    Results.example().git.save(results, sync_coop=False)
+    report = tmp_path / "board.csv"
+    runner = CliRunner()
+    query = """SELECT '007' AS code, 'bus, "rail"' || char(10) || 'walk' AS note,
+               NULL AS estimate, 0 AS voters UNION ALL SELECT '008', '', 33.5, 9"""
+    def export(statement, *args):
+        result = runner.invoke(app, ["results", "sql", str(results), "--query", statement,
+                                     "--output", str(report), *args])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]
+
+    assert "preview" not in export(query)
+    original = report.read_bytes()
+    with report.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for size in [1, 2, 5]:
+        receipt = export(query, "--preview-rows", str(size))
+        assert receipt["row_count"] == 2
+        assert receipt["preview"] == {"rows": rows[:size], "truncated": size < 2}
+        assert report.read_bytes() == original
+    missing_output = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--preview-rows", "1"])
+    assert missing_output.exit_code == 2 and "--limit" in missing_output.output
+    for extra in [["--limit", "1"], ["--preview-rows", "0"]]:
+        invalid = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--output", str(report), *extra])
+        assert invalid.exit_code == 2
+        assert report.read_bytes() == original
+    receipt = export("SELECT 1 AS stops WHERE 0", "--preview-rows", "2")
+    assert receipt["preview"] == {"rows": [], "truncated": False}
+    assert report.read_text().splitlines() == ["stops"]
+
+
 def test_join_multiple_inputs_preserves_types_and_input_files(tmp_path):
     src = tmp_path / "wave.ep"
     Results.example().git.save(src, sync_coop=False)

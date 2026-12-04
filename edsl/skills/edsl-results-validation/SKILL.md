@@ -23,7 +23,10 @@ Results file, `ep results sql feedback.ep --query-file analysis.sql --output rep
 can write the table directly. Query `self` and use qualified names such as
 `[answer.rating]` and `[scenario.site]`. Discover the available names with
 `ep results columns --file feedback.ep`. Give report columns their desired
-headings with SQL aliases.
+headings with SQL aliases. If the researcher also needs a headline from a short
+aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
+and check `data.preview.truncated` before drawing conclusions about the whole table.
+The CSV contains every row. An ordinary export receipt omits row values.
 
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
