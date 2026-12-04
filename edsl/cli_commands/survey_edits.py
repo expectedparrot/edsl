@@ -53,7 +53,7 @@ def rename_option(survey, name, old, new):
     """Change one fixed choice and its explicit pin and routing references."""
     from copy import deepcopy
     from .routing_labels import _static_text, rename_rule_label
-    from .option_wording import option_wording_reviews
+    from .option_wording import rename_option_wording
 
     question = survey.get(name)
     options = getattr(question, "question_options", None)
@@ -88,10 +88,17 @@ def rename_option(survey, name, old, new):
             )
             if references_question and any(isinstance(node, ast.Constant) and node.value == old for node in nodes):
                 review.append({**location, "expression": updated})
+    wording, pending = rename_option_wording(data["questions"], name, old, new,
+                                            checkbox=question.question_type == "checkbox")
+    edited_texts = {entry["item"] for entry in wording if entry["field"] == "question_text"}
+    for q in data["questions"]:
+        if q.get("question_name") in edited_texts:
+            index = survey.question_name_to_index[q["question_name"]]
+            data["memory_plan"]["survey_question_texts"][index] = q["question_text"]
     return type(survey).from_dict(data), {
         "question": name, "old": old, "new": new, "updated_pin": pinned, "updated_rules": changed,
         "rules_to_review": review,
-        "wording_to_review": option_wording_reviews(data["questions"], name, old),
+        "updated_wording": wording, "wording_to_review": pending,
     }
 
 
@@ -285,8 +292,9 @@ def register(group):
     def rename_option_cmd(survey_path, question, old, new, output):
         """Rename one fixed text choice in its slot, its pin, and direct routing comparisons.
 
-        Labels on other questions retain their original meaning. Check custom
-        templates and computed rules separately, then rehearse the affected paths.
+        Simple Jinja wording comparisons, including membership in a checkbox
+        answer, follow the renamed label. Inspect updated_wording and any
+        wording_to_review entries. Rehearse rendered text with check-wording.
         """
         try:
             survey, receipt = rename_option(_load_survey(survey_path, preview=True), question, old, new)

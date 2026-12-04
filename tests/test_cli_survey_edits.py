@@ -575,7 +575,7 @@ def test_rename_option_handles_quoted_piping_but_leaves_computed_rules_for_revie
     assert [(r["question"], r["expression"]) for r in receipt["rules_to_review"]] == [("two", computed)]
 
 
-def test_rename_option_locates_wording_without_rewriting_approved_copy(tmp_path):
+def test_rename_option_updates_conditions_without_rewriting_approved_copy(tmp_path):
     from edsl import Instruction
     from edsl.cli_commands.humanize_interviews import describe_survey_context
 
@@ -594,24 +594,53 @@ def test_rename_option_locates_wording_without_rewriting_approved_copy(tmp_path)
     source, out = tmp_path / "old.ep", tmp_path / "new.ep"
     survey.git.save(source, sync_coop=False)
     receipt = invoke("surveys", "rename-option", source, "pickup", "Counter", "Desk", "-o", out)
-    findings = receipt["data"]["option_rename"]["wording_to_review"]
-    assert {w["code"] for w in receipt["warnings"]} == {"REVIEW_OPTION_WORDING"}
-    assert {(f["item"], f["field"], f["line"], f["reason"]) for f in findings} == {
-        ("sign", "text", 1, "answer_label_comparison"),
-        ("signage", "question_text", 1, "answer_label_comparison"),
-        ("method", "question_options[0]", 1, "answer_label_comparison"),
+    change = receipt["data"]["option_rename"]
+    assert not change["wording_to_review"] and not receipt["warnings"]
+    assert {(f["item"], f["field"], f["line"]) for f in change["updated_wording"]} == {
+        ("sign", "text", 1),
+        ("signage", "question_text", 1),
+        ("method", "question_options[0]", 1),
     }
     stored = Survey.git.load(out, sync_coop=False)
-    assert stored["signage"].question_text == text
+    assert stored["signage"].question_text == text.replace("== 'Counter'", "== 'Desk'")
+    assert stored.memory_plan.to_dict()["survey_question_texts"][2] == stored["signage"].question_text
     assert stored["method"].question_text == other
     wording, _ = describe_survey_context(stored, {}, {"pickup":"Desk", "returns":"Counter"})
-    assert wording["rendered_question_texts"]["signage"] == "Use the locker."
+    assert wording["rendered_question_texts"]["signage"] == "Find Counter 4."
 
 
-def test_choice_wording_review_finds_local_alias_without_flagging_independent_question():
-    from edsl.cli_commands.option_wording import option_wording_reviews
-    item = {"question_name": "when", "question_text": "{% set picks = channels.answer %}{% if 'Call' in picks %}Call 4{% endif %}"}
-    independent = {**item, "question_name":"other", "question_text":item["question_text"].replace("channels.answer", "reminder.answer")}
-    assert option_wording_reviews([item, independent], "channels", "Call") == [
-        {"item":"when", "field":"question_text", "line":1, "reason":"possible_alias_comparison"}
+def test_rename_option_wording_updates_simple_alias_and_warns_on_transformed_answers():
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    direct = {"question_name": "when", "question_text": "{% set picks = channels.answer %}{% if 'Call' in picks %}Call 4{% endif %}"}
+    independent = {**direct, "question_name":"other", "question_text":direct["question_text"].replace("channels.answer", "reminder.answer")}
+    transformed = {"question_name": "custom", "question_text": "{{ 'Call' in channels.answer|list }}"}
+    changes, pending = rename_option_wording([direct, independent, transformed], "channels", "Call", "Phone", checkbox=True)
+    assert changes == [{"item":"when", "field":"question_text", "line":1}]
+    assert pending == [{"item":"custom", "field":"question_text", "line":1, "reason":"answer_label_comparison"}]
+    assert "'Phone' in picks" in direct["question_text"] and "Call 4" in direct["question_text"]
+    assert "'Call' in picks" in independent["question_text"]
+
+
+def test_option_wording_preserves_literals_whitespace_and_local_bindings():
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    examples = [
+        ("quote", """{{ 'Counter' if x.answer == "Counter" else 'Counter' }}\n""", True),
+        ("same_line", """{{ x.answer == 'Counter' }} {{ y.answer == 'Counter' }}""", True),
+        ("markup", "{% raw %}{{ x.answer == 'Counter' }}{% endraw %}", False),
+        ("shadow", "{% for x in items %}{{ x.answer == 'Counter' }}{% endfor %}", False),
+        ("alias_shadow", "{% set a = x.answer %}{% for a in items %}{{ a == 'Counter' }}{% endfor %}", False),
+        ("chain", "{{ x.answer == 'Counter' == y.answer }}", False),
+        ("quoted", "{{ x.answer == 'Counter' }}", True),
+        ("broken", "{% if x.answer == 'Counter' %}", False),
     ]
+    items = [{"question_name": name, "question_text": text} for name, text, _ in examples]
+    changes, pending = rename_option_wording(items, "x", "Counter", "Rae's café", checkbox=False)
+    assert {c["item"] for c in changes} == {name for name, _, must_change in examples if must_change}
+    assert {w["item"] for w in pending} >= {"shadow", "chain", "broken", "alias_shadow"}
+    for item, (_, original, must_change) in zip(items, examples):
+        if not must_change:
+            assert item["question_text"] == original
+    assert items[0]["question_text"].count("'Counter'") == 2 and items[0]["question_text"].endswith("\n")
+    assert "y.answer == 'Counter'" in items[1]["question_text"]
