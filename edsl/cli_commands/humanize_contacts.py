@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import click
+from email_validator import EmailNotValidError, validate_email
 from pydantic import ValidationError
 
 from edsl.cli_shared import (
@@ -19,7 +20,19 @@ from edsl.cli_shared import (
 )
 
 
-def _contact_report(agents, field, unique_email):
+_COUNT_FIELDS = (
+    "respondents",
+    "clear",
+    "missing",
+    "invalid",
+    "shared_respondents",
+    "shared_groups",
+    "blocked",
+    "ready",
+)
+
+
+def _contact_report(agents, field, unique_email, summary_only):
     by_inbox = defaultdict(list)
     issues = {}
     for index, agent in enumerate(agents):
@@ -31,7 +44,19 @@ def _contact_report(agents, field, unique_email):
         elif not isinstance(value, str):
             issues[index] = ("invalid", "")
         else:
-            by_inbox[value.strip().casefold()].append(index)
+            address = value.strip()
+            try:
+                validate_email(
+                    address,
+                    check_deliverability=False,
+                    test_environment=True,
+                    allow_quoted_local=True,
+                    allow_domain_literal=True,
+                )
+            except EmailNotValidError:
+                issues[index] = ("invalid", "")
+            else:
+                by_inbox[address.casefold()].append(index)
 
     shared_groups = 0
     for members in by_inbox.values():
@@ -39,6 +64,25 @@ def _contact_report(agents, field, unique_email):
             shared_groups += 1
             for index in members:
                 issues[index] = ("shared", f"group-{shared_groups}")
+
+    counts = Counter(reason for reason, _ in issues.values())
+    blocked = counts["missing"] + counts["invalid"]
+    if unique_email:
+        blocked += counts["shared"]
+    summary = {
+        "email_field": field,
+        "unique_email": unique_email,
+        "respondents": len(agents),
+        "missing": counts["missing"],
+        "invalid": counts["invalid"],
+        "shared_respondents": counts["shared"],
+        "shared_groups": shared_groups,
+        "blocked": blocked,
+        "clear": len(agents) - blocked,
+        "ready": bool(agents) and blocked == 0,
+    }
+    if summary_only:
+        return summary, []
 
     rows = []
     for index, (reason, group) in sorted(issues.items()):
@@ -53,25 +97,10 @@ def _contact_report(agents, field, unique_email):
             }
         )
 
-    counts = Counter(row["issue"] for row in rows)
-    blocked = counts["missing"] + counts["invalid"]
-    if unique_email:
-        blocked += counts["shared"]
-    return {
-        "email_field": field,
-        "unique_email": unique_email,
-        "respondents": len(agents),
-        "missing": counts["missing"],
-        "invalid": counts["invalid"],
-        "shared_respondents": counts["shared"],
-        "shared_groups": shared_groups,
-        "blocked": blocked,
-        "clear": len(agents) - blocked,
-        "ready": bool(agents) and blocked == 0,
-    }, rows
+    return summary, rows
 
 
-def _save_report(path, rows, inputs):
+def _save_report(path, rows, inputs, summary=None):
     destination = path.resolve()
     for source in inputs:
         if (
@@ -88,6 +117,13 @@ def _save_report(path, rows, inputs):
     with private_output(path) as temp, temp.open(
         "w", encoding="utf-8", newline=""
     ) as stream:
+        if summary is not None:
+            writer = csv.DictWriter(
+                stream, fieldnames=_COUNT_FIELDS, extrasaction="ignore"
+            )
+            writer.writeheader()
+            writer.writerow(summary)
+            return
         writer = csv.DictWriter(
             stream, fieldnames=["agent_index", "respondent_id", "issue", "shared_group"]
         )
@@ -115,12 +151,17 @@ def _save_report(path, rows, inputs):
     help="Require one respondent per inbox. By default sharing is advisory.",
 )
 @click.option(
+    "--summary-only",
+    is_flag=True,
+    help="Omit respondent-level details. With --output, write one row of aggregate counts.",
+)
+@click.option(
     "--output",
     "report_path",
     type=click.Path(dir_okay=False, path_type=Path),
-    help="Write every flagged respondent to a redacted CSV.",
+    help="Write flagged respondents to CSV, or aggregate counts with --summary-only.",
 )
-def check_contacts(source, delivery_map, unique_email, report_path):
+def check_contacts(source, delivery_map, unique_email, summary_only, report_path):
     """Check a saved Jobs or AgentList roster locally before sending invitations."""
     from edsl.agents import AgentList
     from edsl.coop.coop_humanize_notifications import DeliveryMap
@@ -163,11 +204,19 @@ def check_contacts(source, delivery_map, unique_email, report_path):
             exit_code=EXIT_VALIDATION,
         )
 
-    summary, rows = _contact_report(agents, mapping.email.col_name, unique_email)
-    summary["issue_sample"] = rows[:10]
+    summary, rows = _contact_report(
+        agents, mapping.email.col_name, unique_email, summary_only
+    )
+    if not summary_only:
+        summary["issue_sample"] = rows[:10]
     if report_path is not None:
         try:
-            _save_report(report_path, rows, [source, delivery_map])
+            _save_report(
+                report_path,
+                rows,
+                [source, delivery_map],
+                summary if summary_only else None,
+            )
         except OSError:
             error(
                 "WRITE_ERROR",
@@ -179,7 +228,7 @@ def check_contacts(source, delivery_map, unique_email, report_path):
         error(
             "CONTACT_ISSUES",
             "The roster did not pass invitation checks.",
-            suggestion="Verify the mapped trait and affected respondents, then rerun. Use --output for all flagged rows.",
+            suggestion="Verify the mapped trait and fix flagged contacts, then rerun.",
             details=[summary],
             exit_code=EXIT_VALIDATION,
         )
