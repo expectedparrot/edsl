@@ -469,7 +469,8 @@ def register(surveys_group: click.Group) -> None:
             survey = _load_survey(survey_path, preview=True)
             instruction = Instruction(name=name, text=read_text_or_value(text), preamble=preamble)
             if name in survey.question_names or name in survey._instruction_names_to_instructions:
-                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.", exit_code=EXIT_VALIDATION)
+                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.",
+                      suggestion="Use ep surveys update-instruction for an existing named reminder, or choose a new name.", exit_code=EXIT_VALIDATION)
             if target_questions:
                 if before is not None:
                     error("USAGE_ERROR", "Choose --for-question or --before.", exit_code=EXIT_USAGE)
@@ -484,16 +485,7 @@ def register(surveys_group: click.Group) -> None:
                 index = next(i for i, item in enumerate(items) if item.get("question_name") == before)
                 items.insert(index, instruction.to_dict())
                 survey = type(survey).from_dict(data)
-            saved = _save_survey_edit(survey, output_path or survey_path)
-            if raw_output_written(saved):
-                return
-            summary = _survey_summary(survey, saved=saved)
-            if target_questions:
-                summary["instruction_questions"] = [
-                    q for q in survey.question_names
-                    if any(i.name == name for i in survey._relevant_instructions(q))
-                ]
-            output(summary)
+            _save_instruction(survey, output_path or survey_path, name)
         except SystemExit:
             raise
         except Exception as e:
@@ -503,6 +495,46 @@ def register(surveys_group: click.Group) -> None:
                 suggestion="Check the survey path and instruction fields.",
                 exit_code=EXIT_ERROR,
             )
+
+    @surveys_group.command("update-instruction", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("name")
+    @click.option("--text", help="Replace the wording with this text or the contents of this file.")
+    @click.option("--preamble", help="Replace the instruction preamble.")
+    @click.option("--for-question", "target_questions", multiple=True, metavar="QUESTION",
+                  help="Replace the scope with these named questions. Repeat to select several.")
+    @click.option("--output", "-o", "output_path", help="Save a separate survey, or '-' for raw JSON. Defaults to an in-place edit.")
+    def update_instruction(survey_path, name, text, preamble, target_questions, output_path):
+        """Revise an existing reminder's wording or the questions where it applies.
+
+        Without --for-question the previous instruction placement and scope are preserved.
+
+        \b
+        ep surveys update-instruction fleet.ep period --text weekly.txt --for-question miles --for-question fuel -o weekly.ep
+        """
+        from edsl.instructions import Instruction
+
+        if text is None and preamble is None and not target_questions:
+            error("USAGE_ERROR", "Supply --text, --preamble, or --for-question.", exit_code=EXIT_USAGE)
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            current = survey._instruction_names_to_instructions.get(name)
+            if not isinstance(current, Instruction):
+                available = [i.name for i in survey._instruction_names_to_instructions.values() if isinstance(i, Instruction)]
+                error("VALIDATION_ERROR", f"Unknown named instruction {name!r}.",
+                      suggestion="Choose an existing instruction or use ep surveys add-instruction.",
+                      details=[{"available_instructions": available}], exit_code=EXIT_VALIDATION)
+            revised = Instruction(name, current.text if text is None else read_text_or_value(text),
+                                  current.preamble if preamble is None else preamble)
+            if target_questions:
+                survey = _scoped_instruction(survey, revised, target_questions)
+            else:
+                # Keep all placements and shared change markers for a wording-only edit.
+                current.text = revised.text
+                current.preamble = revised.preamble
+            _save_instruction(survey, output_path or survey_path, name)
+        except Exception as exc:
+            error("SURVEYS_UPDATE_INSTRUCTION_ERROR", str(exc), exit_code=EXIT_ERROR)
 
     @surveys_group.command("set-memory", cls=SurveyEditCommand)
     @click.argument("survey_path")
@@ -1529,7 +1561,20 @@ def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
     return pairs
 
 
+def _save_instruction(survey, path, name):
+    saved = _save_survey_edit(survey, path)
+    if raw_output_written(saved):
+        return
+    summary = _survey_summary(survey, saved=saved)
+    relevant = survey._relevant_instructions_dict
+    summary["instruction_questions"] = [
+        q for q in survey.question_names if any(i.name == name for i in relevant[q])
+    ]
+    output(summary)
+
+
 def _scoped_instruction(survey, instruction, target_questions):
+    """Place a new or revised instruction across the requested question runs."""
     from edsl.instructions import ChangeInstruction
 
     selected = set(target_questions)
@@ -1547,6 +1592,19 @@ def _scoped_instruction(survey, instruction, target_questions):
     introduced = False
     active = False
     for item in data["questions"]:
+        if item.get("edsl_class_name") == "Instruction" and item.get("name") == instruction.name:
+            # Keep the original declaration order unless an earlier target needed it first.
+            if not introduced:
+                items.append(instruction.to_dict())
+                introduced = active = True
+            continue
+        if item.get("edsl_class_name") == "ChangeInstruction" and (
+            instruction.name in item["keep"] or instruction.name in item["drop"]
+        ):
+            item = {**item, "keep": [n for n in item["keep"] if n != instruction.name],
+                    "drop": [n for n in item["drop"] if n != instruction.name]}
+            if not item["keep"] and not item["drop"]:
+                continue
         name = item.get("question_name")
         if name is not None and (name in selected) != active:
             active = name in selected

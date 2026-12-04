@@ -287,6 +287,7 @@ For a grouped human survey, put directions immediately before the first question
 
 ```bash
 ep surveys add-instruction care.ep --name visit_directions --text "Count visits during the past month." --before clinic_visits
+ep surveys update-instruction care.ep visit_directions --text "Count visits during the past week." --for-question clinic_visits --output weekly.ep
 ep surveys show care.ep
 ```
 
