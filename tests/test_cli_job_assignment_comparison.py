@@ -1,0 +1,70 @@
+import csv
+import json
+
+from click.testing import CliRunner
+
+from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, Survey
+from edsl.__main__ import app
+
+
+def write_job(path, scenarios, order):
+    job = Jobs(survey=Survey([QuestionFreeText(question_name="note", question_text="What happened in {{ id }}?")]),
+               agents=[Agent(name="Jae")], scenarios=[Scenario({"id": i}) for i in scenarios],
+               models=[Model("test")])
+    job.assign([(0, i, 0) for i in order])
+    job.git.save(path, sync_coop=False)
+    return path
+
+
+def compare(*args, code=0):
+    result = CliRunner().invoke(app, ["jobs", "compare-assignments", *map(str, args)])
+    assert result.exit_code == code, result.output
+    envelope = json.loads(result.output)
+    return envelope["data" if code == 0 else "error"]
+
+
+def test_compare_joint_counts_export_complete_even_when_json_is_limited(tmp_path):
+    approved = write_job(tmp_path / "approved.ep", ["007", "07", "absent"], [0, 0, 1, 2])
+    same = write_job(tmp_path / "same.ep", ["absent", "07", "007"], [1, 2, 0, 2])
+    changed = write_job(tmp_path / "changed.ep", ["07", "007", "extra"], [0, 0, 1, 2])
+    dest = tmp_path / "report.csv"
+    data = compare(approved, same, changed, "--by", "agent.name", "--by", "scenario.id", "--csv", dest, "--limit", 1)
+    assert not data["all_match"] and data["reference_interviews"] == 4
+    ok, other = data["comparisons"]
+    assert ok["matches"] and ok["different_groups"] == 0
+    assert not other["matches"] and other["different_groups"] == 4
+    assert other["truncated"] and len(other["differences"]) == 1
+    assert data["saved"]["rows"] == 4
+    with dest.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert [(r["scenario.id"], r["reference_count"], r["candidate_count"]) for r in rows] == [
+        ("007", "2", "1"), ("07", "1", "2"), ("absent", "1", "0"), ("extra", "0", "1")]
+    assert {r["candidate"] for r in rows} == {str(changed)}
+    assert compare(approved, changed, "--by", "agent.name")["all_match"]
+
+
+def test_compare_preserves_existing_files_after_invalid_candidate(tmp_path):
+    approved = write_job(tmp_path / "approved.ep", ["A"], [0])
+    out = tmp_path / "report.csv"
+    out.write_text("existing")
+    invalid = tmp_path / "invalid.ep"
+    Survey.example().git.save(invalid, sync_coop=False)
+    problem = compare(approved, approved, invalid, "--by", "agent.name", "--csv", out, code=5)
+    assert str(invalid) in problem["message"] and out.read_text() == "existing"
+    before = approved.read_bytes()
+    link = tmp_path / "alias.csv"
+    link.symlink_to(approved)
+    compare(approved, approved, "--by", "agent.name", "--csv", link, code=2)
+    assert approved.read_bytes() == before
+
+
+def test_compare_empty_and_structured_schedules(tmp_path):
+    empty = write_job(tmp_path / "empty.ep", [0], [])
+    assert compare(empty, empty, "--by", "scenario.id")["all_match"]
+    ref = write_job(tmp_path / "ref.ep", [[1, "A"], {"ticket": "007"}], [0, 1])
+    data = compare(empty, ref, "--by", "scenario.id")["comparisons"][0]
+    assert [d["values"]["scenario.id"] for d in data["differences"]] == [[1, "A"], {"ticket": "007"}]
+    assert all(d["reference_count"] == 0 and d["candidate_count"] == 1 for d in data["differences"])
+    error = compare(ref, empty, "--by", "scenario.missing", code=5)
+    assert "Interview 0" in error["message"] and str(ref) in error["message"]
+    compare(ref, empty, "--by", "scenario.id", "--by", "scenario.id", code=2)

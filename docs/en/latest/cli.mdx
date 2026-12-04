@@ -507,6 +507,17 @@ identify the scenario rows, available ID fields and competing agent names.
 
 For a saved local job, `ep inspect pilot.ep` returns two ready-to-run commands. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
 
+### Compare two staffing schedules
+
+A coordinator rebuilt a job and rearranged its rosters. To check that each person still reviews each ticket the approved number of times at each model temperature, compare the **scheduled interviews**:
+
+```bash
+ep jobs compare-assignments approved.ep cedar.ep maple.ep \
+  --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv
+```
+
+The report gives a verdict for each candidate. Every discrepancy in the CSV includes the candidate path, the selected field values and the two interview counts. A group present in only one job has a zero count in the other. Repeated interviews count separately and a change of running order is allowed. If the round, model identity or treatment arm matters, include `iteration`, `model.model`, `model.inference_service` or `treatment.condition` as appropriate. Fields omitted from the grouping can differ even when all counts match. The default JSON preview shows up to ten differing groups per candidate; `--limit` controls that preview. The CSV contains all differences.
+
 Use `ep jobs variants assigned.ep` to list the fields available across the saved
 schedule. To hand off a run sheet, select one column per piece of information
 the coordinator needs:
