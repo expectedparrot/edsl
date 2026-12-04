@@ -140,6 +140,13 @@ def _routes(survey, case):
         }
         for order_name, sequence in drawn.items():
             check_sequence(order_name, sequence)
+            if order_name in named and named[order_name] != sequence:
+                raise _CaseError(
+                    f"Case {case.name!r}: block_order gives {order_name} as "
+                    f"{named[order_name]}, but question_order puts its blocks in "
+                    f"the order {sequence}.",
+                    "Make them agree, or give only question_order.",
+                )
         shuffled = {
             b["name"]: [q for q in order if q in b["questions"]] for b in shuffled_blocks
         }

@@ -382,3 +382,22 @@ def test_set_block_order_adds_and_clears_named_orders(tmp_path):
     code, _ = call("--clear")
     assert code == 0
     assert "block_order" not in Survey.git.load(path, sync_coop=False).question_order
+
+
+def test_a_case_whose_block_order_and_question_order_disagree_is_refused(tmp_path):
+    code, result = check(
+        stop_survey(),
+        tmp_path,
+        [
+            {
+                "name": "conflicting",
+                "block_order": {"blocks": ["A", "B"]},
+                "question_order": ["intro", "b1", "a1", "a2", "debrief"],
+                "answers": {"b1": "Yes"},
+                "expected_path": ["intro", "b1", "a1", "a2", "debrief"],
+            }
+        ],
+    )
+    assert code == 2
+    assert result["error"]["code"] == "INVALID_PATH_CASES"
+    assert "'conflicting'" in result["error"]["message"]

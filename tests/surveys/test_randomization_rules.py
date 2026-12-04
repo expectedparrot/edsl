@@ -401,3 +401,15 @@ def test_jump_to_an_unsampled_question_lands_on_the_next_one_asked():
     result = run(survey, {"intro": "go"})
     assert asked(result) == ["intro", "q", "r"]
     assert result.answer["x"] is None
+
+
+@pytest.mark.parametrize("reserved", ["START", "END"])
+def test_blocks_named_like_the_region_edges_get_the_same_jump_checks(reserved):
+    # The jump passes over different blocks depending on the draw, so it is
+    # refused even though a block shares its name with an edge of the region.
+    survey = questionnaire("intro", "e1", "b1", "c1", "debrief")
+    survey.randomize_block_order(
+        "blocks", {reserved: ["e1"], "B": ["b1"], "C": ["c1"]}
+    )
+    with pytest.raises(SurveyError, match="'intro' jumps to 'e1'"):
+        survey.add_rule("intro", "{{ intro.answer }} == 'x'", "e1")

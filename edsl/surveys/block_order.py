@@ -3,6 +3,23 @@
 from .exceptions import SurveyError
 
 
+class _Edge:
+    """The fixed questions before or after an order's region.
+
+    Not a string, so it can never equal a block name.
+    """
+
+    def __init__(self, label):
+        self.label = label
+
+    def __repr__(self):
+        return self.label
+
+
+START = _Edge("START")
+END = _Edge("END")
+
+
 def block_orders(plan):
     """The plan's block orders, each {"name", "blocks", "allowed_orders"}."""
     return plan.get("block_order") or []
@@ -145,14 +162,14 @@ class OrderLayout:
         )
 
     def _place(self, policy, question):
-        """The order's block holding a question, or START/END around it."""
+        """The order's block holding a question, or the START/END edge around it."""
         block = self._block_in(policy, question)
         if block is not None:
             return block
         region = self.regions[policy["name"]]
         if region is None or self.positions[question] < region[0]:
-            return "START"
-        return "END"
+            return START
+        return END
 
     def always_before(self, parent, child):
         """Whether every permitted order asks ``parent`` before ``child``."""
@@ -188,12 +205,12 @@ class OrderLayout:
                 continue
             allowed = policy["allowed_orders"]
             if allowed is None:
-                if (start, end) != ("START", "END"):
+                if (start, end) != (START, END):
                     return False
                 continue
             between = None
             for order in allowed:
-                sequence = ["START", *order, "END"]
+                sequence = [START, *order, END]
                 i, j = sequence.index(start), sequence.index(end)
                 if i > j:
                     return False

@@ -1334,6 +1334,7 @@ class JobService:
         cached_scenario_data: dict | None = None,
         cached_agent_data: dict | None = None,
         cached_task_def: Any = None,
+        cached_interview_def: Any = None,
     ) -> tuple[bool, str | None]:
         """
         Check if a task should be skipped based on survey rules and current answers.
@@ -1351,6 +1352,8 @@ class JobService:
         - cached_scenario_data: Scenario dict for this task
         - cached_agent_data: Agent dict for this task
         - cached_task_def: TaskDefinition for this task
+        - cached_interview_def: InterviewDefinition for this task's interview
+          (read only when the survey shuffles or samples questions)
         """
         # Track fallback operations (when cache not used)
         fallback_ops = {
@@ -1360,6 +1363,7 @@ class JobService:
             "answers": 0,
             "scenario": 0,
             "agent": 0,
+            "interview_def": 0,
         }
 
         # Use cached task_def or fetch
@@ -1523,12 +1527,18 @@ class JobService:
         # early above, so the cost is zero for them. If this becomes a
         # bottleneck, compute the reached questions once per interview in
         # render.py and pass them in.
-        interview_def = self._interviews.get_definition(job_id, interview_id)
-        route = OrderedRoute(
-            survey,
-            order=getattr(interview_def, "question_order", None) or None,
-            unselected=getattr(interview_def, "unselected_questions", None) or (),
-        )
+        order, unselected = None, ()
+        if getattr(survey, "_question_order", {}).get("blocks") or getattr(
+            survey, "_question_sampling", None
+        ):
+            # Only a shuffled or sampled survey needs the interview's own order.
+            interview_def = cached_interview_def
+            if interview_def is None:
+                fallback_ops["interview_def"] = 1
+                interview_def = self._interviews.get_definition(job_id, interview_id)
+            order = getattr(interview_def, "question_order", None) or None
+            unselected = getattr(interview_def, "unselected_questions", None) or ()
+        route = OrderedRoute(survey, order=order, unselected=unselected)
         if not route.reaches(task_def.question_name, combined_answers):
             return True, "Skip rule: the respondent's route does not reach this question"
 
