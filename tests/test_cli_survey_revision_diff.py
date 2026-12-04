@@ -199,3 +199,27 @@ def test_field_direction_distinguishes_removal_from_an_explicit_null():
     assert forward["removed_fields"] == reverse["added_fields"] == ["optional"]
     assert forward["added_fields"] == reverse["removed_fields"] == ["new"]
     assert forward["fields"]["count"] == {"before": 2, "after": None}
+
+
+def test_trace_shared_answer_sheet_across_revisions(tmp_path):
+    path = tmp_path / "intake.ep"
+    def survey(names):
+        return Survey([QuestionFreeText(question_name=n, question_text=n) for n in names])
+
+    old = survey(["visits", "note", "close"])
+    old.add_skip_rule("note", "{{ visits.answer }} < 2")
+    old.git.save(path, sync_coop=False)
+    new = survey(["visits", "note", "extra", "close"])
+    new.add_skip_rule("note", "{{ visits.answer }} < 4")
+    new.add_stop_rule("extra", "{{ extra.answer }} == 'done'")
+    new.git.save(path, sync_coop=False)
+    original = path.read_bytes()
+    answers = {"borderline": {"visits": 2, "extra": "done"}, "regular": {"visits": 4, "extra": "more"}}
+    data = invoke(path, "--routes", json.dumps(answers))["data"]
+    assert data["routes"] == [
+        {"name": "borderline", "before": ["visits", "note", "close"], "after": ["visits", "extra"], "changed": True},
+        {"name": "regular", "before": ["visits", "note", "close"], "after": ["visits", "note", "extra", "close"], "changed": True},
+    ]
+    assert data["changes"] and path.read_bytes() == original
+    bad = invoke(path, "--routes", '{"test":{"typo":1}}', code=5)["error"]
+    assert bad["code"] == "ROUTE_TRACE_FAILED" and "typo" in bad["message"]

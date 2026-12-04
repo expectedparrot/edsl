@@ -1,5 +1,6 @@
 """Replay brief-derived expectations against a local Survey's routing rules."""
 
+import ast
 import json
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,24 @@ class PathSuite(BaseModel):
     cases: list[PathCase] = Field(min_length=1)
 
 
+def _question_sequence(survey, answers, context, routing_inputs):
+    """Ask the navigator for each reachable question using only answers seen so far."""
+    question = survey.next_question(answers=context)
+    while question != EndOfSurvey:
+        name = question.question_name
+        yield name
+        if name in answers:
+            context[f"{name}.answer"] = answers[name]
+        elif name in routing_inputs:
+            raise ValueError(f"Supply an answer for routing input {name!r}.")
+        question = survey.next_question(question, context)
+
+
+def _routing_inputs(survey):
+    names = survey.question_names
+    return {names[i] for rule in survey.rule_collection for i in rule.named_questions_by_index}
+
+
 def _replay(survey, case, routing_inputs):
     context = {f"scenario.{k}": v for k, v in case.scenario.items()}
     context.update({f"agent.{k}": v for k, v in case.agent.items()})
@@ -40,16 +59,10 @@ def _replay(survey, case, routing_inputs):
         }
 
     try:
-        question = survey.next_question()
-        if (
-            question != EndOfSurvey
-            and survey.rule_collection.skip_question_before_running(0, context)
-        ):
-            question = survey.next_question(question, context)
-
-        # Compare the end as a final step; a matching prefix alone cannot pass.
+        sequence = _question_sequence(survey, case.answers, context, routing_inputs)
+        # Check the end as a final step. A matching prefix alone cannot pass.
         for expected in [*case.expected_path, None]:
-            actual = None if question == EndOfSurvey else question.question_name
+            actual = next(sequence, None)
             previous = visited[-1] if visited else None
             if actual is not None:
                 visited.append(actual)
@@ -65,16 +78,6 @@ def _replay(survey, case, routing_inputs):
                     "actual": actual,
                     "message": message,
                 }
-            if actual is None:
-                break
-            if actual in case.answers:
-                context[f"{actual}.answer"] = case.answers[actual]
-            elif actual in routing_inputs:
-                return {
-                    **record,
-                    "message": f"Supply an answer for routing input {actual!r}.",
-                }
-            question = survey.next_question(question, context)
     except Exception as exc:
         return {
             **record,
@@ -112,12 +115,7 @@ def check_question_paths(survey, cases_path: Path):
             EXIT_USAGE,
         )
 
-    names = survey.question_names
-    routing_inputs = {
-        names[index]
-        for rule in survey.rule_collection
-        for index in rule.named_questions_by_index
-    }
+    routing_inputs = _routing_inputs(survey)
     checked = [_replay(survey, case, routing_inputs) for case in suite.cases]
     failures = [case for case in checked if not case["passed"]]
     if failures:
@@ -130,3 +128,39 @@ def check_question_paths(survey, cases_path: Path):
             details=failures,
         )
     output({"passed": len(checked), "cases": checked})
+
+
+def question_routes(survey, definitions, *, known_names=None):
+    """Trace named answer sheets in input order for a fixed questionnaire."""
+    if survey.question_order.get("blocks") or survey.question_sampling:
+        raise ValueError("Question-route rehearsal requires a fixed question order and selection.")
+    if not definitions:
+        raise ValueError("Provide at least one named set of sample answers.")
+    from jinja2.meta import find_undeclared_variables
+    from edsl.utilities.jinja import make_environment
+
+    environment = make_environment()
+    for rule in survey.rule_collection.non_default_rules:
+        if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id in {"randint", "choice", "random", "uniform"}
+               for node in ast.walk(rule.ast_tree)):
+            raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
+        if "{{" in rule.expression and find_undeclared_variables(
+            environment.parse(rule.expression)
+        ) & {"scenario", "agent"}:
+            raise ValueError("This rule needs scenario or agent context. Use check-paths --cases with those inputs.")
+
+    names = set(survey.question_names) if known_names is None else known_names
+    inputs = _routing_inputs(survey)
+    paths = {}
+    for label, answers in definitions.items():
+        if not isinstance(answers, dict):
+            raise ValueError(f"Route {label!r} must map question names to sample answers.")
+        unknown = answers.keys() - names
+        if unknown:
+            raise ValueError(f"Route {label!r} has unknown answer keys: {', '.join(sorted(unknown))}.")
+        try:
+            paths[label] = list(_question_sequence(survey, answers, {}, inputs))
+        except Exception as exc:
+            raise ValueError(f"Route {label!r}: {exc}") from exc
+    return paths

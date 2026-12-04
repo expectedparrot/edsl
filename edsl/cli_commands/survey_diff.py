@@ -6,7 +6,7 @@ import shutil
 
 import click
 
-from edsl.cli_shared import EXIT_VALIDATION, error, output
+from edsl.cli_shared import EXIT_VALIDATION, error, load_json_object, output
 
 
 @click.command(
@@ -28,9 +28,12 @@ from edsl.cli_shared import EXIT_VALIDATION, error, output
     metavar="QUESTION FIELD",
     help="Require exactly these existing question fields to change. Repeat for additional fields. Check the resulting values in changes.",
 )
-def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
+@click.option("--routes", help="Trace the same named sample answers (JSON or file) through both revisions and report each before/after path.")
+def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields, routes):
     """Show what changed in the saved survey definition, including assignment policies.
 
+    Use --routes applicants.json to see which questions each applicant would reach
+    in both versions. The file maps route names to dictionaries of sample answers.
     To find a revision by wording or choices, use ep surveys find-revisions.
     With one package compare the selected revision with its first parent.
     With several packages compare each AFTER_PATH against the same BEFORE_PATH.
@@ -43,9 +46,14 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
     source_path = before_path.resolve()
     comparisons = []
     try:
+        definitions = load_json_object(routes) if routes is not None else None
         with ExitStack() as primary:
             tree = _open_tree(source_path, primary)
             before, master = _read_revision(tree, before_path, start_ref)
+            if definitions is not None:
+                from edsl import Survey
+
+                baseline_survey = Survey.from_dict(master)
             for path in after_paths or (before_path,):
                 with ExitStack() as candidate:
                     target = path.resolve()
@@ -53,6 +61,10 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
                     after, revision = _read_revision(other, path, to_ref)
                     changes = survey_changes(master, revision)
                     comparison = {"after": after, "changed": bool(changes), "changes": changes}
+                    if definitions is not None:
+                        comparison["routes"] = _compare_routes(
+                            baseline_survey, Survey.from_dict(revision), before, after, definitions
+                        )
                     if expected_fields:
                         comparison["field_check"] = _check_changed_fields(changes, expected_fields)
                     comparisons.append(comparison)
@@ -79,6 +91,27 @@ def survey_diff(before_path, after_paths, from_ref, to_ref, expected_fields):
                 details=[data], exit_code=EXIT_VALIDATION,
             )
     output(data)
+
+
+def _compare_routes(baseline, candidate, before, after, definitions):
+    from .survey_paths import question_routes
+
+    # Identifiers that exist in just one version can still appear on a shared answer sheet.
+    names = set(baseline.question_names) | set(candidate.question_names)
+    paths = []
+    for survey, info in ((baseline, before), (candidate, after)):
+        try:
+            paths.append(question_routes(survey, definitions, known_names=names))
+        except ValueError as exc:
+            error(
+                "ROUTE_TRACE_FAILED", f"{info['path']} at {info['ref']}: {exc}",
+                suggestion="Check the sample answers for this revision.", exit_code=EXIT_VALIDATION,
+            )
+    old, new = paths
+    return [
+        {"name": name, "before": old[name], "after": new[name], "changed": old[name] != new[name]}
+        for name in definitions
+    ]
 
 
 def _check_changed_fields(changes, expected_fields):
