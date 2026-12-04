@@ -28,4 +28,15 @@ ep surveys check-paths final.ep --cases paths.json
 
 The edit preserves the rule’s priority, evaluation phase, and destination. If the question has several custom rules, select one using `--when before|after`, `--priority`, or `--match-expression` with the exact old condition. For an after-answer rule, `--next` can change the destination to another question or `EndOfSurvey`. Omit `--output` to update the source package.
 
-The check walks local, question-level skip and stop rules without inference. It compares question names in the survey’s fixed order. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.
+The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. A rule expression that draws a random value can take a different path on a later run.
+
+For a survey that shuffles blocks or questions, or samples questions, the route depends on what each respondent drew. A case can name it with `block_order`, `question_order` (every question, in the order shown), or `sampled_questions`:
+
+```json
+{"cases": [
+  {"name": "B first, declines", "block_order": ["B", "A"], "answers": {"b1": "No"}, "expected_path": ["intro", "b1"]},
+  {"name": "agrees", "answers": {"b1": "Yes"}, "expected_path": ["intro", "a1", "a2", "b1", "debrief"]}
+]}
+```
+
+A case that names nothing must hold in every permitted order. The second case above fails for the order B, A, and the failure reports that `block_order`. With more than 24 permitted orders, a case must name the one it is about, or the command returns a usage error.

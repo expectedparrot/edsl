@@ -2487,10 +2487,6 @@ class Survey(Base):
                 "eligible_questions must follow the survey's declared question order."
             )
 
-        if self.rule_collection.non_default_rules:
-            raise SurveyError(
-                "Question sampling does not yet support custom skip, stop, or jump rules."
-            )
         eligible_set = set(eligible)
         required_set = set(required)
         names_by_index = {index: q.question_name for index, q in enumerate(self.questions)}
@@ -2502,7 +2498,9 @@ class Survey(Base):
                     f"Question sampling does not yet support display group {group_name!r}."
                 )
 
-        for child_index, parents in self.dag().items():
+        from .dag.execution import content_dependencies
+
+        for child_index, parents in content_dependencies(self).items():
             child = names_by_index.get(child_index)
             for parent_index in parents:
                 parent = names_by_index.get(parent_index)
@@ -2571,7 +2569,11 @@ class Survey(Base):
     def _validate_question_order(self, plan: dict) -> None:
         """Validate within-block shuffling and optional whole-block ordering."""
         from .exceptions import SurveyError
-        from .block_order import validate_block_order, validate_order_dependencies
+        from .block_order import (
+            validate_block_order,
+            validate_order_dependencies,
+            validate_order_rules,
+        )
         from .dag.execution import execution_dependencies
 
         version = plan.get("version") if isinstance(plan, dict) else None
@@ -2666,18 +2668,17 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
-        if plan["blocks"] and self.rule_collection.non_default_rules:
-            raise SurveyError(
-                "Question-order blocks do not yet support custom skip, stop, "
-                "or jump rules."
-            )
-
         if version == 2:
             validate_block_order(plan, sequence_names)
             self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:
-            validate_order_dependencies(plan, sequence_names, execution_dependencies(self))
+            validate_order_rules(
+                plan, sequence_names, self.rule_collection, self.question_names
+            )
+            validate_order_dependencies(
+                plan, sequence_names, execution_dependencies(self, written_order=False)
+            )
 
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""

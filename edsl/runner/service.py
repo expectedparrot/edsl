@@ -54,8 +54,9 @@ from .models import (
 # EDSL imports - relative since this module lives inside edsl package
 from ..language_models import LanguageModel
 from ..surveys import Survey
-from ..surveys.base import EndOfSurvey
 from ..surveys.dag.execution import execution_dependencies
+from ..surveys.ordered_route import OrderedRoute
+from ..surveys.block_order import arrange
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -654,7 +655,12 @@ class JobService:
         models = list(job.models)
 
         # Get the DAG from the survey
-        dag = execution_dependencies(survey)
+        # Shuffled surveys ask questions one at a time in each respondent's
+        # order (edges added per interview below), so rule edges in written
+        # order would contradict it.
+        dag = execution_dependencies(
+            survey, written_order=not survey.question_order["blocks"]
+        )
 
         # Get questions from survey
         questions = self._extract_questions(survey)
@@ -1500,64 +1506,26 @@ class JobService:
         if debug:
             print(f"  [skip] Combined answers: {len(combined_answers)} keys")
 
-        # Simulate the survey's navigation from the start to see whether
-        # `question_index` is reached at all. We need a full walk (not a single
-        # 1-step lookahead) because before-rules and after-rules can chain: a
-        # before-rule on question A can jump to D, skipping B and C in between.
-        # Mirrors SurveyNavigator's traversal but only asks "do we visit Q?".
+        # Walk the rules from the start, in this respondent's own order, to see
+        # whether the question is reached at all. A full walk is needed because
+        # rules chain: a before-rule on A can jump to D, passing over B and C.
+        # The order is the interview's planned order when blocks or questions are
+        # shuffled, and written order otherwise; questions left out by sampling
+        # are never on the route.
         #
-        # PERFORMANCE NOTE — O(Q^2) per interview when skip rules exist.
-        # Each task at index Q triggers a walk of up to Q steps. Across the Q
-        # tasks of one interview, total work is ~Q^2 / 2 walk steps. For surveys
-        # WITHOUT user-defined skip rules this code is gated out at render.py
-        # (`_has_skip_rules`) and at service.py:649 (`if not has_skip_rules`),
-        # so the cost is zero. With skip rules:
-        #   - small/medium surveys (<100 Q): negligible (<10 ms per batch)
-        #   - large surveys (1000+ Q with rules): seconds per batch
-        # The walk is correct but un-cached. The intended optimization, when
-        # this becomes a bottleneck, is to compute the set of skipped indices
-        # ONCE per interview in render.py (before the task loop) and pass it
-        # via a new `cached_skipped_indices: frozenset[int]` kwarg, reducing
-        # the per-task check to O(1) and the per-batch cost to O(Q * I).
-        rc = survey.rule_collection
-        pos = 0
-        guard = len(survey.questions) + 1  # cycle guard
-        while guard > 0 and pos < question_index:
-            guard -= 1
-
-            # Does a before-rule at `pos` fire? If yes, follow the FIRST matching
-            # before-rule's next_q (its "jump target"); the questions in
-            # [pos, jump_target) are skipped.
-            jumped = False
-            for rule in rc.applicable_rules(pos, before_rule=True):
-                try:
-                    if rule.evaluate(combined_answers):
-                        pos = rule.next_q
-                        jumped = True
-                        break
-                except Exception:
-                    continue
-
-            if not jumped:
-                # No before-rule fired -> use after-rule navigation from pos
-                # (default rule sends pos -> pos+1).
-                try:
-                    nxt = rc.next_question(pos, combined_answers).next_q
-                except Exception:
-                    nxt = pos + 1
-                pos = nxt
-
-            if pos == EndOfSurvey:
-                return True, "EndOfSurvey reached during navigation"
-            if pos > question_index:
-                return True, f"Skip rule: navigation jumped past {question_index}"
-
-        # We arrived exactly at question_index. One last check: does Q itself
-        # have a before-rule that fires?
-        if pos == question_index and rc.skip_question_before_running(
-            question_index, combined_answers
-        ):
-            return True, "Skip rule evaluated to true before running"
+        # PERFORMANCE NOTE: O(Q^2) per interview when rules exist, since each
+        # task walks up to Q steps. Surveys without user-defined rules return
+        # early above, so the cost is zero for them. If this becomes a
+        # bottleneck, compute the reached questions once per interview in
+        # render.py and pass them in.
+        interview_def = self._interviews.get_definition(job_id, interview_id)
+        route = OrderedRoute(
+            survey,
+            order=getattr(interview_def, "question_order", None) or None,
+            unselected=getattr(interview_def, "unselected_questions", None) or (),
+        )
+        if not route.reaches(task_def.question_name, combined_answers):
+            return True, "Skip rule: the respondent's route does not reach this question"
 
         if debug:
             print(f"  [skip] No skip condition met for {task_def.question_name}")
@@ -4041,35 +4009,31 @@ class JobService:
             # blocks need fresh assignments even in separately submitted jobs.
             seeds_by_unit[assignment_unit] = secrets.randbits(64) if policy else random.getrandbits(64)
         seed = seeds_by_unit[assignment_unit]
-        order = [self._get_question_name(q) for q in questions]
-        positions = {name: i for i, name in enumerate(order)}
+        names = [self._get_question_name(q) for q in questions]
+        present = set(names)
         block_seeds = {}
-        chunks = {}
+        shuffled = {}
         for block in plan["blocks"]:
+            if block["method"] != "permute":
+                continue
             name = block["name"]
-            members = [q for q in block["questions"] if q in positions]
-            chunk = list(members)
-            if block["method"] == "permute":
-                digest = hashlib.sha256(
-                    f"question-order-v1:{seed}:{name}".encode()
-                ).digest()
-                block_seeds[name] = int.from_bytes(digest[:8], "big")
-                random.Random(block_seeds[name]).shuffle(chunk)
-                for original, shuffled in zip(members, chunk):
-                    order[positions[original]] = shuffled
-            chunks[name] = chunk
+            digest = hashlib.sha256(
+                f"question-order-v1:{seed}:{name}".encode()
+            ).digest()
+            block_seeds[name] = int.from_bytes(digest[:8], "big")
+            chunk = [q for q in block["questions"] if q in present]
+            random.Random(block_seeds[name]).shuffle(chunk)
+            shuffled[name] = chunk
 
+        block_order = None
         if policy:
             rng = random.Random(f"whole-block-order-v1:{seed}")
-            block_order = list(policy["blocks"])
             if policy["allowed_orders"] is None:
+                block_order = list(policy["blocks"])
                 rng.shuffle(block_order)
             else:
                 block_order = rng.choice(policy["allowed_orders"])
-            start = min(positions[q] for q in chunks[policy["blocks"][0]])
-            region = [q for name in block_order for q in chunks[name]]
-            order[start : start + len(region)] = region
-        return order, block_seeds
+        return arrange(plan, names, shuffled, block_order), block_seeds
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""

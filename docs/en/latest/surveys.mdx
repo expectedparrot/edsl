@@ -265,7 +265,7 @@ survey.sample_questions(
 )
 ```
 
-The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Custom skip/stop/jump rules and display groups that overlap the eligible pool are rejected. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
+The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Display groups that overlap the eligible pool are rejected. Skip, stop, and jump rules work with sampling: a rule on a question that wasn't sampled never fires, a jump to it lands on the next question asked, and a condition that reads it sees no answer (`None`). So `{{ q.answer }} != 'Yes'` is true for an unsampled `q`, and `{{ q.answer }} == 'No'` is false. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
 Use `ep surveys set-question-sampling` to configure the policy in a saved package and `ep surveys show` to inspect it. The [CLI Guide](/en/latest/cli#create-and-validate-study-objects) has an example.
 ## Randomize question order within blocks
 Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The questions change order inside the block. Surrounding questions keep their positions. `questions_to_randomize` remains the separate setting for answer-option order.
@@ -276,7 +276,7 @@ survey.randomize_question_order(
 )
 ```
 
-V1 preserves the named memory plan and rejects internal piping or memory dependencies, custom skip/stop/jump rules, and instructions between block members. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
+V1 preserves the named memory plan and rejects internal piping or memory dependencies and instructions between block members. Skip, stop, and jump rules follow the rules described in [Rules in randomized surveys](#rules-in-randomized-surveys). Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
 
 ## Randomize whole blocks in one survey
@@ -315,7 +315,28 @@ ep results select --file pilot.ep --column randomization.planned_block_order --c
 
 Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions.
 
-List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Custom skip, stop, and jump rules are currently unsupported with this feature. This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
+List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
+
+## Rules in randomized surveys
+
+Skip, stop, and jump rules work alongside question order, whole-block order, and sampling, as long as each rule means the same thing in every order a respondent can get. EDSL checks this when you randomize and when you add a rule to a randomized survey, and refuses a rule that doesn't.
+
+- **Skip rules** are accepted when every question the condition reads is asked first in every permitted order. Reading a question before the shuffled region is always fine. Reading a question in another moving block is refused unless `allowed_orders` always puts that block first.
+- **Stop rules** are accepted anywhere. The interview ends at that point in the respondent's own order.
+- **Jump rules** are accepted when they pass over the same questions in every order: within the fixed start or end, within a block that moves but isn't shuffled inside, or from before the shuffled region to after it.
+
+```python
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in
+                 ["intro", "uses_product", "a1", "a_why", "b1", "debrief"]])
+survey.add_skip_rule("a_why", "{{ uses_product.answer }} != 'Yes'")    # accepted
+survey.randomize_block_order({"A": ["a1", "a_why"], "B": ["b1"]})
+survey.add_skip_rule("b1", "{{ a1.answer }} == 'No'")
+# SurveyError: 'b1' is skipped based on 'a1', but a permitted order can ask 'b1' first.
+```
+
+A skipped question waits only for the questions its condition reads, so skip rules don't limit which orders are possible.
+
+To check routes through a randomized survey, `ep surveys check-paths --cases` accepts `block_order`, `question_order`, or `sampled_questions` on each case. A case without them must hold in every permitted order, up to 24. Past that, name the order the case is about.
 
 ## Prepare a run
 
