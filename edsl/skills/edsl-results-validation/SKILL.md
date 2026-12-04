@@ -34,7 +34,10 @@ Results file, `ep results sql feedback.ep --query-file analysis.sql --output rep
 can write the table directly. Query `self` and use qualified names such as
 `[answer.rating]` and `[scenario.site]`. Discover the available names with
 `ep results columns --file feedback.ep`. Give report columns their desired
-headings with SQL aliases.
+headings with SQL aliases. If the researcher also needs a headline from a short
+aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
+and check `data.preview.truncated` before drawing conclusions about the whole table.
+The CSV contains every row. An ordinary export receipt omits row values.
 
 For a requested CSV and frequency counts, pass `--count-by HEADER` to `ep results export` or `ep results sql` with `--output`. Use the final header or SQL alias. Read the counts from the receipt so the handoff matches the filtered rows. Use a SQL projection with `COALESCE(NULLIF([answer.field], ''), 'Unspecified') AS label` when the output requires a replacement for a missing value.
 

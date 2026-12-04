@@ -1099,6 +1099,14 @@ or compute a pooled total in the same report.
 ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
 ```
 
+When a colleague needs the CSV and you also need the numbers for a meeting,
+add `--preview-rows N` to the export. This writes the full file and includes its
+first N rows as CSV cell text in `data.preview.rows`. Check `data.preview.truncated`
+before interpreting a preview as the complete table. The default export receipt
+contains the column names, row count and path. Setting `--preview-rows 0` explicitly
+also omits row values. For a preview without saving a
+file, use `--limit N`.
+
 When comparing survey waves, `ep inspect march.ep` reports the number of rows
 with stored and missing agent names. Select the stored name beside the answer.
 

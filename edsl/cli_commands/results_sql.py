@@ -219,6 +219,11 @@ def _column_hint(missing, columns_by_table, file_path):
     help="Write every query row to a CSV file.",
 )
 @click.option(
+    "--preview-rows",
+    type=click.IntRange(min=0),
+    help="With --output, include the first N CSV rows in the receipt while saving every row. Zero omits the preview (default).",
+)
+@click.option(
     "--limit",
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
@@ -226,7 +231,7 @@ def _column_hint(missing, columns_by_table, file_path):
 @click.option("--count-by", metavar="HEADER", help="Count exported CSV rows by an output header or SQL alias (top 20 in receipt).")
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels, count_by,
+    pair, pair_keys, across, levels, count_by, preview_rows,
 ):
     """Query one row per Results record using SQLite, without running inference.
 
@@ -235,6 +240,10 @@ def results_sql(
     use --table followup after.ep --table roster roster.csv and JOIN by ID.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
+
+    To save a report and see its first five rows in the same receipt, use
+    --output report.csv --preview-rows 5. Preview cells contain CSV text,
+    including an empty string for SQL NULL. Use ORDER BY for repeatable order.
 
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
@@ -265,10 +274,14 @@ def results_sql(
         )
     if count_by is not None and not output_path:
         error("USAGE_ERROR", "--count-by requires --output FILE.csv.", exit_code=EXIT_USAGE)
+
+    if preview_rows is not None and not output_path:
+        error("USAGE_ERROR", "--preview-rows requires --output. For a preview without a CSV, use --limit.",
+              exit_code=EXIT_USAGE)
     if output_path and limit is not None:
         error(
             "USAGE_ERROR",
-            "Use LIMIT inside the SQL to restrict a CSV export.",
+            "Use LIMIT inside the SQL to restrict a CSV export. Use --preview-rows to preview a full export.",
             exit_code=EXIT_USAGE,
         )
     names = set()
@@ -328,7 +341,7 @@ def results_sql(
             if len(set(names)) != len(names):
                 raise ValueError("Use unique AS aliases for duplicate output columns.")
             if output_path:
-                receipt = write_csv(output_path, names, cursor, count_by)
+                receipt = write_csv(output_path, names, cursor, count_by, preview_rows=preview_rows)
                 data = {"columns": names, "path": str(output_path), **receipt}
             else:
                 limit = limit or 20
