@@ -122,6 +122,17 @@ def test_excel_badge_padding_precedes_uniqueness_and_preserves_traits(tmp_path):
     assert [a.traits["hours"] for a in agents] == [4.5, 0, 8, 1]
     saved = path.read_bytes()
 
+    raw = [a for a in args if a != "--excel-name-padding"]
+    result = runner.invoke(app, raw + ["--check-only"])
+    assert result.exit_code == 5
+    assert "shows '007'" in json.loads(result.output)["error"]["suggestion"]
+    sheet["A3"] = 8
+    book.save(source)
+    result = runner.invoke(app, raw + ["--check-only"])
+    assert result.exit_code == 0
+    assert "shows '007'" in json.loads(result.output)["warnings"][0]
+
+    sheet["A3"] = 7
     sheet.append(["007", 12])
     book.save(source)
     result = runner.invoke(app, args + ["--output", str(path)])

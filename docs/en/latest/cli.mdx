@@ -410,7 +410,9 @@ the exact source header. Numeric traits such as hours retain their types.
 ep agents create --from-xlsx staff.xlsx --sheet North --name-field Badge --excel-name-padding --require-unique-names --select district --select hours --output north.ep
 ```
 
-The uniqueness check uses the resulting names. If a padded numeric badge
+A uniqueness check on stored Excel names reports an example when a numeric
+badge displays with extra zeros. With `--excel-name-padding`, the uniqueness
+check uses the resulting text names. If a padded numeric badge
 and a text badge both read `004`, the error reports both worksheet rows.
 Formula badges, fractional numbers and numeric formats other than General or a
 string of zeros require a text identifier column. Use `--check-only` in place

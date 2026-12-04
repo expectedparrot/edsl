@@ -125,6 +125,7 @@ def register(agents_group: click.Group) -> None:
             if codebook:
                 kwargs["codebook"] = codebook
 
+            padding_warning = None
             if csv_path:
                 agents = AgentList.from_source("csv", csv_path, validate_rows=True, **kwargs)
                 source = csv_path
@@ -135,14 +136,18 @@ def register(agents_group: click.Group) -> None:
                 if sheet:
                     kwargs["sheet_name"] = sheet
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
-                if excel_name_padding:
-                    from .excel_agent_names import apply_excel_name_padding
+                check_padding = (
+                    require_unique_names and name_field and Path(xlsx_path).suffix.lower() in {".xlsx", ".xlsm"}
+                    and any(type(agent.name) in (int, float) for agent in agents)
+                )
+                if excel_name_padding or check_padding:
+                    from .excel_agent_names import read_excel_name_padding
 
-                    apply_excel_name_padding(agents, xlsx_path, sheet, name_field)
+                    padding_warning = read_excel_name_padding(agents, xlsx_path, sheet, name_field, apply=excel_name_padding)
                 source = xlsx_path
 
             if require_unique_names:
-                _check_respondent_names(agents, name_field or "name", excel=bool(xlsx_path))
+                _check_respondent_names(agents, name_field or "name", excel=bool(xlsx_path), padding_warning=padding_warning)
 
             default_count = sum(agent.instructions.is_default_instruction() for agent in agents)
             summary = {
@@ -155,11 +160,11 @@ def register(agents_group: click.Group) -> None:
                 },
                 "trait_keys": sorted(_trait_keys(agents)),
             }
+            warnings = [padding_warning] if padding_warning else []
             if check_only:
-                output({**summary, "check_only": True})
+                output({**summary, "check_only": True}, warnings=warnings)
                 return
 
-            warnings = []
             destination = Path(output_path)
             if not destination.suffix and output_path != "-":
                 destination = destination.with_suffix(".ep")
@@ -286,7 +291,7 @@ def register(agents_group: click.Group) -> None:
             )
 
 
-def _check_respondent_names(agents, field, *, excel=False):
+def _check_respondent_names(agents, field, *, excel=False, padding_warning=None):
     """Validate the identities on the AgentList that will actually be saved."""
     records_by_name = {}
     missing = []
@@ -310,8 +315,8 @@ def _check_respondent_names(agents, field, *, excel=False):
             "duplicate_names": duplicates,
         }
         suggestion = "Correct the listed source records or choose a different --name-field, then retry."
-        if excel and any(type(dup["name"]) in (int, float) for dup in duplicates):
-            suggestion += " If the badge IDs use leading zeros in Excel, check them with --excel-name-padding."
+        if padding_warning:
+            suggestion = padding_warning
         if excel:
             # The CLI imports row 1 as the header and skips no data rows.
             detail["blank_excel_rows"] = [record + 1 for record in missing]
