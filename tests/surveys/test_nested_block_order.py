@@ -422,7 +422,7 @@ def test_results_record_every_order_as_a_mapping(tmp_path):
     assert record["exposure_order"] == expected
     assert result.answer == {n: f"reply to {n}" for n in NAMES}
 
-    results = Results([result])
+    results = Results(survey=survey, data=[result])
     path = tmp_path / "results.ep"
     results.git.save(path)
     reopened = Results.git.load(path)
