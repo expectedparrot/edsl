@@ -20,6 +20,22 @@ from edsl.cli_shared import (
 from .job_prompt_preview import assigned_interviews
 
 
+def _normalize_numbers(value):
+    # JSON numbers have the same value in forms such as 1 and 1.0. Keep IDs
+    # supplied as strings and booleans distinct, including inside a group label.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {name: _normalize_numbers(item) for name, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize_numbers(item) for item in value]
+    return value
+
+
+def assignment_group_key(values):
+    return json.dumps(_normalize_numbers(values), sort_keys=True, allow_nan=False)
+
+
 def field_value(interview, field):
     source, _, name = field.partition(".")
     if field == "iteration":
@@ -56,22 +72,6 @@ def field_value(interview, field):
     if value is None:
         raise ValueError(f"Assignment field {field!r} is null.")
     return value
-
-
-def _normalize_numbers(value):
-    # JSON numbers have the same value in forms such as 1 and 1.0. Keep IDs
-    # supplied as strings and booleans distinct, including inside a group label.
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, dict):
-        return {name: _normalize_numbers(item) for name, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_normalize_numbers(item) for item in value]
-    return value
-
-
-def assignment_group_key(values):
-    return json.dumps(_normalize_numbers(values), sort_keys=True, allow_nan=False)
 
 
 def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writer):
