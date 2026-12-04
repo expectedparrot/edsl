@@ -477,7 +477,7 @@ Inspect `warnings` from `ep surveys show` or `ep validate` to catch obsolete pin
 
 Use `--clear` to remove the survey's option-randomization settings. See [Surveys](/en/latest/surveys#randomize-answer-option-order) for execution behavior and Python examples.
 
-For model-run studies, configure forward/reverse presentation of linear scales
+For model studies and Humanize web surveys, configure forward/reverse presentation of linear scales
 with `ep surveys set-scale-direction-randomization`. Repeat `--question` for
 each scale; use `--clear` to remove the policy:
 
@@ -486,6 +486,8 @@ ep surveys set-scale-direction-randomization survey.ep --question satisfaction
 ep surveys show survey.ep
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
+
+On the web, each response receives its own draw and retains it when the respondent returns. For model jobs, models share the draw for a given agent, scenario, and iteration. A survey with this policy includes a `scale_direction_results` field in its JSON edit and show receipts. After retrieving human responses, run its example with your Results path. Match the response ID to the direction recorded for your question and the options actually displayed. Older rows can lack a recorded direction.
 
 ### Assign scenarios to their designated agents
 
