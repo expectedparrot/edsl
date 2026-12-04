@@ -372,7 +372,7 @@ ep agents variants people.ep --name 007 \
   --variant '{"name":"007-night","traits":{"shift":"night"}}' -o shift-study.ep
 ```
 
-Both copies inherit the stored configuration of `007`, including instructions, trait categories, codebook and presentation template. Each JSON object (or path to a JSON object) supplies a new name and the fields to change. The copies appear at the end in the order requested. The command validates the whole batch before saving and reports the new names and positions. Use `--index` when a source has no name or when its printed name is ambiguous.
+Both copies inherit the stored configuration of `007`, including instructions, trait categories, codebook and presentation template. Each JSON object (or path to a JSON object) supplies a new name and the fields to change. The copies appear at the end in the order requested. The command validates the whole batch before saving and reports each new name and position, along with the source and variant values for the fields supplied. Use `--index` when a source has no name or when its printed name is ambiguous.
 
 The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.
 

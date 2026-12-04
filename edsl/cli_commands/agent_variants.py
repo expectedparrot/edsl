@@ -6,7 +6,7 @@ from edsl.cli_shared import (
     EXIT_USAGE, EXIT_VALIDATION, error, load_any_object, load_json_object,
     output, raw_output_written, save_edsl_object,
 )
-from .list_edits import named_agent_index, patched_item
+from .list_edits import named_agent_index, patched_item, requested_fields
 from .local_edit import LocalEditCommand
 
 
@@ -21,7 +21,7 @@ from .local_edit import LocalEditCommand
 def variants(path, name, index, specs, output_path):
     """Append named variations of one persona, retaining its other saved settings.
 
-    Each variation starts from the same source. Copies are added in the supplied order.
+    Each variation starts from the same source. The receipt lists each new name, index, and before/after values for its patch.
     """
     if (name is None) == (index is None):
         error("USAGE_ERROR", "Choose one source respondent with --name or --index.", exit_code=EXIT_USAGE)
@@ -45,8 +45,16 @@ def variants(path, name, index, specs, output_path):
                 raise ValueError("Each --variant needs a nonblank string name.")
             if new_name in used:
                 raise ValueError(f"Respondent name {new_name!r} is already in the panel or another variant.")
-            agent, _ = patched_item("AgentList", source, fields)
-            added.append({"name": new_name, "index": len(agents)})
+            agent, recorded = patched_item("AgentList", source, fields)
+            changed = {key: value for key, value in fields.items() if key != "name"}
+            added.append({
+                "name": new_name,
+                "index": len(agents),
+                "patch": {
+                    "before": requested_fields(source, changed),
+                    "after": requested_fields(recorded, changed),
+                },
+            })
             agents.append(agent)
             used.add(new_name)
         saved = save_edsl_object(agents, output_path or path, sync_coop=False)

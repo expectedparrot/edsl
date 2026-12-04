@@ -239,7 +239,12 @@ def test_agent_variants_copy_complete_source_independently(tmp_path, suffix):
     assert result.exit_code == 0, result.output
     receipt = json.loads(result.stdout)["data"]
     assert receipt["source"] == {"name": "007", "index": 1}
-    assert receipt["added"] == [{"name": "late", "index": 2}, {"name": "night", "index": 3}]
+    assert receipt["added"] == [
+        {"name": "late", "index": 2, "patch": {
+            "before": {"instruction": "Use your assigned shift."}, "after": {"instruction": "Use the trial shift."}}},
+        {"name": "night", "index": 3, "patch": {
+            "before": {"traits": {"shift": "day"}}, "after": {"traits": {"shift": "night"}}}},
+    ]
     saved = [a.to_dict(False) for a in AgentList.git.load(out, sync_coop=False)]
     original = source.to_dict(False)
     assert saved == [panel[0].to_dict(False), original, {**original, "name": "late", "instruction": "Use the trial shift."},
