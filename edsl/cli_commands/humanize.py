@@ -916,6 +916,7 @@ def register(humanize: click.Group) -> None:
           ep humanize schema create --survey survey.ep --interview-mode interview=both --text-language interview=spanish --voice-language interview=spanish
           ep humanize schema create --survey survey.ep --logo-asset <asset-uuid> --logo-alt "Acme Research logo"
           ep humanize schema create --survey survey.ep --javascript rating:question.ready=rating.js --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema pilot.json.gz --clear-javascript rating --output public.json
         """
         _validate_logo_flags(
             allow_logo_file=False,
