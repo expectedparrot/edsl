@@ -1768,7 +1768,7 @@ class Coop(CoopFunctionsMixin):
 
         if isinstance(value, FileTree):
             from edsl.file_trees.asset_transport import publish
-            content = publish(value, self, obj_uuid, previous=upload_data.get("file_tree_commit"))
+            content = publish(value, self, obj_uuid)
         else:
             content = value.to_dict()
         json_content = json.dumps(
@@ -7744,8 +7744,9 @@ class Coop(CoopFunctionsMixin):
             if git_repo and object.git.path:
                 # Persist the allocated UUID before transferring assets. Retrying
                 # an interrupted first push updates the same pending object.
-                object.git._write_coop_info({"uuid": response_json["object_uuid"]})
-                object.git._pack_archive()
+                object.git._record_pending_publication(
+                    response_json["object_uuid"], self.url
+                )
             object_dict = publish(object, self, response_json["object_uuid"])
 
         try:

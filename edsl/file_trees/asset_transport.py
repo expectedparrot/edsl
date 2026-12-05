@@ -3,8 +3,6 @@
 import base64
 import hashlib
 import json
-import os
-import shutil
 import re
 import tempfile
 from pathlib import Path
@@ -12,7 +10,7 @@ from uuid import UUID
 
 from edsl.base import git_package as git
 from edsl.scenarios import FileStore
-from .persistence import asset_directory, _check_format, _read
+from .persistence import asset_directory, check_content, parse_entries, _check_format
 
 
 def checksums(path):
@@ -61,11 +59,10 @@ def revision_assets(work, ref):
         manifest = git.read_json_at_ref(work, "manifest.json", commit)
         _check_format(manifest)
         if manifest["format_version"] == 2:
-            entries = git.read_json_at_ref(work, "tree.json", commit)["files"]
-            for pointer in entries.values():
-                if pointer != "text":
-                    check_digest(pointer)
-                    digests.add(pointer)
+            index = git.read_json_at_ref(work, "tree.json", commit)
+            for entry in parse_entries(index).values():
+                if not entry.get("text"):
+                    digests.add(entry["sha256"])
     return sorted(digests)
 
 
@@ -126,55 +123,14 @@ def download(coop, uuid, digest, destination):
         staged.replace(destination)
 
 
-_IMAGE_SUFFIXES = {
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-    ".avif",
-    ".svg",
-    ".bmp",
-    ".ico",
-}
+def publish(tree, coop, uuid):
+    """Upload the files, then return the JSON the caller publishes to Coop.
 
-
-def _preview_files(tree, uploaded, stage, coop, uuid):
-    """Expose revision-local sources by digest so opening a page needs no Git clone."""
-    roots = {
-        name
-        for name in tree
-        if "/" not in name and Path(name).suffix.lower() in {".md", ".markdown"}
-    }
-    files = []
-    for name, value in tree.items():
-        content = value.encode("utf-8") if isinstance(value, str) else value
-        entry = {"path": name, "size": len(content)}
-        files.append(entry)
-        kind = "asset"
-        if name in roots:
-            if isinstance(value, str):
-                kind = "markdown"
-            else:
-                try:
-                    content.decode("utf-8")
-                except UnicodeDecodeError:
-                    pass  # Opaque .md files are downloadable without a text preview.
-                else:
-                    kind = "markdown"
-        elif roots and Path(name).suffix.lower() in _IMAGE_SUFFIXES:
-            kind = "image"
-        digest = hashlib.sha256(content).hexdigest()
-        if digest not in uploaded:
-            stage.write_bytes(content)
-            upload(coop, uuid, stage, digest)
-            uploaded.add(digest)
-        entry[kind] = digest
-    return files
-
-
-def publish(tree, coop, uuid, *, previous=None):
-    """Upload immutable assets before the caller publishes this small JSON manifest."""
+    That JSON is the published commit's ``tree.json`` (``files`` and
+    ``directories``) plus the skill's name and description, if any. Readers
+    and the object page fetch each file by its ``sha256``. History stays in
+    the owner's package and their Coop Git repo.
+    """
     work = tree.git.worktree_path
     with tempfile.TemporaryDirectory() as tmp:
         if work is None:
@@ -189,47 +145,37 @@ def publish(tree, coop, uuid, *, previous=None):
             raise ValueError(
                 "Check out the selected revision before publishing a FileTree"
             )
-        if previous:
-            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", previous):
-                raise ValueError("Invalid published FileTree commit")
-            try:
-                git.git(work, "merge-base", "--is-ancestor", previous, commit)
-            except git.GitPackageError as exc:
-                raise ValueError(
-                    "Published FileTree history diverged. Pull and reconcile the revisions before pushing."
-                ) from exc
+        index = git.read_json_at_ref(work, "tree.json", commit)
+        entries = parse_entries(index)
         store = asset_directory(work)
         hints = store.parent / "sources.json"
         sources = json.loads(hints.read_text()) if hints.exists() else {}
+        # Every revision's binary files, so the owner's history can show them.
         uploaded = set(revision_assets(work, commit))
         for digest in sorted(uploaded):
             upload(coop, uuid, store / digest, digest, sources.get(digest))
-        bundle = Path(tmp) / "history.bundle"
-        git.git(work, "bundle", "create", str(bundle), "HEAD")
-        digest, _ = checksums(bundle)
-        upload(coop, uuid, bundle, digest)
-        preview = {
-            "directories": list(tree.directories),
-            "files": _preview_files(
-                tree, uploaded, Path(tmp) / "preview-asset", coop, uuid
-            ),
+        # Git holds text by path, so the current text files are uploaded here.
+        stage = Path(tmp) / "text"
+        for name, entry in entries.items():
+            if entry.get("text") and entry["sha256"] not in uploaded:
+                stage.write_bytes(tree[name].encode("utf-8"))
+                upload(coop, uuid, stage, entry["sha256"])
+                uploaded.add(entry["sha256"])
+        published = {
+            "edsl_class_name": "FileTree",
+            "file_tree_format": 2,
+            "directories": index["directories"],
+            "files": entries,
         }
         if "SKILL.md" in tree:
             try:
                 metadata = tree.skill_metadata()
-                preview["skill"] = {
+                published["skill"] = {
                     key: metadata[key] for key in ("name", "description")
                 }
             except ValueError:
                 pass
-        return {
-            "preview": preview,
-            "edsl_class_name": "FileTree",
-            "file_tree_format": 2,
-            "commit": commit,
-            "history": digest,
-            "branch": git.current_branch(work),
-        }
+        return published
 
 
 def hydrate(work, coop, uuid, refs="HEAD"):
@@ -237,71 +183,31 @@ def hydrate(work, coop, uuid, refs="HEAD"):
         download(coop, uuid, digest, asset_directory(work) / digest)
 
 
-def restore(manifest, coop, uuid, destination):
-    """Rebuild a portable package from the owner's published branch and its assets."""
+def receive(published, coop, uuid):
+    """The published revision as an unsaved FileTree, like any other pulled object."""
     from .file_tree import FileTree
 
+    try:
+        entries = parse_entries(published)
+    except ValueError:
+        raise ValueError(
+            "This FileTree was published in an older format. Push it again."
+        ) from None
+    files = {}
     with tempfile.TemporaryDirectory() as tmp:
-        bundle, work = Path(tmp) / "history.bundle", Path(tmp) / "repo"
-        download(coop, uuid, manifest["history"], bundle)
-        git.init_package(work)
-        git.git(work, "fetch", "--no-tags", str(bundle), "HEAD")
-        commit = git.resolve_commit(work, "FETCH_HEAD")
-        if commit != manifest["commit"]:
-            raise ValueError("FileTree bundle does not match the published revision")
-        branch = manifest.get("branch") or "main"
-        git.git(work, "check-ref-format", "--branch", branch)
-        check_checkout(work, commit)
-        git.git(
-            work,
-            "-c",
-            f"core.hooksPath={os.devnull}",
-            "checkout",
-            "-B",
-            branch,
-            commit,
-            env={
-                **os.environ,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_ATTR_NOSYSTEM": "1",
-            },
-        )
-        hydrate(work, coop, uuid)
-        _read(work, commit)
-        git.pack_package_archive(work, destination, package_suffix=".ep")
-    return FileTree.git.load(destination, sync_coop=False)
-
-
-def receive(manifest, coop, uuid):
-    # load() unpacks an independent worktree, so callers can keep using the
-    # returned object after the transfer archive has been discarded.
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = restore(manifest, coop, uuid, Path(tmp) / "snapshot.ep")
-    tree.git.path = None
-    tree.git._write_coop_info({"uuid": str(uuid)})
-    return tree
-
-
-def merge_published(accessor, latest):
-    from .persistence import _refresh
-
-    work = accessor._bound_worktree_path()
-    git.ensure_clean(work, "pull")
-    git.git(work, "fetch", str(latest.git.worktree_path), latest.git.commit)
-    if git.head_commit(work) != latest.git.commit:
-        git.git(work, "merge-base", "--is-ancestor", "HEAD", latest.git.commit)
-
-        source = asset_directory(latest.git.worktree_path)
-        dest = asset_directory(work)
-        for digest in revision_assets(work, latest.git.commit):
-            dest.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / digest, dest / digest)
-        git.git(work, "merge", "--ff-only", latest.git.commit)
-    _refresh(accessor._instance, _read(work, "HEAD"))
-    accessor.commit = git.head_commit(work)
-    accessor._pack_archive()
-    return {"status": "ok", "commit": accessor.commit, "path": str(accessor.path)}
+        for name, entry in entries.items():
+            staged = Path(tmp) / entry["sha256"]
+            download(coop, uuid, entry["sha256"], staged)
+            content = staged.read_bytes()
+            check_content(name, entry, content)
+            files[name] = content.decode("utf-8") if entry.get("text") else content
+    return FileTree(
+        files,
+        directories=published["directories"],
+        executables=[
+            name for name, entry in entries.items() if entry.get("executable")
+        ],
+    )
 
 
 def hydrate_clone(work, url):
@@ -315,8 +221,6 @@ def hydrate_clone(work, url):
         raise ValueError(
             "This Git remote contains FileTree pointers. Clone the Coop object or copy its portable .ep package to obtain the assets."
         )
+    # The committed coop_info.json carries the binding, as for other types.
     if uuid:
         hydrate(work, Coop(), uuid, "--all")
-        (work / ".git" / "edsl-filetree-coop.json").write_text(
-            json.dumps({"uuid": uuid})
-        )

@@ -4362,7 +4362,9 @@ class TestHumanizeCli:
                         (None, ["fare"], []), (None, ["payment"], [])]
         assert layout["page_count"] == len(expected)
         assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
-        assert layout["assistant"] == {
+        assistant = layout["assistant"].copy()
+        assert "pages[].assistant" in assistant.pop("question_override_scope")
+        assert assistant == {
             "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
             "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
         }
@@ -5760,6 +5762,44 @@ class TestHumanizeCli:
         assert schema["questions"]["feedback"]["javascript"] == {
             "hooks": {"question.ready": "ep.log('shown');\n"}
         }
+
+    def test_humanize_schema_create_clears_only_selected_scripts(self, tmp_path):
+        from edsl import QuestionFreeText, Survey
+
+        names = ["crossing", "reason", "board"]
+        survey = Survey([QuestionFreeText(question_name=name, question_text=name) for name in names])
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(survey.to_dict()))
+        pilot = {
+            "survey": {"custom_css": ".edsl-question-text { color: navy; }"},
+            "questions": {
+                name: {"optional": True, "javascript": {"hooks": {"question.ready": f"ep.log('{name}');"}}}
+                for name in names
+            },
+        }
+        source = tmp_path / "pilot.json.gz"
+        original = gzip.compress(json.dumps(pilot).encode())
+        source.write_bytes(original)
+        output = tmp_path / "public.json"
+        args = [
+            "humanize", "schema", "create", "--survey", str(survey_path),
+            "--base-schema", str(source), "--output", str(output),
+            "--clear-javascript", "crossing", "--clear-javascript", "reason",
+        ]
+        result = CliRunner().invoke(cli_module.app, args)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["status"] == "ok"
+        assert source.read_bytes() == original
+        for name in ("crossing", "reason"):
+            pilot["questions"][name]["javascript"] = None
+        assert json.loads(output.read_text()) == pilot
+
+        saved = output.read_bytes()
+        result = CliRunner().invoke(cli_module.app, args + ["--clear-javascript", "misspelled"])
+        assert result.exit_code == cli_module.EXIT_VALIDATION, result.output
+        assert "misspelled" in json.loads(result.output)["error"]["message"]
+        assert output.read_bytes() == saved
 
     def test_humanize_schema_create_javascript_on_compute_fails_validation(self, tmp_path):
         script_path = tmp_path / "total.js"

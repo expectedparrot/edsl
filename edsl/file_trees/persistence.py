@@ -31,6 +31,45 @@ def _text_path(name):
     return "text/" + "/".join("%2E" + p[1:] if p.startswith(".") else p for p in parts)
 
 
+_ENTRY_KEYS = {"sha256", "size", "text", "executable"}
+
+
+def parse_entries(index):
+    """The validated ``files`` of a format 2 ``tree.json`` or published FileTree.
+
+    Each path maps to ``{"sha256", "size"}``, plus ``"text": true`` for a
+    readable text file and ``"executable": true`` for an executable one.
+    """
+    from .file_tree import validate_path
+
+    files = index.get("files")
+    if not isinstance(files, dict) or not isinstance(index.get("directories"), list):
+        raise ValueError("Expected a FileTree index with files and directories")
+    for name, entry in files.items():
+        validate_path(name)
+        if not (
+            isinstance(entry, dict)
+            and set(entry) <= _ENTRY_KEYS
+            and isinstance(entry.get("sha256"), str)
+            and re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+            and isinstance(entry.get("size"), int)
+            and not isinstance(entry["size"], bool)
+            and entry["size"] >= 0
+            and entry.get("text", True) is True
+            and entry.get("executable", True) is True
+        ):
+            raise ValueError(f"Invalid FileTree entry for {name!r}")
+    return files
+
+
+def check_content(name, entry, content):
+    if (
+        len(content) != entry["size"]
+        or hashlib.sha256(content).hexdigest() != entry["sha256"]
+    ):
+        raise ValueError(f"FileTree content mismatch for {name!r}")
+
+
 def _check_format(manifest):
     if manifest.get("format") != _FORMAT or manifest.get("format_version") not in (
         1,
@@ -59,15 +98,18 @@ def _write(path, tree):
     entries = {}
     for name in tree:
         value = tree[name]
+        content = value.encode("utf-8") if isinstance(value, str) else value
+        digest = hashlib.sha256(content).hexdigest()
+        entry = entries[name] = {"sha256": digest, "size": len(content)}
+        if name in tree.executables:
+            entry["executable"] = True
         if isinstance(value, str):
-            entries[name] = "text"
+            entry["text"] = True
             dest = path / _text_path(name)
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as stream:
-                stream.write(value.encode("utf-8"))
+                stream.write(content)
         else:
-            digest = hashlib.sha256(value).hexdigest()
-            entries[name] = digest
             if name in tree._asset_sources:
                 sources[digest] = tree._asset_sources[name]
             dest = asset_directory(path) / digest
@@ -80,11 +122,7 @@ def _write(path, tree):
     if sources:
         sources_path.write_text(json.dumps(sources), encoding="utf-8")
 
-    index = {
-        "files": entries,
-        "directories": list(tree.directories),
-        "executables": sorted(tree.executables),
-    }
+    index = {"files": entries, "directories": list(tree.directories)}
     (path / "tree.json").write_text(
         json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -107,7 +145,7 @@ def _write(path, tree):
 
 
 def _read(path, ref):
-    from .file_tree import FileTree, validate_path
+    from .file_tree import FileTree
 
     if not ref or ref.startswith("-"):
         raise ValueError("Expected a Git revision")
@@ -124,24 +162,44 @@ def _read(path, ref):
         gitpkg.git(path, "archive", "--format=zip", "-0", "-o", str(archive), commit)
         with zipfile.ZipFile(archive) as snapshot:
             index = json.loads(snapshot.read("tree.json"))
-            for name, pointer in index["files"].items():
-                validate_path(name)
-                if pointer == "text":
-                    files[name] = snapshot.read(_text_path(name)).decode("utf-8")
-                elif isinstance(pointer, str) and re.fullmatch("[a-f0-9]{64}", pointer):
-                    if pointer not in blobs:
-                        if manifest["format_version"] == 1:
-                            content = snapshot.read("blobs/" + pointer)
-                        else:
-                            content = (asset_directory(path) / pointer).read_bytes()
-                        if hashlib.sha256(content).hexdigest() != pointer:
-                            raise ValueError(
-                                f"FileTree blob hash mismatch for {name!r}"
-                            )
-                        blobs[pointer] = content
-                    files[name] = blobs[pointer]
+            if manifest["format_version"] == 1:
+                return _read_version_1(snapshot, index)
+            entries = parse_entries(index)
+            for name, entry in entries.items():
+                if entry.get("text"):
+                    content = snapshot.read(_text_path(name))
                 else:
-                    raise ValueError(f"Invalid FileTree pointer for {name!r}")
+                    digest = entry["sha256"]
+                    if digest not in blobs:
+                        blobs[digest] = (asset_directory(path) / digest).read_bytes()
+                    content = blobs[digest]
+                check_content(name, entry, content)
+                files[name] = content.decode("utf-8") if entry.get("text") else content
+    return FileTree(
+        files,
+        directories=index["directories"],
+        executables=[
+            name for name, entry in entries.items() if entry.get("executable")
+        ],
+    )
+
+
+def _read_version_1(snapshot, index):
+    """Version 1 kept blobs in Git and mapped each path to "text" or a digest."""
+    from .file_tree import FileTree, validate_path
+
+    files = {}
+    for name, pointer in index["files"].items():
+        validate_path(name)
+        if pointer == "text":
+            files[name] = snapshot.read(_text_path(name)).decode("utf-8")
+        elif isinstance(pointer, str) and re.fullmatch("[a-f0-9]{64}", pointer):
+            content = snapshot.read("blobs/" + pointer)
+            if hashlib.sha256(content).hexdigest() != pointer:
+                raise ValueError(f"FileTree blob hash mismatch for {name!r}")
+            files[name] = content
+        else:
+            raise ValueError(f"Invalid FileTree pointer for {name!r}")
     return FileTree(
         files, directories=index["directories"], executables=index["executables"]
     )
@@ -180,37 +238,36 @@ def _refresh(instance, loaded):
 
 
 class FileTreeAccessor(GitBackedInstanceAccessor):
-    def _coop_info_path(self):
-        return self._bound_worktree_path() / ".git" / "edsl-filetree-coop.json"
+    def _pending_path(self):
+        # Under .git: packed into the .ep, never committed.
+        return self._bound_worktree_path() / ".git" / "edsl-filetree-pending.json"
 
-    def _read_coop_info(self):
-        if self.worktree_path is None:
+    def _record_pending_publication(self, uuid, server):
+        """Remember the object a first push allocated, so a retry continues it."""
+        self._pending_path().write_text(json.dumps({"uuid": uuid, "server": server}))
+        self._pack_archive()
+
+    def _read_pending_publication(self, client):
+        from edsl.coop.exceptions import CoopServerResponseError
+
+        path = self._pending_path()
+        if not path.is_file():
             return None
-        binding = super()._read_coop_info()
-        if binding is None:
-            legacy = self.worktree_path / "coop_info.json"
-            return json.loads(legacy.read_text()) if legacy.is_file() else None
-        return binding
+        pending = json.loads(path.read_text())
+        if pending.get("server") != client.url:
+            return None  # Allocated on another Coop server.
+        try:
+            client.get_metadata(pending["uuid"])
+        except CoopServerResponseError as exc:
+            if exc.status_code != 404:
+                raise
+            path.unlink()  # Deleted on Coop: start a fresh first push.
+            return None
+        return pending
 
     def _coop_pull_if_remote_updated(self, **kwargs):
         # Opening a portable package is always local. ep pull syncs explicitly.
         return None
-
-    def _save_overwriting_package(self, path, *, message="", coop_info=None):
-        if self.worktree_path is None:
-            return super()._save_overwriting_package(
-                path, message=message, coop_info=coop_info
-            )
-        self.path = self._spec.normalize_path(path)
-        if coop_info:
-            self._write_coop_info(coop_info)
-        self._pack_archive()
-        return {
-            "status": "ok",
-            "path": str(self.path),
-            "commit": self.commit,
-            "branch": self.current_branch,
-        }
 
     def push(self, remote=None, branch=None, token=None, path=None):
         from .asset_transport import revision_assets
@@ -246,7 +303,26 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
 
         client = Coop(url=expected_parrot_url)
         binding = self._read_coop_info()
-        if binding:
+        pending = None if binding else self._read_pending_publication(client)
+        if pending:
+            # An interrupted first push: nothing was published yet, so there
+            # is no update time to check. Files Coop already has are skipped.
+            receipt = client.patch(
+                pending["uuid"],
+                description=description,
+                alias=alias,
+                value=self._instance,
+                visibility=visibility,
+                git_repo=True,
+            )
+            binding = {"uuid": pending["uuid"], **dict(receipt)}
+        elif binding:
+            remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
+            if self._coop_remote_is_newer(remote, binding):
+                raise ValueError(
+                    "Coop has a newer version of this FileTree than this package. "
+                    "Run ep pull, then push again."
+                )
             receipt = client.patch(
                 binding["uuid"],
                 description=description,
@@ -267,12 +343,19 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
                     git_repo=True,
                 )
             )
+        # Coop's update time after this publish, for the next push's check.
+        # Commit the binding with it, as other types do, so it reaches origin.
+        binding.update(self._remote_coop_info(expected_parrot_url, coop_info=binding))
         self._write_coop_info(binding)
-        self._pack_archive()
+        self._pending_path().unlink(missing_ok=True)
+        gitpkg.record_object_uuid(self._bound_worktree_path())
+        commit_info = self._commit_package_changes(
+            message or "Update Coop info for FileTree"
+        )
         result = {
             "status": "ok",
-            "commit": self.commit,
-            "branch": self.current_branch,
+            "commit": commit_info["commit"],
+            "branch": commit_info["branch"],
             "coop_info": binding,
         }
         url = binding.get("git_remote_url")
@@ -289,8 +372,9 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
         return result
 
     def coop_pull(self, *, expected_parrot_url=None, message=""):
+        """Fast-forward from the owner's Git repo when this package has one,
+        then commit Coop's current revision if it differs, as other types do."""
         from edsl.coop import Coop
-        from .asset_transport import merge_published
 
         if self.path is None:
             raise ValueError("Save this FileTree before pulling changes")
@@ -299,13 +383,26 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
             self.worktree_path = saved.git.worktree_path
             self.commit = saved.git.commit
             self.current_branch = saved.git.current_branch
+            _refresh(self._instance, saved)
             binding = self._read_coop_info()
             if not binding:
                 raise ValueError("This FileTree has no Coop object")
+            if gitpkg.REMOTE_NAME in self.remotes():
+                self.pull(remote=gitpkg.REMOTE_NAME)
+                # The pull may bring a newer coop_info.json from another copy.
+                binding = self._read_coop_info() or binding
+            remote = self._remote_coop_info(expected_parrot_url, coop_info=binding)
             latest = Coop(url=expected_parrot_url).pull(
                 binding["uuid"], expected_object_type="file_tree"
             )
-            return merge_published(self, latest)
+            _refresh(self._instance, latest)
+            binding.update(remote)
+            # One commit with the new files and the refreshed binding.
+            return self._save_overwriting_package(
+                self.path,
+                message=message or "Coop pull FileTree",
+                coop_info=binding,
+            )
 
     @staticmethod
     def _write_lock(destination):
@@ -326,15 +423,31 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
     def _save_locked(self, destination, message="", *, sync_coop):
         # Reload from disk while holding the writer lock so all saves append
         # to the latest package, including changes made by another process.
-        if (
-            self.path is None
-            and self.worktree_path is not None
-            and not destination.exists()
-        ):
-            self.path = destination
-            self._pack_archive()
-        self.worktree_path = None
-        return super().save(destination, message=message, sync_coop=sync_coop)
+        previous = (self.path, self.worktree_path, self.commit, self.current_branch)
+        try:
+            if (
+                self.path is None
+                and self.worktree_path is not None
+                and not destination.exists()
+            ):
+                self.path = destination
+                self._pack_archive()
+            self.worktree_path = None
+            result = super().save(destination, message=message, sync_coop=sync_coop)
+        except BaseException:
+            failed_worktree = self.worktree_path
+            self.path, self.worktree_path, self.commit, self.current_branch = previous
+            if failed_worktree is not None and failed_worktree != self.worktree_path:
+                shutil.rmtree(failed_worktree, ignore_errors=True)
+            raise
+
+        # These are accessor-owned temporary copies, not the source files or
+        # the public package. Keep the old binding until the replacement saves
+        # successfully, then release it even when the snapshot was unchanged.
+        previous_worktree = previous[1]
+        if previous_worktree is not None and previous_worktree != self.worktree_path:
+            shutil.rmtree(previous_worktree, ignore_errors=True)
+        return result
 
 
 def file_tree_git():

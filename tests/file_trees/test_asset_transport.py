@@ -30,7 +30,13 @@ class Reply(dict):
         return self
 
 
-def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypatch):
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_publish_keeps_history_assets_and_readers_receive_the_current_revision(
+    tmp_path, monkeypatch
+):
     backend = {}
     owner, reader = MemoryCoop(True, backend), MemoryCoop(False, backend)
     uuid = str(uuid4())
@@ -53,39 +59,89 @@ def test_shared_clone_hydrates_old_images_and_skips_reuploads(tmp_path, monkeypa
         tree.save(package)
         return tree
 
-    first = save(b"first")
-    first_commit = first.git.commit
-    first_manifest = transfer.publish(first, owner, uuid)
+    transfer.publish(save(b"first"), owner, uuid)
     second = save(b"second")
     manifest = transfer.publish(second, owner, uuid)
-    assert manifest["commit"] == second.git.commit
-    assert manifest["preview"]["files"] == [
-        {
-            "path": "chart.png",
-            "size": 6,
-            "image": hashlib.sha256(b"second").hexdigest(),
-        },
-        {
-            "path": "post.md",
-            "size": len(second["post.md"]),
-            "markdown": hashlib.sha256(second["post.md"].encode()).hexdigest(),
-        },
-    ]
-    with pytest.raises(ValueError, match="diverged"):
-        transfer.publish(first, owner, uuid, previous=second.git.commit)
-    assert writes.count(uuid + "/" + hashlib.sha256(b"first").hexdigest()) == 1
-    clone = tmp_path / "bob.ep"
-    restored = transfer.restore(manifest, reader, uuid, clone)
-    assert restored["chart.png"] == b"second"
-    older = transfer.restore(first_manifest, reader, uuid, tmp_path / "first.ep")
-    assert older.git.commit == first_commit
-    transfer.merge_published(older.git, restored)
-    assert older["chart.png"] == b"second"
-    backend.clear()
-    assert FileTree.git.load(clone, ref=first_commit)["chart.png"] == b"first"
+    post = second["post.md"].encode()
+    # The published JSON is the commit's tree.json plus the format markers.
+    assert set(manifest) == {
+        "edsl_class_name",
+        "file_tree_format",
+        "files",
+        "directories",
+    }
+    assert manifest["files"] == {
+        "chart.png": {"sha256": sha(b"second"), "size": 6},
+        "post.md": {"sha256": sha(post), "size": len(post), "text": True},
+    }
+    committed = git.read_json_at_ref(second.git.worktree_path, "tree.json", "HEAD")
+    assert committed == {"files": manifest["files"], "directories": []}
+    # Each asset is uploaded once, the replaced image stays for the owner's
+    # history, and nothing else (no history bundle) is uploaded.
+    assert sorted(writes) == sorted(
+        f"{uuid}/{digest}" for digest in (sha(b"first"), sha(b"second"), sha(post))
+    )
+    received = transfer.receive(manifest, reader, uuid)
+    assert dict(received) == {"chart.png": b"second", "post.md": second["post.md"]}
+    assert received.git.worktree_path is None
 
 
-def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch):
+def test_reader_copy_keeps_opaque_text_executables_and_empty_directories(
+    tmp_path, monkeypatch
+):
+    backend = {}
+    uuid = str(uuid4())
+    monkeypatch.setattr(
+        FileStore,
+        "upload_to_signed_url",
+        staticmethod(lambda url, stream, **kw: backend.update({url: stream.read()})),
+    )
+    monkeypatch.setattr(
+        FileStore,
+        "download_from_signed_url",
+        staticmethod(lambda url, dest: dest.write(backend[url])),
+    )
+    tree = FileTree(
+        {
+            "SKILL.md": "---\nname: demo\ndescription: Demo\n---\n",
+            "run.sh": "#!/bin/sh\necho hi\n",
+            "runs/job.json": b'{"kept": "opaque"}',
+            "copy.json": b'{"kept": "opaque"}',
+        },
+        directories=["empty"],
+        executables=["run.sh"],
+    )
+    tree.save(tmp_path / "skill.ep")
+    manifest = transfer.publish(tree, MemoryCoop(True, backend), uuid)
+    assert manifest["files"]["run.sh"]["executable"] is True
+    assert "text" not in manifest["files"]["runs/job.json"]
+    assert manifest["skill"] == {"name": "demo", "description": "Demo"}
+    received = transfer.receive(manifest, MemoryCoop(False, backend), uuid)
+    assert received["runs/job.json"] == b'{"kept": "opaque"}'
+    assert received["copy.json"] == b'{"kept": "opaque"}'
+    assert isinstance(received["run.sh"], str)
+    assert received.executables == frozenset({"run.sh"})
+    assert "empty" in received.directories
+
+
+@pytest.mark.parametrize(
+    "published",
+    [
+        {"preview": {"files": [{"path": "a.txt", "size": 1, "asset": "b" * 64}]}},
+        {"files": {"a.txt": "text"}, "directories": []},
+        {
+            "files": {"a.txt": {"sha256": "b" * 64, "size": 1, "kind": "x"}},
+            "directories": [],
+        },
+        {"files": {"../a.txt": {"sha256": "b" * 64, "size": 1}}, "directories": []},
+    ],
+)
+def test_receive_rejects_older_and_malformed_publications(published):
+    with pytest.raises(ValueError, match="Push it again"):
+        transfer.receive(published, MemoryCoop(False, {}), str(uuid4()))
+
+
+def test_publish_uploads_every_current_file_by_digest(tmp_path, monkeypatch):
     tree = FileTree(
         {
             "README.MARKDOWN": "![diagram](figures/diagram.svg)",
@@ -104,35 +160,25 @@ def test_root_documents_and_text_images_publish_by_digest(tmp_path, monkeypatch)
         staticmethod(lambda url, stream, **kwargs: assets.update({url: stream.read()})),
     )
     manifest = transfer.publish(tree, MemoryCoop(True, assets), uuid)
-    entries = {entry["path"]: entry for entry in manifest["preview"]["files"]}
-    for name, field in [
-        ("README.MARKDOWN", "markdown"),
-        ("second.md", "markdown"),
-        ("figures/diagram.svg", "image"),
-    ]:
-        data = assets[f"{uuid}/{entries[name][field]}"]
-        assert hashlib.sha256(data).hexdigest() == entries[name][field]
-    assert manifest["preview"]["directories"] == ["empty", "figures", "notes"]
-    for path in ("notes/nested.md", "opaque.md"):
-        digest = entries[path]["asset"]
-        value = tree[path]
-        assert assets[f"{uuid}/{digest}"] == (
-            value.encode() if isinstance(value, str) else value
-        )
+    assert manifest["directories"] == ["empty", "figures", "notes"]
+    assert set(manifest["files"]) == set(tree)
+    for name, entry in manifest["files"].items():
+        value = tree[name]
+        content = value.encode() if isinstance(value, str) else value
+        assert assets[f"{uuid}/{entry['sha256']}"] == content
+        assert entry.get("text", False) is isinstance(value, str)
 
 
-def test_corrupt_transfer_leaves_destination_intact(tmp_path, monkeypatch):
+def test_corrupt_transfer_is_rejected(monkeypatch):
     uuid = str(uuid4())
     monkeypatch.setattr(
         FileStore,
         "download_from_signed_url",
         staticmethod(lambda url, dest: dest.write(b"bad")),
     )
-    out = tmp_path / "wrong.ep"
-    out.write_bytes(b"previous")
+    manifest = {"files": {"a.bin": {"sha256": "a" * 64, "size": 3}}, "directories": []}
     with pytest.raises(ValueError, match="hash mismatch"):
-        transfer.restore({"history": "a" * 64}, MemoryCoop(False, {}), uuid, out)
-    assert out.read_bytes() == b"previous"
+        transfer.receive(manifest, MemoryCoop(False, {}), uuid)
 
 
 def test_offloaded_input_is_resolved_only_on_content_access(monkeypatch, tmp_path):
@@ -186,25 +232,76 @@ def test_v1_package_remains_readable_after_next_save(tmp_path):
     assert FileTree.load(path)["asset"] == b"new"
 
 
+def test_pull_keeps_the_binding_another_copy_pushed(tmp_path, monkeypatch):
+    """Two owner copies share a Git remote. Pulling one must keep the newer
+    coop_info.json the other committed, not restore its own older binding."""
+    import shutil
+    import subprocess
+    from edsl.coop import Coop
+
+    uuid = str(uuid4())
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    files = {"post.md": "# Post\n"}
+
+    first, second = tmp_path / "first.ep", tmp_path / "second.ep"
+    tree = FileTree(files)
+    tree.save(first)
+    # What a push commits: the binding, and the UUID in manifest.json.
+    tree.git._write_coop_info({"uuid": uuid, "last_updated_ts": "1"})
+    git.record_object_uuid(tree.git.worktree_path)
+    tree.git._commit_package_changes("Bind")
+    tree.git.remote_add("origin", str(remote))
+    tree.git.push(remote="origin")
+    shutil.copy(first, second)
+
+    # The first copy publishes again and commits Coop's newer details.
+    newer = {"uuid": uuid, "last_updated_ts": "2", "object_uuid": uuid}
+    tree = FileTree.load(first)
+    tree.git._write_coop_info(newer)
+    pushed = tree.git._commit_package_changes("Update Coop info")["commit"]
+    tree.git.push(remote="origin")
+
+    monkeypatch.setattr(Coop, "pull", lambda *args, **kwargs: FileTree(files))
+    monkeypatch.setattr(
+        Coop, "get_metadata", lambda *args: {"uuid": uuid, "last_updated_ts": "2"}
+    )
+    copy = FileTree.load(second)
+    copy.git.coop_pull()
+    # Same files as Coop and the newer binding: no local-only commit.
+    assert copy.git.commit == pushed
+    assert FileTree.load(second).git._read_coop_info() == newer
+
+
 def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     """Exercise the normal command path with the Coop and GCS boundaries in memory."""
     from click.testing import CliRunner
     from edsl.__main__ import app
     from edsl.coop import Coop
+    from edsl.coop.exceptions import CoopServerResponseError
     import requests
 
     uuid = str(uuid4())
     owner = True
     assets = {}
     published = {}
-    metadata = {"uuid": uuid, "alias": "post", "object_type": "file_tree"}
+    metadata = {
+        "uuid": uuid,
+        "alias": "post",
+        "object_type": "file_tree",
+        "last_updated_ts": "1",
+    }
 
     class Response(Reply):
         status_code = 200
         text = ""
         headers = {}
 
+    pushes = []
+
     def send(self, uri, method, payload=None, params=None, **kwargs):
+        if uri == "api/v0/object/push":
+            pushes.append(uri)
         if "/assets/" in uri:
             return MemoryCoop(owner, assets)._send_server_request(
                 uri=uri, method=method, payload=payload
@@ -216,10 +313,7 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
                 "alias": "post",
                 "owner_username": "alice",
             },
-            "api/v0/object/upload-url": {
-                "signed_url": "manifest",
-                "file_tree_commit": published.get("commit"),
-            },
+            "api/v0/object/upload-url": {"signed_url": "manifest"},
             "api/v0/object/check-format": {"is_new_format": True},
             "api/v0/object/pull": {
                 "signed_url": "manifest",
@@ -236,17 +330,34 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
     def put(url, data, headers):
         assert url == "manifest"
         published.update(json.loads(data))
+        # Coop's update time changes with every publish.
+        metadata["last_updated_ts"] = str(int(metadata["last_updated_ts"]) + 1)
         return Response()
+
+    uploads, fail_after, gone = [], [], []
+
+    def upload(url, stream):
+        if fail_after and len(uploads) >= fail_after[0]:
+            fail_after.clear()
+            raise ConnectionError("upload interrupted")
+        uploads.append(url)
+        assets[url] = stream.read()
+
+    def get_metadata(*args):
+        if gone:
+            gone.pop()
+            raise CoopServerResponseError("Object not found", status_code=404)
+        return metadata
 
     monkeypatch.setattr(Coop, "_send_server_request", send)
     monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
-    monkeypatch.setattr(Coop, "get_metadata", lambda *args: metadata)
+    monkeypatch.setattr(Coop, "get_metadata", get_metadata)
     monkeypatch.setattr(requests, "put", put)
     monkeypatch.setattr(requests, "get", lambda url: Response(published))
     monkeypatch.setattr(
         FileStore,
         "upload_to_signed_url",
-        staticmethod(lambda url, stream, **kw: assets.update({url: stream.read()})),
+        staticmethod(lambda url, stream, **kw: upload(url, stream)),
     )
     monkeypatch.setattr(
         FileStore,
@@ -254,25 +365,75 @@ def test_ep_push_shared_clone_and_pull(tmp_path, monkeypatch):
         staticmethod(lambda url, stream: stream.write(assets[url])),
     )
 
-    def cli(*args):
+    def cli(*args, ok=True):
         result = CliRunner().invoke(app, [str(x) for x in args])
-        assert result.exit_code == 0, result.output
-        return json.loads(result.output)["data"]
+        assert (result.exit_code == 0) == ok, result.output
+        return json.loads(result.output)["data"] if ok else result.output
 
     package, clone = tmp_path / "alice.ep", tmp_path / "bob.ep"
+
+    def pending_file(path):
+        work = FileTree.git.load(path).git.worktree_path
+        return work / ".git" / "edsl-filetree-pending.json"
+
+    def push_commits_binding_on(saved):
+        # As for other types, a push commits the refreshed coop_info.json
+        # on top of the saved revision.
+        pushed = cli("push", package)["commit"]
+        work = FileTree.git.load(package).git.worktree_path
+        assert git.git(work, "rev-parse", pushed + "^", capture=True).strip() == saved
+        assert git.read_json_at_ref(work, "coop_info.json", pushed)["uuid"] == uuid
+
     first = FileTree({"post.md": "![chart](a.png)", "a.png": b"old"}).save(package)[
         "commit"
     ]
-    assert cli("push", package)["commit"] == first
+    # The first push fails after one upload. The allocated UUID is kept as a
+    # pending publication, outside the commit history.
+    fail_after.append(1)
+    assert "upload interrupted" in cli("push", package, ok=False)
+    assert json.loads(pending_file(package).read_text())["uuid"] == uuid
+    assert uploads == [f"{uuid}/{sha(b'old')}"]
+    # The retry continues that object, skips the uploaded file and leaves one
+    # binding commit on top of the saved revision.
+    push_commits_binding_on(first)
+    assert len(pushes) == 1 and len(uploads) == 2 and len(set(uploads)) == 2
+    assert not pending_file(package).exists()
+    assert published["files"]["post.md"]["text"] is True and "commit" not in published
+
+    # A reader's clone is a fresh one-commit snapshot, as for other object types.
     owner = False
-    assert cli("clone", uuid, "--path", clone)["commit"] == first
+    cloned = cli("clone", uuid, "--path", clone)["save"]["commit"]
+    assert cloned != first
+    assert FileTree.load(clone)["a.png"] == b"old"
+
     owner = True
     second = FileTree({"post.md": "![chart](a.png)", "a.png": b"new"}).save(package)[
         "commit"
     ]
-    assert cli("push", package)["commit"] == second
+    # Someone published from elsewhere: push refuses until the owner pulls.
+    metadata["last_updated_ts"] = str(int(metadata["last_updated_ts"]) + 1)
+    assert "newer version" in cli("push", package, ok=False)
+    assert cli("pull", package)["operation"] == "updated"
+    third = FileTree({"post.md": "![chart](a.png)", "a.png": b"new"}).save(package)[
+        "commit"
+    ]
+    assert third != second
+    push_commits_binding_on(third)
+
     owner = False
-    assert cli("pull", clone)["commit"] == second
+    pulled = cli("pull", clone)
+    assert pulled["operation"] == "updated" and pulled["commit"] != third
     assets.clear()
     assert FileTree.load(clone)["a.png"] == b"new"
-    assert FileTree.git.load(clone, ref=first)["a.png"] == b"old"
+    assert FileTree.git.load(clone, ref=cloned)["a.png"] == b"old"
+
+    # If the pending object was deleted on Coop, the retry starts afresh.
+    owner = True
+    other = tmp_path / "other.ep"
+    FileTree({"note.md": "hi", "b.bin": b"x"}).save(other)
+    fail_after.append(len(uploads))
+    assert "upload interrupted" in cli("push", other, ok=False)
+    gone.append(True)
+    before = len(pushes)
+    cli("push", other)
+    assert len(pushes) == before + 1 and not pending_file(other).exists()

@@ -1795,6 +1795,18 @@ class Jobs(MarkdownPreviewMixin, Base):
                 "offload_execution=False."
             )
 
+        if (
+            "block_order" in self.survey.question_order
+            and self.run_config.parameters.offload_execution
+            and not self.run_config.parameters.disable_remote_inference
+        ):
+            from .exceptions import JobsRunError
+
+            raise JobsRunError(
+                "Whole-block randomization requires local job execution. "
+                "Use ep run --local or set offload_execution=False."
+            )
+
         # Use new parameter (use_api_proxy) to determine if we should enable proxy mode
         if self.run_config.parameters.use_api_proxy:
             # Enable progress bar by default when using API proxy

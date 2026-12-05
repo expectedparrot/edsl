@@ -21,8 +21,10 @@ ep file-trees materialize post.ep --ref HEAD -o preview/post
 Materialize into a new or empty directory. Supply a commit or tag with `--ref`
 to recover that revision's files, including images since replaced or removed.
 Git stores readable text and SHA-256 pointers. The portable `.ep` includes the
-asset bytes for offline use. On a FileTree-capable Coop server, use `ep push post.ep` and `ep clone owner/alias --path copy.ep` to transfer the published
-branch history and its GCS assets, including files removed in later revisions.
+asset bytes for offline use. On a FileTree-capable Coop server, use `ep push post.ep` to publish
+the current revision and `ep clone owner/alias --path copy.ep` to fetch it. Only the
+owner's clone includes history; other readers get the current revision as one commit.
+If `ep push` reports that Coop has a newer version, run `ep pull` first.
 To keep a text file opaque, add its tree-relative path, e.g.
 `--blob runs/job.json`, on each capture.
 

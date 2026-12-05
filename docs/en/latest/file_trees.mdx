@@ -107,8 +107,8 @@ and file contents, including line endings. It skips Git's own `.git` metadata
 and rejects symlinks and special files. Choose a new or empty destination
 directory when materializing.
 
-Git tracks readable UTF-8 text and a manifest mapping opaque files to SHA-256
-digests. The portable `.ep` keeps one copy of each asset outside Git's object
+Git tracks readable UTF-8 text and an index giving every file's SHA-256 digest
+and size. The portable `.ep` keeps one copy of each asset outside Git's object
 database, including images replaced in later revisions. Copying the package
 preserves offline rendering and restoration. Version 1 packages remain
 readable. Their next save uses the new format and preserves the original commits.
@@ -119,28 +119,35 @@ using the standard commands:
 ```bash
 ep push post.ep --alias illustrated-post --visibility private
 ep clone alice/illustrated-post --path local.ep
-ep file-trees materialize local.ep --ref HEAD~1 -o preview/earlier
 ep pull local.ep
 ```
 
-Coop stores the selected branch's history and referenced assets in GCS. Its
-manifest points to the published commit. The owner's next push reuses assets
-already present for that tree. FileStore handles signed transfers. Readers who
-can access the tree can retrieve its published history, including removed files.
-A completed `ep clone` contains the bytes and works offline. A plain Git clone
-of a version 2 tree carries its text and pointers. Use the portable package or
-`ep clone` for the images as well.
+Pushing publishes the package's current revision and uploads the files every
+earlier revision uses, skipping files already published for that tree. If Coop
+has a newer version than your package, for example one you pushed from another
+copy, `ep push` stops. Run `ep pull` first, then push again.
 
-On the Coop object page, a single root-level `.md` or `.markdown` opens as a
-rendered document. Use relative image references such as `![Cover](images/cover.webp)`.
+As with other EDSL objects, history stays with the owner. When you clone a tree
+you own on a server with Git hosting, `ep clone` copies its full history and
+files. Anyone else who can open the tree receives its current revision as a new
+package with a single commit, and `ep pull` adds a commit whenever the published
+revision changes. Either way the clone contains the file bytes and works
+offline. A plain Git clone of a version 2 tree carries its text and pointers;
+use `ep clone` or the portable package for the images as well.
+
+On the Coop object page, a file tree sits beside a viewer. A root-level
+`README.md` opens first, otherwise `SKILL.md`, otherwise the first root-level
+`.md` or `.markdown` file. Use relative image references such as `![Cover](images/cover.webp)`.
 A relative link such as `[Rubric](references/rubric.md#scoring)` opens the
 linked Markdown document in the reader. Images and links in that document
 resolve from its own folder. Links to other files download the published
 bytes. The browser's Back button returns to the previous document.
-With multiple root documents, choose one from the document picker. Expand **Files**
-to browse folders, see file sizes, and download individual files. Trees with only nested Markdown open to the file list.
-If a tree was published before document previews were available, push it again
-to add the preview to the same object page. Choose **Use in Research Agent**
+Select any file in the tree to view it. Markdown renders as a document, PDF
+and Word (`.docx`) files show their pages, CSV and TSV files show as a table,
+and images and other text files display directly. Every file has a
+**Download** button. The tree shows folders, including empty ones, and file
+sizes.
+Choose **Use in Research Agent**
 to open a draft request to retrieve and inspect that FileTree by UUID.
 
 Coop displays Expected Parrot survey respondent links as buttons. Use ordinary
