@@ -9,22 +9,40 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 import uuid
 
 import click
+from filelock import FileLock, Timeout
 
-from edsl.cli_shared import error, output, load_any_object, package_content_warning, EXIT_USAGE, EXIT_VALIDATION
+from edsl.cli_shared import error, output, load_any_object, package_content_warning, EXIT_USAGE, EXIT_VALIDATION, EXIT_ERROR
 
 PROTOCOL = "edsl.user-input.v1"
 SUPPORTED = {"free_text", "multiple_choice", "checkbox"}
 
 
 def write_json(path, data, *, exclusive=False):
-    with Path(path).open("x" if exclusive else "w") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    Path(path).chmod(0o600)
+    """Publish complete JSON atomically, private from the first byte written."""
+    path = Path(path)
+    # A same-directory temporary file makes publication atomic on this filesystem.
+    # mkstemp creates it with mode 0600 regardless of a permissive umask.
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        if exclusive:
+            # Linking a complete inode fails atomically if the destination exists;
+            # unlike replace(), it cannot overwrite another publisher's request.
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def check_survey(survey):
@@ -41,7 +59,8 @@ def check_survey(survey):
     for key in ("memory_plan", "question_groups", "instructions", "item_order"):
         if data.get(key) != baseline.get(key):
             raise ValueError(f"User cards do not yet support custom {key}")
-    for key in ("questions_to_randomize", "questions_to_randomize_options", "question_models", "options_to_pin"):
+    for key in ("questions_to_randomize", "questions_to_randomize_options", "question_models", "options_to_pin",
+                "question_sampling", "question_order", "state_steps"):
         if data.get(key):
             raise ValueError(f"User cards do not yet support {key}")
     names = set()
@@ -51,6 +70,8 @@ def check_survey(survey):
         if q.question_name in names:
             raise ValueError("Question names must be unique")
         names.add(q.question_name)
+        if getattr(q, "probabilistic_response", None) is not None:
+            raise ValueError("User cards do not support probabilistic_response")
         raw = json.dumps(q.to_dict())
         if any(marker in raw for marker in ("{{", "{%")):
             raise ValueError("User cards do not yet support templated content")
@@ -69,23 +90,15 @@ def read_pending(directory):
     path = Path(directory) / "pending.json"
     if not path.exists():
         return None
-    request = json.loads(path.read_text())
+    request = json.loads(path.read_text(encoding="utf-8"))
     if request.get("protocol") != PROTOCOL:
         raise ValueError("Unsupported user-input protocol")
     return request
 
 
-def complete_request(directory, response):
-    """Validate a host response and save a durable receipt; safe to retry exactly.
-
-    Answer entries are {status: answered, value: ...} or {status: skipped}.
-    Cancellation is request-wide and never masquerades as an empty answer.
-    """
+def _response_receipt(request, response):
     from edsl import Survey
-    directory = Path(directory)
-    request = read_pending(directory)
-    if request is None or response.get("request_id") != request["request_id"]:
-        raise ValueError("No matching pending survey request")
+
     status = response.get("status", "answered")
     if status not in {"answered", "cancelled"}:
         raise ValueError("Invalid survey response status")
@@ -118,9 +131,13 @@ def complete_request(directory, response):
                     raise ValueError("Answer is not among the survey's options")
                 if len(set(values)) != len(values):
                     raise ValueError("Duplicate checkbox selections")
-                if getattr(q, "use_code", False):
-                    codes = [q.question_options.index(x) for x in values]
-                    validated_value = codes if q.question_type == "checkbox" else codes[0]
+                enumeration = getattr(q, "enumeration", None)
+                codes = enumeration.codes_for(len(q.question_options)) if enumeration is not None else None
+                if codes is None and getattr(q, "use_code", False):
+                    codes = list(range(len(q.question_options)))
+                if codes is not None:
+                    selected_codes = [codes[q.question_options.index(x)] for x in values]
+                    validated_value = selected_codes if q.question_type == "checkbox" else selected_codes[0]
             try:
                 q._validate_answer({"answer": validated_value})
             except Exception:
@@ -131,20 +148,64 @@ def complete_request(directory, response):
     receipt = {"protocol": PROTOCOL, "request_id": request["request_id"],
                "status": status, "survey": request["survey"],
                "survey_sha256": request["survey_sha256"], "answers": answers, "skipped": skipped}
+    return receipt
+
+
+def _save_receipt(request, receipt):
     path = Path(request["output"])
     root = Path(request["workspace_root"]).resolve()
     if not path.resolve().is_relative_to(root) or path.suffix != ".json":
         raise ValueError("Response output must remain a JSON file inside the workspace")
     if path.exists():
-        if json.loads(path.read_text()) != receipt:
+        if json.loads(path.read_text(encoding="utf-8")) != receipt:
             raise ValueError("Response output already exists with different contents")
     else:
         write_json(path, receipt, exclusive=True)
-    # Archive before clearing the mailbox, preserving the frozen survey and reply.
-    write_json(directory / (request["request_id"] + ".completed.json"), receipt)
-    (directory / "pending.json").unlink()
     return {"path": str(path), "request_id": request["request_id"],
-            "status": status, "answers": answers, "skipped": skipped}
+            "status": receipt["status"], "answers": receipt["answers"], "skipped": receipt["skipped"]}
+
+
+def complete_request(directory, response):
+    """Validate and save a response; identical retries return the saved result.
+
+    Answer entries are {status: answered, value: ...} or {status: skipped}.
+    Cancellation is request-wide and never masquerades as an empty answer.
+    Completed requests retain the frozen request and receipt for recovery after
+    a lost acknowledgement. Conflicting retries cannot alter saved answers.
+    """
+    if not isinstance(response, dict):
+        raise ValueError("Response must be an object")
+    request_id = response.get("request_id")
+    try:
+        if not isinstance(request_id, str) or str(uuid.UUID(request_id)) != request_id:
+            raise ValueError()
+    except (ValueError, AttributeError):
+        raise ValueError("Invalid survey request ID") from None
+    directory = Path(directory)
+    if not directory.is_dir():
+        raise ValueError("No matching pending survey request")
+    # Serialize publishers and completions, including retries racing a new request.
+    with FileLock(str(directory / ".mailbox.lock"), timeout=30):
+        archived = directory / (request_id + ".completed.json")
+        pending = read_pending(directory)
+        if archived.exists():
+            completed = json.loads(archived.read_text(encoding="utf-8"))
+            request = completed["request"]
+            receipt = _response_receipt(request, response)
+            if receipt != completed["receipt"]:
+                raise ValueError("Response conflicts with the completed survey request")
+        else:
+            if pending is None or pending["request_id"] != request_id:
+                raise ValueError("No matching pending survey request")
+            request = pending
+            receipt = _response_receipt(request, response)
+        result = _save_receipt(request, receipt)
+        if not archived.exists():
+            write_json(archived, {"request": request, "receipt": receipt}, exclusive=True)
+        # A retry of an older completed request must not clear a newer pending one.
+        if pending is not None and pending["request_id"] == request_id:
+            (directory / "pending.json").unlink()
+        return result
 
 
 def register(app):
@@ -175,11 +236,20 @@ def register(app):
             request = {"protocol": PROTOCOL, "request_id": str(uuid.uuid4()),
                        "survey": data, "survey_sha256": hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest(),
                        "survey_path": str(survey_path.resolve()), "output": str(target), "workspace_root": str(root)}
-            write_json(directory / "pending.json", request, exclusive=True)
-        except FileExistsError:
-            error("USER_INPUT_PENDING", "A survey is already awaiting a response.", exit_code=EXIT_USAGE)
+            with FileLock(str(directory / ".mailbox.lock"), timeout=30):
+                try:
+                    write_json(directory / "pending.json", request, exclusive=True)
+                except FileExistsError:
+                    error("USER_INPUT_PENDING", "A survey is already awaiting a response.", exit_code=EXIT_USAGE)
         except ValueError as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        except Timeout:
+            error("USER_INPUT_BUSY", "Another operation is using the user-input mailbox.",
+                  suggestion="Retry after the other operation finishes.", exit_code=EXIT_ERROR)
+        except OSError as exc:
+            error("USER_INPUT_IO_ERROR", str(exc),
+                  suggestion="Check that the mailbox and output directories are available and writable.",
+                  exit_code=EXIT_ERROR)
         output({"state": "awaiting_user", "request_id": request["request_id"],
                 "survey_sha256": request["survey_sha256"], "output": str(target),
                 "instruction": "The host will show this survey and resume the conversation after the user responds. Stop dependent work until then."})

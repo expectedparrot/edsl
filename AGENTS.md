@@ -682,7 +682,11 @@ The JSON receipt retains the frozen Survey, its hash, skipped names and an
 answered/cancelled status; it is not a Results object. Read it before continuing.
 No host yields `USER_INPUT_UNAVAILABLE`. Unsupported survey features yield a
 validation error. The initial renderer supports static free text, multiple
-choice, and checkbox questions only, without routing, memory or randomization.
+choice, and checkbox questions only, without routing, memory, randomization,
+sampling, shared-state steps or probabilistic responses. Choice answers use
+the displayed labels, including when questions configure answer enumeration.
+Hosts can retry the same completed response safely; conflicting responses are
+rejected, and retries cannot clear a newer pending survey.
 
 ## Opening Objects
 

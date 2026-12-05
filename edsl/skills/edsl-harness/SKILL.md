@@ -58,7 +58,8 @@ participant questionnaire.
 
 The initial cards support static free-text, multiple-choice and checkbox
 questions with string options. They reject custom routing, memory, templating,
-and randomization. Without a connected host, `ep ask` returns
+randomization, sampling, shared-state steps and probabilistic responses.
+Without a connected host, `ep ask` returns
 `USER_INPUT_UNAVAILABLE`; ask in ordinary chat or use an available host tool.
 
 For a more involved brief, offer a tailored web questionnaire the researcher
