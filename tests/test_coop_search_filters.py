@@ -76,3 +76,29 @@ def test_cli_forwards_activity_flags(monkeypatch, command):
         "community": True, "object_type": "survey", "starred_by_me": True, "min_stars": 0,
         "min_downloads": 4, "sort_by": "downloads", "page": 1, "page_size": 10,
     }
+
+@pytest.mark.parametrize("order", [None, "created", "relevance"])
+def test_cli_preserves_implicit_and_explicit_catalog_sort(monkeypatch, order):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    row = {"uuid": "catalog-id", "visibility": "private"}
+    payload = {"objects": [row], "search_filter_version": 1}
+    if order != "created":
+        row["match_rank"] = 3
+        payload["sort_by"] = "relevance"
+    send = Mock(return_value=Mock(json=lambda: payload))
+    monkeypatch.setattr(Coop, "_send_server_request", send)
+    monkeypatch.setattr(Coop, "_resolve_server_response", Mock())
+    args = ["search", "--text", "harbor commute"]
+    if order is not None:
+        args.extend(["--sort-by", order])
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    params = send.call_args.kwargs["params"]
+    if order is None:
+        assert "sort_by" not in params
+    else:
+        assert params["sort_by"] == order
+    assert json.loads(result.output)["data"]["objects"][0].get("match_rank") == row.get("match_rank")

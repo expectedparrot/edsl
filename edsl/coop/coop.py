@@ -1478,7 +1478,7 @@ class Coop(CoopFunctionsMixin):
         sort_ascending: bool = False,
         community: bool = False,
         *,
-        sort_by: Literal["created", "updated", "stars", "downloads"] = "created",
+        sort_by: Optional[Literal["created", "updated", "stars", "downloads", "relevance"]] = None,
         starred_by_me: bool = False,
         min_stars: Optional[int] = None,
         min_downloads: Optional[int] = None,
@@ -1493,11 +1493,11 @@ class Coop(CoopFunctionsMixin):
         Retrieve objects either owned by the user or shared with them.
 
         Notes:
-        - search_query matches description or UUID substrings. search_text uses English
+        - search_query matches alias, description, or UUID substrings. search_text uses English
           full-text matching on aliases and descriptions (AND by default, quotes, OR, and minus).
         - ownership narrows the personal library. Date starts are inclusive and ends exclusive.
         - Structured filters require a server that acknowledges them in its response.
-        - sort_by orders by creation, update, star count, or download count, descending by default.
+        - Text searches default to relevance on supporting servers. Select created, updated, stars, or downloads to override.
         - starred_by_me filters by the authenticated user's stars. Count minimums are inclusive.
         - If community is False, then only objects owned by the user or shared with the user are returned.
         - If community is True, then only public objects not owned by the user are returned.
@@ -1534,9 +1534,11 @@ class Coop(CoopFunctionsMixin):
                     raise CoopValueError(f"{name} must be a nonnegative 32-bit integer.")
                 activity[name] = value
         params.update(activity)
-        if sort_by not in ("created", "updated", "stars", "downloads"):
-            raise CoopValueError("sort_by must be created, updated, stars, or downloads.")
-        if sort_by != "created":
+        if sort_by == "relevance" and not (search_query or search_text):
+            raise CoopValueError("Relevance sorting requires search_query or search_text.")
+        if sort_by not in (None, "created", "updated", "stars", "downloads", "relevance"):
+            raise CoopValueError("sort_by must be created, updated, stars, downloads, or relevance.")
+        if sort_by is not None:
             params["sort_by"] = sort_by
         if object_type:
             params["type"] = self._validate_object_types(object_type)
@@ -1556,7 +1558,7 @@ class Coop(CoopFunctionsMixin):
         content = response.json()
         if activity and content.get("activity_filters") != activity:
             raise CoopSearchFiltersUnsupported("Coop did not confirm the star or download filters.")
-        if sort_by != "created" and content.get("sort_by") != sort_by:
+        if sort_by not in (None, "created") and content.get("sort_by") != sort_by:
             raise CoopSearchFiltersUnsupported(f"Coop did not confirm sorting by {sort_by}.")
         if structured and content.get("search_filter_version") != 1:
             raise CoopSearchFiltersUnsupported("Coop did not confirm support for structured object filters.")
@@ -1581,7 +1583,7 @@ class Coop(CoopFunctionsMixin):
             )
             if community:
                 object["view_count"] = o.get("view_count")
-            for field in ("star_count", "download_count"):
+            for field in ("star_count", "download_count", "match_rank"):
                 if field in o:
                     object[field] = o[field]
             objects.append(object)

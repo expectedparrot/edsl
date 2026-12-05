@@ -43,7 +43,7 @@ def object_search_options(command):
     command = click.option("--starred-by-me", is_flag=True, help="Only objects you have starred.")(command)
     command = click.option("--min-stars", type=click.IntRange(0, 2147483647), help="Minimum number of stars, inclusive.")(command)
     command = click.option("--min-downloads", type=click.IntRange(0, 2147483647), help="Minimum number of downloads, inclusive.")(command)
-    command = click.option("--sort-by", type=click.Choice(["created", "updated", "stars", "downloads"]), default="created", help="Order by a timestamp or count, highest first.")(command)
+    command = click.option("--sort-by", type=click.Choice(["created", "updated", "stars", "downloads", "relevance"]), default=None, help="Catalog text searches rank by relevance by default. Select a timestamp or count to override.")(command)
     command = click.option("--sort-ascending", is_flag=True, help="Sort oldest or lowest count first.")(command)
     command = click.option("--page_size", default=10, type=click.IntRange(1, 100), help="Results per page (max 100).")(command)
     command = click.option("--page", default=1, type=click.IntRange(min=1), help="Page number.")(command)
@@ -52,7 +52,7 @@ def object_search_options(command):
     command = click.option("--type", "obj_type", default=None, help="Filter by object type.")(command)
     command = click.option("--text", help='Match alias and description words, "phrases", OR alternatives, and -exclusions.')(command)
     command = click.option("--ownership", type=click.Choice(["mine", "shared"]), help="Narrow the personal library by ownership.")(command)
-    command = click.option("--query", "-q", default=None, help="Search by description.")(command)
+    command = click.option("--query", "-q", default=None, help="Search catalog aliases, descriptions, or UUIDs by substring.")(command)
     return command
 
 
@@ -808,7 +808,7 @@ objects that have no package format, such as prompts. Other regular files
             coop_client = Coop(interactive=False)
 
             kwargs = {"community": community, **activity}
-            if sort_by != "created":
+            if sort_by is not None:
                 kwargs["sort_by"] = sort_by
             if sort_ascending:
                 kwargs["sort_ascending"] = True
@@ -831,7 +831,7 @@ objects that have no package format, such as prompts. Other regular files
             try:
                 result = coop_client.list(**kwargs, **date_params, page=page, page_size=page_size)
             except CoopSearchFiltersUnsupported:
-                if text or ownership or activity or sort_by != "created" or not bounds:
+                if text or ownership or activity or sort_by not in (None, "created") or not bounds:
                     raise
                 # Legacy Coop servers ignore date parameters. Filter their complete
                 # metadata stream before paginating, as previous CLI versions did.
@@ -873,7 +873,7 @@ objects that have no package format, such as prompts. Other regular files
                 data["search_text"] = text
             if ownership:
                 data["ownership"] = ownership
-            if sort_by != "created":
+            if sort_by is not None:
                 data["sort_by"] = sort_by
             if sort_ascending:
                 data["sort_ascending"] = True
@@ -935,6 +935,8 @@ objects that have no package format, such as prompts. Other regular files
         ) if value is not None}
         if starred_by_me:
             activity["starred_by_me"] = True
+        if sort_by == "relevance" and (obj_type == "research_agent_session" or not (text or query)):
+            error("USAGE_ERROR", "Relevance sorting requires a catalog search with --query or --text.", exit_code=EXIT_USAGE)
         if obj_type == "research_agent_session" and (activity or sort_by in ("stars", "downloads")):
             error("USAGE_ERROR", "Stars and downloads apply to catalog objects, not live sessions.", exit_code=EXIT_USAGE)
         _search_objects(query, obj_type, visibility, community, page, page_size, sort_by, sort_ascending,
