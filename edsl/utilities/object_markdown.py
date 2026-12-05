@@ -114,6 +114,7 @@ def _groups(obj):
         AgentList,
         Collection,
         Evaluation,
+        FileTree,
         Jobs,
         ModelList,
         Prompt,
@@ -161,6 +162,15 @@ def _groups(obj):
         return "Results", summary, [("Results", obj)]
     if isinstance(obj, Survey):
         return obj.name or "Survey", "", [("Questions", obj.questions)]
+    if isinstance(obj, FileTree):
+        summary = ""
+        if "SKILL.md" in obj:
+            try:
+                skill = obj.skill_metadata()
+                summary = f"**{_text(skill['name'])}**\n\n{_text(skill['description'])}"
+            except ValueError as exc:
+                summary = _text(str(exc))
+        return "FileTree", summary, [("Paths", list(obj))]
     if isinstance(obj, Collection):
         summary = "\n\n".join(filter(None, [_text(obj.purpose), _fields(obj.metadata)]))
         if obj.tags:
@@ -205,6 +215,8 @@ def _section(obj, kind, items, indices, question_options):
         return _rows("Scenario", ((n, _plain(row)) for n, row in entries))
     if kind == "Members":
         return _rows("Member", ((n, row.to_dict()) for n, row in entries))
+    if kind == "Paths":
+        return "\n".join("    " + path for _, path in entries)
     if kind == "Lines":
         # Indented code keeps literal prompt text intact across page boundaries.
         return "\n".join("    " + line for _, line in entries)

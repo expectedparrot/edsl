@@ -1679,6 +1679,27 @@ def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
                 for name, override in assistant.question_overrides.items()
             },
         )
+        if assistant.question_overrides:
+            permissions["question_override_scope"] = (
+                "question_overrides includes defaults for omitted fields. A false chat or context "
+                "on any item applies to its entire screen. Read pages[].assistant for the resolved "
+                "settings. An item with fillable=true still requires survey-wide can_fill_answers."
+            )
+        if assistant.enabled:
+            questions = survey.question_names_to_questions()
+            overrides = assistant.question_overrides
+            for page in pages:
+                names = page["question_names"] + page["instruction_names"]
+                chat_off = [n for n in names if n in overrides and not overrides[n].chat]
+                context_off = [n for n in names if n in overrides and not overrides[n].context]
+                interviews = [n for n in page["question_names"] if questions[n].question_type == "interview"]
+                page["assistant"] = {
+                    "chat": not (chat_off or interviews),
+                    "context": not context_off,
+                    "chat_disabled_by": chat_off,
+                    "context_excluded_by": context_off,
+                    "interview_questions": interviews,
+                }
     return {
         "scope": "One pass before skip rules and scenario repetition.",
         "presentation": settings.presentation,
@@ -1730,7 +1751,7 @@ def validate_humanize_schema(
     """
     Validate a humanize schema against the survey.
 
-    Pass a list to collect advisory diagnostics about selectable slider answers.
+    Pass a list to collect advisory diagnostics about slider answers and assistant overrides.
 
     Validates overall structure with HumanizeSchema, then for each question in
     the schema validates that entry with the humanize model class for that
@@ -1744,6 +1765,20 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    assistant = validated_schema.survey.assistant if validated_schema.survey else None
+    if warnings is not None and assistant and assistant.question_overrides:
+        from difflib import get_close_matches
+        from ..instructions import Instruction
+
+        known = set(questions)
+        known.update(item.name for item in survey.recombined_questions_and_instructions()
+                     if isinstance(item, Instruction))
+        for name in sorted(assistant.question_overrides.keys() - known):
+            matches = get_close_matches(name, sorted(known), n=1)
+            message = f"Assistant override {name!r} matches no survey question or instruction and has no effect."
+            if matches:
+                message += f" Did you mean {matches[0]!r}?"
+            warnings.append(message)
     raw_questions = humanize_schema.get("questions") or {}
 
     # For each question in the schema, validate the raw entry against the

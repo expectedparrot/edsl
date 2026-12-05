@@ -5,6 +5,55 @@ from pathlib import Path
 import tempfile
 
 
+def render_pdf(
+    content, output_path, *, cwd=None, input_format="markdown", strict=False, **options
+):
+    """Run Pandoc and XeLaTeX, propagating diagnostics to the caller."""
+    # Ensure output directory exists
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Build pandoc command with default options
+    cmd = [
+        "pandoc",
+        "-f",
+        input_format,
+        "-o",
+        str(output_path.absolute()),
+        "--pdf-engine=xelatex",
+        "--variable",
+        f'geometry:margin={options.get("margin", "1in")}',
+        "--variable",
+        f'fontsize={options.get("font_size", "12pt")}',
+    ]
+
+    # Add font only if specifically provided
+    if options.get("font"):
+        cmd.extend(["--variable", f'mainfont={options["font"]}'])
+
+    # Add optional parameters
+    if options.get("toc", False):
+        cmd.append("--toc")
+
+    if options.get("number_sections", False):
+        cmd.append("--number-sections")
+
+    if "highlight_style" in options:
+        cmd.extend(["--highlight-style", options["highlight_style"]])
+
+    if strict:
+        cmd.extend(["--fail-if-warnings", "--pdf-engine-opt=-no-shell-escape"])
+    if "line_spacing" in options:
+        cmd.extend(["-V", f"linestretch={options['line_spacing']}"])
+    if options.get("color_links"):
+        cmd.extend(
+            ["-V", "colorlinks=true", "-V", "urlcolor=teal", "-V", "linkcolor=teal"]
+        )
+    subprocess.run(
+        cmd, input=content, encoding="utf-8", capture_output=True, check=True, cwd=cwd
+    )
+
+
 class MarkdownToPDF:
     def __init__(self, markdown_content: str, filename: Optional[str] = None):
         """
@@ -53,47 +102,8 @@ class MarkdownToPDF:
         Returns:
             bool: True if conversion was successful, False otherwise
         """
-        # Ensure output directory exists
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Build pandoc command with default options
-        cmd = [
-            "pandoc",
-            "-f",
-            "markdown",
-            "-o",
-            str(output_path),
-            "--pdf-engine=xelatex",
-            "--variable",
-            f'geometry:margin={options.get("margin", "1in")}',
-            "--variable",
-            f'fontsize={options.get("font_size", "12pt")}',
-        ]
-
-        # Add font only if specifically provided
-        if "font" in options:
-            cmd.extend(["--variable", f'mainfont={options["font"]}'])
-
-        # Add optional parameters
-        if options.get("toc", False):
-            cmd.append("--toc")
-
-        if options.get("number_sections", False):
-            cmd.append("--number-sections")
-
-        if "highlight_style" in options:
-            cmd.extend(["--highlight-style", options["highlight_style"]])
-
         try:
-            # Run pandoc command
-            subprocess.run(
-                cmd,
-                input=self.markdown_content,
-                text=True,
-                capture_output=True,
-                check=True,
-            )
+            render_pdf(self.markdown_content, output_path, **options)
             return True
         except subprocess.CalledProcessError as e:
             print(f"Error converting markdown to PDF: {e.stderr}")

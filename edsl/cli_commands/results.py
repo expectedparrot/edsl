@@ -76,6 +76,28 @@ def _export_labels(columns, headers):
     return labels
 
 
+def _write_question_costs(path, grouped, report_column):
+    fields = ["question", *(f"{status}_{metric}" for status in ("fresh", "cached", "unknown")
+                             for metric in ("recorded_usd", "priced", "unpriced"))]
+    layout = report_column or [(field, field) for field in fields]
+    headings = [heading.strip() for _, heading in layout]
+    if (any(field not in fields for field, _ in layout) or not all(headings)
+            or len(set(headings)) != len(headings)):
+        error("USAGE_ERROR", f"Choose fields from {fields} and give each a distinct nonblank heading.",
+              exit_code=EXIT_USAGE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with private_output(path) as temporary, temporary.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(headings)
+        for question, groups in grouped.items():
+            row = {"question": question}
+            for status, metrics in groups.items():
+                row.update({f"{status}_{metric}": format(value, ".15g") if metric == "recorded_usd" else value
+                            for metric, value in metrics.items()})
+            writer.writerow([row[field] for field, _ in layout])
+    return {"path": str(path), "row_count": len(grouped), "columns": headings}
+
+
 def _write_json_lines(path, rows):
     with path.open("w", newline="\n", encoding="utf-8") as stream:
         for index, row in enumerate(rows, 1):
@@ -804,13 +826,19 @@ def register(results_group: click.Group) -> None:
     @_results_input()
     @click.option("--issue-limit", type=click.IntRange(min=0), default=10, show_default=True,
                   help="Maximum number of responses with missing prices or unknown cache status to list.")
-    def results_cost(file_path, issue_limit):
-        """Show recorded model costs for fresh, cached, and unclassified responses.
+    @click.option("--by-question", is_flag=True, help="Break down recorded prices and reply counts for each question.")
+    @click.option("--output", "-o", "output_path", type=click.Path(path_type=Path), help="Write the per-question breakdown to CSV.")
+    @click.option("--report-column", multiple=True, nargs=2, metavar="FIELD HEADING",
+                  help="Select and rename a CSV field. Use question, or fresh/cached/unknown followed by "
+                       "_recorded_usd, _priced or _unpriced. Repeat in output order.")
+    def results_cost(file_path, issue_limit, by_question, output_path, report_column):
+        """Show fresh, cached and unclassified model costs overall or by question.
 
         \b
         Examples:
           ep inspect source-results.json --save results.ep
           ep results cost results.ep --issue-limit 20
+          ep results cost results.ep --by-question --output costs.csv --report-column question Question --report-column fresh_recorded_usd "Known new USD"
           ep costs log --output costs.jsonl --actual-from results.ep
         """
         try:
@@ -818,8 +846,14 @@ def register(results_group: click.Group) -> None:
             from edsl.results.cost_reconciliation import recorded_costs
             from edsl.results.job_cost_calculator import JobCostCalculator
 
+            if report_column and not output_path:
+                error("USAGE_ERROR", "Supply --output FILE.csv to label the per-question report.", exit_code=EXIT_USAGE)
+            if output_path and (output_path.suffix.lower() != ".csv" or output_path.resolve() == Path(file_path).resolve()):
+                error("USAGE_ERROR", "Choose a separate .csv file for --output.", exit_code=EXIT_USAGE)
             results_obj = load_results_object(file_path, sync_coop=False)
-            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(issue_limit)
+            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(
+                issue_limit, by_question=by_question or output_path is not None
+            )
             report = recorded_costs(results_obj)
             cost = results_obj.compute_job_cost()
             messages = []
@@ -843,6 +877,8 @@ def register(results_group: click.Group) -> None:
             warnings = (
                 [{"code": "INCOMPLETE_COST_METADATA", "message": " ".join(messages)}] if messages else []
             )
+            if output_path:
+                evidence["saved"] = _write_question_costs(output_path, evidence.pop("by_question"), report_column)
             output({"cost": cost if math.isfinite(cost) else None, **evidence, **report}, warnings=warnings)
         except SystemExit:
             raise
