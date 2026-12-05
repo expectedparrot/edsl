@@ -606,6 +606,37 @@ and removed from the named copy. Edits to questions and instructions list their
 `added_fields` and `removed_fields` when present. Reversing the inputs reverses
 these directions.
 
+To see what a revision changes for specific respondents, provide named sample answers. They can include answers to questions a respondent skips.
+
+```json
+{"returning": {"visits": 2, "paperwork": "Pending"}, "already_filed": {"visits": 5, "paperwork": "Complete"}}
+```
+
+```bash
+ep surveys check-paths intake.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json
+ep surveys diff approved.ep proposed.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json --route-csv paths.csv --route-headers applicant previous current
+```
+
+The first command returns the visited question names for each respondent. The comparisons return `data.routes` with the route name, ordered `before` and `after` sequences, and whether those sequences changed. For several candidate packages, read each entry in `data.comparisons`. For one pair of revisions, `--route-csv` saves one row per route with space-separated question names. Default headers are `route,before,after`. A path can stay the same when wording changes. The ordinary definition diff still reports that edit.
+
+Answer-only traces follow fixed question order and answer-dependent rules. Supply answers for reached routing inputs. A question exclusive to one revision can appear in the shared answer sheet. Use `--cases` with scenario and agent context to check expected paths for rules that depend on those inputs.
+
+Save a reviewer’s CSV of the directions that changed at each question.
+
+```bash
+ep surveys diff approved.ep revised.ep --instruction-csv changes.csv
+```
+
+The CSV has one row per changed question/reminder pair. `added` and `removed`
+describe where the named reminder applies. `reworded` means it applies in both
+versions and its text or introductory line changed. With multiple candidates,
+`after_path` identifies the source of each row. An identical pair of forms
+produces a header-only file. Use `--instructions` for the same rows in JSON.
+The comparison uses saved question order and instruction definitions. Use
+`ep surveys check-prompts` to verify text rendered for a particular scenario.
+
 For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
 closing question_text` checks that the closing question’s wording changed and
 all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`

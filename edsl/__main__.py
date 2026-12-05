@@ -343,6 +343,7 @@ def surveys(ctx):
       ep surveys questions survey.ep
       ep surveys find-revisions survey.ep --question '{"question_text":"Why?"}'
       ep surveys diff survey.ep
+      ep surveys diff old.ep release.ep --instruction-csv changes.csv
       ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep
