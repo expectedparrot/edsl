@@ -6,6 +6,8 @@ tags: [edsl, files, jobs]
 
 # EDSL study files
 
+To run a saved job with a replacement model panel, use `ep run study.ep --models panel.ep --output results.ep`. Add `--local` for an offline test-model panel. This preserves each saved reader’s parameters and replies, including multiple entries with the same model name. Use `ep jobs test-case --responses` when you want to supply the same new replies to each assignment.
+
 Choose the input object by what one row represents:
 
 - **A simulated respondent.** Import profiles with `ep agents create --from-csv people.csv --name-field name --output people.ep` and pass `--agents people.ep` to `ep jobs build` or `--agent_list people.ep` to `ep run`. Use the actual name column, or omit `--name-field` when there is none. The other columns become traits that an ordinary simulated respondent receives in its persona prompt.
@@ -13,9 +15,13 @@ Choose the input object by what one row represents:
 
 For a pilot, inspect a saved decision prompt for one respondent. Check the system and user prompts for the profile details or stimulus that should influence that decision. A name or a Results column alone only identifies the row.
 
+To verify a handoff, use `ep compare approved/staff.ep alder/staff.ep birch/staff.ep`. This checks the complete reopened definitions, including list order. Read each candidate's `matches` and `differences`. A changed roster entry includes its saved names when present. Use `ep agents show FILE --index N` for the full profile. Add `--require-match` to enforce equality in a script. For a question-level survey revision review, use `ep surveys diff`.
+
 For a previous version of a local `.ep` file, use `ep log survey.ep` to identify the commit. Use `ep inspect survey.ep --ref COMMIT --markdown` to read it, or `ep inspect survey.ep --ref COMMIT --save fielded.ep` to give a colleague an independent copy containing only that revision.
 
 Keep object construction in readable source files, export named EDSL objects, and save durable objects with their supported `.git.save(...)` interface. Build `Jobs` from the saved component objects with `ep jobs build`; run it with `ep run ... --output results.ep`. Do not run inference as an import-time side effect of a Python source file.
+
+To audit a rebuilt job when schedule order may change, run `ep jobs compare-assignments approved.ep revised.ep --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv`. It compares the count for each combination, including repeated interviews. Select the fields that define one review in your protocol. The CSV names the candidate beside every difference. Use `--heading COLUMN LABEL` for a requested handoff layout.
 
 For balanced A/B studies, save one assignment per respondent. Build with `ep jobs build --expect-interviews N` using the intended count per iteration. If scenarios have a designated agent identified by a field, build with `--match-agents-scenarios AGENT_FIELD SCENARIO_FIELD` (use `agent.name` for a saved agent name). If any scenario has no unique owner, the command lists the affected rows and competing agents before it writes a job. If separate agent and scenario files have one matching row per respondent in the same order, add `--pair-agents-scenarios`. If a group should shape simulated judgments, include it in the persona or question. Use `ep jobs preview-prompt jobs.ep QUESTION --interview-index N` to check the actual prompts from each group and arm. For a saved job, run `ep jobs variants study.ep --group-by scenario.arm --unique-by agent.name --expect-interviews 16` with your own assignment fields and intended count. Use each returned interview index to rehearse its version, including a boundary reply that must be rejected. See [one assigned stimulus per respondent](references/assigned-stimuli.md) for both a joined scenario and a Jinja conditional.
 

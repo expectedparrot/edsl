@@ -167,10 +167,12 @@ def test_empty_and_randomized_surveys(tmp_path):
     randomized.randomize_question_order("pair", ["a", "b"])
     path = tmp_path / "random.ep"
     randomized.git.save(path, sync_coop=False)
-    assert (
-        check(path, [case("fixed", ["a", "b"])])[1]["error"]["code"]
-        == "UNSUPPORTED_ROUTING"
-    )
+    # A case that names no order must hold in both, so written order fails for b, a.
+    code, result = check(path, [case("fixed", ["a", "b"])])
+    assert code == 5 and result["error"]["code"] == "PATH_CHECK_FAILED"
+    assert result["error"]["details"][0]["question_order"] == ["b", "a"]
+    named = {**case("named", ["b", "a"]), "question_order": ["b", "a"]}
+    assert check(path, [named])[0] == 0
 
 
 def test_choose_question_or_group_mode(tmp_path):

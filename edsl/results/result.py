@@ -154,6 +154,23 @@ class Result(Base, UserDict):
             raise TypeError("metadata must be a JSON object")
         _validate_json_value(metadata)
 
+        # Older Humanize imports copied the survey's authored order into a row
+        # when no display was recorded. The exposure record can disambiguate it.
+        if randomization and randomization.get("assignment_unit") == "human_response":
+            shown = randomization.get("presented_options")
+            events = randomization.get("exposure_events")
+            if isinstance(shown, dict) and isinstance(events, dict):
+                question_to_attributes = dict(question_to_attributes)
+                for name, event in events.items():
+                    if name not in question_to_attributes or not isinstance(event, dict):
+                        continue
+                    presented = event.get("presented")
+                    if presented is True or presented is False:
+                        question_to_attributes[name] = {
+                            **question_to_attributes[name],
+                            "question_options": shown.get(name) if presented else None,
+                        }
+
         data = {
             "agent": agent,
             "scenario": scenario,

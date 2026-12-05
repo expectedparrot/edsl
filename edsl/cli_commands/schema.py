@@ -9,6 +9,22 @@ import click
 from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
 
 
+def question_constructor_parameters(cls):
+    """Describe explicitly named keyword parameters of the installed question type."""
+    parameters = {}
+    for param in inspect.signature(cls.__init__).parameters.values():
+        if param.name == "self" or param.kind not in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY):
+            continue
+        field = {"required": param.default is param.empty}
+        if param.annotation is not param.empty:
+            field["annotation"] = (param.annotation if isinstance(param.annotation, str)
+                                   else inspect.formatannotation(param.annotation))
+        if param.default is not param.empty:
+            field["default"] = param.default
+        parameters[param.name] = field
+    return parameters
+
+
 def register(schema: click.Group) -> None:
     # ---------------------------------------------------------------------------
     # ep schema
@@ -19,6 +35,7 @@ def register(schema: click.Group) -> None:
         from edsl.agents import Agent, AgentList
         from edsl.scenarios import Scenario, ScenarioList
         from edsl.collections import Collection
+        from edsl.file_trees import FileTree
         from edsl.surveys import Survey
         from edsl.language_models import Model
         from edsl.language_models.model_list import ModelList
@@ -34,6 +51,7 @@ def register(schema: click.Group) -> None:
             "AgentList": (AgentList, "A list of Agent objects. Pass to 'ep run --agent_list'."),
             "Scenario": (Scenario, "Template parameters for questions using Jinja2 {{variable}} syntax."),
             "ScenarioList": (ScenarioList, "A list of Scenario objects. Pass to 'ep run --scenario_list'."),
+            "FileTree": (FileTree, "A directory snapshot of versioned text and opaque file assets."),
             "Collection": (Collection, "An ordered collection of typed references to Coop objects."),
             "Survey": (Survey, "A collection of questions with optional flow logic."),
             "Model": (Model, "An LLM configuration. Pass to 'ep run --model'."),
@@ -87,7 +105,7 @@ def register(schema: click.Group) -> None:
     @click.option("--class", "class_name", default=None, help="EDSL class to inspect (e.g. Agent, ScenarioList, Survey, Jobs).")
     @click.option("--question-type", "--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
     def schema_show(class_name, question_type):
-        """Show the serialized schema of an EDSL type via its .example().to_dict().
+        """Show a serialized example and, for questions, the named constructor parameters.
 
         \b
         Examples:
@@ -128,6 +146,8 @@ def register(schema: click.Group) -> None:
                    exit_code=EXIT_ERROR)
 
         data = {"type": schema_type, "description": desc, "example": serialized}
+        if schema_type[0].islower():
+            data["constructor_parameters"] = question_constructor_parameters(cls)
         if question_type:
             related = [
                 {"name": name, "description": description}

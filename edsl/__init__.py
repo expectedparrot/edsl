@@ -48,6 +48,7 @@ _LAZY_MODULES = {
     "image_generation",
     "scenarios",
     "collections",
+    "file_trees",
     "language_models",
     "embeddings",
     "evaluations",
@@ -116,6 +117,7 @@ _EXPORT_TO_MODULE = {
     "Scenario": "scenarios",
     "ScenarioList": "scenarios",
     "Collection": "collections",
+    "FileTree": "file_trees",
     "CollectionItem": "collections",
     "FileStore": "scenarios",
     # language_models

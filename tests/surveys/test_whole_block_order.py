@@ -1,0 +1,237 @@
+from itertools import permutations
+import random
+
+import pytest
+
+from edsl import Agent, Model, QuestionFreeText, Results, Survey
+from edsl.instructions import Instruction
+from edsl.runner.service import JobService
+from edsl.runner.storage import InMemoryStorage
+from edsl.surveys.exceptions import SurveyError
+
+
+BLOCKS = {"A": ["a1", "a2"], "B": ["b"], "C": ["c1", "c2", "c3"]}
+NAMES = ["intro", "a1", "a2", "b", "c1", "c2", "c3", "debrief"]
+
+
+def questionnaire():
+    return Survey(
+        [QuestionFreeText(question_name=q, question_text=f"{q}?") for q in NAMES]
+    )
+
+
+def expected(order):
+    return ["intro", *(q for block in order for q in BLOCKS[block]), "debrief"]
+
+
+def test_all_permutations_and_independent_within_block_draw():
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS)
+    shuffled = (
+        questionnaire()
+        .randomize_question_order("A", BLOCKS["A"])
+        .randomize_block_order("blocks", BLOCKS)
+    )
+    service = JobService(InMemoryStorage())
+    sequences = set()
+    internal = set()
+    for seed in range(64):
+
+        def draw(s):
+            return service._realize_question_order(
+                s, s.questions, {(0, 0, 0): seed}, (0, 0, 0)
+            )[0]
+
+        names = draw(survey)
+        order = tuple(sorted(BLOCKS, key=lambda b: names.index(BLOCKS[b][0])))
+        sequences.add(order)
+        assert names == expected(order)
+        alternate = draw(shuffled)
+        start = names.index("a1")
+        internal.add(tuple(alternate[start : start + 2]))
+        assert alternate[:start] == names[:start]
+        assert alternate[start + 2 :] == names[start + 2 :]
+    assert sequences == set(permutations(BLOCKS))
+    assert internal == {("a1", "a2"), ("a2", "a1")}
+    assert (
+        shuffled.question_order
+        == survey.randomize_question_order("A", BLOCKS["A"]).question_order
+    )
+
+
+def test_one_job_one_results_with_order_and_stable_answers(tmp_path, monkeypatch):
+    survey = questionnaire().randomize_block_order(
+        "blocks", BLOCKS, allowed_orders=[list("BCA"), list("CBA")],
+    )
+    answers = {name: f"reply to {name}" for name in NAMES}
+    job = survey.by(Agent()).by(
+        [Model("test", temperature=t, canned_response=answers) for t in (0.1, 0.9)]
+    )
+    monkeypatch.setattr(
+        "edsl.runner.service.secrets.randbits", random.Random(17).getrandbits
+    )
+    results = job.run(
+        n=4,
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        progress_bar=False,
+    )
+    assert len(results) == 8
+    assert survey.question_names == NAMES
+    seen = {}
+    for row in results:
+        record = row["randomization"]
+        assert list(record["planned_block_order"]) == ["blocks"]
+        order = record["planned_block_order"]["blocks"]
+        assert row.answer == answers
+        assert (
+            expected(order)
+            == record["planned_question_order"]
+            == record["exposure_order"]
+        )
+        seen.setdefault(record["assignment_id"], []).append("".join(order))
+    assert len(seen) == 4
+    assert all(len(pair) == 2 and pair[0] == pair[1] for pair in seen.values())
+    assert {pair[0] for pair in seen.values()} == {"BCA", "CBA"}
+    path = tmp_path / "results.ep"
+    results.git.save(path)
+    reopened = Results.git.load(path)
+    assert (
+        reopened.select("randomization.planned_block_order").to_list()
+        == results.select("randomization.planned_block_order").to_list()
+    )
+    assert reopened.survey.question_order == survey.question_order
+
+
+def test_round_trips_and_edits(tmp_path):
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, allowed_orders=[list("CBA")])
+    assert Survey.from_dict(survey.to_dict()).question_order == survey.question_order
+    assert Survey.from_jsonl(survey.to_jsonl()).question_order == survey.question_order
+    path = tmp_path / "survey.ep"
+    survey.git.save(path)
+    assert Survey.git.load(path).question_order == survey.question_order
+    assert survey.subset(*NAMES[1:-1]).question_order == survey.question_order
+    assert survey.subset("intro", "debrief").question_order["blocks"] == []
+    with pytest.raises(SurveyError, match="only part"):
+        survey.subset("a1", "a2", "b")
+    renamed = survey.rename({"b": "bee"})
+    assert renamed.question_order["blocks"][1]["questions"] == ["bee"]
+    with pytest.raises(SurveyError, match="empty whole block"):
+        survey.delete_question("b")
+    survey.delete_question("a1")
+    assert Survey.from_dict(survey.to_dict()).question_order["blocks"][0][
+        "questions"
+    ] == ["a2"]
+
+
+@pytest.mark.parametrize(
+    "blocks, orders, message",
+    [
+        ({"A": ["a1"], "C": ["c1"]}, None, "adjacent"),
+        ({"B": ["b"], "A": ["a1", "a2"]}, None, "adjacent"),
+        ({"A": ["a1", "a2"], "B": ["a2"]}, None, "disjoint"),
+        ({"A": ["missing"], "B": ["b"]}, None, "unknown"),
+        ({"A": ["a1"]}, None, "at least two"),
+        (BLOCKS, [], "non-empty"),
+        (BLOCKS, [list("ABA")], "exactly once"),
+        (BLOCKS, [list("ABC"), list("ABC")], "duplicate"),
+    ],
+)
+def test_invalid_policy_does_not_change_survey(blocks, orders, message):
+    survey = questionnaire()
+    with pytest.raises(SurveyError, match=message):
+        survey.randomize_block_order("blocks", blocks, allowed_orders=orders)
+    assert survey.question_order["blocks"] == []
+
+
+def test_dependencies_checked_against_permitted_orders():
+    survey = (
+        questionnaire().add_targeted_memory("a2", "a1").add_targeted_memory("c1", "b")
+    )
+    survey.randomize_block_order("blocks", BLOCKS, allowed_orders=[list("BCA"), list("ABC")])
+    with pytest.raises(SurveyError, match="'c1' depends on 'b'"):
+        survey.randomize_block_order("blocks", BLOCKS)
+    with pytest.raises(SurveyError, match="'a2' depends on 'a1'"):
+        survey.randomize_question_order("A", BLOCKS["A"])
+    questions = questionnaire().questions
+    with pytest.raises(SurveyError, match="adjacent"):
+        Survey(
+            [*questions[:3], Instruction(name="pause", text="Pause"), *questions[3:]]
+        ).randomize_block_order("blocks", BLOCKS)
+    with pytest.raises(SurveyError, match="sampling can omit"):
+        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "a2"], 1)
+
+
+def test_cli_saved_package_and_failed_replacement(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    path = tmp_path / "survey.ep"
+    questionnaire().git.save(path)
+    args = [
+        "surveys",
+        "set-block-order",
+        str(path),
+        "--name",
+        "blocks",
+        "--blocks",
+        json.dumps(BLOCKS),
+        "--allowed-orders",
+    ]
+    allowed = [list("CBA")]
+    runner = CliRunner()
+    reply = runner.invoke(app, [*args, json.dumps(allowed)])
+    assert reply.exit_code == 0, reply.output
+    assert (
+        json.loads(reply.output)["data"]["question_order"]["block_order"][0][
+            "allowed_orders"
+        ]
+        == allowed
+    )
+    failed = runner.invoke(app, [*args, '[["B","C"]]'])
+    assert failed.exit_code == 5, failed.output
+    assert json.loads(failed.output)["status"] == "error"
+    assert (
+        Survey.git.load(path).question_order["block_order"][0]["allowed_orders"]
+        == allowed
+    )
+
+    cleared = runner.invoke(app, ["surveys", "set-block-order", str(path), "--clear"])
+    assert cleared.exit_code == 0, cleared.output
+    assert Survey.git.load(path).question_order["blocks"] == []
+
+
+def test_full_remote_offload_fails_before_submission():
+    from edsl.jobs.exceptions import JobsRunError
+
+    with pytest.raises(JobsRunError, match="local job execution"):
+        questionnaire().randomize_block_order("blocks", BLOCKS).by(Model("test")).run(
+            offload_execution=True
+        )
+
+
+def test_clear_preserves_shuffling_with_safe_cross_block_memory():
+    blocks = {"A": ["a1", "a2"], "C": ["c1", "c2", "c3"]}
+    names = blocks["A"] + blocks["C"]
+    survey = questionnaire().subset(*names).add_targeted_memory("c1", "a1")
+    survey.randomize_block_order("blocks", blocks, allowed_orders=[["A", "C"]])
+    for name, questions in blocks.items():
+        survey.randomize_question_order(name, questions)
+
+    survey.clear_block_order()
+    restored = Survey.from_dict(survey.to_dict())
+    assert "block_order" not in restored.question_order
+    assert restored.question_order["blocks"] == [
+        {"name": name, "questions": questions, "method": "permute"}
+        for name, questions in blocks.items()
+    ]
+    result = restored.by(Model("test", canned_response="ok")).run(
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+    )[0]
+    order = result["randomization"]["exposure_order"]
+    assert set(order[:2]) == set(blocks["A"])
+    assert set(order[2:]) == set(blocks["C"])
+    assert result.answer == dict.fromkeys(names, "ok")
