@@ -132,8 +132,8 @@ def register(jobs_group: click.Group) -> None:
         help="Pair agent and scenario rows by position. Supply equal lengths in matching order. Each pair uses every selected model.",
     )
     @click.option(
-        "--match-agents-scenarios", nargs=2, metavar="AGENT_FIELD SCENARIO_FIELD",
-        help="Assign each scenario to the agent with the matching trait or agent.name. Multiple scenarios can match one agent. Each match uses every model.",
+        "--match-agents-scenarios", nargs=2, multiple=True, metavar="AGENT_FIELD SCENARIO_FIELD",
+        help="Match a scenario field to an agent trait or agent.name. Repeat for compound keys: all pairs must match the same agent. Each assigned scenario uses every model.",
     )
     @click.option(
         "--expect-interviews", type=click.IntRange(min=0),
@@ -202,7 +202,7 @@ def register(jobs_group: click.Group) -> None:
             if match_agents_scenarios:
                 from .job_matching import match_scenario_owners
 
-                match_summary["matching"] = match_scenario_owners(job, *match_agents_scenarios)
+                match_summary["matching"] = match_scenario_owners(job, match_agents_scenarios)
             plan = job.assignment_summary()
             if expect_interviews is not None and expect_interviews != plan["interviews_per_iteration"]:
                 error(

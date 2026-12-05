@@ -542,6 +542,19 @@ a set of claims can have several rows assigned to one reviewer and none to anoth
 ep jobs build --survey intake.ep --agents reviewers.ep --scenarios claims.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
 ```
 
+If a desk code is unique only within its branch, match both fields.
+Suppose Maya works North desk `007`, and Lee works South desk `07`.
+A ticket for South desk `007` needs a correction even though both values
+appear on the roster. Repeat the option to require the whole combination:
+
+```bash
+ep jobs build --survey intake.ep --agents staff.ep --scenarios tickets.ep --models models.ep --match-agents-scenarios home_branch branch --match-agents-scenarios desk assigned_desk --output day-job.ep
+```
+
+The successful multi-field receipt lists the pairs in `matching.field_pairs`.
+For a failed match, `error.details[].key_value` shows the scenario fields and
+values together. Correct the source or assignment before saving the job.
+
 The agent field comes first. Use `agent.name` to match by the saved agent name.
 Each scenario must match exactly one agent. Text codes such as `07` and `007`
 are distinct. The job retains the original component lists and schedules the
