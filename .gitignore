@@ -53,6 +53,8 @@ probable_junk/
 *.ep/
 *.zip
 # exceptions
+!edsl/surveys/offline/app.html
+!edsl/surveys/offline/app.respond.*.gz
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
 !.vscode/settings.json

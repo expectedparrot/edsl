@@ -17,6 +17,7 @@ from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
+    deserialize_openable_json,
     error,
     jsonable,
     load_any_object,
@@ -25,6 +26,7 @@ from edsl.cli_shared import (
     package_content_warning,
     output,
     raw_output_written,
+    read_serialized_object,
     save_edsl_object,
     save_new_edsl_object,
 )
@@ -97,6 +99,8 @@ def register(app: click.Group) -> None:
           ep inspect dispatch.xlsx
           ep inspect dispatch.xlsx --sheet Dispatchers --sample 5
           ep inspect prompt.json
+          ep inspect field-backup.json
+          ep surveys offline-inventory first.json second.json
 
         For invitation contact checks, use ep agents check-contacts with the delivery map.
         """
@@ -129,7 +133,21 @@ def register(app: click.Group) -> None:
                     "Pagination requires --markdown.",
                     exit_code=EXIT_USAGE,
                 )
-            if ref is None:
+            if ref is None and path.suffix.lower() == ".json" and path.is_file():
+                data = read_serialized_object(path)
+                if isinstance(data, dict) and data.get("format") == "edsl.offline-archive":
+                    from .survey_offline import _import_preview, archive_record
+
+                    preview = _import_preview([path], save_path if save_path and Path(save_path).suffix == ".ep" else "responses.ep")
+                    if save_path or markdown or object_type:
+                        error("USAGE_ERROR", "This is an offline interview backup.",
+                              suggestion=f"Use the matching field page to preview the import: {preview}",
+                              exit_code=EXIT_USAGE)
+                    output({**archive_record(path, data), "validated_against_html": False,
+                            "dry_run_template": preview})
+                    return
+                obj = deserialize_openable_json(data, preview=markdown)
+            elif ref is None:
                 obj = load_any_object(
                     target, expected_object_type=object_type, preview=markdown
                 )

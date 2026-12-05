@@ -9,6 +9,8 @@ description: "EDSL comes with built-in methods for generating web versions of yo
 This page covers code methods for launching surveys, gathering human responses, and analyzing results. For interactive survey building, see [Survey Builder](/en/latest/survey_builder). For Prolific recruitment, see [Prolific studies](/en/latest/prolific). For email notifications and scheduled reminders, see [Survey notifications](/en/latest/humanize_notifications). To let AI agents take a survey, see [AI agent access](/en/latest/humanize_agent_access).
 </Note>
 
+For fieldworkers who may lose coverage, choose **Create fieldworker link** on the survey dashboard or run `ep humanize field-link HUMAN_SURVEY_UUID`. Completed interviews appear in the same **Responses** tab after sync. Retrieve them with `ep humanize responses HUMAN_SURVEY_UUID --output responses.ep`. [Follow the illustrated fieldworker tutorial](/en/latest/guides/first_offline_survey#publish-a-fieldworker-link)
+
 ## How it works
 
 <Steps>

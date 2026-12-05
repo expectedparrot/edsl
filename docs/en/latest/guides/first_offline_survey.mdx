@@ -1,0 +1,148 @@
+---
+title: "Collect your first offline interviews"
+description: "Try a two-question library survey, pause an interview, and bring the answers back to EDSL."
+---
+
+## Start with your coding or research agent
+
+The easiest way to start is to tell your coding or research agent what you want to learn, where you’ll interview people, and how you want the answers back. For fieldwork on an iPhone, ask for an EP link.
+
+> Publish my library visitor survey on Expected Parrot for offline fieldwork. Give me the link to send to the interviewers. After they sync, download the completed interviews and show me each visitor’s answers and the fieldworker ID.
+
+If you plan to hand out a downloadable HTML file, tell the agent that when you describe the survey. EDSL’s offline survey skill covers both workflows.
+
+> I’m interviewing visitors at a library where the Wi-Fi is unreliable. Ask whether they came to borrow a book or use a computer. Then ask what would make that activity easier next time. Give me one HTML file I can open in Chrome and reuse for each visitor.
+
+Take that HTML file to the welcome desk. The interviewer can collect responses offline without installing EDSL or signing in. At the end of the shift, choose **Export session archive** on the dashboard. Put the downloaded JSON and the original HTML in your agent’s workspace and ask it to read the results.
+
+> Import the completed interviews from these files into EDSL. Show me a table with each visitor’s reason for coming in, their suggestion, and who collected the interview. Tell me how many interviews are still unfinished.
+
+## Try the workflow manually
+
+To see what the agent does for you, follow the same library example by hand below. Create the two-question survey, then follow either **Publish a fieldworker link** or **Export the HTML file**. **Already have the example `library.html`?** You can start in the browser. [Interview two visitors](#interview-two-visitors)
+
+## Create the library survey
+
+On the researcher’s computer, open a terminal in an empty folder. This walkthrough uses an EDSL installation with `ep humanize field-link --help` and an EP server with hosted fieldwork enabled.
+
+First, create a survey with two questions. The second question uses the visitor’s first answer in its wording.
+
+```bash
+ep surveys create --question-type multiple_choice --question-name purpose \
+  --question-text "What brings you to the library today?" \
+  --option "Borrow a book" --option "Use a computer" --output library.ep
+
+ep surveys add-question library.ep --question-type free_text \
+  --question-name improvement \
+  --question-text 'You chose “{{ purpose.answer }}”. What would make that easier next time?'
+```
+
+## Publish a fieldworker link
+
+For a three-page illustrated walkthrough of the survey owner and fieldworker screens, [download the Humanize fieldwork guide (PDF)](/images/offline-surveys/humanize-fieldwork-walkthrough.pdf).
+
+Deploy the library survey with Humanize. If it already has a Humanize deployment, use that UUID.
+
+```bash
+ep humanize create --survey library.ep --name "Library visitor survey"
+ep humanize field-link HUMAN_SURVEY_UUID
+```
+
+Use the Humanize deployment UUID from the first command’s `data.uuid` in the second command. Check for `"status": "ok"`. Send `data.fieldworker_url` to Alex, your interviewer. Keep `data.responses_url` to view the interviews as the researcher.
+
+You can also create the link from the survey dashboard. Choose **Create fieldworker link** beside **Copy link**, then copy the URL labeled **Fieldworker link**. Repeating this for the same questionnaire version returns the same link.
+
+![Library visitor survey dashboard with the Create fieldworker link action beside Copy link.](/images/offline-surveys/hosted-create-link.webp)
+
+### Prepare the phone
+
+While online, Alex opens the fieldworker link, bookmarks it, and waits for **Ready for offline use**. Enter **Alex** as the fieldworker ID. This can be a name or initials that help the researcher identify who collected the interview. Now turn on airplane mode and choose **Start new interview**.
+
+<img src="/images/offline-surveys/hosted-ready.webp" alt="Phone dashboard showing Ready for offline use, Alex as the fieldworker, and Start new interview." width="340" />
+
+### Collect and resume an interview offline
+
+Choose **Use a computer** and tap **Next**. The survey uses that answer in the follow-up question. Type **A keyboard with larger letters.** To try recovery, close the tab before tapping **Next**. Reopen the bookmarked link in the same browser and choose **Resume**. The draft is still there. Tap **Next** to finish.
+
+<img src="/images/offline-surveys/hosted-resume.webp" alt="Resumed follow-up question with the visitor’s original choice and the unfinished answer restored." width="340" />
+
+### Sync when connected
+
+Turn off airplane mode. On the dashboard, choose **Check connection** if needed, then **Sync completed interviews**. For this example the confirmation reads **1 synced · 0 completed awaiting sync**. Alex can start another interview with the same link. Unfinished interviews stay on the phone. Use **Export session archive** to back them up.
+
+<img src="/images/offline-surveys/hosted-sync.webp" alt="Sync panel confirming one interview synced and zero completed interviews awaiting sync." width="340" />
+
+### Read the synced response
+
+On the researcher’s computer, open `data.responses_url`. The survey’s **Responses** tab now has a completed row with Alex’s fieldworker ID and the visitor’s two answers. Online responses to the same deployment appear here too.
+
+![Completed response row showing Alex, Use a computer, and A keyboard with larger letters.](/images/offline-surveys/hosted-responses.webp)
+
+To save the same data locally, use the original Humanize UUID. The field-link receipt also contains this download command in `data.commands.results`.
+
+```bash
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
+ep results select --file responses.ep --column agent.fieldworker_id \
+  --column answer.purpose --column answer.improvement
+```
+
+The screenshots use example responses from a local Coopr build. The phone screens were captured in Playwright WebKit with an iPhone 13 profile. During the resume step, the server was offline.
+
+## Export the HTML file
+
+For fieldworkers collecting with a downloadable file, turn the saved survey into the HTML you’ll hand to the interviewer.
+
+```bash
+ep surveys export-offline library.ep -o library.html --title "Library visitor survey"
+```
+
+Keep a copy of **this exact HTML file** and give the same file to every interviewer. It carries the questions, their logic, and the survey version EDSL will check when the responses come back.
+
+## Interview two visitors
+
+Open `library.html` in desktop Chrome. You can disconnect from Wi-Fi for this part. The **Offline Survey** dashboard shows the survey title and question count. Enter **Alex** as the fieldworker ID. This is a label you choose so the researcher can tell who conducted each interview.
+
+![Offline Survey dashboard showing Library visitor survey, two questions, and Alex entered as the fieldworker.](/images/offline-surveys/dashboard.webp)
+
+1. **Complete the first interview.** Choose **Start new interview**, select **Use a computer**, and click **Next**. The follow-up repeats that choice. Enter **A keyboard with larger letters.** and click **Next** again. You’re back on the dashboard with one completed interview.
+2. **Pause the second interview.** Start a new interview, select **Borrow a book**, and click **Next**. Type **More weekend hours.** This time, use Chrome’s **Back** button before submitting. The dashboard should show **1 completed** and **1 in progress**. The draft belongs to the second visitor.
+
+![The follow-up question includes “Use a computer” and the typed answer “A keyboard with larger letters.”](/images/offline-surveys/interview.webp)
+
+## Back up the interviews
+
+Choose **Export session archive**. Chrome downloads a JSON file containing both interviews, including the second visitor’s unfinished answer. Rename the download `alex-archive.json` for this exercise. Choose **Import session archive** on the dashboard and select that file. The dashboard confirms that the open collection matches your backup.
+
+In the field, send the JSON archive back to the researcher and handle it as respondent data. Chrome can also recover progress when you reopen the same HTML in the same browser profile. Keep the JSON backup for moving between devices or recovering after browser storage is cleared. **Export responses as CSV** gives you a spreadsheet of completed interviews. Use the JSON archive when you need to resume an interview or import it into EDSL.
+
+## Read the first response in EDSL
+
+Back on the researcher's computer, put `alex-archive.json` beside the distributed `library.html`. Run the preview from that folder.
+
+```bash
+ep surveys import-offline library.html alex-archive.json -o visits.ep --dry-run
+```
+
+Look for `new: 1` and `unfinished: 1` in the receipt. One interview is ready for analysis. The other is safely in the archive. Now save the completed interview to a local Results file and read its answers.
+
+```bash
+ep surveys import-offline library.html alex-archive.json -o visits.ep
+ep results select --file visits.ep --column agent.fieldworker_id \
+  --column answer.purpose --column answer.improvement --csv
+```
+
+| Fieldworker | Purpose | Improvement |
+| --- | --- | --- |
+| Alex | Use a computer | A keyboard with larger letters. |
+
+## Finish the second interview
+
+On the fieldworker's dashboard, choose **Resume**. On a different device, open the same HTML file and import `alex-archive.json` first. The follow-up should still contain **More weekend hours.** Click **Next** to finish. Export the session archive again, name this download `alex-final.json`, and put it beside the researcher’s first archive.
+
+```bash
+ep surveys import-offline library.html alex-final.json -o visits.ep
+```
+
+The receipt should show **1 imported**, **1 duplicate**, and **2 results**. Both visitors now have a row in `visits.ep`. You can use the same Results file for later batches from other interviewers.
+
+When you’re ready to use your own questionnaire, use the same export command with your saved survey. The reference guide covers supported questions, routing, and archive conflicts. [Offline surveys](/en/latest/offline_surveys)

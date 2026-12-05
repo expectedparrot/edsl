@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src SYNC_ENDPOINT; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline survey</title>
+<style>/* RESPONDENT_STYLES */</style>
+<style>
+@scope (#fieldwork) {
+:scope { color-scheme:light; font: 100%/1.5 system-ui,sans-serif; color:#17332f; background:#f4f6f2 }
+* {box-sizing:border-box} :scope {max-width:64rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header {border-bottom:2px solid #24594e;margin-bottom:1.5rem} h1 {font-size:clamp(1.6rem,4vw,2.5rem);margin:.3rem 0 1rem}
+h2,legend {font-size:1.3rem;font-weight:650} h2 {margin:.3rem 0 1rem}
+section,footer {background:white;border:1px solid #c9d4cc;border-radius:.5rem;padding:clamp(1rem,3vw,2rem);margin:1rem 0}
+label {display:block;margin:.5rem 0} input,textarea,button {font:inherit} textarea,input[type=text] {padding:.6rem;border:1px solid #73857c;border-radius:.3rem;width:min(100%,32rem)}
+textarea {display:block;min-height:7rem} button {padding:.55rem .85rem;border:1px solid #739388;border-radius:.3rem;color:#17332f;background:white;cursor:pointer;margin:.2rem .4rem .2rem 0}
+.primary {background:#24594e;color:white} button:hover {border-color:#183f35} :focus-visible {outline:3px solid #c18119;outline-offset:2px}
+fieldset {border:0;margin:0 0 1rem;padding:0} legend,p.wording {white-space:pre-wrap} article {border-top:1px solid #dae2db;padding:.8rem 0} article p {margin:.25rem 0;color:#455c54}
+#notice {font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere} #backup-status {color:#725008}
+#collection {margin:.75rem 0 1.25rem} pre {white-space:pre-wrap;overflow-wrap:anywhere} [hidden] {display:none!important}
+details {margin-top:1rem;border-top:1px solid #dae2db;padding-top:1rem} summary {cursor:pointer;font-weight:650}
+details p,details pre {margin:.7rem 0} details pre {padding:.7rem;background:#f4f6f2}
+details h3 {font-weight:650;margin:1.25rem 0 .25rem}
+.brand {display:inline-flex;align-items:center;gap:.5rem;color:#17332f;font-weight:650;text-decoration:none}
+.brand img {width:4rem;height:auto}
+button:disabled, input:disabled {background:#e5e7e6;color:#646865;border-color:#c3c8c4;cursor:not-allowed}
+.survey-details {border-collapse:collapse;width:100%;margin:.5rem 0 1.25rem}
+.survey-details th,.survey-details td {padding:.45rem .6rem;border-top:1px solid #d4dcd6;text-align:left;overflow-wrap:anywhere}
+.survey-details th {width:9rem;font-weight:600}
+#worker-help {margin:.25rem 0 .5rem;color:#455c54}
+#sync-result {overflow-wrap:anywhere}
+}
+</style>
+</head>
+<body>
+<div id="fieldwork" inert>
+<header><a class="brand" href="https://www.expectedparrot.com/" target="_blank" rel="noopener noreferrer"><img src="data:image/png;base64,EP_LOGO_DATA" alt="" width="100" height="56">Expected Parrot</a><h1>Offline Survey</h1>
+<table class="survey-details" aria-label="Survey details"><tbody>
+<tr><th scope="row">Survey title</th><td id="title"></td></tr>
+<tr><th scope="row">Questions</th><td id="question-count"></td></tr>
+<tr><th scope="row">Version</th><td><code id="survey-version"></code></td></tr>
+</tbody></table></header>
+<main>
+<section id="dashboard">
+HOSTED_PREPARATION
+<h2>Interview collection</h2>
+<label for="worker">Fieldworker ID</label>
+<p id="worker-help">Choose a name, initials, or a label for yourself. It will be saved with each interview you start so the researcher can see who collected it.</p>
+<input type="text" id="worker" autocomplete="off" aria-describedby="worker-help" placeholder="e.g. Alex R.">
+<p id="collection"></p><button type="button" class="primary" id="start">Start new interview</button>
+<div id="list"></div>
+</section>
+<section id="interview" hidden></section>
+<p id="notice" role="status" aria-live="polite"></p>
+<section id="sync-panel" data-endpoint="SYNC_ENDPOINT" data-upload-token="SYNC_UPLOAD_TOKEN">
+<h2>Sync with Expected Parrot</h2>
+<p id="sync-status" role="status">Checking connection…</p>
+<button id="sync-send" class="primary" disabled>Sync completed interviews</button>
+<button id="sync-check" type="button">Check connection</button>
+<p id="sync-count"></p><p id="sync-result" role="status"></p>
+</section>
+</main>
+<footer>
+<h2>Fieldwork files</h2>
+<p id="recovery-status" role="status">Checking browser recovery…</p>
+<p id="backup-status"></p>
+<button id="archive">Export session archive</button>
+<button id="restore">Import session archive</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<button id="csv">Export responses as CSV</button>
+<button id="clear-local" hidden>Clear local collection</button>
+<p>For crash recovery, reopen this file in the same browser profile. For a portable backup, export a session archive and open it with <strong>Import session archive</strong> to verify it. Browser storage and archives contain respondent data. On a shared device, clear the local collection after verifying your backup.</p>
+<details id="import-guide">
+<summary>How this survey was made and how to import responses with ep</summary>
+<h3>1. Export the survey to HTML</h3>
+<p>This file contains a snapshot of an EDSL survey. To make a copy like this one, open a terminal in the folder containing the original survey and run the export command below. Replace <code>survey.ep</code> with the name of your saved survey. The filename after <code>-o</code> is the HTML file to give to fieldworkers.</p>
+<pre><code id="export-command"></code></pre>
+<h3>2. Collect interviews and download the archive</h3>
+<p>Open the HTML in Chrome, enter your fieldworker ID, and choose <strong>Start new interview</strong> for each respondent. On the dashboard, choose <strong>Export session archive</strong> to download a JSON file containing all your interviews. Keep the original HTML and the downloaded JSON together.</p>
+<h3>3. Import completed interviews into EDSL</h3>
+<p>On a computer with EDSL installed, open a terminal in that folder. The HTML identifies the survey version and the JSON supplies the interviews. The example starts with <code>fieldworker_archive.json</code> and updates when you export or open an archive. If you rename the download, use its new filename here. To combine several fieldworkers’ archives, list each JSON filename before <code>-o</code>.</p>
+<p>Preview the import with <code>--dry-run</code> and check the counts.</p>
+<pre><code id="preview-command"></code></pre>
+<p>Run the import to save completed interviews in <code>responses.ep</code>. Use the same Results file for later imports. EDSL skips identical sessions and reports conflicts for review.</p>
+<pre><code id="import-command"></code></pre>
+<p>Read the answers and see who collected each interview.</p>
+<pre><code>ep results select --file responses.ep --column 'answer.*' --column agent.fieldworker_id</code></pre>
+<p>Keep the JSON archive to resume unfinished interviews or restore the collection. If you also need the original survey definition, recover it from this HTML with the following command.</p>
+<pre><code id="restore-command"></code></pre>
+</details>
+</footer>
+</div>
+<p id="recovery-alert" role="alert" hidden></p>
+<main id="respondent" hidden></main>
+<script type="application/json" id="archive-schema">ARCHIVE_SCHEMA</script>
+<script type="application/json" id="edsl-survey">OFFLINE_SNAPSHOT</script>
+<script>/* RESPONDENT_RUNTIME */</script>
+<script>/* SYNC_RUNTIME */</script>
+<script>/* HOSTED_RUNTIME */</script>
+<script>/* OFFLINE_RUNTIME */</script>
+</body>
+</html>
