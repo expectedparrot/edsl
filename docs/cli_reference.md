@@ -21,8 +21,8 @@ In Python, `ResearchAgentSession.load("pretesting.ep")` exposes `.messages`,
 later turn to add a revision. Use `ep open pretesting.ep --ref HEAD~1` to read
 the previous snapshot.
 
-On a Coopr server with session-object support, publish the snapshot privately,
-share it with a teammate and find it using the ordinary object catalog.
+On Expected Parrot, you can publish the snapshot privately, share it with a
+teammate, and find it in the object catalog once your server supports session objects.
 
 ```bash
 ep push pretesting.ep --alias pretesting --visibility private
