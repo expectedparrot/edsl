@@ -418,6 +418,31 @@ ep scenarios join visits.ep rates.ep --on site --on period \
 
 The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must match a lookup key. To release a table only if every visit has a recorded fee, add `--require-value fee_cents`. Repeat the flag for additional mandatory lookup fields. Missing fields, nulls and whitespace-only strings fail this check. Zero and false are valid. The JSON receipt distinguishes unmatched inputs from matched rows with missing values, and gives field counts and bounded examples. Without the flag, missing values remain permitted and the receipt reports gaps across all lookup fields. Use `--check-only` in place of `--output` for a local audit. The first duplicate lookup key fails with both lookup row positions, a sample of differing scalar values, and a count and sample of the affected input rows. Non-key fields must have distinct names across inputs.
 
+### Reshape repeated measurements
+
+If each participant has a column per visit, create one scenario per participant and visit. Specify the measurement columns in the order you want within each participant.
+
+```bash
+ep scenarios unpivot counts.ep --id participant --id district --value baseline --value followup --name-column visit --value-column score -o visits.ep
+```
+
+For a workbook, pass the Excel file directly and use the worksheet headers printed by `ep inspect`. This skips an intermediate package and preserves text IDs, numeric cells and blank readings.
+
+```bash
+ep scenarios unpivot counts.xlsx --sheet Counts --id participant --value baseline --value followup --name-column visit --value-column score -o visits.ep
+```
+
+Only identifiers and the two named output fields are included. A zero stays zero and an explicit null still gets a row. Choose a new output file for an extract with a fresh history.
+
+To reverse the layout, specify the fields that identify a participant and the field that supplies column names. Groups appear in first-seen order. Every row contains all observed visit columns, with null for an absent visit.
+
+```bash
+ep scenarios pivot visits.ep --id participant --id district --name-column visit --value-column score --check-only
+ep scenarios pivot visits.ep --id participant --id district --name-column visit --value-column score -o scores.ep
+```
+
+If two records would fill one cell, the CLI returns `DUPLICATE_PIVOT_CELL` with both one-based input row numbers, both values, the identifiers, and the output field. Add an identifier if the records describe separate visits, or correct the source before retrying.
+
 ### Import an Excel worksheet
 
 ```bash

@@ -18,10 +18,13 @@ def register(scenarios_group: click.Group) -> None:
     from . import list_edits
     from .scenario_checks import check_rows
     from .scenario_rows import show
+    from .scenario_reshape import pivot, unpivot
 
     list_edits.register(scenarios_group, "ScenarioList")
     scenarios_group.add_command(check_rows)
     scenarios_group.add_command(show)
+    scenarios_group.add_command(pivot)
+    scenarios_group.add_command(unpivot)
 
     from .scenario_files import embed_file_columns, scenario_files
 
@@ -31,7 +34,7 @@ def register(scenarios_group: click.Group) -> None:
     @click.option("--from-csv", "csv_path", default=None, type=click.Path(exists=True), help="Import complete CSV records, reading fields as text. Use ep inspect FILE.csv to check the layout. For an Excel source use --from-xlsx to retain numeric cell types.")
     @click.option("--column-type", "column_specs", multiple=True, metavar="COLUMN=TYPE",
                   help="CSV header and type before snakifying (str, int, float). Repeat for each typed column; other values stay text.")
-    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Read Excel cells directly, preserving text IDs, literal codes like NA, and numeric measurements.")
+    @click.option("--from-xlsx", "xlsx_path", default=None, type=click.Path(exists=True), help="Read Excel cells directly, preserving text IDs, literal codes like NA, and numeric measurements. For one row per measurement column, use ep scenarios unpivot WORKBOOK --sheet NAME.")
     @click.option("--from-file", "file_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed one original file per scenario. Repeat for multiple PDFs, images, or other documents.")
     @click.option("--file-key", default=None, help="Scenario field for --from-file attachments (default: file).")
     @click.option("--id-field", default=None, help="With --file-column, include this record ID in attachment errors.")
