@@ -381,6 +381,8 @@ The JSON from `ep inspect people.ep` includes the named lookup and patch command
 
 Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
 
+To compare a different model panel on the same assigned work, run `ep jobs edit pilot.ep --models panel.ep --cross-models -o comparison.ep`. For explicit or zipped assignments, each distinct agent/scenario pair receives every model in the new panel once. Four assigned tickets and three model settings yield 12 interviews, even when one reviewer owns two tickets. The JSON receipt reports `interviews_per_iteration`. Use a plain same-size replacement to retain model-specific allocation by position.
+
 To hand off an input from a saved job, extract it into a new standalone file:
 
 ```bash

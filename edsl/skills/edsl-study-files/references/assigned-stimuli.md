@@ -36,3 +36,7 @@ the full source lists, including unused agents. It schedules every selected
 model for each matched scenario. A failed match reports the affected scenario
 indices and available ID fields, with roster indices and names for competing
 matches. Check the returned details before changing the inputs.
+
+## Compare a new model panel on the same assigned work
+
+When a saved job has explicit or zipped assignments, use `ep jobs edit pilot.ep --models panel.ep --cross-models -o comparison.ep` to give each distinct agent/scenario pair every new model once. Read `interviews_per_iteration` in the receipt. This deliberately replaces model-specific allocation and collapses repeated pairs. For a same-size model swap that preserves the original model positions and repetitions, omit `--cross-models`.
