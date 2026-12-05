@@ -1037,6 +1037,23 @@ ep results export visitors.ep --filter "answer.share == 'Yes'" \
   --field answer.follow_up requests --output referrals.ndjson
 ```
 
+In a Results CSV, a list or dictionary occupies one cell containing JSON.
+For example, a checkbox response with two choices can be read with
+`JSON.parse(row.Choices)` after the CSV parser reads the row. A skipped
+answer gives a blank cell; a recorded empty selection gives `[]`. A dictionary
+preserves nested booleans and nulls. Scalar text, including a ticket code
+such as `007` or a note that happens to look like JSON, stays literal.
+Use the field's expected type to decide which cells to parse. Read the CSV with a
+CSV parser so quotes, commas, and line breaks inside a cell are handled correctly.
+
+```bash
+ep results export picnic.ep --field agent.ticket Ticket --field answer.choices Choices --output ballot.csv
+```
+
+`ep results select --csv` uses the same cell encoding. Earlier versions wrote
+the Python representation for nested answers. Re-export a saved Results file to
+produce JSON cells for a downstream application.
+
 To give coders one row per written response, use `--long` and select the
 question types in the saved Results. The same command works when the next
 survey uses different question names.
