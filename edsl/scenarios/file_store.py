@@ -79,6 +79,7 @@ class FileStore(Scenario):
         base64_string: Optional[str] = None,
         external_locations: Optional[Dict[str, str]] = None,
         extracted_text: Optional[str] = None,
+        display_name: Optional[str] = None,
         **kwargs,
     ):
         """
@@ -99,6 +100,7 @@ class FileStore(Scenario):
                               the file can also be accessed.
             extracted_text: Pre-extracted text content from the file. If not provided,
                           text will be extracted automatically if possible.
+            display_name: A label for embedded bytes, independent of the local path.
             **kwargs: Additional keyword arguments. 'filename' can be used as an
                      alternative to 'path'.
 
@@ -119,6 +121,11 @@ class FileStore(Scenario):
             temp_filestore = self.from_url(path, mime_type=mime_type)
             path = temp_filestore._path
             mime_type = temp_filestore.mime_type
+
+        if display_name is not None:
+            # Adapters may use filename as an upload name or tempfile suffix.
+            self.filename = os.path.basename(display_name)
+            self.data["display_name"] = display_name
 
         self._path = path  # Store the original path privately
         self._temp_path = None  # Track any generated temporary file
@@ -234,7 +241,7 @@ class FileStore(Scenario):
         Raises:
             Exception: If GCS file_uuid is not found or download fails
         """
-        import requests
+        from io import BytesIO
 
         # Check if GCS information is available
         gcs_info = self.external_locations.get("gcs")
@@ -266,12 +273,9 @@ class FileStore(Scenario):
                 raise ValueError("Backend did not return a download URL")
 
             # Download file content from GCS
-            download_response = requests.get(download_url, timeout=60)
-            download_response.raise_for_status()
-            file_content = download_response.content
-
-            # Encode to base64 and restore
-            self.base64_string = base64.b64encode(file_content).decode("utf-8")
+            with BytesIO() as buffer:
+                self.download_from_signed_url(download_url, buffer, timeout=60)
+                self.base64_string = base64.b64encode(buffer.getbuffer()).decode("utf-8")
 
             # Update the Scenario data dict as well
             self["base64_string"] = self.base64_string
@@ -841,6 +845,25 @@ class FileStore(Scenario):
                     file_store_dict["external_locations"] = ext
             return self.__class__.from_dict(file_store_dict)
 
+    @staticmethod
+    def upload_to_signed_url(url, content, *, headers=None):
+        """Upload bytes or an open binary stream using the signer's required headers."""
+        import requests
+
+        response = requests.put(url, data=content, headers=headers, timeout=120)
+        response.raise_for_status()
+        return response
+
+    @staticmethod
+    def download_from_signed_url(url, destination, *, timeout=120):
+        """Stream a signed download to an open binary file."""
+        import requests
+
+        with requests.get(url, stream=True, timeout=timeout) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                destination.write(chunk)
+
     def save_to_gcs_bucket(
         self, signed_url_or_dict: Union[str, Dict[str, str]]
     ) -> dict:
@@ -857,7 +880,6 @@ class FileStore(Scenario):
             ValueError: If base64_string is offloaded or missing
             requests.RequestException: If the upload fails
         """
-        import requests
         import base64
 
         # Check if content is available
@@ -884,8 +906,7 @@ class FileStore(Scenario):
             if isinstance(signed_url_or_dict, str)
             else signed_url_or_dict.get("url", "")
         )
-        response = requests.put(signed_url, data=file_content, headers=headers)
-        response.raise_for_status()
+        response = self.upload_to_signed_url(signed_url, file_content, headers=headers)
 
         return {
             "status": "success",

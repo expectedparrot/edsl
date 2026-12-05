@@ -958,12 +958,9 @@ class LanguageModel(
             >>> m._get_intended_model_call_outcome(user_prompt="Hello", system_prompt="hello", cache=Cache())
             ModelResponse(...)
         """
-        # Add file hashes to the prompt if files are provided
-        if files_list:
-            files_hash = "+".join(sorted([str(hash(file)) for file in files_list]))
-            user_prompt_with_hashes = user_prompt + f" {files_hash}"
-        else:
-            user_prompt_with_hashes = user_prompt
+        from ..caching import CacheEntry
+
+        user_prompt_with_hashes = CacheEntry.prompt_with_file_hashes(user_prompt, files_list)
         # Prepare parameters for cache lookup
         cache_parameters = self.parameters.copy()
         if self.model == "test":
