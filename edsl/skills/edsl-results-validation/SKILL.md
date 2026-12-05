@@ -58,6 +58,9 @@ uses an alias such as `s`, check which table the alias names before applying the
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
 
+For a quote sheet from a QuestionInterview, use `ep results interview-turns --help` and the [interview-turn export example](references/interview-quotes.md)
+to keep respondent turns in their original positions and preserve paragraph breaks.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:
