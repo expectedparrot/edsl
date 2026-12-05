@@ -12,6 +12,7 @@ from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
+from edsl.cli_commands import file_trees as file_tree_commands
 from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
 from edsl.cli_commands import humanize as humanize_commands
@@ -103,6 +104,7 @@ def app(ctx):
                 "jobs",
                 "surveys",
                 "collections",
+                "file-trees",
                 "costs",
                 "workflow",
                 "present",
@@ -475,6 +477,7 @@ run_manifest_commands.register(app)
 schema_commands.register(schema)
 scenarios_commands.register(scenarios)
 collections_commands.register(collections)
+file_tree_commands.register(app)
 surveys_commands.register(surveys)
 study_commands.register(app)
 playbooks_commands.register(app)
