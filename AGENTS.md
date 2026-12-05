@@ -666,6 +666,24 @@ Rules:
 - `--clear-logo` removes the logo and cannot be combined with the other logo flags.
 - Uploading a file already in the library returns the existing asset with `deduplicated: true`.
 
+## Asking The Current User
+
+In a host supporting `edsl.user-input.v1`, administer a local Survey through its
+question cards without publication or model inference:
+
+```bash
+ep ask brief.ep --output brief.answers.json
+```
+
+The CLI remains noninteractive: it returns `status: ok` and
+`data.state: awaiting_user`. The host collects the human's answers and resumes
+the agent. Answers are keyed by question name and checkbox values stay arrays.
+The JSON receipt retains the frozen Survey, its hash, skipped names and an
+answered/cancelled status; it is not a Results object. Read it before continuing.
+No host yields `USER_INPUT_UNAVAILABLE`. Unsupported survey features yield a
+validation error. The initial renderer supports static free text, multiple
+choice, and checkbox questions only, without routing, memory or randomization.
+
 ## Opening Objects
 
 Use `ep open` for local HTML inspection. It may open a browser depending on flags and environment.
