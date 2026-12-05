@@ -6,6 +6,8 @@ tags: [edsl, harness, routing]
 
 # EDSL harness guide
 
+If a documented command is missing, run `ep info` in the same environment and check the installation paths and source revision. Use the group's `--help` to see the available commands.
+
 Use this skill when the task involves EDSL APIs, EDSL CLI commands, or an
 Expected Parrot research package.
 
