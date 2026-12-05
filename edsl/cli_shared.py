@@ -237,6 +237,7 @@ GIT_OBJECT_MODULES = {
     "Evaluation": "edsl.evaluations",
     "Results": "edsl.results",
     "Collection": "edsl.collections",
+    "FileTree": "edsl.file_trees",
     "ScenarioList": "edsl.scenarios",
     "ModelList": "edsl.language_models",
 }
@@ -254,7 +255,7 @@ def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
-        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection. Prompts use JSON files instead.",
+        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
 
@@ -364,6 +365,10 @@ def load_openable_json(path: Path, *, preview: bool = False):
         from edsl.language_models import ModelList
 
         return ModelList.from_dict(data)
+    if class_name == "FileTree":
+        from edsl.file_trees import FileTree
+
+        return FileTree.from_dict(data)
     if class_name == "Collection":
         from edsl.collections import Collection
 
@@ -392,7 +397,7 @@ def load_openable_json(path: Path, *, preview: bool = False):
     error(
         "UNSUPPORTED_OBJECT",
         f"Unsupported or missing edsl_class_name in JSON: {class_name or 'unknown'}",
-        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, or Prompt.",
+        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, or Prompt.",
         exit_code=EXIT_USAGE,
     )
 

@@ -157,8 +157,8 @@ def register(app: click.Group) -> None:
                 rendered = markdown_page(obj, page, page_size)
                 if isinstance(obj, Jobs) and ref is None and Path(target).exists():
                     rendered += (
-                        "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
-                        "list the assignment fields:\n\n    "
+                        "\n\nTo audit the planned interviews across rebuilt jobs, use `ep jobs compare-assignments --help`. "
+                        "To choose columns for a schedule CSV, list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
                     )
                 if save_path:
@@ -167,6 +167,8 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if local_file and Path(target).is_file():
+                data["compare_command"] = shlex.join(["ep", "compare", "--", target, "CANDIDATE_FILE"])
             if data["object_type"] == "Jobs" and path.is_file():
                 data = {
                     "command_templates": {
@@ -187,6 +189,7 @@ def register(app: click.Group) -> None:
                 data["commands"] = {
                     **data.get("commands", {}),
                     **_schedule_commands(obj, target, data["assignment_mode"]),
+                    "compare_assignments": "ep jobs compare-assignments --help",
                 }
             if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
                 source = quote(target)
@@ -231,6 +234,13 @@ def register(app: click.Group) -> None:
                 {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
                 for message in token_limit_warnings(getattr(obj, "models", []))
             ]
+            if data["object_type"] == "FileTree" and "SKILL.md" in obj:
+                try:
+                    skill = obj.skill_metadata()
+                    data["skill"] = {"name": skill["name"], "description": skill["description"]}
+                except ValueError as exc:
+                    warnings.append({"code": "INVALID_SKILL_METADATA", "message": str(exc)})
+
             if data["object_type"] == "Results":
                 from .results_answer_rows import recorded_type_warnings
 
@@ -388,7 +398,7 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         if 0 < len(records) < len(obj):
             data["panel_variation"] = {
                 "varying_fields": [
-                    field for field in ("instruction", "codebook")
+                    field for field in ("instruction", "codebook", "traits_presentation_template")
                     if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
                 ],
                 "scope": "all agents",
@@ -471,6 +481,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "FileTree":
+        data.update(file_count=len(obj), paths=list(islice(obj, sample)),
+                    directory_count=len(obj.directories))
     elif class_name == "Collection":
         data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
     elif class_name == "Prompt":
@@ -532,6 +545,7 @@ def _agent_summary(agent) -> dict:
         "has_dynamic_traits": agent.has_dynamic_traits_function,
         "instruction": agent.instruction,
         "instruction_source": "explicit" if agent.set_instructions else "default",
+        "traits_presentation_template": agent.traits_presentation_template,
         "codebook": jsonable(agent.codebook or {}),
     }
 

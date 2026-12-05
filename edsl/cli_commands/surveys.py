@@ -835,6 +835,76 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    @surveys_group.command("set-block-order", cls=SurveyEditCommand)
+    @click.argument("survey_path")
+    @click.option(
+        "--name",
+        "order_name",
+        help="Name of the block order. Required with --blocks; with --clear, clears only this order.",
+    )
+    @click.option(
+        "--blocks",
+        help="JSON object mapping block names to questions in authored order.",
+    )
+    @click.option(
+        "--allowed-orders",
+        help="JSON list of permitted block sequences. Defaults to all permutations.",
+    )
+    @click.option(
+        "--output",
+        "output_path",
+        help="Output package or file. Defaults to SURVEY_PATH.",
+    )
+    @click.option(
+        "--clear", is_flag=True, help="Restore the authored order of whole blocks."
+    )
+    def set_block_order(
+        survey_path, order_name, blocks, allowed_orders, output_path, clear
+    ):
+        """Shuffle whole blocks while keeping all of their questions in one interview.
+
+        A survey can have several named block orders. A second order must sit
+        inside one block of the first, or apart from it:
+
+        
+        ep surveys set-block-order survey.ep --name sections --blocks '{"a":["a1","a2"],"b":["b1"]}'
+        ep surveys set-block-order survey.ep --name pages --blocks '{"p1":["a1"],"p2":["a2"]}'
+        ep surveys set-block-order survey.ep --clear --name pages
+        """
+        if (clear and (blocks is not None or allowed_orders is not None)) or (
+            not clear and (blocks is None or order_name is None)
+        ):
+            error(
+                "USAGE_ERROR",
+                "Supply --name and --blocks with optional --allowed-orders, or "
+                "--clear with optional --name.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            if clear:
+                survey.clear_block_order(order_name)
+            else:
+                survey.randomize_block_order(
+                    order_name,
+                    load_json_object(blocks),
+                    allowed_orders=(
+                        json.loads(read_text_or_value(allowed_orders))
+                        if allowed_orders
+                        else None
+                    ),
+                )
+            saved = _save_survey_edit(survey, output_path or survey_path)
+            if not raw_output_written(saved):
+                output(_survey_summary(survey, saved=saved))
+        except Exception as e:
+            error(
+                "SURVEYS_BLOCK_ORDER_ERROR",
+                str(e),
+                suggestion="List adjacent blocks in declared survey order and include every block once in each allowed order.",
+                exit_code=EXIT_VALIDATION,
+            )
+
     @surveys_group.command("show")
     @click.argument("survey_path")
     @click.option(
@@ -881,6 +951,7 @@ def register(surveys_group: click.Group) -> None:
         Examples:
           ep surveys show survey.ep
           ep surveys show owner/alias
+          ep humanize schema validate --survey survey.ep --schema settings.json
           ep surveys show survey.ep --markdown
           ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
@@ -917,7 +988,11 @@ def register(surveys_group: click.Group) -> None:
                 data["grouped_presentation"] = {
                     "group_count": len(survey.question_groups),
                     "description": "With grouped web presentation, each visible group is one screen. "
-                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "Review the configured screens and assistant permissions with schema validate. "
+                    "Use check-paths for a specific visitor's route.",
+                    "review_web_settings": join([
+                        "ep", "humanize", "schema", "validate", "--survey", path, "--schema", "SETTINGS.json",
+                    ]),
                     "command_template": join([
                         "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
                         "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
@@ -1021,6 +1096,12 @@ def register(surveys_group: click.Group) -> None:
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
             commands = dict(_WORDING_COMMANDS)
+            if source is survey and ref is None and Path(survey_path).is_file():
+                from shlex import join
+
+                commands["review_web_pages_and_assistant"] = join([
+                    "ep", "humanize", "schema", "validate", "--survey", survey_path, "--schema", "SETTINGS.json",
+                ])
             settings = {}
             if len(questions) == 1:
                 question = questions[0]

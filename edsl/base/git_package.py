@@ -1049,6 +1049,13 @@ def clone_package(
             without_credentials(url),
             error_cls=error_cls,
         )
+    if read_manifest_file(worktree_path).get("object_type") == "FileTree":
+        from edsl.file_trees.asset_transport import hydrate_clone
+        try:
+            hydrate_clone(worktree_path, url)
+        except BaseException:
+            shutil.rmtree(worktree_path, ignore_errors=True)
+            raise
     pack_package_archive(worktree_path, destination, package_suffix=package_suffix)
     return worktree_path
 

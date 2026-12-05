@@ -367,6 +367,16 @@ ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
 
+A replication team may receive several copies of a saved panel or model lineup. Compare the complete definitions with one command:
+
+```bash
+ep compare approved/staff.ep alder/staff.ep birch/staff.ep
+```
+
+Each candidate gets a match flag, the number of differences and up to 20 examples. A path such as `["agent_list", 16, "traits_presentation_template"]` locates a change on the seventeenth worker. For an AgentList, the report also includes each side’s saved name when present. Use `ep agents show birch/staff.ep --index 16` to review that worker’s profile. Mapping key order and archive history do not affect equality. List order and JSON value types do. Comparisons read the standard JSON definition of each reopened local object without syncing or running it. Optional runtime diagnostics, such as Results task history, are outside that definition. For an automated release check, add `--require-match`; a mismatch returns exit code 5 with the same report in the error details. Use `--max-differences 0` for counts only.
+
+To see how a model will be told about each worker, run `ep inspect people.ep --sample 5`. Each sample includes `traits_presentation_template` alongside the stored traits, codebook and answering instructions. For example, two workers can have both `station` and `relief_contact` in their profiles while only one worker’s template mentions the relief contact. A partial sample reports whether templates differ anywhere in the panel. Follow `panel_variation.inspect_all` to see each worker’s template.
+
 The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.
 
 Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
@@ -539,7 +549,7 @@ identify the scenario rows, available ID fields and competing agent names.
 
 ### Export the planned interview schedule
 
-For a saved local job, `ep inspect pilot.ep` returns two ready-to-run commands. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
+For a saved local job, `ep inspect pilot.ep` includes commands for reviewing its schedule. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
 
 Use `ep jobs variants assigned.ep` to list the fields available across the saved
 schedule. To hand off a run sheet, select one column per piece of information
@@ -565,6 +575,19 @@ to see each condition once on each model, run:
 ep jobs variants tasting.ep --csv schedule.csv --column agent.name --column model.model --column iteration --column treatment.condition --column scenario.cup_code
 ep jobs variants tasting.ep --unique-by agent.name --unique-by model.model --unique-by treatment.condition
 ```
+
+### Compare two staffing schedules
+
+A coordinator rebuilt a job and rearranged its rosters. To check that each person still reviews each ticket the approved number of times at each model temperature, compare the **scheduled interviews**:
+
+```bash
+ep jobs compare-assignments approved.ep cedar.ep maple.ep \
+  --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv
+```
+
+For a coordinator’s column labels, add options such as `--heading agent.name reviewer --heading reference_count approved_count`. Each CSV row retains the candidate path supplied on the command line.
+
+The report gives a verdict for each candidate. Every discrepancy in the CSV includes the candidate path, the selected field values and the two interview counts. A group present in only one job has a zero count in the other. Numeric values `1` and `1.0` share a group, while text identifiers such as `"07"` and `"007"` remain distinct. Repeated interviews count separately and a change of running order is allowed. If the round, model identity or treatment arm matters, include `iteration`, `model.model`, `model.inference_service` or `treatment.condition` as appropriate. Fields omitted from the grouping can differ even when all counts match. The default JSON preview shows up to ten differing groups per candidate; `--limit` controls that preview. The CSV contains all differences.
 
 ### Review saved survey revisions
 
@@ -1103,12 +1126,44 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 `--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
+
+When the analyst supplies a SQL file with named tables, use one `--table NAME FILE` for each input. For example, `ep results sql --table spring before.ep --table fall after.ep --query-file compare.sql -o changes.csv` runs their query unchanged. To inspect a lookup on its own, use `ep results sql --table sites directory.ep --describe`. A positional input creates the table `self` by default. Use `--as NAME` to give it another name.
+
+A saved AgentList or ScenarioList can serve as a lookup table directly. For example, to find missing receipts, use the driver roster as the source of expected respondents and match the printed badge against the receipt. An AgentList exposes `name` and one column per trait, such as `[traits.depot]`. A ScenarioList uses its original field names. A field present only in later rows is available throughout, with SQL NULL where it is missing.
+
+```bash
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --query-file reminders.sql --output reminders.csv
+```
+
+For instance, this `reminders.sql` returns active drivers who still owe a numeric count at a reporting depot. A zero counts as a response, and repeat receipts do not duplicate a reminder.
+
+```sql
+SELECT d.name AS badge, l.depot, l.coordinator
+FROM drivers AS d JOIN depots AS l ON l.depot = d.[traits.depot]
+WHERE d.[traits.active] = 1 AND l.reporting = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM receipts AS r
+    WHERE r.[scenario.badge] = d.name
+      AND typeof(r.[answer.crates]) IN ('integer', 'real')
+  )
+ORDER BY d.rowid
+```
+
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 
 ```sh
 ep results sql feedback.ep --query 'SELECT [scenario.branch_code] AS branch, COUNT([answer.rating]) AS answered, AVG([answer.rating]) AS mean_rating FROM self GROUP BY [scenario.branch_code]' --output branches.csv
 ```
+
+When a colleague needs the CSV and you also need the numbers for a meeting,
+add `--preview-rows N` to the export. This writes the full file and includes its
+first N rows as CSV cell text in `data.preview.rows`. Check `data.preview.truncated`
+before interpreting a preview as the complete table. The default export receipt
+contains the column names, row count and path. Setting `--preview-rows 0` explicitly
+also omits row values. For a preview without saving a
+file, use `--limit N`.
 
 When comparing survey waves, `ep inspect march.ep` reports the number of rows
 with stored and missing agent names. Select the stored name beside the answer.

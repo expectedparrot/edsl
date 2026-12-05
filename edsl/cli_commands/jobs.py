@@ -113,9 +113,11 @@ def register(jobs_group: click.Group) -> None:
     jobs_group.add_command(audit_receipts)
     from . import job_prompt_preview
     from .job_test_case import test_case
+    from .job_assignment_comparison import compare_assignments
     from .job_variants import variants
 
     jobs_group.add_command(variants)
+    jobs_group.add_command(compare_assignments)
     job_prompt_preview.register(jobs_group)
     jobs_group.add_command(test_case)
 
