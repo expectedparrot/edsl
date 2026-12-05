@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 import sys
 import shlex
 
@@ -11,6 +13,7 @@ import click
 
 from edsl.cli_shared import (
     coop_content_identifier,
+    EXIT_AUTH,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
@@ -23,14 +26,109 @@ from edsl.cli_shared import (
 )
 
 
+TIME_FILTERS = {
+    "created_since": ("created_ts", "since"),
+    "created_before": ("created_ts", "before"),
+    "updated_since": ("last_updated_ts", "since"),
+    "updated_before": ("last_updated_ts", "before"),
+}
+
+
 def object_search_options(command):
-    command = click.option("--page_size", default=10, type=int, help="Results per page (max 100).")(command)
-    command = click.option("--page", default=1, type=int, help="Page number.")(command)
+    for name, (field, bound) in TIME_FILTERS.items():
+        op = "on or after" if bound == "since" else "before"
+        command = click.option("--" + name.replace("_", "-"), metavar="TIME",
+                               help=f"Match {field} {op} TIME (ISO date/time in UTC or with offset, or age like 2d or 48h).")(command)
+    command = click.option("--no-total", is_flag=True, help="Allow a date-filtered search to stop after finding the next page. Returns has_next.")(command)
+    command = click.option("--starred-by-me", is_flag=True, help="Only objects you have starred.")(command)
+    command = click.option("--min-stars", type=click.IntRange(0, 2147483647), help="Minimum number of stars, inclusive.")(command)
+    command = click.option("--min-downloads", type=click.IntRange(0, 2147483647), help="Minimum number of downloads, inclusive.")(command)
+    command = click.option("--sort-by", type=click.Choice(["created", "updated", "stars", "downloads"]), default="created", help="Order by a timestamp or count, highest first.")(command)
+    command = click.option("--sort-ascending", is_flag=True, help="Sort oldest or lowest count first.")(command)
+    command = click.option("--page_size", default=10, type=click.IntRange(1, 100), help="Results per page (max 100).")(command)
+    command = click.option("--page", default=1, type=click.IntRange(min=1), help="Page number.")(command)
     command = click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")(command)
     command = click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")(command)
     command = click.option("--type", "obj_type", default=None, help="Filter by object type.")(command)
+    command = click.option("--text", help='Match alias and description words, "phrases", OR alternatives, and -exclusions.')(command)
+    command = click.option("--ownership", type=click.Choice(["mine", "shared"]), help="Narrow the personal library by ownership.")(command)
     command = click.option("--query", "-q", default=None, help="Search by description.")(command)
     return command
+
+
+def _utc_timestamp(text):
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    stamp = datetime.fromisoformat(text)
+    return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
+
+
+def _search_bounds(options):
+    now = datetime.now(timezone.utc)
+    bounds = {}
+    for name, (field, bound) in TIME_FILTERS.items():
+        value = options.get(name)
+        if value is None:
+            continue
+        try:
+            age = re.fullmatch(r"(\d+)([hd])", value)
+            if age:
+                unit = "hours" if age[2] == "h" else "days"
+                stamp = now - timedelta(**{unit: int(age[1])})
+            else:
+                stamp = _utc_timestamp(value)
+        except (ValueError, OverflowError):
+            error("USAGE_ERROR", f"Invalid time for --{name.replace('_', '-')}: {value}",
+                  suggestion="Use an ISO date, timestamp with UTC offset, or duration such as 48h or 2d.", exit_code=EXIT_USAGE)
+        bounds.setdefault(field, {})[bound] = stamp
+    for field, window in bounds.items():
+        if "since" in window and "before" in window and window["since"] >= window["before"]:
+            error("USAGE_ERROR", f"The start of the {field} window must precede its end.", exit_code=EXIT_USAGE)
+    return bounds
+
+
+def _matches_bounds(obj, bounds):
+    for field, window in bounds.items():
+        try:
+            stamp = _utc_timestamp(obj[field])
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            return False
+        if "since" in window and stamp < window["since"]:
+            return False
+        if "before" in window and stamp >= window["before"]:
+            return False
+    return True
+
+
+def _object_rows(coop, filters):
+    source_page = 1
+    while True:
+        batch = coop.list(**filters, page=source_page, page_size=100)
+        yield from batch
+        last_page = getattr(batch, "total_pages", None)
+        if not batch or (last_page is not None and source_page >= last_page):
+            break
+        if last_page is None and len(batch) < 100:
+            break
+        source_page += 1
+
+
+def _filtered_page(candidates, bounds, page, page_size, *, no_total=False):
+    from edsl.coop.coop_regular_objects import CoopRegularObjects
+
+    offset = (page - 1) * page_size
+    rows = []
+    seen = set()
+    for obj in candidates:
+        if _matches_bounds(obj, bounds) and obj["uuid"] not in seen:
+            if no_total and len(seen) == offset + page_size:
+                return CoopRegularObjects(rows, current_page=page, page_size=page_size)
+            if offset <= len(seen) < offset + page_size:
+                rows.append(obj)
+            seen.add(obj["uuid"])
+    count = len(seen)
+    return CoopRegularObjects(rows, current_page=page, page_size=page_size,
+                              total_count=count, total_pages=(count + page_size - 1) // page_size)
 
 
 def register(app: click.Group) -> None:
@@ -701,18 +799,19 @@ objects that have no package format, such as prompts. Other regular files
     # ep search
     # ---------------------------------------------------------------------------
 
-    def _search_objects(query, obj_type, visibility, community, page, page_size):
+    def _search_objects(query, obj_type, visibility, community, page, page_size, sort_by, sort_ascending, bounds, no_total, text, ownership, activity):
         from requests.exceptions import ConnectionError, Timeout
+        from edsl.coop.exceptions import CoopServerResponseError, CoopSearchFiltersUnsupported
 
         try:
             from edsl.coop import Coop
-            coop_client = Coop()
+            coop_client = Coop(interactive=False)
 
-            kwargs = {
-                "page": page,
-                "page_size": page_size,
-                "community": community,
-            }
+            kwargs = {"community": community, **activity}
+            if sort_by != "created":
+                kwargs["sort_by"] = sort_by
+            if sort_ascending:
+                kwargs["sort_ascending"] = True
             if query:
                 kwargs["search_query"] = query
             if obj_type:
@@ -720,7 +819,23 @@ objects that have no package format, such as prompts. Other regular files
             if visibility:
                 kwargs["visibility"] = visibility
 
-            result = coop_client.list(**kwargs)
+            if text is not None:
+                kwargs["search_text"] = text
+            if ownership:
+                kwargs["ownership"] = ownership
+            date_params = {
+                name: bounds[field][bound].isoformat() for name, (field, bound) in TIME_FILTERS.items()
+                if bound in bounds.get(field, {})
+            }
+            warnings = []
+            try:
+                result = coop_client.list(**kwargs, **date_params, page=page, page_size=page_size)
+            except CoopSearchFiltersUnsupported:
+                if text or ownership or activity or sort_by != "created" or not bounds:
+                    raise
+                # Legacy Coop servers ignore date parameters. Filter their complete
+                # metadata stream before paginating, as previous CLI versions did.
+                result = _filtered_page(_object_rows(coop_client, kwargs), bounds, page, page_size, no_total=no_total)
 
             objects = []
             for item in result:
@@ -742,14 +857,27 @@ objects that have no package format, such as prompts. Other regular files
                 "type": obj_type,
                 "visibility": visibility,
                 "community": community,
+                **activity,
             }
             for attr in ("current_page", "total_pages", "total_count"):
                 if hasattr(result, attr):
                     data[attr] = getattr(result, attr)
+            if no_total:
+                pages = data.get("total_pages")
+                data["has_next"] = page < pages if pages is not None else len(objects) == page_size
             if hasattr(result, "page_size"):
                 data["page_size"] = getattr(result, "page_size")
-            warnings = []
-            if not objects and page == 1 and not community and visibility in (None, "public"):
+            if bounds:
+                data["time_filters"] = date_params
+            if text:
+                data["search_text"] = text
+            if ownership:
+                data["ownership"] = ownership
+            if sort_by != "created":
+                data["sort_by"] = sort_by
+            if sort_ascending:
+                data["sort_ascending"] = True
+            if not objects and page == 1 and not community and obj_type != "research_agent_session" and visibility in (None, "public"):
                 warnings.append(
                     "Searched objects you own or that were shared with you. "
                     "Add --community to search the public library."
@@ -762,16 +890,33 @@ objects that have no package format, such as prompts. Other regular files
             error("SEARCH_ERROR", str(e),
                   suggestion="Check network access to the Expected Parrot API, then retry the search.",
                   exit_code=EXIT_REMOTE)
+        except CoopSearchFiltersUnsupported as exc:
+            if activity or sort_by in ("stars", "downloads"):
+                error("UNSUPPORTED_SEARCH_FILTERS", str(exc).splitlines()[0],
+                      suggestion="Use a Coop server with star and download search support.",
+                      exit_code=EXIT_REMOTE)
+            error("UNSUPPORTED_SEARCH_FILTERS", "This Coop server does not support structured object search.",
+                  suggestion="Use a Coop server with structured search enabled, or use --query for substring search.",
+                  exit_code=EXIT_REMOTE)
+        except CoopServerResponseError as e:
+            if e.status_code in (401, 403):
+                error("AUTH_ERROR", "Coop denied access to this search.",
+                      suggestion="Check 'ep auth status' and account permissions.", exit_code=EXIT_AUTH)
+            if e.status_code == 422:
+                messages = [d["msg"] for d in getattr(e, "validation_errors", []) if isinstance(d, dict) and d.get("msg")]
+                error("VALIDATION_ERROR", "Coop rejected the search parameters. " + " ".join(messages),
+                      suggestion="Check the requested filters with 'ep search --help'.", exit_code=EXIT_VALIDATION)
+            error("SEARCH_ERROR", str(e).splitlines()[0],
+                  suggestion="Check the Expected Parrot service response and try again.", exit_code=EXIT_REMOTE)
         except Exception as e:
             error("SEARCH_ERROR", str(e),
                    suggestion="Check your API key with 'ep auth status'.",
                    exit_code=EXIT_REMOTE)
 
-
     @app.command("search")
     @click.argument("terms", nargs=-1)
     @object_search_options
-    def search(terms, query, obj_type, visibility, community, page, page_size):
+    def search(terms, query, obj_type, visibility, community, page, page_size, sort_by, sort_ascending, no_total, text, ownership, starred_by_me, min_stars, min_downloads, **time_filters):
         """Search descriptions of objects you own or that were shared with you.
 
         For the public library, use ep objects search "research topic" --community.
@@ -781,6 +926,16 @@ objects that have no package format, such as prompts. Other regular files
                 error("USAGE_ERROR", "Search text supplied twice.",
                       suggestion="Use positional search terms or --query.", exit_code=EXIT_USAGE)
             query = " ".join(terms)
-        _search_objects(query, obj_type, visibility, community, page, page_size)
-
-
+        if text is not None and (query is not None or not text.strip() or len(text) > 200):
+            error("USAGE_ERROR", "Supply --text alone with 1–200 characters, or use --query.", exit_code=EXIT_USAGE)
+        if ownership and community:
+            error("USAGE_ERROR", "--ownership cannot be combined with --community.", exit_code=EXIT_USAGE)
+        activity = {key: value for key, value in (
+            ("min_stars", min_stars), ("min_downloads", min_downloads),
+        ) if value is not None}
+        if starred_by_me:
+            activity["starred_by_me"] = True
+        if obj_type == "research_agent_session" and (activity or sort_by in ("stars", "downloads")):
+            error("USAGE_ERROR", "Stars and downloads apply to catalog objects, not live sessions.", exit_code=EXIT_USAGE)
+        _search_objects(query, obj_type, visibility, community, page, page_size, sort_by, sort_ascending,
+                        _search_bounds(time_filters), no_total, text, ownership, activity)

@@ -62,6 +62,22 @@ For broad discovery, run `ep search "<research decision>"` and follow a resultâ€
 See [search across EDSL resources](/en/latest/agent_skills#search-across-edsl-resources) for
 configuration examples and object-only search.
 
+### Search Coop objects by stars and downloads
+
+```bash
+ep search --starred-by-me --type survey
+ep search --community --type survey --min-stars 5
+ep search --community --type agent_list --sort-by downloads --page 1 --page_size 10
+ep search --ownership mine --visibility private --min-downloads 10
+```
+
+`--starred-by-me` matches your own stars. `--min-stars` and `--min-downloads`
+use inclusive counts across users. Coop applies these filters before pagination.
+Use `--sort-by stars` or `--sort-by downloads` for the highest counts first,
+or add `--sort-ascending` for the lowest first. Search your library and the
+public catalog with separate commands. These options require a Coop server
+with activity search support and apply to catalog objects.
+
 ## Try a local example
 
 Run these commands in a working directory where you want to save the example files. They create a survey and execute it with EDSL's test model, which returns a fixed answer. This example requires no model credentials and makes no paid model calls; its output is test data.

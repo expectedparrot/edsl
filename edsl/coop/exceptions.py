@@ -122,6 +122,10 @@ class CoopInvalidMethodError(CoopErrors):
     relevant_doc = "https://docs.expectedparrot.com/en/latest/coop"
 
 
+class CoopSearchFiltersUnsupported(CoopErrors):
+    """The object-list server did not acknowledge the requested search filters."""
+
+
 class CoopResponseError(CoopErrors):
     """
     Exception raised when there's an issue with the server response.

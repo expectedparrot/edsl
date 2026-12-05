@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
+    CoopSearchFiltersUnsupported,
     CoopInvalidURLError,
     CoopNoUUIDError,
     CoopServerResponseError,
@@ -1476,13 +1477,28 @@ class Coop(CoopFunctionsMixin):
         page_size: int = 10,
         sort_ascending: bool = False,
         community: bool = False,
+        *,
+        sort_by: Literal["created", "updated", "stars", "downloads"] = "created",
+        starred_by_me: bool = False,
+        min_stars: Optional[int] = None,
+        min_downloads: Optional[int] = None,
+        search_text: Optional[str] = None,
+        ownership: Optional[Literal["mine", "shared"]] = None,
+        created_since: Optional[str] = None,
+        created_before: Optional[str] = None,
+        updated_since: Optional[str] = None,
+        updated_before: Optional[str] = None,
     ) -> "CoopRegularObjects":
         """
         Retrieve objects either owned by the user or shared with them.
 
         Notes:
-        - search_query only works with the description field.
-        - If sort_ascending is False, then the most recently created objects are returned first.
+        - search_query matches description or UUID substrings. search_text uses English
+          full-text matching on aliases and descriptions (AND by default, quotes, OR, and minus).
+        - ownership narrows the personal library. Date starts are inclusive and ends exclusive.
+        - Structured filters require a server that acknowledges them in its response.
+        - sort_by orders by creation, update, star count, or download count, descending by default.
+        - starred_by_me filters by the authenticated user's stars. Count minimums are inclusive.
         - If community is False, then only objects owned by the user or shared with the user are returned.
         - If community is True, then only public objects not owned by the user are returned.
         """
@@ -1500,6 +1516,28 @@ class Coop(CoopFunctionsMixin):
             "page_size": page_size,
             "sort_ascending": sort_ascending,
         }
+        if search_text is not None and (search_query is not None or not search_text.strip()):
+            raise CoopValueError("Supply either a nonblank search_text or search_query.")
+        if ownership and community:
+            raise CoopValueError("ownership applies to the personal library.")
+        structured = {key: value for key, value in {
+            "search_text": search_text, "ownership": ownership, "created_since": created_since,
+            "created_before": created_before, "updated_since": updated_since, "updated_before": updated_before,
+        }.items() if value is not None}
+        params.update(structured)
+        activity = {}
+        if starred_by_me:
+            activity["starred_by_me"] = True
+        for name, value in (("min_stars", min_stars), ("min_downloads", min_downloads)):
+            if value is not None:
+                if type(value) is not int or not 0 <= value <= 2147483647:
+                    raise CoopValueError(f"{name} must be a nonnegative 32-bit integer.")
+                activity[name] = value
+        params.update(activity)
+        if sort_by not in ("created", "updated", "stars", "downloads"):
+            raise CoopValueError("sort_by must be created, updated, stars, or downloads.")
+        if sort_by != "created":
+            params["sort_by"] = sort_by
         if object_type:
             params["type"] = self._validate_object_types(object_type)
         if visibility:
@@ -1516,6 +1554,12 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         content = response.json()
+        if activity and content.get("activity_filters") != activity:
+            raise CoopSearchFiltersUnsupported("Coop did not confirm the star or download filters.")
+        if sort_by != "created" and content.get("sort_by") != sort_by:
+            raise CoopSearchFiltersUnsupported(f"Coop did not confirm sorting by {sort_by}.")
+        if structured and content.get("search_filter_version") != 1:
+            raise CoopSearchFiltersUnsupported("Coop did not confirm support for structured object filters.")
         objects = []
         for o in content.get("objects", []):
             object = Scenario(
@@ -1537,7 +1581,9 @@ class Coop(CoopFunctionsMixin):
             )
             if community:
                 object["view_count"] = o.get("view_count")
-                object["download_count"] = o.get("download_count")
+            for field in ("star_count", "download_count"):
+                if field in o:
+                    object[field] = o[field]
             objects.append(object)
 
         current_page = content.get("current_page")
