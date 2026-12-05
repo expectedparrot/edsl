@@ -274,3 +274,29 @@ def test_choose_question_or_group_mode(tmp_path):
             result.exit_code == 2
             and json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
         )
+
+
+def test_route_hint_from_current_local_survey_replays_independent_cases(tmp_path):
+    import shlex
+
+    runner = CliRunner()
+    path = tmp_path / "team's survey.ep"
+    survey = Survey([question("join"), question("followup")])
+    survey.git.save(path, sync_coop=False)
+    commands = [("surveys", "questions"), ("surveys", "show")]
+    for cmd in commands:
+        assert "path_check" not in json.loads(runner.invoke(app, [*cmd, str(path)]).stdout)["data"]
+    survey.add_stop_rule("join", "{{ join.answer }} == 'No'")
+    survey.git.save(path, sync_coop=False)
+    for cmd in commands:
+        r = runner.invoke(app, [*cmd, str(path)])
+        assert r.exit_code == 0, r.output
+        hint = json.loads(r.stdout)["data"]["path_check"]
+        argv = shlex.split(hint["command_template"])
+        cases_path = tmp_path / "brief.json"
+        cases_path.write_text(json.dumps({"cases": [case("declines", ["join"], join="No")]}))
+        argv[argv.index("EXPECTED_PATHS.json")] = str(cases_path)
+        checked = runner.invoke(app, argv[1:])
+        assert checked.exit_code == 0, checked.output
+    past = runner.invoke(app, ["surveys", "questions", str(path), "--ref", "HEAD"])
+    assert past.exit_code == 0 and "path_check" not in json.loads(past.stdout)["data"]

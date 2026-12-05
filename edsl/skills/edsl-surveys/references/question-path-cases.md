@@ -1,5 +1,7 @@
 # Checking survey routes
 
+For a saved survey with routing rules or shuffled blocks, `ep surveys questions` and `ep surveys show` include a `path_check.command_template`. Supply your own cases file. A passing check establishes agreement with those expectations.
+
 Write examples from the research brief before implementing its skip or stop rules. Each `expected_path` lists every question this respondent should see, in order, through the end. For a survey with consent and two follow-up routes, save a file named `paths.json`:
 
 ```json

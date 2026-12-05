@@ -488,6 +488,8 @@ If two screeners are shuffled, group their names into one `any_order` step. For 
 {"cases":[{"name":"power loss and restart","answers":{"outage":"Yes","restart":"Yes"},"expected_path":[{"any_order":["outage","restart"]},"equipment","closing"]}]}
 ```
 
+For a local survey with routing rules or a shuffled block, `ep surveys questions` and `ep surveys show` point to this check. Write expected paths from the study design before comparing them to what the saved survey does.
+
 The names must match one complete question-order block in the saved survey. Supply answers by question name. An early-exit case can omit the entire block. The checker reports a reached block as one `any_order` step. For the order actually drawn in a particular interview, inspect `randomization.exposure_order` in Results.
 
 The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.

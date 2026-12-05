@@ -37,6 +37,18 @@ from .results_answer_rows import recorded_type_warnings
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
 
 
+def _routing_check_hint(survey, path):
+    from shlex import join
+
+    if survey.question_sampling or not (survey.rule_collection.non_default_rules or survey.question_order["blocks"]):
+        return {}
+    return {"path_check": {
+        "instructions": "Write expected paths from the research brief, including which follow-up each group should see. "
+                        "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled.",
+        "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
+    }}
+
+
 class SurveyEditCommand(click.Command):
     """Serialize in-place edits from load through save, across CLI processes."""
 
@@ -85,6 +97,18 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
             except (OSError, UnicodeError) as exc:
                 error("USAGE_ERROR", f"Cannot read the UTF-8 interview guide {guide_file}: {exc}", exit_code=EXIT_USAGE)
         fields[key] = value
+
+
+def _routing_check_hint(survey, path):
+    from shlex import join
+
+    if survey.question_sampling or not (survey.rule_collection.non_default_rules or survey.question_order["blocks"]):
+        return {}
+    return {"path_check": {
+        "instructions": "Write expected paths from the research brief, including which follow-up each group should see. "
+                        "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled.",
+        "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
+    }}
 
 
 class SurveyEditCommand(click.Command):
@@ -911,6 +935,8 @@ def register(surveys_group: click.Group) -> None:
                 return
             mismatch = package_content_warning(source, survey_path)
             data = {"source_object_type": type(source).__name__}
+            if source is survey and Path(survey_path).is_file():
+                data.update(_routing_check_hint(survey, survey_path))
             if source is survey and survey.question_groups and Path(survey_path).is_file():
                 from shlex import join
 
@@ -1043,6 +1069,7 @@ def register(surveys_group: click.Group) -> None:
                     "object_type": "Survey",
                     "commands": commands,
                     **settings,
+                    **(_routing_check_hint(survey, survey_path) if source is survey and ref is None and Path(survey_path).is_file() else {}),
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),
