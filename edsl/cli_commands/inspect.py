@@ -162,6 +162,9 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if local_file and Path(target).is_file():
+                data["compare_command"] = shlex.join(["ep", "compare", "--", target, "CANDIDATE_FILE"])
+
             if data["object_type"] == "ModelList" and local_file and obj:
                 command = ["ep", "run", "JOB.ep", "--models", target]
                 if all(model._inference_service_ == "test" for model in obj):
@@ -381,7 +384,7 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         if 0 < len(records) < len(obj):
             data["panel_variation"] = {
                 "varying_fields": [
-                    field for field in ("instruction", "codebook")
+                    field for field in ("instruction", "codebook", "traits_presentation_template")
                     if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
                 ],
                 "scope": "all agents",
@@ -528,6 +531,7 @@ def _agent_summary(agent) -> dict:
         "has_dynamic_traits": agent.has_dynamic_traits_function,
         "instruction": agent.instruction,
         "instruction_source": "explicit" if agent.set_instructions else "default",
+        "traits_presentation_template": agent.traits_presentation_template,
         "codebook": jsonable(agent.codebook or {}),
     }
 

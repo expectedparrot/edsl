@@ -10,6 +10,7 @@ import click
 from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
+from edsl.cli_commands.compare import compare
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
 from edsl.cli_commands import file_trees as file_tree_commands
@@ -265,6 +266,7 @@ def agents(ctx):
 
     \b
     Examples:
+      ep compare approved-panel.ep proposed-panel.ep
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
@@ -437,6 +439,7 @@ def research_agent(ctx):
 
 
 
+app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
 auth_commands.register(app, auth)
