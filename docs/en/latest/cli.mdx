@@ -391,6 +391,8 @@ The JSON from `ep inspect people.ep` includes the named lookup and patch command
 
 Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
 
+To compare a different model panel on the same assigned work, run `ep jobs edit pilot.ep --models panel.ep --cross-models -o comparison.ep`. For explicit or zipped assignments, each distinct agent/scenario pair receives every model in the new panel once. Four assigned tickets and three model settings yield 12 interviews, even when one reviewer owns two tickets. The JSON receipt reports `interviews_per_iteration`. Use a plain same-size replacement to retain model-specific allocation by position.
+
 To hand off an input from a saved job, extract it into a new standalone file:
 
 ```bash
@@ -549,6 +551,19 @@ a set of claims can have several rows assigned to one reviewer and none to anoth
 ```bash
 ep jobs build --survey intake.ep --agents reviewers.ep --scenarios claims.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
 ```
+
+If a desk code is unique only within its branch, match both fields.
+Suppose Maya works North desk `007`, and Lee works South desk `07`.
+A ticket for South desk `007` needs a correction even though both values
+appear on the roster. Repeat the option to require the whole combination:
+
+```bash
+ep jobs build --survey intake.ep --agents staff.ep --scenarios tickets.ep --models models.ep --match-agents-scenarios home_branch branch --match-agents-scenarios desk assigned_desk --output day-job.ep
+```
+
+The successful multi-field receipt lists the pairs in `matching.field_pairs`.
+For a failed match, `error.details[].key_value` shows the scenario fields and
+values together. Correct the source or assignment before saving the job.
 
 The agent field comes first. Use `agent.name` to match by the saved agent name.
 Each scenario must match exactly one agent. Text codes such as `07` and `007`
