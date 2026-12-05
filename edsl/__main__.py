@@ -10,8 +10,10 @@ import click
 from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
+from edsl.cli_commands.compare import compare
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
+from edsl.cli_commands import file_trees as file_tree_commands
 from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
 from edsl.cli_commands import humanize as humanize_commands
@@ -103,6 +105,7 @@ def app(ctx):
                 "jobs",
                 "surveys",
                 "collections",
+                "file-trees",
                 "costs",
                 "workflow",
                 "present",
@@ -199,7 +202,11 @@ def profiles(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def results(ctx):
-    """Query and extract data from Results files.
+    """Query, export, or join rosters with results sql.
+
+    To compare saved responses with an AgentList or ScenarioList, pass each
+    lookup to ep results sql as --table NAME FILE. Use --describe to list
+    their fields before running a saved query.
 
     For model agreement or a model switch, results sql --pair answer.FIELD matches answers
     by participant, scenario and iteration. It reports excluded pairs and can
@@ -210,6 +217,7 @@ def results(ctx):
       ep results check-assignments results.ep --against study.ep --by agent.name --by scenario.site --by model.model -n 2
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
+      ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results columns --file results.ep
@@ -219,6 +227,7 @@ def results(ctx):
       ep results export results.ep --field scenario.code id --field answer.q0 reply -o partner.ndjson
       ep results export results.ep --column answer.q0 --header answer.q0 Rating --output answers.xlsx
       ep results sql results.ep --query "SELECT COUNT(*) AS responses FROM self"
+      ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
       ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open -o opens.csv
@@ -236,11 +245,12 @@ def results(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def jobs(ctx):
-    """Inspect and manage remote jobs.
+    """Build and audit local interview schedules or manage remote jobs.
 
     \b
     Examples:
       ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
+      ep jobs compare-assignments approved.ep revised.ep --by agent.name --by scenario.ticket
       ep jobs set-treatment-assignment jobs.ep --policy treatment-policy.json
       ep run --jobs jobs.ep --background
       ep jobs list --status completed --page_size 20
@@ -251,7 +261,7 @@ def jobs(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["build", "edit", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep jobs <command> --help' for details.",
         })
 
@@ -263,6 +273,7 @@ def agents(ctx):
 
     \b
     Examples:
+      ep compare approved-panel.ep proposed-panel.ep
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
@@ -294,6 +305,7 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios cross sites.ep messages.ep time_slots.ep -o design.ep
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
       ep inspect scenarios.ep
@@ -434,6 +446,7 @@ def research_agent(ctx):
 
 
 
+app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
 auth_commands.register(app, auth)
@@ -474,6 +487,7 @@ run_manifest_commands.register(app)
 schema_commands.register(schema)
 scenarios_commands.register(scenarios)
 collections_commands.register(collections)
+file_tree_commands.register(app)
 surveys_commands.register(surveys)
 study_commands.register(app)
 playbooks_commands.register(app)

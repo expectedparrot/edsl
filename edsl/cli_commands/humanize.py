@@ -99,7 +99,7 @@ def _validate_humanize_schema(survey, schema: dict, survey_path: str, *, warning
 
 
 def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page_count=None,
-                          page_specs=(), wording_cases=None, wording_csv=None):
+                          page_specs=(), assistant_pages=(), wording_cases=None, wording_csv=None):
     """Check the local browser schema, layout, and optional approved copy."""
     try:
         from edsl.coop.coop_humanize_schema import describe_humanize_layout
@@ -117,6 +117,8 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
         context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
         layout = describe_humanize_layout(survey, humanize_schema_data)
         _check_expected_pages(layout, expect_page_count, page_specs)
+        if assistant_pages:
+            context["assistant_page_checks"] = _check_assistant_pages(layout, assistant_pages, schema_warnings)
         if wording_cases is not None:
             from .humanize_wording import check_wording
 
@@ -133,6 +135,31 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
             suggestion="Check that the schema matches the survey questions and supported humanize options.",
             exit_code=EXIT_VALIDATION,
         )
+
+
+def _check_assistant_pages(layout, assistant_pages, schema_warnings):
+    """Compare the effective local screen policy with the researcher's protocol."""
+    checks = []
+    for number, chat, context in assistant_pages:
+        page = layout["pages"][number - 1] if number <= len(layout["pages"]) else None
+        assistant = page.get("assistant") if page is not None else None
+        expected = {"chat": chat == "shown", "context": context == "included"}
+        actual = {key: assistant[key] for key in expected} if assistant else None
+        checks.append({
+            "page": number, "group": page["group"] if page else None,
+            "expected": expected, "actual": actual, "matches": actual == expected,
+        })
+    if any(not check["matches"] for check in checks):
+        error(
+            "VALIDATION_ERROR",
+            "The configured assistant pages do not match the requested protocol.",
+            "Check the page number, whether the assistant is enabled, and chat/context "
+            "overrides for all items sharing the page.",
+            EXIT_VALIDATION,
+            details=[{"page_count": layout["page_count"], "assistant_enabled": layout["assistant"]["enabled"],
+                      "assistant_page_checks": checks, "schema_warnings": schema_warnings}],
+        )
+    return checks
 
 
 def _check_expected_pages(layout, page_count, page_specs):
@@ -214,6 +241,10 @@ def register(humanize: click.Group) -> None:
     @click.pass_context
     def humanize_css(ctx):
         """Manage survey CSS. For a horizontal radio scale, use schema create --inline-options QUESTION.
+
+        Style question wording with .edsl-question-text and choice labels with
+        .edsl-option-label. For the available selectors, run ep skills show
+        edsl-human-survey-css.
 
         For local settings, use ep humanize schema create --survey survey.ep
         --base-schema approved.json --append-css designer.css -o pilot.json.
@@ -825,16 +856,19 @@ def register(humanize: click.Group) -> None:
     @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
     @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
                   help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")
+    @click.option("--expect-assistant-page", "assistant_pages", multiple=True,
+                  type=(click.IntRange(min=1), click.Choice(["shown", "hidden"]), click.Choice(["included", "excluded"])),
+                  metavar="PAGE CHAT CONTEXT", help="Require an enabled helper and the specified settings on a one-based configured page. Example: --expect-assistant-page 2 hidden excluded. Repeat for more pages.")
     @click.option("--wording-cases", type=click.Path(exists=True, dir_okay=False, path_type=Path),
                   help='Check exact local text for JSON cases with name, answers, and expected (question name to approved text).')
     @click.option("--wording-csv", type=click.Path(dir_okay=False, path_type=Path),
                   help="Write every wording comparison, including mismatches, to a CSV.")
     def humanize_schema_validate(survey_path, schema_path, answers, expect_page_count, page_specs,
-                                 wording_cases, wording_csv):
-        """Validate the schema and report its layout, assistant, and interview context."""
+                                 assistant_pages, wording_cases, wording_csv):
+        """Validate the web layout, chat availability and later context per page, and interview settings."""
         validate_local_schema(
             survey_path, schema_path, answers=answers, expect_page_count=expect_page_count,
-            page_specs=page_specs, wording_cases=wording_cases, wording_csv=wording_csv,
+            page_specs=page_specs, assistant_pages=assistant_pages, wording_cases=wording_cases, wording_csv=wording_csv,
         )
 
 
@@ -859,10 +893,11 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet with this file.")
+    @click.option("--custom-css", "custom_css_path", type=click.Path(exists=True, dir_okay=False), help="Replace the survey stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
     @click.option("--inline-options", "inline_questions", multiple=True, metavar="QUESTION", help="Arrange the radio options of a linear scale or multiple-choice question in a horizontal row that wraps on smaller screens. Repeat for additional questions.")
     @click.option("--append-css", "append_css_paths", multiple=True, type=click.Path(exists=True, dir_okay=False), help="Embed additional CSS after the existing styles. Repeat in cascade order.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
+    @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, metavar="QUESTION", help="Remove this question's JavaScript from the local settings. Repeat for additional questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Not available here: upload with 'ep humanize assets upload', then pass --logo-asset.")
     @click.option("--logo-alt", "logo_alt", default=None, help="Alt text naming the organization the logo identifies, e.g. \"Acme Research logo\".")
@@ -895,6 +930,7 @@ def register(humanize: click.Group) -> None:
         append_css_paths,
         inline_questions,
         javascript_specs,
+        clear_javascript_questions,
         logo_asset,
         logo_file,
         logo_alt,
@@ -914,6 +950,7 @@ def register(humanize: click.Group) -> None:
           ep humanize schema create --survey survey.ep --interview-mode interview=both --text-language interview=spanish --voice-language interview=spanish
           ep humanize schema create --survey survey.ep --logo-asset <asset-uuid> --logo-alt "Acme Research logo"
           ep humanize schema create --survey survey.ep --javascript rating:question.ready=rating.js --output humanize.json
+          ep humanize schema create --survey survey.ep --base-schema pilot.json.gz --clear-javascript rating --output public.json
         """
         _validate_logo_flags(
             allow_logo_file=False,
@@ -952,6 +989,7 @@ def register(humanize: click.Group) -> None:
                 append_css_paths=append_css_paths,
                 inline_questions=inline_questions,
                 javascript_specs=javascript_specs,
+                clear_javascript_questions=clear_javascript_questions,
                 logo_asset=logo_asset,
                 logo_alt=logo_alt,
                 logo_decorative=logo_decorative,
@@ -1165,6 +1203,11 @@ def register(humanize: click.Group) -> None:
     @click.option("--include-previews", is_flag=True, default=False, help="Also include events from preview links, each marked is_preview.")
     def humanize_events(human_survey_uuid, after, limit, fetch_all, output_path, count_only, include_previews):
         """Get the events a human survey's custom JavaScript logged, oldest first.
+
+        A question hook records an event with ep.log(eventName, payload). Each
+        downloaded event includes its question_name and response_uuid so you can
+        associate it with the respondent's answers. For a hook example, run
+        ep skills show edsl-human-survey-javascript --reference references/detailed-guide.md.
 
         Events from preview links are left out unless --include-previews. Each result
         carries next_cursor: pass it back as --after, with the same --include-previews,
@@ -1895,8 +1938,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--checklist-item", "checklist_item_specs", multiple=True, help="QUESTION:ID:LABEL:INSTRUCTIONS checklist item.")
     @click.option("--checklist-hidden", "hidden_checklist_questions", multiple=True, help="Question whose checklist is hidden from participants.")
     @click.option("--checklist-visible", "visible_checklist_questions", multiple=True, help="Question whose checklist is visible to participants.")
-    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="CSS file to store in survey.custom_css.")
-    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE JavaScript file to run on a question hook, e.g. rating:question.ready=rating.js. Repeat for multiple questions or hooks.")
+    @click.option("--custom-css", "custom_css_path", default=None, type=click.Path(exists=True), help="Replace the deployed stylesheet. Target .edsl-question-text for prompt wording or .edsl-option-label for choice labels. See ep skills show edsl-human-survey-css.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. rating:question.ready=rating.js. Use this.getQuestionContainer() for the question and ep.log(eventName, payload) to record an event. Repeat for multiple questions.")
     @click.option("--clear-javascript", "clear_javascript_questions", multiple=True, help="Question whose JavaScript to remove. Repeat for multiple questions.")
     @click.option("--logo-asset", "logo_asset", default=None, help="Asset UUID to show as the survey's logo. Upload one with 'ep humanize assets upload'.")
     @click.option("--logo-file", "logo_file", default=None, type=click.Path(exists=True), help="Image to upload and use as the logo, in one step.")

@@ -31,8 +31,12 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 | `scenario.condition` | Which message condition was evaluated. |
 | `scenario.record_id` | Which source record the answer belongs to. |
 | `model.model` | Which model generated it. |
+| `agent.name` | The name saved on the agent, or `None` for an unnamed agent. |
+| `agent.agent_name` | The display name, including a generated label for an unnamed agent. |
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
+
+When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
 
 Randomized surveys expose versioned `randomization.*` provenance in each result,
 including the assignment and unit, realized option and matrix row orders,

@@ -51,8 +51,9 @@ class GitPushError(RuntimeError):
 
 
 class GitBackedDescriptor:
-    def __init__(self, spec_factory: Callable[[], GitObjectSpec]) -> None:
+    def __init__(self, spec_factory: Callable[[], GitObjectSpec], *, instance_accessor=None) -> None:
         self._spec_factory = spec_factory
+        self._instance_accessor = instance_accessor or GitBackedInstanceAccessor
 
     @property
     def spec(self) -> GitObjectSpec:
@@ -63,7 +64,7 @@ class GitBackedDescriptor:
             return GitBackedClassAccessor(self.spec, objtype)
         accessor = obj.__dict__.get(self.spec.accessor_key)
         if accessor is None:
-            accessor = GitBackedInstanceAccessor(self.spec, obj)
+            accessor = self._instance_accessor(self.spec, obj)
             obj.__dict__[self.spec.accessor_key] = accessor
         return accessor
 
