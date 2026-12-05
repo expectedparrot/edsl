@@ -311,9 +311,22 @@ ep surveys set-memory tasting.ep --clear-for first_note --forget comparison=pane
 ```
 
 Use `--clear-for` with repeated `--target FOCAL=PRIOR` to replace all memories
-for one question. Edits apply in the order `--full`, `--clear-for`, `--forget`,
+for one question. Start with `--full` or `--lags N` to replace the whole plan. Edits then apply in the order `--clear-for`, `--forget`,
 then `--target`. Question text can still pipe answers explicitly. Use
 `ep surveys preview-prompt` with sample answers to check what the model sees.
+For a radio diary, the following command gives each report the preceding two
+reports. The handover gets only the opening and final radio reports.
+
+```bash
+ep surveys set-memory radio.ep --lags 2 --clear-for handover --target handover=opening --target handover=last_radio -o rehearsal.ep
+```
+
+The window follows the saved question order. If routing skips a question in
+the window, an older answer does not move into its place. Use `--lags 0`
+to clear the plan before adding a few targeted exceptions. When a survey samples
+questions or shuffles a block, the command checks that every required prior
+answer is compatible with that design before saving the edited survey.
+
 The following check fails if the note is missing or the ID appears in either prompt.
 
 ```bash
