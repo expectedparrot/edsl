@@ -45,6 +45,23 @@ answer together. When one answer
 determines the next question, ask them in sequence. Wait for the answers
 before making decisions that depend on them.
 
+If the host advertises EDSL user-input cards, build a small local `.ep` Survey
+with native `ep surveys` commands and run `ep ask brief.ep --output brief.answers.json`.
+This asks the person in the current conversation, not simulated respondents.
+The command returns `data.state: awaiting_user`; stop dependent work until the
+host resumes the conversation with the saved response. Never supply answers on
+the user's behalf. Inspect the response's `status`, `answers` keyed by question
+name, and `skipped` names. Cancellation and skipping are not consent or answers.
+The receipt includes the frozen EDSL Survey and its SHA-256. It is JSON, not an
+EDSL Results object. Keep this clarification survey separate from the study's
+participant questionnaire.
+
+The initial cards support static free-text, multiple-choice and checkbox
+questions with string options. They reject custom routing, memory, templating,
+randomization, sampling, shared-state steps and probabilistic responses.
+Without a connected host, `ep ask` returns
+`USER_INPUT_UNAVAILABLE`; ask in ordinary chat or use an available host tool.
+
 For a more involved brief, offer a tailored web questionnaire the researcher
 can complete on their own time. For example, ask whom they want to hear from,
 then show recruitment questions only if they choose human participants. If

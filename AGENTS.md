@@ -120,6 +120,7 @@ Top-level commands available in the CLI:
 | `unshare` | Remove user access to an object. |
 | `unzip` | Alias for `ep unpack`. |
 | `update-metadata` | Update remote metadata without object changes. |
+| `user-input` | Read pending user surveys and submit host-collected responses. |
 | `validate` | Validate questions, surveys, and jobs. |
 | `workflow` | Define and verify evidence-backed task workflow gates. |
 
@@ -665,6 +666,43 @@ Rules:
 - Setting a new logo requires `--logo-alt` or `--logo-decorative`, because alt text is required.
 - `--clear-logo` removes the logo and cannot be combined with the other logo flags.
 - Uploading a file already in the library returns the existing asset with `deduplicated: true`.
+
+## Asking The Current User
+
+In a host supporting `edsl.user-input.v1`, administer a local Survey through its
+question cards without publication or model inference:
+
+```bash
+ep ask brief.ep --output brief.answers.json
+```
+
+The CLI remains noninteractive: it returns `status: ok` and
+`data.state: awaiting_user`. The host collects the human's answers and resumes
+the agent. Answers are keyed by question name and checkbox values stay arrays.
+The JSON receipt retains the frozen Survey, its hash, skipped names and an
+answered/cancelled status; it is not a Results object. Read it before continuing.
+No host yields `USER_INPUT_UNAVAILABLE`. Unsupported survey features yield a
+validation error. The initial renderer supports static free text, multiple
+choice, and checkbox questions only, without routing, memory, randomization,
+sampling, shared-state steps or probabilistic responses. Choice answers use
+the displayed labels, including when questions configure answer enumeration.
+Hosts can retry the same completed response safely; conflicting responses are
+rejected, and retries cannot clear a newer pending survey.
+
+Host adapters use the public CLI without importing Python helpers:
+
+```bash
+ep user-input pending
+ep user-input respond --file response.json
+ep user-input respond --file - < response.json
+```
+
+Both commands use `EP_USER_INPUT_DIR`, with an optional `--directory PATH`
+override. `pending` returns `data.state` (`awaiting_user` or `idle`) and
+`data.request` (the frozen request or null). `respond` also accepts `--json`
+instead of `--file`; submit only answers collected from the user. See the
+[host adapter contract](harnesses/user-input.md) for the response schema,
+cancellation, retries and session lifecycle.
 
 ## Opening Objects
 
