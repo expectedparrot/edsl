@@ -8,12 +8,12 @@ Handles:
 """
 
 import logging
-import hashlib
 import uuid
 import time
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 import random
+import secrets
 import threading
 from contextlib import nullcontext
 
@@ -53,7 +53,9 @@ from .models import (
 # EDSL imports - relative since this module lives inside edsl package
 from ..language_models import LanguageModel
 from ..surveys import Survey
-from ..surveys.base import EndOfSurvey
+from ..surveys.dag.execution import execution_dependencies
+from ..surveys.ordered_route import OrderedRoute
+from ..surveys.question_plan import draw_order, draw_sample
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -647,14 +649,17 @@ class JobService:
             survey._validate_question_sampling(survey.question_sampling)
         if survey.question_order["blocks"]:
             survey._validate_question_order(survey.question_order)
-        if getattr(survey, "question_order", {}).get("blocks"):
-            survey._validate_question_order(survey.question_order)
         scenarios = list(job.scenarios)
         agents = list(job.agents)
         models = list(job.models)
 
         # Get the DAG from the survey
-        dag = self._extract_dag(survey)
+        # Shuffled surveys ask questions one at a time in each respondent's
+        # order (edges added per interview below), so rule edges in written
+        # order would contradict it.
+        dag = execution_dependencies(
+            survey, written_order=not survey.question_order["blocks"]
+        )
 
         # Get questions from survey
         questions = self._extract_questions(survey)
@@ -785,6 +790,19 @@ class JobService:
         question_sampling_by_unit: dict[
             tuple[int, int, int], tuple[int, list[str], list[str]]
         ] = {}
+        order_plan = survey.question_order
+        members_of = {
+            block["name"]: block["questions"] for block in order_plan["blocks"]
+        }
+        # For each block order, which of its blocks holds each question.
+        block_by_question = {
+            policy["name"]: {
+                question: block
+                for block in policy["blocks"]
+                for question in members_of[block]
+            }
+            for policy in order_plan.get("block_order", [])
+        }
         order_seeds_by_unit: dict[tuple[int, int, int], int] = {}
 
         for agent_index, scenario_index, model_index in assignment_plan.iter_indices():
@@ -878,7 +896,7 @@ class JobService:
 
                 question_order, question_order_seeds = self._realize_question_order(
                     survey,
-                    questions,
+                    interview_questions,
                     order_seeds_by_unit,
                     (agent_index, scenario_index, iteration),
                 )
@@ -886,7 +904,6 @@ class JobService:
                 if question_order:
                     for before, after in zip(question_order, question_order[1:]):
                         interview_dag.setdefault(after, set()).add(before)
-
 
                 # Create tasks for this interview
                 # Pass agent and scenario objects for direct answer detection
@@ -958,6 +975,14 @@ class JobService:
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
                         if survey.question_sampling is not None else None
                     ),
+                    planned_block_order={
+                        order_name: list(
+                            dict.fromkeys(
+                                blocks[q] for q in question_order if q in blocks
+                            )
+                        )
+                        for order_name, blocks in block_by_question.items()
+                    },
                     question_order=question_order,
                     question_order_seeds=question_order_seeds,
                     question_order_blocks={block["name"]: list(block["questions"]) for block in survey.question_order["blocks"]},
@@ -1309,6 +1334,7 @@ class JobService:
         cached_scenario_data: dict | None = None,
         cached_agent_data: dict | None = None,
         cached_task_def: Any = None,
+        cached_interview_def: Any = None,
     ) -> tuple[bool, str | None]:
         """
         Check if a task should be skipped based on survey rules and current answers.
@@ -1326,6 +1352,8 @@ class JobService:
         - cached_scenario_data: Scenario dict for this task
         - cached_agent_data: Agent dict for this task
         - cached_task_def: TaskDefinition for this task
+        - cached_interview_def: InterviewDefinition for this task's interview
+          (read only when the survey shuffles or samples questions)
         """
         # Track fallback operations (when cache not used)
         fallback_ops = {
@@ -1335,6 +1363,7 @@ class JobService:
             "answers": 0,
             "scenario": 0,
             "agent": 0,
+            "interview_def": 0,
         }
 
         # Use cached task_def or fetch
@@ -1486,64 +1515,36 @@ class JobService:
         if debug:
             print(f"  [skip] Combined answers: {len(combined_answers)} keys")
 
-        # Simulate the survey's navigation from the start to see whether
-        # `question_index` is reached at all. We need a full walk (not a single
-        # 1-step lookahead) because before-rules and after-rules can chain: a
-        # before-rule on question A can jump to D, skipping B and C in between.
-        # Mirrors SurveyNavigator's traversal but only asks "do we visit Q?".
+        # Walk the rules from the start, in this respondent's own order, to see
+        # whether the question is reached at all. A full walk is needed because
+        # rules chain: a before-rule on A can jump to D, passing over B and C.
+        # The order is the interview's planned order when blocks or questions are
+        # shuffled, and written order otherwise; questions left out by sampling
+        # are never on the route.
         #
-        # PERFORMANCE NOTE — O(Q^2) per interview when skip rules exist.
-        # Each task at index Q triggers a walk of up to Q steps. Across the Q
-        # tasks of one interview, total work is ~Q^2 / 2 walk steps. For surveys
-        # WITHOUT user-defined skip rules this code is gated out at render.py
-        # (`_has_skip_rules`) and at service.py:649 (`if not has_skip_rules`),
-        # so the cost is zero. With skip rules:
-        #   - small/medium surveys (<100 Q): negligible (<10 ms per batch)
-        #   - large surveys (1000+ Q with rules): seconds per batch
-        # The walk is correct but un-cached. The intended optimization, when
-        # this becomes a bottleneck, is to compute the set of skipped indices
-        # ONCE per interview in render.py (before the task loop) and pass it
-        # via a new `cached_skipped_indices: frozenset[int]` kwarg, reducing
-        # the per-task check to O(1) and the per-batch cost to O(Q * I).
-        rc = survey.rule_collection
-        pos = 0
-        guard = len(survey.questions) + 1  # cycle guard
-        while guard > 0 and pos < question_index:
-            guard -= 1
-
-            # Does a before-rule at `pos` fire? If yes, follow the FIRST matching
-            # before-rule's next_q (its "jump target"); the questions in
-            # [pos, jump_target) are skipped.
-            jumped = False
-            for rule in rc.applicable_rules(pos, before_rule=True):
-                try:
-                    if rule.evaluate(combined_answers):
-                        pos = rule.next_q
-                        jumped = True
-                        break
-                except Exception:
-                    continue
-
-            if not jumped:
-                # No before-rule fired -> use after-rule navigation from pos
-                # (default rule sends pos -> pos+1).
-                try:
-                    nxt = rc.next_question(pos, combined_answers).next_q
-                except Exception:
-                    nxt = pos + 1
-                pos = nxt
-
-            if pos == EndOfSurvey:
-                return True, "EndOfSurvey reached during navigation"
-            if pos > question_index:
-                return True, f"Skip rule: navigation jumped past {question_index}"
-
-        # We arrived exactly at question_index. One last check: does Q itself
-        # have a before-rule that fires?
-        if pos == question_index and rc.skip_question_before_running(
-            question_index, combined_answers
+        # PERFORMANCE NOTE: O(Q^2) per interview when rules exist, since each
+        # task walks up to Q steps. Surveys without user-defined rules return
+        # early above, so the cost is zero for them. If this becomes a
+        # bottleneck, compute the reached questions once per interview in
+        # render.py and pass them in.
+        order, unselected = None, ()
+        if getattr(survey, "_question_order", {}).get("blocks") or getattr(
+            survey, "_question_sampling", None
         ):
-            return True, "Skip rule evaluated to true before running"
+            # Only a shuffled or sampled survey needs the interview's own order.
+            interview_def = cached_interview_def
+            if interview_def is None:
+                fallback_ops["interview_def"] = 1
+                interview_def = self._interviews.get_definition(job_id, interview_id)
+            order = getattr(interview_def, "question_order", None) or None
+            unselected = getattr(interview_def, "unselected_questions", None) or ()
+        # Lenient, as the runner has always been: a rule that can't be evaluated
+        # doesn't fire.
+        route = OrderedRoute(
+            survey, order=order, unselected=unselected, strict=False
+        )
+        if not route.reaches(task_def.question_name, combined_answers):
+            return True, "Skip rule: the respondent's route does not reach this question"
 
         if debug:
             print(f"  [skip] No skip condition met for {task_def.question_name}")
@@ -3541,6 +3542,11 @@ class JobService:
                 for name in question_to_attributes
             },
         }
+        if interview_def.planned_block_order:
+            randomization["planned_block_order"] = {
+                name: list(blocks)
+                for name, blocks in interview_def.planned_block_order.items()
+            }
         treatment_assignment = getattr(interview_def, "treatment_assignment", None)
         if treatment_assignment is not None:
             randomization["treatment_assignment"] = {
@@ -3992,18 +3998,8 @@ class JobService:
         if policy is None:
             return [], [], None
         if assignment_unit not in samples_by_unit:
-            eligible = list(policy["eligible_questions"])
-            required = set(policy["required_questions"])
             seed = random.getrandbits(64)
-            optional = [name for name in eligible if name not in required]
-            chosen = set(required)
-            chosen.update(
-                random.Random(seed).sample(
-                    optional, policy["sample_size"] - len(required)
-                )
-            )
-            sampled = [name for name in eligible if name in chosen]
-            unselected = [name for name in eligible if name not in chosen]
+            sampled, unselected = draw_sample(policy, seed)
             samples_by_unit[assignment_unit] = (seed, sampled, unselected)
 
         seed, sampled, unselected = samples_by_unit[assignment_unit]
@@ -4013,144 +4009,19 @@ class JobService:
         seeds_by_unit: dict[tuple[int, int, int], int],
         assignment_unit: tuple[int, int, int],
     ) -> tuple[list[str], dict[str, int]]:
-        """Draw and persist one independent permutation per declared order block."""
-        blocks = (getattr(survey, "question_order", {}) or {}).get("blocks", [])
-        if not blocks:
+        """Use a shared assignment seed and independent draws for the two levels."""
+        plan = survey.question_order
+        if not plan["blocks"]:
             return [], {}
-        names = [self._get_question_name(q) for q in questions]
-        seeds_by_unit.setdefault(assignment_unit, random.getrandbits(64))
+        orders = plan.get("block_order", [])
+        if assignment_unit not in seeds_by_unit:
+            # Survey.draw() can reseed the global RNG to the survey hash. Whole
+            # blocks need fresh assignments even in separately submitted jobs.
+            seeds_by_unit[assignment_unit] = secrets.randbits(64) if orders else random.getrandbits(64)
         seed = seeds_by_unit[assignment_unit]
-        order = list(names)
-        block_seeds = {}
-        for block in blocks:
-            block_seed = int.from_bytes(hashlib.sha256(f"question-order-v1:{seed}:{block['name']}".encode()).digest()[:8], "big")
-            block_seeds[block["name"]] = block_seed
-            available = [name for name in block["questions"] if name in order]
-            permutation = list(available)
-            random.Random(block_seed).shuffle(permutation)
-            positions = [order.index(name) for name in available]
-            for position, name in zip(positions, permutation):
-                order[position] = name
+        names = [self._get_question_name(q) for q in questions]
+        order, block_seeds, _ = draw_order(plan, names, seed)
         return order, block_seeds
-
-    def _extract_dag(self, survey: Any) -> dict[str, set[str]]:
-        """Extract the dependency DAG from an EDSL Survey.
-
-        The DAG includes dependencies from:
-        - Memory plan (prior questions referenced)
-        - Skip logic rules (questions that may be skipped based on prior answers)
-        - Piping (questions that reference prior answers in their text)
-        """
-        # survey.dag() is a method that returns a DAG combining memory, rules, and piping
-        # The DAG uses question indices as keys, which we need to convert to names
-        if hasattr(survey, "dag"):
-            # Call the method to get the DAG
-            raw_dag = survey.dag()  # Returns index-based DAG like {1: {0}, 2: {0}}
-
-            # Build index-to-name mapping
-            index_to_name = {}
-            for i, q in enumerate(survey.questions):
-                index_to_name[i] = q.question_name
-
-            # Convert index-based DAG to name-based DAG
-            dag = {}
-            for child_idx, parent_indices in raw_dag.items():
-                if child_idx in index_to_name:
-                    child_name = index_to_name[child_idx]
-                    parent_names = set()
-                    for parent_idx in parent_indices:
-                        if parent_idx in index_to_name:
-                            parent_names.add(index_to_name[parent_idx])
-                    if parent_names:
-                        dag[child_name] = parent_names
-
-            # Add implicit dependencies from skip/stop rules
-            # If question q0 has a rule that can affect q1 (stop, jump), then q1
-            # must wait for q0 to complete so skip logic can evaluate properly.
-            if (
-                hasattr(survey, "rule_collection")
-                and survey.rule_collection is not None
-            ):
-                non_default = getattr(survey.rule_collection, "non_default_rules", None)
-                if non_default:
-                    for rule in non_default:
-                        source_idx = rule.current_q
-                        if source_idx not in index_to_name:
-                            continue
-                        source_name = index_to_name[source_idx]
-                        # All questions after the source depend on it
-                        for target_idx in range(source_idx + 1, len(survey.questions)):
-                            target_name = index_to_name[target_idx]
-                            if target_name not in dag:
-                                dag[target_name] = set()
-                            dag[target_name].add(source_name)
-
-            # A shared-state write is part of its interview's question sequence.
-            # Later questions must not be rendered until preceding writes from that
-            # same interview have committed. This adds no dependencies between
-            # interviews, so respondents still run concurrently and observe
-            # whichever complete log prefix exists when each question becomes ready.
-            shared_steps = getattr(survey, "_state_writes", {})
-            if shared_steps:
-                preceding_writes = []
-                for question in survey.questions:
-                    question_name = question.question_name
-                    if preceding_writes:
-                        dag.setdefault(question_name, set()).update(preceding_writes)
-                    anchored = shared_steps.get(question_name, [])
-                    for step in anchored:
-                        for ref in getattr(step, "answer_refs", []):
-                            if ref.question_name != question_name:
-                                dag.setdefault(question_name, set()).add(
-                                    ref.question_name
-                                )
-                    if anchored:
-                        preceding_writes.append(question_name)
-
-            # Before-question operations and read scopes can reference earlier
-            # answers too, without a template mentioning those answers.
-            for mapping in (
-                getattr(survey, "_state_before_writes", {}),
-                getattr(survey, "_state_reads", {}),
-            ):
-                for question_name, steps in mapping.items():
-                    for step in steps:
-                        dag.setdefault(question_name, set()).update(
-                            ref.question_name
-                            for ref in step.answer_refs
-                            if ref.question_name != question_name
-                        )
-
-            # Explicit reads divide an interview into snapshot phases. Every
-            # question in a phase waits for its read anchor, and the next read
-            # waits for the preceding phase to finish. This makes snapshot
-            # identity follow Survey order rather than renderer timing.
-            read_steps = getattr(survey, "_state_reads", {})
-            read_indices = [
-                index
-                for index, question in enumerate(survey.questions)
-                if read_steps.get(question.question_name)
-            ]
-            for position, anchor_index in enumerate(read_indices):
-                anchor_name = index_to_name[anchor_index]
-                next_index = (
-                    read_indices[position + 1]
-                    if position + 1 < len(read_indices)
-                    else len(survey.questions)
-                )
-                for target_index in range(anchor_index + 1, next_index):
-                    dag.setdefault(index_to_name[target_index], set()).add(anchor_name)
-                if next_index < len(survey.questions):
-                    next_name = index_to_name[next_index]
-                    dag.setdefault(next_name, set()).update(
-                        index_to_name[index]
-                        for index in range(anchor_index, next_index)
-                    )
-
-            return dag
-
-        # Fallback: no dependencies
-        return {}
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""

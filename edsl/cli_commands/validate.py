@@ -96,7 +96,9 @@ def register(app: click.Group) -> None:
                               details=[{"commit": mismatch["commit"], "changed_files": mismatch["changed_files"]}],
                               exit_code=EXIT_VALIDATION)
                     loaded_type = loaded.__class__.__name__
-                    raw = loaded.to_dict()
+                    # A reopened FileTree has already verified every path and blob.
+                    # Avoid creating a second base64 copy of potentially large assets.
+                    raw = {"edsl_class_name": "FileTree"} if loaded_type == "FileTree" else loaded.to_dict()
                 except Exception as exc:
                     error(
                         "INVALID_PACKAGE", f"Could not reopen {path}: {exc}",
@@ -153,6 +155,7 @@ def register(app: click.Group) -> None:
             serialized_types = {
                 "Survey": "survey",
                 "Evaluation": "evaluation",
+                "FileTree": "file_tree",
                 "Jobs": "job",
                 "AgentList": "agent_list",
                 "ScenarioList": "scenario_list",
@@ -174,7 +177,14 @@ def register(app: click.Group) -> None:
             error("USAGE_ERROR", "--allow-scenario-field applies to an Evaluation.",
                   suggestion="Validate a saved Evaluation with --type evaluation.", exit_code=EXIT_USAGE)
         try:
-            if obj_type == "evaluation":
+            if obj_type == "file_tree":
+                from edsl.file_trees import FileTree
+
+                if raw.get("edsl_class_name", "FileTree") != "FileTree":
+                    raise ValueError("Expected a FileTree")
+                tree = loaded if loaded_type == "FileTree" else FileTree.from_dict(raw)
+                report({"valid": True, "object_type": "file_tree", "file_count": len(tree)})
+            elif obj_type == "evaluation":
                 from edsl.evaluations import Evaluation
 
                 actual = loaded_type or raw.get("edsl_class_name")
@@ -233,7 +243,7 @@ def register(app: click.Group) -> None:
                 report(_validate_prompt(raw, warnings_list))
             else:
                 error("VALIDATION_ERROR", "Could not determine object type from input.",
-                       suggestion="Use --type to specify: question, survey, job, evaluation, agent_list, scenario_list, prompt.",
+                       suggestion="Use --type to specify: question, survey, job, evaluation, file_tree, agent_list, scenario_list, prompt.",
                        exit_code=EXIT_VALIDATION)
         except SystemExit:
             raise
