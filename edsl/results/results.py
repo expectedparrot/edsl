@@ -272,6 +272,18 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
 
         return completion_summary(self)
 
+    def answer_health(self) -> "ScenarioList":
+        """Report presence, failures, and provider termination for each question.
+
+        Returns one Scenario per result/question, identified by ``result_index``
+        and ``question_name``. ``answered`` means a nonempty answer was recorded;
+        it does not establish semantic correctness. Missing provider evidence is
+        reported as unknown/None, including for older saved Results.
+        """
+        from .answer_health import answer_health
+
+        return answer_health(self)
+
     @classmethod
     def from_job_info(cls, job_info: dict) -> "Results":
         """Instantiate a Results object from a job info dictionary.
