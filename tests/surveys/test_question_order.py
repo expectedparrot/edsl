@@ -123,7 +123,7 @@ def test_order_blocks_reject_internal_piping_dependencies_and_instructions():
         memory_dependent.randomize_question_order("attitudes", ["trust", "fairness"])
 
     branched = make_survey().add_skip_rule("fairness", "{{ trust.answer }} == 'skip'")
-    with pytest.raises(SurveyError, match="custom skip"):
+    with pytest.raises(SurveyError, match="'fairness' is skipped based on 'trust'"):
         branched.randomize_question_order(
             "attitudes", ["trust", "fairness", "satisfaction"]
         )
@@ -328,7 +328,7 @@ def test_before_rule_cannot_read_its_own_answer():
     ("edit", "message"),
     [
         (lambda s: s.add_rule("intro", "True", "fairness"), "middle"),
-        (lambda s: s.add_stop_rule("trust", "{{ trust.answer }} == 'no'"), "inside"),
+        (lambda s: s.add_skip_rule("fairness", "{{ trust.answer }} == 'no'"), "skipped based on"),
         (lambda s: s.add_skip_rule("age", "{{ age.answer }} == 'no'"), "before delivery"),
         (lambda s: s.add_block_exit_rule("missing", "True", "age"), "Unknown question-order block"),
     ],
@@ -363,3 +363,22 @@ def test_replace_rule_cannot_retarget_to_middle_of_block():
     with pytest.raises(SurveyError, match="middle"):
         replace_rule(survey, "intro", "True", "after", None, "fairness", None)
     assert survey.to_dict() == before
+
+
+def test_block_exit_and_question_stop_keep_their_timing_after_edit_and_reload():
+    from edsl.cli_commands.survey_edits import replace_rule
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    survey.add_stop_rule("fairness", "{{ fairness.answer }} == 'stop'")
+    survey.add_block_exit_rule("items", "{{ trust.answer }} == 'yes'", "age")
+    replace_rule(
+        survey, "fairness", "{{ trust.answer }} == 'skip'", "after", None,
+        "age", "{{ trust.answer }} == 'yes'",
+    )
+    reopened = Survey.from_dict(survey.to_dict())
+    route = OrderedRoute(reopened, ["intro", "fairness", "trust", "satisfaction", "age"])
+    assert route.next("fairness", {"fairness.answer": "stop"}) is None
+    answers = {"fairness.answer": "keep", "trust.answer": "skip"}
+    assert route.next("fairness", answers) == "trust"
+    assert route.next("trust", answers) == "age"

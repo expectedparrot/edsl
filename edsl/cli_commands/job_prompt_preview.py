@@ -43,7 +43,7 @@ def _attachment_summary(file):
     content = b64decode(file.base64_string)
     name = file.get("path")
     return {
-        "name": PureWindowsPath(name).name if name else None,
+        "name": file.get("display_name") or (PureWindowsPath(name).name if name else None),
         "mime_type": file.mime_type,
         "size_bytes": len(content),
         "sha256": sha256(content).hexdigest(),

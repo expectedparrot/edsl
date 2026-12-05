@@ -367,9 +367,30 @@ ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
 
+A replication team may receive several copies of a saved panel or model lineup. Compare the complete definitions with one command:
+
+```bash
+ep compare approved/staff.ep alder/staff.ep birch/staff.ep
+```
+
+Each candidate gets a match flag, the number of differences and up to 20 examples. A path such as `["agent_list", 16, "traits_presentation_template"]` locates a change on the seventeenth worker. For an AgentList, the report also includes each side’s saved name when present. Use `ep agents show birch/staff.ep --index 16` to review that worker’s profile. Mapping key order and archive history do not affect equality. List order and JSON value types do. Comparisons read the standard JSON definition of each reopened local object without syncing or running it. Optional runtime diagnostics, such as Results task history, are outside that definition. For an automated release check, add `--require-match`; a mismatch returns exit code 5 with the same report in the error details. Use `--max-differences 0` for counts only.
+
+To see how a model will be told about each worker, run `ep inspect people.ep --sample 5`. Each sample includes `traits_presentation_template` alongside the stored traits, codebook and answering instructions. For example, two workers can have both `station` and `relief_contact` in their profiles while only one worker’s template mentions the relief contact. A partial sample reports whether templates differ anywhere in the panel. Follow `panel_variation.inspect_all` to see each worker’s template.
+
 The JSON from `ep inspect people.ep` includes the named lookup and patch commands for a local AgentList. A named lookup matches the printed agent name exactly, including case and leading zeros. If several agents share that name, the CLI returns their zero-based positions. Inspect one with `ep agents show people.ep --index N` before editing by position. After an agent patch, the JSON receipt includes the previous and saved values of the supplied fields under `data.patch.before` and `data.patch.after`.
 
 Apply revised inputs to a saved job with `ep jobs edit study.ep --survey revised.ep --models panel-v2.ep --output study-v2.ep`. Each supplied file replaces that component. You can add `--agents` and `--scenarios` in the same command. Running the revised job is a separate step.
+
+To hand off an input from a saved job, extract it into a new standalone file:
+
+```bash
+ep jobs extract pilot.ep survey --output questionnaire.ep
+ep jobs extract pilot.ep agents --output staff.ep
+```
+
+`ep inspect pilot.ep --type Survey` checks the type of the whole file. If it contains Jobs, the error suggests the extraction command before any output is written.
+
+You can also extract `scenarios` and `models`. Each file contains the stored component in its original order, so the roster includes people who received no assignment. The job keeps the assignments linking people, scenarios and models. To see those assignments use `ep jobs variants pilot.ep`. To recover a component from an earlier job revision, add `--ref` and a commit from `ep log pilot.ep`.
 
 With a ScenarioList, `ep jobs build` returns a JSON warning when a field has no direct reference in the survey's question or instruction templates. For example, a question that uses `{{ product }}` with scenario columns `product` and `record_id` returns a warning with `"code": "UNREFERENCED_SCENARIO_FIELDS"` and `"fields": ["record_id"]`. The job is still saved. An ID used to join results can stay as metadata. A characteristic meant to influence an answer should reach the relevant question. The same advisory appears in the JSON from `ep jobs edit` and `ep run`. Analysis skips dynamic access to the whole scenario and functional questions, where the fields used can depend on runtime data.
 
@@ -538,7 +559,7 @@ identify the scenario rows, available ID fields and competing agent names.
 
 ### Export the planned interview schedule
 
-For a saved local job, `ep inspect pilot.ep` returns two ready-to-run commands. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
+For a saved local job, `ep inspect pilot.ep` includes commands for reviewing its schedule. `list_schedule_fields` lists selectable assignment fields. `export_schedule_csv` writes one row per scheduled interview to `schedule.csv`, including repeats. Its suggested columns include shared scenario identifiers (`id` or `*_id`), reviewer names when available, and the model. Choose the output filename and columns for your handoff. The Markdown preview of a local job also shows how to list its schedule fields.
 
 Use `ep jobs variants assigned.ep` to list the fields available across the saved
 schedule. To hand off a run sheet, select one column per piece of information
@@ -564,6 +585,19 @@ to see each condition once on each model, run:
 ep jobs variants tasting.ep --csv schedule.csv --column agent.name --column model.model --column iteration --column treatment.condition --column scenario.cup_code
 ep jobs variants tasting.ep --unique-by agent.name --unique-by model.model --unique-by treatment.condition
 ```
+
+### Compare two staffing schedules
+
+A coordinator rebuilt a job and rearranged its rosters. To check that each person still reviews each ticket the approved number of times at each model temperature, compare the **scheduled interviews**:
+
+```bash
+ep jobs compare-assignments approved.ep cedar.ep maple.ep \
+  --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv
+```
+
+For a coordinator’s column labels, add options such as `--heading agent.name reviewer --heading reference_count approved_count`. Each CSV row retains the candidate path supplied on the command line.
+
+The report gives a verdict for each candidate. Every discrepancy in the CSV includes the candidate path, the selected field values and the two interview counts. A group present in only one job has a zero count in the other. Numeric values `1` and `1.0` share a group, while text identifiers such as `"07"` and `"007"` remain distinct. Repeated interviews count separately and a change of running order is allowed. If the round, model identity or treatment arm matters, include `iteration`, `model.model`, `model.inference_service` or `treatment.condition` as appropriate. Fields omitted from the grouping can differ even when all counts match. The default JSON preview shows up to ten differing groups per candidate; `--limit` controls that preview. The CSV contains all differences.
 
 ### Review saved survey revisions
 
@@ -1099,6 +1133,14 @@ Success returns the planned and recorded counts. Exit code 5 includes counts and
 
 ### Calculate a report with SQL
 
+To calculate a response rate among people who actually saw a question, add `--exposure QUESTION`. For a question named `remark`, `[presented.remark]` is 1 for a recorded display, 0 for a recorded non-display, and SQL NULL for unknown. `[has_answer.remark]` is 0 for a missing or whitespace-only answer and 1 for a recorded value, including zero or an empty selection. The two fields are independent. A recorded exposure event takes precedence over the legacy entry flag, including an explicit unknown event flag. Answer text alone cannot establish display.
+
+```bash
+ep results sql checkout.ep --exposure remark --column scenario.site --query 'SELECT [scenario.site] AS Site, count(*) FILTER (WHERE [presented.remark]=1) AS Shown, 100.0*avg([has_answer.remark]) FILTER (WHERE [presented.remark]=1) AS Percent FROM self GROUP BY [scenario.site]'
+```
+
+Repeat `--exposure` for more questions. The extra fields belong to the primary SQL table. Use `ep results outcomes checkout.ep --question remark` to inspect the recorded outcome, display flag, and answer presence per row.
+
 `ep results sql` loads a saved Results file into a local SQLite table named
 `self`, with one row per response. Quote each EDSL column name as a whole, for example
 `[scenario.branch_code]`. In a join, place the SQL table alias outside the
@@ -1106,6 +1148,30 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 `--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
+
+When the analyst supplies a SQL file with named tables, use one `--table NAME FILE` for each input. For example, `ep results sql --table spring before.ep --table fall after.ep --query-file compare.sql -o changes.csv` runs their query unchanged. To inspect a lookup on its own, use `ep results sql --table sites directory.ep --describe`. A positional input creates the table `self` by default. Use `--as NAME` to give it another name.
+
+A saved AgentList or ScenarioList can serve as a lookup table directly. For example, to find missing receipts, use the driver roster as the source of expected respondents and match the printed badge against the receipt. An AgentList exposes `name` and one column per trait, such as `[traits.depot]`. A ScenarioList uses its original field names. A field present only in later rows is available throughout, with SQL NULL where it is missing.
+
+```bash
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe
+ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --query-file reminders.sql --output reminders.csv
+```
+
+For instance, this `reminders.sql` returns active drivers who still owe a numeric count at a reporting depot. A zero counts as a response, and repeat receipts do not duplicate a reminder.
+
+```sql
+SELECT d.name AS badge, l.depot, l.coordinator
+FROM drivers AS d JOIN depots AS l ON l.depot = d.[traits.depot]
+WHERE d.[traits.active] = 1 AND l.reporting = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM receipts AS r
+    WHERE r.[scenario.badge] = d.name
+      AND typeof(r.[answer.crates]) IN ('integer', 'real')
+  )
+ORDER BY d.rowid
+```
+
 SQL can calculate several measures with the same denominator, group records,
 or compute a pooled total in the same report.
 

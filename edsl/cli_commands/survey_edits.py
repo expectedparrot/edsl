@@ -122,18 +122,23 @@ def replace_rule(
             survey.question_name_to_index,
             old.priority,
             old.before_rule,
+            block_exit=old.block_exit,
         )
     if old.before_rule and current in updated.named_questions_by_index:
         raise ValueError(
             f"The answer to {question!r} is unavailable before the question is asked."
         )
-    survey._validate_question_order_rule(updated)
     # Rebuild the collection so warmed rule lookups cannot retain the old rule.
     survey.rule_collection = RuleCollection(
         num_questions=rules.num_questions,
         rules=[updated if rule is old else rule for rule in rules],
         question_name_to_index=survey.question_name_to_index,
     )
+    try:
+        survey._validate_question_order(survey.question_order)
+    except Exception:
+        survey.rule_collection = rules
+        raise
     return survey
 
 
@@ -456,6 +461,11 @@ def register(group):
         routes.json: {"member":{"membership":"Current"},"new_visitor":{"membership":"New"}}
         ep surveys check-paths survey.ep --cases paths.json
         {"cases":[{"name":"declines","answers":{"consent":"No"},"expected_path":["consent"]}]}
+
+        For a survey that shuffles or samples questions, a case can name
+        "block_order", "question_order" or "sampled_questions". A case without
+        them must hold in every permitted order, up to 24; past that, name one.
+        {"cases":[{"name":"B first","block_order":{"sections":["B","A"]},"answers":{"b1":"No"},"expected_path":["intro","b1"]}]}
         """
         if cases is not None and (
             schema is not None

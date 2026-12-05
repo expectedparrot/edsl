@@ -38,4 +38,15 @@ If two screeners are shuffled, group their names into one `any_order` step. For 
 
 The names must match one complete question-order block in the saved survey. Supply answers by question name. An early-exit case can omit the entire block. The checker reports a reached block as one `any_order` step. For the order actually drawn in a particular interview, inspect `randomization.exposure_order` in Results.
 
-The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.
+The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. A rule expression that draws a random value can take a different path on a later run.
+
+For a survey that shuffles blocks or questions, or samples questions, the route depends on what each respondent drew. A case can name it with `block_order`, `question_order` (every question, in the order shown), or `sampled_questions`:
+
+```json
+{"cases": [
+  {"name": "B first, declines", "block_order": {"sections": ["B", "A"]}, "answers": {"b1": "No"}, "expected_path": ["intro", "b1"]},
+  {"name": "agrees", "answers": {"b1": "Yes"}, "expected_path": ["intro", "a1", "a2", "b1", "debrief"]}
+]}
+```
+
+`block_order` maps each block order's name to its blocks in the order shown; for a survey with one block order, a plain list also works. A case that names nothing must hold in every permitted order. The second case above fails for the order B, A, and the failure reports that `block_order`. Orders a case leaves open multiply together toward the limit below. With more than 24 permitted orders, a case must name the one it is about, or the command returns a usage error.

@@ -38,6 +38,8 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 
 For worked examples that pair a survey design with the fields to check after running it, see [Survey randomization](/en/latest/guides/survey_randomization).
 
+When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
+
 Randomized surveys expose versioned `randomization.*` provenance in each result,
 including the assignment and unit, realized option and matrix row orders,
 scale directions and seeds, and exposure information. Scale-direction runs
