@@ -367,6 +367,10 @@ def register(results_group: click.Group) -> None:
 
     results_group.add_command(outcomes)
 
+    from .interview_turns import interview_turns
+
+    results_group.add_command(interview_turns)
+
     from .results_sql import results_sql
 
     results_group.add_command(results_sql)

@@ -157,20 +157,15 @@ results.tally("scenario.condition", "answer.clarity")
 
 ## Export participant quotes for qualitative coding
 
-For a `QuestionInterview`, a single survey answer can hold several turns from
-both speakers. To give coders one verbatim quote per respondent reply, open the
-installed SQL example, choose the interview and participant ID fields from your
-Results, and save the adapted query as `quotes.sql`.
+To make a coding sheet from one saved QuestionInterview, name the question and the participant identifier in your Results.
 
 ```bash
-ep inspect interviews.ep
-ep skills show edsl-results-validation --reference references/interview-quotes.md
-ep results sql interviews.ep --query-file quotes.sql --output quotes.csv
+ep results interview-turns interviews.ep --question debrief --id agent.participant_id --role respondent -o quotes.csv
 ```
 
-The example keeps the original turn number and joins text blocks from the same
-reply with a line break. The CSV writer handles quotes and commas inside the
-participant's words. An empty interview contributes no rows to the quote sheet.
+The CSV contains Participant, Turn, and Quote in the original interview order. Turn is one-based and includes both speakers, so the respondent's first reply may be turn 2. Paragraphs within a reply share one CSV cell. Use `--id-heading Rider` to relabel Participant or `--role interviewer` to export the interviewer's side. Each Results row starts its own turn numbering.
+
+The JSON receipt counts exported turns, distinct contributing identifiers and all distinct identifiers in the Results, including participants whose interview was skipped. For a report with five replies from three of five participants, these counts are 5, 3 and 5 respectively.
 
 ## Inspect individual interviews
 

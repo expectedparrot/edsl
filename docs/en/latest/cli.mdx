@@ -1009,6 +1009,14 @@ The command works locally, respects the job's assignment plan and ignores Result
 
 Success returns the planned and recorded counts. Exit code 5 includes counts and examples of missing, duplicate or unexpected assignments, rows with changed component data, and rows whose identities could not be resolved. `--limit` bounds examples per category. Validate answer completion and the survey definition separately.
 
+### Export turns from an interview question
+
+```sh
+ep results interview-turns rides.ep --question exit --id agent.rider_code --id-heading Rider -o quotes.csv
+```
+
+Each respondent turn becomes one CSV row. The JSON receipt reports how many turns and distinct participants contributed. Use `--role interviewer` to select the other speaker. See [participant quotes](/en/latest/results#export-participant-quotes-for-qualitative-coding).
+
 ### Calculate a report with SQL
 
 `ep results sql` loads a saved Results file into a local SQLite table named

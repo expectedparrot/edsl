@@ -207,6 +207,7 @@ def register(app: click.Group) -> None:
             if local_file and data["object_type"] == "Results" and any(
                 q.question_type == "interview" for q in getattr(obj.survey, "questions", ())
             ):
+                data["commands"]["interview_turns_help"] = "ep results interview-turns --help"
                 data["commands"]["export_interview_quotes_guide"] = (
                     "ep skills show edsl-results-validation --reference references/interview-quotes.md"
                 )

@@ -5,7 +5,15 @@ role and an ordered list of content blocks. For a respondent quote sheet, select
 the interview question the researcher requested and the identifier used by the
 coding team. Inspect the saved Results for their field names.
 
-This example reads the interview called `debrief` and the identifier
+Use the native exporter for a coding sheet:
+
+```sh
+ep results interview-turns interviews.ep --question debrief --role respondent --id agent.participant_id -o quotes.csv
+```
+
+Participant, Turn, and Quote are the default headings. Use `--id-heading Rider` for a rider roster. Report `turn_count`, `contributing_participants` and `total_participants` separately. If an identifier recurs across interviews, it counts as one participant in these totals.
+
+For custom projections, this SQL example reads the interview called `debrief` and the identifier
 `agent.participant_id`. Change those fields and the output labels as needed.
 Save the SQL as `quotes.sql`.
 
