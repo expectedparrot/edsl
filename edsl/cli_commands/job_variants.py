@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import csv
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import click
 
@@ -17,7 +18,7 @@ from edsl.cli_shared import (
     output,
     private_output,
 )
-from .job_prompt_preview import assigned_interviews
+from .job_prompt_preview import load_assignment_schedule
 
 
 def field_value(interview, field):
@@ -58,7 +59,25 @@ def field_value(interview, field):
     return value
 
 
-def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writer):
+def _unassigned_rows(job, fields):
+    remaining = {}
+    by_axis = {}
+    for field in fields:
+        axis, sep, name = field.partition(".")
+        if axis not in ("agent", "scenario", "model") or (sep and not name):
+            raise ValueError(f"Expected agent, scenario or model, optionally followed by a field, got {field!r}.")
+        labels = by_axis.setdefault(axis, [])
+        if sep and field not in labels:
+            labels.append(field)
+    for axis, labels in by_axis.items():
+        rows = remaining[axis] = {}
+        for index, item in enumerate(getattr(job, axis + "s")):
+            source = SimpleNamespace(**{axis: item})
+            rows[index] = {"index": index, **{field: field_value(source, field) for field in labels}}
+    return remaining
+
+
+def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writer, remaining):
     groups = {}
     seen = Counter()
     count = 0
@@ -66,6 +85,10 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
     selected = tuple(dict.fromkeys((*group_by, *unique_by, *columns)))
     for index, interview in enumerate(interviews):
         count += 1
+        for axis, candidates in remaining.items():
+            if axis not in (interview.indices or {}):
+                raise ValueError(f"The saved interview has no source {axis} index to check coverage.")
+            candidates.pop(interview.indices[axis], None)
         if not group_by:
             names = {
                 f"scenario.{k}" for k, v in interview.scenario.items() if v is not None
@@ -108,6 +131,8 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
             )
             seen[key] += 1
     data = {"planned_interviews": count, "groups": list(groups.values())}
+    if remaining:
+        data["unassigned"] = {axis: list(rows.values()) for axis, rows in remaining.items()}
     if not group_by:
         data["available_fields"] = sorted(available_fields or ())
     if unique_by:
@@ -174,7 +199,11 @@ def _summarize(interviews, group_by, unique_by, expect_interviews, columns, writ
     metavar="FIELD",
     help="Select an assignment field for the CSV. Repeat in the desired column order.",
 )
-def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, columns):
+@click.option("--field", "named_fields", multiple=True, nargs=2, metavar="FIELD HEADING",
+              help="Select and name a CSV column. Repeat in output order instead of --column.")
+@click.option("--unassigned", multiple=True, metavar="AXIS[.FIELD]",
+              help="List source rows with zero scheduled interviews. Repeat for agent, scenario or model, optionally naming a label field such as scenario.ticket_id.")
+def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, columns, named_fields, unassigned):
     """Count assigned interviews and locate the first interview in each group.
 
     Use the returned interview indices with preview-prompt and test-case.
@@ -184,10 +213,17 @@ def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, column
     schedules, iteration is the zero-based round and treatment.condition is the
     assigned condition name.
     """
+    headings = columns
+    if named_fields:
+        if columns:
+            error("USAGE_ERROR", "Use either --column or --field for the CSV.", exit_code=EXIT_USAGE)
+        columns, headings = zip(*named_fields)
+        if any(not h.strip() for h in headings) or len(set(headings)) != len(headings):
+            error("USAGE_ERROR", "Use a distinct nonblank CSV heading for each field.", exit_code=EXIT_USAGE)
     if bool(csv_path) != bool(columns):
         error(
             "USAGE_ERROR",
-            "Use --csv PATH together with at least one --column FIELD.",
+            "Use --csv PATH with --column FIELD or --field FIELD HEADING.",
             exit_code=EXIT_USAGE,
         )
     if len(set(columns)) != len(columns):
@@ -203,7 +239,8 @@ def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, column
                 exit_code=EXIT_USAGE,
             )
     try:
-        _, interviews, _ = assigned_interviews(jobs_path)
+        job, interviews, _ = load_assignment_schedule(jobs_path)
+        remaining = _unassigned_rows(job, unassigned)
         with ExitStack() as stack:
             writer = None
             if csv_path:
@@ -212,15 +249,16 @@ def variants(jobs_path, group_by, unique_by, expect_interviews, csv_path, column
                     temporary.open("w", encoding="utf-8", newline="")
                 )
                 writer = csv.writer(stream)
-                writer.writerow(columns)
+                writer.writerow(headings)
             data = _summarize(
-                interviews, group_by, unique_by, expect_interviews, columns, writer
+                interviews, group_by, unique_by, expect_interviews, columns, writer, remaining
             )
         if csv_path:
             data["saved"] = {
                 "path": str(csv_path),
                 "rows": data["planned_interviews"],
                 "columns": list(columns),
+                **({"headings": list(headings)} if named_fields else {}),
             }
         output(data)
     except OSError as exc:

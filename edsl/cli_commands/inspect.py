@@ -548,12 +548,19 @@ def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
                     columns.append(f"scenario.{key}")
         if job.agents and all(agent.name is not None for agent in job.agents):
             columns.append("agent.name")
+    coverage_fields = list(columns)
+    for axis in ("agent", "scenario"):
+        if not any(field.startswith(axis + ".") for field in coverage_fields):
+            coverage_fields.append(axis)
+    coverage_fields.append("model.model")
+    coverage_flags = " ".join(f"--unassigned {quote(field)}" for field in coverage_fields)
     columns.append("model.model")
     if assignment_mode == "treatment_schedule":
         columns.extend(("iteration", "treatment.condition"))
     flags = " ".join(f"--column {quote(field)}" for field in columns)
     return {
         "list_schedule_fields": _list_schedule_fields(path),
+        "check_unassigned": f"ep jobs variants {coverage_flags} -- {quote(path)}",
         "export_schedule_csv": f"ep jobs variants --csv schedule.csv {flags} -- {quote(path)}",
     }
 
