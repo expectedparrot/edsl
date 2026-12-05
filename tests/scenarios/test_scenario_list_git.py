@@ -354,3 +354,36 @@ def test_scenario_list_git_push_and_pull_with_remote(tmp_path):
 
     assert pull_info["status"] == "ok"
     assert second == updated
+
+
+def test_row_reads_batch_git_processes_and_preserve_order(tmp_path, monkeypatch):
+    path = tmp_path / "data.ep"
+    rows = ScenarioList([Scenario({"entry": f"訪問 {i}\nsecond line"}) for i in range(145)])
+    rows.git.save(path, sync_coop=False)
+    commands = []
+    run = subprocess.run
+
+    def count_git(command, *args, **kwargs):
+        if command[0] == "git":
+            commands.append(command)
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", count_git)
+    assert ScenarioList.git.load(path, sync_coop=False) == rows
+    assert 0 < sum("--batch" in cmd for cmd in commands) < 10
+    assert len(commands) < 20
+
+
+def test_batch_load_reports_missing_committed_row(tmp_path):
+    path = tmp_path / "broken"
+    rows = ScenarioList([Scenario({"score": 0})])
+    rows.git.save(path, sync_coop=False)
+    repo = rows.git.worktree_path
+    subprocess.run(["git", "-C", str(repo), "rm", "scenarios/000001.json"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c",
+                    "user.email=test@example.invalid", "commit", "-m", "Missing row"], check=True)
+    from edsl.base.git_package import pack_package_archive
+
+    pack_package_archive(repo, path, package_suffix=".ep")
+    with pytest.raises(ScenarioListGitError, match="scenarios/000001.json"):
+        ScenarioList.git.load(path, sync_coop=False)
