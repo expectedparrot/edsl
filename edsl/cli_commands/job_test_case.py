@@ -74,6 +74,11 @@ def test_case(
 ):
     """Rehearse a saved job with local test models and EDSL's normal answer validation.
 
+    Every selected assignment uses a new test model with the same --responses
+    map, including when the job already has test models. To run each saved
+    model with its own settings, use ep run JOB.ep --local --output RESULTS.ep.
+    Use --models PANEL.ep on that run to replace the saved panel.
+
     Supply model replies as JSON values. --expect checks the final answer after
     EDSL translates and validates it. A failed case exits 5.
 
@@ -179,6 +184,7 @@ def test_case(
             if all_interviews
             else case
         )
+        data["model_source"] = "scripted_responses"
         if all_interviews and expect_rejection is not None:
             data.update(expected_rejection=expect_rejection, validation_rejected=True)
         if output_path is not None:
