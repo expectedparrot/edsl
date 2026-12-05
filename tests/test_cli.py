@@ -3164,6 +3164,38 @@ class TestBalanceAlert:
         assert out["error"]["code"] == "AUTH_REQUIRED"
 
 
+def test_edit_pushes_local_content_without_prompting(tmp_path, monkeypatch):
+    from edsl import Survey
+    from edsl.cli_commands import edit
+    from edsl.coop import Coop
+    from requests import Response
+
+    path = tmp_path / "local.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    load = edit.load_git_object
+    def load_local(path, *, sync_coop):
+        assert sync_coop is False
+        return load(path, sync_coop=sync_coop)
+
+    def push(accessor, **kwargs):
+        print("Server diagnostic")
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"
+        response._content = b'{"detail":"The API key you provided is invalid"}'
+        Coop()._resolve_server_response(response)
+
+    monkeypatch.setattr(edit, "load_git_object", load_local)
+    monkeypatch.setattr(type(survey.git), "coop_push", push)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unexpected update prompt"))
+    monkeypatch.setattr(Coop, "_poll_for_api_key", lambda *args: pytest.fail("Unexpected browser login"))
+    response = CliRunner().invoke(cli_module.app, ["edit", str(path), "--no-browser"])
+    assert response.exit_code == 6, response.output
+    assert "API key" in json.loads(response.stdout)["error"]["message"]
+    assert "Server diagnostic" in response.stderr
+
+
 class TestCredits:
     def test_credits_returns_url_without_browser(self):
         result = CliRunner().invoke(cli_module.app, ["credits", "--no-browser"])
@@ -10314,3 +10346,24 @@ class TestPull:
         out = json.loads(result.output)
         assert out["status"] == "error"
         assert out["error"]["code"] == "NO_REMOTE"
+
+
+@pytest.mark.parametrize("interactive,use_context", [(False, False), (True, True), (False, True)])
+def test_coop_login_respects_instance_and_context_settings(monkeypatch, interactive, use_context):
+    from contextlib import nullcontext
+    from requests import Response
+    from edsl.coop.coop import Coop, noninteractive_requests
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    def unexpected_login(*args, **kwargs):
+        pytest.fail("Noninteractive request attempted browser login")
+
+    monkeypatch.setattr(Coop, "_display_login_url", unexpected_login)
+    monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_login)
+    response = Response()
+    response.status_code = 401
+    response._content = b'{"detail":"The API key you provided is invalid"}'
+    client = Coop(interactive=interactive)
+    with noninteractive_requests() if use_context else nullcontext():
+        with pytest.raises(CoopServerResponseError, match="API key"):
+            client._resolve_server_response(response)
