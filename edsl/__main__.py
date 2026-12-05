@@ -202,7 +202,11 @@ def profiles(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def results(ctx):
-    """Query and extract data from Results files.
+    """Query, export, or join rosters with results sql.
+
+    To compare saved responses with an AgentList or ScenarioList, pass each
+    lookup to ep results sql as --table NAME FILE. Use --describe to list
+    their fields before running a saved query.
 
     For model agreement or a model switch, results sql --pair answer.FIELD matches answers
     by participant, scenario and iteration. It reports excluded pairs and can

@@ -39,6 +39,8 @@ aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
 and check `data.preview.truncated` before drawing conclusions about the whole table.
 The CSV contains every row. An ordinary export receipt omits row values.
 
+For reminders or coverage from a saved roster, inspect the fields available for a direct join with `ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe`. AgentLists expose `name` and `[traits.FIELD]`. ScenarioLists expose their stored field names. Reuse the same inputs with `--query-file reminders.sql -o reminders.csv`. Anchor the query on the expected roster so a respondent with no receipt can appear in the output. Use `ORDER BY drivers.rowid` when the handoff needs roster order.
+
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
 For longitudinal matching across saved Results, inspect `agent_names` with
@@ -50,7 +52,7 @@ unlinked rows remain. A net change in uptake can hide switches in both direction
 
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
-The primary wave is `self`. Use `--as spring` if an existing query calls it
+When running a supplied SQL file, match its table names with repeated `--table NAME FILE` for every input, or name the positional input with `--as NAME`. The default positional table is `self`. Use `--as spring` if an existing query calls it
 `spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
 On a missing-column error, read the suggested field for that input. If the query
