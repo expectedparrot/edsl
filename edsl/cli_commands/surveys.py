@@ -37,18 +37,6 @@ from .results_answer_rows import recorded_type_warnings
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
 
 
-def _routing_check_hint(survey, path):
-    from shlex import join
-
-    if survey.question_sampling or not (survey.rule_collection.non_default_rules or survey.question_order["blocks"]):
-        return {}
-    return {"path_check": {
-        "instructions": "Write expected paths from the research brief, including which follow-up each group should see. "
-                        "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled.",
-        "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
-    }}
-
-
 class SurveyEditCommand(click.Command):
     """Serialize in-place edits from load through save, across CLI processes."""
 
@@ -102,13 +90,18 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
 def _routing_check_hint(survey, path):
     from shlex import join
 
-    if survey.question_sampling or not (survey.rule_collection.non_default_rules or survey.question_order["blocks"]):
+    has_routing = survey.rule_collection.non_default_rules or survey.question_order["blocks"]
+    if survey.question_sampling or not has_routing:
         return {}
-    return {"path_check": {
-        "instructions": "Write expected paths from the research brief, including which follow-up each group should see. "
-                        "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled.",
-        "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
-    }}
+    return {
+        "path_check": {
+            "instructions": (
+                "Write expected paths from the research brief, including which follow-up each group should see. "
+                "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled."
+            ),
+            "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
+        }
+    }
 
 
 class SurveyEditCommand(click.Command):
