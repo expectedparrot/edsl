@@ -49,6 +49,7 @@
           "en/latest/result_metadata",
           "en/latest/dataset",
           "en/latest/filestore",
+          "en/latest/file_trees",
           "en/latest/survey_messages",
           "en/latest/enums"
         ]

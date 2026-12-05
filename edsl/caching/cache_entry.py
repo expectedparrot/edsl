@@ -103,6 +103,19 @@ class CacheEntry(RepresentationMixin):
         if not isinstance(self.validated, bool):
             raise CacheError("`validated` should be a boolean")
 
+    @staticmethod
+    def prompt_with_file_hashes(prompt, files):
+        """Bind numbered attachments to their positions in the cache identity."""
+        if not files:
+            return prompt
+        hashes = [str(hash(file)) for file in files]
+        if any(getattr(file, "data", {}).get("display_name") for file in files):
+            suffix = "ordered:" + "+".join(hashes)
+        else:
+            # Preserve existing cache keys for ordinary FileStores.
+            suffix = "+".join(sorted(hashes))
+        return f"{prompt} {suffix}"
+
     @classmethod
     def gen_key(
         cls,

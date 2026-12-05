@@ -40,6 +40,7 @@ class TestBaseModels:
             "Collection",
             "Notebook",
             "ModelList",
+            "FileTree",
             "FileStore",
             "HTMLFileStore",
             "CSVFileStore",
