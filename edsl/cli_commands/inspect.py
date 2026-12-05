@@ -191,6 +191,10 @@ def register(app: click.Group) -> None:
                     **_schedule_commands(obj, target, data["assignment_mode"]),
                     "compare_assignments": "ep jobs compare-assignments --help",
                 }
+            if data["object_type"] == "ScenarioList" and local_file:
+                from .scenario_rows import scenario_export_commands
+
+                data = {"commands": scenario_export_commands(target), **data}
             if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
                 source = quote(target)
                 data = {
