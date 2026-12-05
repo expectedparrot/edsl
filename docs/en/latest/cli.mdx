@@ -62,6 +62,19 @@ For broad discovery, run `ep search "<research decision>"` and follow a resultâ€
 See [search across EDSL resources](/en/latest/agent_skills#search-across-edsl-resources) for
 configuration examples and object-only search.
 
+## Check a signed-off study folder
+
+A workflow can record an approval for a questionnaire, print proof, or other file. After moving or editing a study, compare its current files with those approvals before releasing the packet.
+
+```bash
+ep workflow status --root ferry-study
+ep workflow audit-files --root ferry-study --csv release-check.csv
+```
+
+The first command shows historical sign-offs. The second reads the files and compares SHA-256 hashes, including same-length edits. It checks each passed `artifact` or `file-exists` gate against its active receipt. Relative paths use the supplied workflow root. A cleared gate counts again after it passes a new check.
+
+A successful audit returns one row per file gate in `data.files`. A discrepancy returns exit code 5 with every row in `error.details`, including the files that still match. Each row carries the gate name, path, finding, expected hash and current hash when available. A workflow with no passed file gates reports that there are no receipts. The optional CSV contains `file` and `finding` in gate order and is written even when files differ. Use the JSON for hashes and to distinguish multiple gates on one path. Auditing leaves approval history intact and runs no study commands.
+
 ## Try a local example
 
 Run these commands in a working directory where you want to save the example files. They create a survey and execute it with EDSL's test model, which returns a fixed answer. This example requires no model credentials and makes no paid model calls; its output is test data.
