@@ -257,7 +257,7 @@ def _column_hint(missing, columns_by_table):
 
 @click.command(
     "sql",
-    short_help="Join Results with rosters, scenarios or CSVs using SQLite.",
+    short_help="Expand checkbox or matrix answers and join Results with rosters, scenarios or CSVs using SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path), required=False)
 @click.option(
@@ -338,7 +338,24 @@ def results_sql(
     To see available fields, use ep results columns --file RESULTS.ep.
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
-    key is the zero-based position and its value is the choice.
+    key is the zero-based position and its value is the choice. For a matrix
+    answer, json_each returns the row label as key and its rating as value.
+    To keep selected items that have no rating, start with the checkbox list
+    and left join the matrix by label within the same response:
+
+    \b
+    SELECT r.[agent.id] AS ID, item.value AS Item, score.value AS Rating
+    FROM self AS r
+    JOIN json_each(r.[answer.items]) AS item
+    LEFT JOIN json_each(r.[answer.scores]) AS score ON score.key = item.value
+
+    Save the SELECT in a file and use --query-file report.sql -o report.csv
+    to repeat the export on another Results package.
+
+    When counting nonblank comments, SQLite's one-argument trim removes only
+    ordinary spaces. To exclude empty replies, tabs, and line breaks, use
+    WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''. NULL also
+    falls out of this filter. Keep site and respondent identifiers as recorded.
 
     Compare answers for matched participants, conditions and simulation tries:
 

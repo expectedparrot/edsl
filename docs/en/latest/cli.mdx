@@ -1215,7 +1215,41 @@ GROUP BY choice.value
 ORDER BY ballots DESC
 ```
 
+A matrix answer stores ratings by row label. Suppose respondents selected
+events to attend and then rated some of them. To export every selected event,
+including those without a rating, start with that respondent's selections.
+Match the ratings by event label. This works when an event name contains a comma,
+when respondents rate events in a different order, and when the whole grid is blank.
+
+```sql
+SELECT r.[agent.id] AS ID, event.value AS Event, score.value AS Rating
+FROM self AS r
+JOIN json_each(r.[answer.events]) AS event
+LEFT JOIN json_each(r.[answer.ratings]) AS score ON score.key = event.value
+ORDER BY r.[agent.id], event.key
+```
+
+Save the query as `events.sql` and run
+`ep results sql responses.ep --query-file events.sql --output ratings.csv`.
+To export only the rows that have entries in the matrix, expand the matrix
+itself with `json_each(r.[answer.ratings])` and select its key and value.
+
 Use `ORDER BY` when the report requires a particular order.
+
+For completion reports, a submitted text field can contain only a tab or a
+line break. SQLite's one-argument `trim` removes ordinary spaces. To count
+responses with at least one character outside ASCII whitespace, use:
+
+```sql
+SELECT COUNT(*) AS responses_with_comments
+FROM self
+WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''
+```
+
+The filter excludes SQL NULL, empty strings, spaces, tabs and line breaks.
+A response containing the text `0` counts. If the analyst already has the
+same tables in SQLite, they can also run a saved query directly. For example,
+`sqlite3 -header -csv feedback.db < report.sql > report.csv` writes a fresh CSV.
 
 ## Automation conventions
 

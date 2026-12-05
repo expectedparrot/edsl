@@ -45,6 +45,13 @@ For reminders or coverage from a saved roster, inspect the fields available for 
 
 For a row with recorded assignment indices, `scenario.scenario_index` reports the scenario position within its job. Join study waves on a stable researcher-supplied identifier such as `scenario.record_id` when their scenario lists may differ.
 
+For a long-format export with one row per checkbox selection, ranked choice
+or matrix entry, see the SQL example in `ep results sql --help`. Arrays use
+zero-based positions as keys. A matrix answer is a JSON object keyed by row
+label. If a respondent selected items before rating them, expand the selections
+and left join the ratings by label within their response. That keeps selected
+items with an omitted rating. Save the query for the next Results file.
+
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
 For longitudinal matching across saved Results, inspect `agent_names` with
@@ -61,6 +68,13 @@ When running a supplied SQL file, match its table names with repeated `--table N
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
 On a missing-column error, read the suggested field for that input. If the query
 uses an alias such as `s`, check which table the alias names before applying the hint.
+For comment completion, exclude NULL and ASCII whitespace-only replies with
+`WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''`. SQLite's
+one-argument `trim` handles ordinary spaces only. For a portable query handoff,
+include the command the analyst can rerun, such as
+`sqlite3 -header -csv feedback.db < reminders.sql > reminders.csv`,
+using the analyst's database filename.
+
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
 
