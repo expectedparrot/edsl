@@ -9,8 +9,9 @@ import os
 import secrets
 import sys
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterator, Optional
 
 
@@ -236,6 +237,7 @@ GIT_OBJECT_MODULES = {
     "Evaluation": "edsl.evaluations",
     "Results": "edsl.results",
     "Collection": "edsl.collections",
+    "FileTree": "edsl.file_trees",
     "ScenarioList": "edsl.scenarios",
     "ModelList": "edsl.language_models",
 }
@@ -253,7 +255,7 @@ def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
-        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection. Prompts use JSON files instead.",
+        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
 
@@ -366,6 +368,10 @@ def deserialize_openable_json(data, *, preview=False):
         from edsl.language_models import ModelList
 
         return ModelList.from_dict(data)
+    if class_name == "FileTree":
+        from edsl.file_trees import FileTree
+
+        return FileTree.from_dict(data)
     if class_name == "Collection":
         from edsl.collections import Collection
 
@@ -394,7 +400,7 @@ def deserialize_openable_json(data, *, preview=False):
     error(
         "UNSUPPORTED_OBJECT",
         f"Unsupported or missing edsl_class_name in JSON: {class_name or 'unknown'}",
-        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, or Prompt.",
+        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, or Prompt.",
         exit_code=EXIT_USAGE,
     )
 
@@ -506,7 +512,8 @@ def save_edsl_object(obj, output_path: str, object_type: str | None = None, *, s
         }
 
     if hasattr(obj, "save") and path.suffix in ("", ".gz"):
-        saved = obj.save(str(path))
+        with redirect_stdout(sys.stderr):
+            saved = obj.save(str(path))
         return {
             "path": str(saved) if saved else str(path),
             "format": "serialized",
@@ -518,6 +525,41 @@ def save_edsl_object(obj, output_path: str, object_type: str | None = None, *, s
         encoding="utf-8",
     )
     return {"path": str(path), "format": "json", "object_type": class_name}
+
+
+def save_new_edsl_object(obj, save_path: str) -> dict:
+    """Publish an independent local copy without overwriting an existing destination."""
+    if save_path == "-":
+        return save_edsl_object(obj, save_path, sync_coop=False)
+    # The normal .ep writer appends history when the destination exists.
+    # A standalone copy must start an independent package.
+    destination = Path(save_path)
+    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
+        ".json.gz"
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use a .ep, .json, or .json.gz filename for the copy.",
+            exit_code=EXIT_USAGE,
+        )
+    if destination.exists() or destination.is_symlink():
+        error(
+            "USAGE_ERROR",
+            "Choose a new output path for the copy.",
+            exit_code=EXIT_USAGE,
+        )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        saved = save_edsl_object(obj, str(Path(directory) / destination.name), sync_coop=False)
+        try:
+            os.link(saved["path"], destination)
+        except FileExistsError:
+            error(
+                "USAGE_ERROR",
+                "Choose a new output path for the copy.",
+                exit_code=EXIT_USAGE,
+            )
+    return {**saved, "path": str(destination)}
 
 
 def raw_output_written(saved: Optional[dict]) -> bool:

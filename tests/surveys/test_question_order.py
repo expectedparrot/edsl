@@ -123,7 +123,7 @@ def test_order_blocks_reject_internal_piping_dependencies_and_instructions():
         memory_dependent.randomize_question_order("attitudes", ["trust", "fairness"])
 
     branched = make_survey().add_skip_rule("fairness", "{{ trust.answer }} == 'skip'")
-    with pytest.raises(SurveyError, match="custom skip"):
+    with pytest.raises(SurveyError, match="'fairness' is skipped based on 'trust'"):
         branched.randomize_question_order(
             "attitudes", ["trust", "fairness", "satisfaction"]
         )
