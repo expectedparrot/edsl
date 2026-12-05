@@ -450,6 +450,14 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
         answers = [c for c in columns if c.startswith("answer.")]
+        if "randomization.exposure_events" in columns or any(
+            c.startswith("raw_model_response.") and c.endswith("_question_presented") for c in columns
+        ):
+            data["presentation_analysis"] = {
+                "command": "ep results sql --help",
+                "usage": "Use --exposure QUESTION to query [presented.QUESTION] (1 shown, 0 not shown, NULL unknown) and [has_answer.QUESTION] (1 nonblank, 0 blank). These fields reconcile exposure events and entry flags.",
+            }
+
         named_rows = sum(row.agent.name is not None for row in obj)
         data["agent_names"] = {
             "stored_column": "agent.name",
