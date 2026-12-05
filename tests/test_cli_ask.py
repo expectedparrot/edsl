@@ -319,3 +319,137 @@ def test_mailbox_io_failures_return_json_envelope(tmp_path, monkeypatch, failure
     assert envelope['status'] == 'error'
     assert envelope['error']['code'] == 'USER_INPUT_IO_ERROR'
     assert envelope['error']['suggestion']
+
+
+@pytest.mark.parametrize('source', ['file', 'json', 'stdin'])
+def test_host_cli_round_trip_and_retry(tmp_path, monkeypatch, source):
+    result, mailbox, _ = make_request(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    runner = CliRunner()
+    pending = runner.invoke(app, ['user-input', 'pending'])
+    assert pending.exit_code == 0, pending.output
+    data = json.loads(pending.output)['data']
+    assert data['state'] == 'awaiting_user'
+    response = response_for(data['request'])
+    response['answers']['notes'] = {'status': 'answered', 'value': 'Café\n東京'}
+    raw = json.dumps(response, ensure_ascii=False)
+    if source == 'file':
+        path = tmp_path/'response.json'
+        path.write_text(raw, encoding='utf-8')
+        arguments = ['--file', str(path)]
+    elif source == 'json':
+        arguments = ['--json', raw]
+    else:
+        arguments = ['--file', '-']
+    command = ['user-input', 'respond', *arguments]
+    completed = runner.invoke(app, command, input=raw if source == 'stdin' else None)
+    assert completed.exit_code == 0, completed.output
+    receipt = json.loads(completed.output)['data']
+    assert receipt['answers'] == {'goal': 'A, B', 'topics': ['C'], 'notes': 'Café\n東京'}
+    assert json.loads((tmp_path/'answers.json').read_text(encoding='utf-8'))['answers'] == receipt['answers']
+    retried = runner.invoke(app, command, input=raw if source == 'stdin' else None)
+    assert retried.exit_code == 0, retried.output
+    assert json.loads(retried.output)['data'] == receipt
+    idle = runner.invoke(app, ['user-input', 'pending'])
+    assert idle.exit_code == 0, idle.output
+    assert json.loads(idle.output)['data'] == {'state': 'idle', 'request': None}
+
+
+def test_host_cli_explicit_directory_cancel_and_conflict(tmp_path, monkeypatch):
+    result, mailbox, _ = make_request(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    # An explicit directory must take precedence over the environment.
+    monkeypatch.setenv('EP_USER_INPUT_DIR', str(tmp_path/'other-mailbox'))
+    runner = CliRunner()
+    pending = runner.invoke(app, ['user-input', 'pending', '--directory', str(mailbox)])
+    assert pending.exit_code == 0, pending.output
+    request = json.loads(pending.output)['data']['request']
+    command = ['user-input', 'respond', '--directory', str(mailbox), '--json']
+    cancelled = runner.invoke(app, [*command, json.dumps(response_for(request, 'cancelled'))])
+    assert cancelled.exit_code == 0, cancelled.output
+    assert json.loads(cancelled.output)['data']['status'] == 'cancelled'
+    conflicting = runner.invoke(app, [*command, json.dumps(response_for(request))])
+    assert conflicting.exit_code == 5, conflicting.output
+    assert json.loads(conflicting.output)['error']['code'] == 'VALIDATION_ERROR'
+    assert json.loads((tmp_path/'answers.json').read_text())['status'] == 'cancelled'
+
+
+def test_host_cli_idle_and_unconfigured_mailbox(tmp_path, monkeypatch):
+    monkeypatch.delenv('EP_USER_INPUT_DIR', raising=False)
+    runner = CliRunner()
+    absent = tmp_path/'absent'
+    idle = runner.invoke(app, ['user-input', 'pending', '--directory', str(absent)])
+    assert idle.exit_code == 0, idle.output
+    assert json.loads(idle.output)['data'] == {'state': 'idle', 'request': None}
+    assert not absent.exists()
+    for command in [['user-input', 'pending'], ['user-input', 'respond', '--json', '{}']]:
+        result = runner.invoke(app, command)
+        assert result.exit_code == 2, result.output
+        assert json.loads(result.output)['error']['code'] == 'USER_INPUT_UNAVAILABLE'
+
+
+@pytest.mark.parametrize('arguments,code,exit_code', [
+    ([], 'USAGE_ERROR', 2),
+    (['--file', '-', '--json', '{}'], 'USAGE_ERROR', 2),
+    (['--json', '{'], 'INVALID_JSON', 2),
+    (['--json', '[]'], 'VALIDATION_ERROR', 5),
+    (['--json', '{}'], 'VALIDATION_ERROR', 5),
+    (['--file', 'absent-response.json'], 'FILE_NOT_FOUND', 3),
+])
+def test_host_cli_bad_input_preserves_pending(tmp_path, monkeypatch, arguments, code, exit_code):
+    result, mailbox, _ = make_request(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    before = (mailbox/'pending.json').read_bytes()
+    result = CliRunner().invoke(app, ['user-input', 'respond', *arguments])
+    assert result.exit_code == exit_code, result.output
+    assert json.loads(result.output)['error']['code'] == code
+    assert (mailbox/'pending.json').read_bytes() == before
+    assert not (tmp_path/'answers.json').exists()
+
+
+@pytest.mark.parametrize('failure', ['io', 'busy', 'invalid_json', 'invalid_protocol'])
+def test_host_cli_pending_errors_are_json(tmp_path, monkeypatch, failure):
+    import edsl.cli_commands.ask as ask_module
+    from filelock import Timeout
+    mailbox = tmp_path/'mailbox'
+    monkeypatch.setenv('EP_USER_INPUT_DIR', str(mailbox))
+    if failure in ('io', 'busy'):
+        def fail_read(directory):
+            if failure == 'io':
+                raise PermissionError('mailbox is not readable')
+            raise Timeout('mailbox lock')
+        monkeypatch.setattr(ask_module, 'read_pending', fail_read)
+        code = 'USER_INPUT_IO_ERROR' if failure == 'io' else 'USER_INPUT_BUSY'
+        exit_code = 1
+    else:
+        mailbox.mkdir()
+        (mailbox/'pending.json').write_text('{' if failure == 'invalid_json' else '[]')
+        code = 'INVALID_JSON' if failure == 'invalid_json' else 'VALIDATION_ERROR'
+        exit_code = 2 if failure == 'invalid_json' else 5
+    result = CliRunner().invoke(app, ['user-input', 'pending'])
+    assert result.exit_code == exit_code, result.output
+    assert json.loads(result.output)['error']['code'] == code
+
+
+@pytest.mark.parametrize('failure', ['io', 'busy'])
+def test_host_cli_completion_failures_leave_pending(tmp_path, monkeypatch, failure):
+    import edsl.cli_commands.ask as ask_module
+    from filelock import Timeout
+    result, mailbox, _ = make_request(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    before = (mailbox/'pending.json').read_bytes()
+    response = response_for(json.loads(before))
+    if failure == 'io':
+        def fail_write(*args, **kwargs):
+            raise PermissionError('response output is not writable')
+        monkeypatch.setattr(ask_module, 'write_json', fail_write)
+    else:
+        def fail_lock(*args, **kwargs):
+            raise Timeout('mailbox lock')
+        monkeypatch.setattr(ask_module, 'FileLock', fail_lock)
+    result = CliRunner().invoke(app, ['user-input', 'respond', '--json', json.dumps(response)])
+    assert result.exit_code == 1, result.output
+    code = 'USER_INPUT_IO_ERROR' if failure == 'io' else 'USER_INPUT_BUSY'
+    assert json.loads(result.output)['error']['code'] == code
+    assert (mailbox/'pending.json').read_bytes() == before
+    assert not (tmp_path/'answers.json').exists()

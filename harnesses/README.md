@@ -6,6 +6,11 @@ harness does not need a second copy of every EDSL skill. Install the small
 EDSL guidance that matches the current task, using the active package's `ep`
 CLI.
 
+For host-rendered clarification surveys, see the [user-input adapter
+contract](user-input.md). It documents `ep ask` and the `ep user-input`
+commands for reading requests and submitting actual user responses. Installing
+skills alone does not install a user-input adapter.
+
 ## When someone pastes the README prompt into a running agent
 
 Start with `ep skills show edsl-harness`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.

@@ -1,0 +1,132 @@
+# User-input adapter contract
+
+`ep ask` administers a saved EDSL Survey to the person using the agent. EDSL
+owns the Survey snapshot, answer validation, persistence and retry handling.
+The host owns question rendering, collecting human input, pausing dependent
+agent work and resuming it with the saved receipt. No publication or model
+inference is involved in administering the Survey.
+
+The CLI contract is available independently of the Coopr adapter. Standalone
+Pi and Codex adapters are follow-up work; installing EDSL or its skills alone
+does not connect a host's input interface.
+
+## Session setup and request
+
+The host creates a private mailbox per session and sets `EP_USER_INPUT_DIR`
+and `EP_WORKSPACE_ROOT` in the agent's environment. Use a directory accessible
+only to the current user. Keep it across restarts of that session to retain
+pending requests and completed-response retry history. Do not share it between
+unrelated sessions or delete its contents while a response may be retried.
+
+The agent creates a small Survey with native `ep surveys` commands, then runs:
+
+```bash
+ep ask brief.ep --output brief.answers.json
+```
+
+Parse the normal JSON envelope and inspect `status` and `warnings`. On success,
+`data.state` is `awaiting_user`. The agent must stop work that depends on the
+answers. There is one pending request per mailbox; another `ep ask` returns
+`USER_INPUT_PENDING`. Without `EP_USER_INPUT_DIR`, it returns
+`USER_INPUT_UNAVAILABLE`. Setting that variable alone does not create a UI.
+
+## Read the pending Survey
+
+```bash
+ep user-input pending
+ep user-input pending --directory /path/to/session-mailbox
+```
+
+Both host commands accept `--directory` to override `EP_USER_INPUT_DIR`.
+`pending` returns `data` with these fields:
+
+```json
+{
+  "state": "awaiting_user",
+  "request": {
+    "protocol": "edsl.user-input.v1",
+    "request_id": "a UUID",
+    "survey": {"edsl_class_name": "Survey", "questions": []},
+    "survey_sha256": "SHA-256 of the frozen Survey",
+    "survey_path": "/workspace/brief.ep",
+    "output": "/workspace/brief.answers.json",
+    "workspace_root": "/workspace"
+  }
+}
+```
+
+This is a schematic example: the actual `survey` is the full serialized EDSL
+Survey with its nonempty question list and other metadata. Render that frozen
+snapshot, not the source file, which may have changed since the request. Use
+the Survey's question names as answer identifiers and preserve option labels
+exactly. When no request exists, the result is `{"state":"idle","request":null}`;
+reading an absent mailbox does not create it. A missing mailbox configuration
+is an error, not an idle result.
+
+The initial contract accepts static `free_text`, `multiple_choice` and
+`checkbox` questions with string options. It rejects custom routing, memory,
+templating, randomization, sampling, shared-state steps and probabilistic
+responses. Hosts must preserve supported question constraints such as minimum
+and maximum checkbox selections. If the host cannot represent a question
+faithfully, report that limitation instead of silently changing the Survey.
+
+## Submit the user's response
+
+```bash
+ep user-input respond --file response.json
+ep user-input respond --file - < response.json
+ep user-input respond --json '{"request_id":"ACTUAL_REQUEST_UUID","status":"cancelled"}'
+```
+
+Supply exactly one of `--file` or `--json`. Stdin is read only with `--file -`.
+The input is a raw response object, not a CLI status envelope:
+
+```json
+{
+  "request_id": "ACTUAL_REQUEST_UUID",
+  "status": "answered",
+  "answers": {
+    "goal": {"status": "answered", "value": "Improve service"},
+    "topics": {"status": "answered", "value": ["Bread, cakes", "Service"]},
+    "notes": {"status": "skipped"}
+  }
+}
+```
+
+Use the actual request UUID and question names. For an answered request, every
+question must have an `answered` or `skipped` entry. Free text and multiple
+choice values are strings; checkbox values are arrays of labels. Never split
+checkbox values on commas. Submit labels even when a question configures an
+answer enumeration; EDSL handles the conversion for validation. Skipping is
+distinct from an empty string or empty selection, which still must satisfy
+the question's constraints.
+
+For cancellation, send `status: cancelled` and omit `answers` or set it to
+`{}`. A timeout, disconnect or selected default is not a submitted answer or
+consent. Submit only input actually provided by the user.
+
+On success, `data` contains `path`, `request_id`, `status`, `answers` and
+`skipped`. The saved JSON receipt also contains the frozen Survey, protocol
+and Survey hash. It is not an EDSL Results object. The host resumes the agent
+with the receipt path and completion status only after a successful response.
+
+## Errors and recovery
+
+- Invalid JSON returns `INVALID_JSON` (exit 2); missing input files return
+  `FILE_NOT_FOUND` (exit 3).
+- Invalid, stale or conflicting responses return `VALIDATION_ERROR` (exit 5).
+  Validation failures leave the pending request available for correction.
+- Mailbox filesystem failures return `USER_INPUT_IO_ERROR` (exit 1); lock
+  contention returns `USER_INPUT_BUSY` (exit 1). Report the error and retain
+  collected input for a safe retry.
+- An identical response can be submitted again after a lost acknowledgement,
+  including after the pending request was cleared. It returns the saved
+  result. A conflicting retry cannot replace saved answers, and an old retry
+  cannot clear a newer pending request.
+- On host restart, read `pending` before starting new dependent work. The
+  host should retain an unacknowledged response and its request UUID so it can
+  retry submission rather than asking the user again.
+
+Adapters should use these commands instead of parsing or writing mailbox
+files directly. File names, locks and completion archives are implementation
+details; the versioned request and response contract is the integration API.

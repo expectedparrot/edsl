@@ -108,6 +108,7 @@ def app(ctx):
                 "workflow",
                 "present",
                 "ask",
+                "user-input",
                 "report",
                 "study",
                 "skills",

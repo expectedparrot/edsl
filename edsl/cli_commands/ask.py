@@ -10,13 +10,14 @@ import hashlib
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 import uuid
 
 import click
 from filelock import FileLock, Timeout
 
-from edsl.cli_shared import error, output, load_any_object, package_content_warning, EXIT_USAGE, EXIT_VALIDATION, EXIT_ERROR
+from edsl.cli_shared import error, output, load_any_object, package_content_warning, EXIT_USAGE, EXIT_VALIDATION, EXIT_ERROR, EXIT_NOT_FOUND
 
 PROTOCOL = "edsl.user-input.v1"
 SUPPORTED = {"free_text", "multiple_choice", "checkbox"}
@@ -88,10 +89,12 @@ def check_survey(survey):
 
 def read_pending(directory):
     path = Path(directory) / "pending.json"
-    if not path.exists():
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None
-    request = json.loads(path.read_text(encoding="utf-8"))
-    if request.get("protocol") != PROTOCOL:
+    request = json.loads(raw)
+    if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
         raise ValueError("Unsupported user-input protocol")
     return request
 
@@ -100,7 +103,7 @@ def _response_receipt(request, response):
     from edsl import Survey
 
     status = response.get("status", "answered")
-    if status not in {"answered", "cancelled"}:
+    if status not in ("answered", "cancelled"):
         raise ValueError("Invalid survey response status")
     survey = Survey.from_dict(request["survey"])
     check_survey(survey)
@@ -208,7 +211,76 @@ def complete_request(directory, response):
         return result
 
 
+@contextmanager
+def _cli_mailbox_errors():
+    """Keep host-facing commands on the ordinary CLI JSON error contract."""
+    try:
+        yield
+    except json.JSONDecodeError as exc:
+        error("INVALID_JSON", str(exc), exit_code=EXIT_USAGE)
+    except ValueError as exc:
+        error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+    except Timeout:
+        error("USER_INPUT_BUSY", "Another operation is using the user-input mailbox.",
+              suggestion="Retry after the other operation finishes.", exit_code=EXIT_ERROR)
+    except OSError as exc:
+        error("USER_INPUT_IO_ERROR", str(exc),
+              suggestion="Check that the mailbox and response paths are available and accessible.",
+              exit_code=EXIT_ERROR)
+
+
+def _host_directory(directory):
+    if not directory:
+        error("USER_INPUT_UNAVAILABLE", "No user-input mailbox is configured.",
+              suggestion="Set EP_USER_INPUT_DIR or pass --directory for this host session.",
+              exit_code=EXIT_USAGE)
+    return Path(directory)
+
+
 def register(app):
+    @app.group("user-input", invoke_without_command=True)
+    @click.pass_context
+    def user_input(ctx):
+        """Read and complete ep ask requests from a user-input host."""
+        if ctx.invoked_subcommand is None:
+            output({"commands": ["pending", "respond"],
+                    "help": "Use 'ep user-input <command> --help' for details."})
+
+    @user_input.command("pending")
+    @click.option("--directory", envvar="EP_USER_INPUT_DIR", type=click.Path(path_type=Path),
+                  help="Private session mailbox; defaults to EP_USER_INPUT_DIR.")
+    def pending(directory):
+        """Return the frozen Survey request, or state idle when none is pending."""
+        directory = _host_directory(directory)
+        with _cli_mailbox_errors():
+            request = read_pending(directory)
+        output({"state": "awaiting_user" if request is not None else "idle", "request": request})
+
+    @user_input.command("respond")
+    @click.option("--directory", envvar="EP_USER_INPUT_DIR", type=click.Path(path_type=Path),
+                  help="Private session mailbox; defaults to EP_USER_INPUT_DIR.")
+    @click.option("--file", "response_file", type=str,
+                  help="Response JSON file, or '-' to read explicitly from stdin.")
+    @click.option("--json", "response_json", type=str, help="Inline response JSON object.")
+    def respond(directory, response_file, response_json):
+        """Validate actual user answers and save the receipt; identical retries are safe."""
+        if (response_file is None) == (response_json is None):
+            error("USAGE_ERROR", "Supply exactly one of --file or --json.", exit_code=EXIT_USAGE)
+        directory = _host_directory(directory)
+        with _cli_mailbox_errors():
+            if response_file == "-":
+                raw = click.get_text_stream("stdin").read()
+            elif response_file is not None:
+                try:
+                    raw = Path(response_file).read_text(encoding="utf-8")
+                except FileNotFoundError:
+                    error("FILE_NOT_FOUND", f"Response file not found: {response_file}",
+                          suggestion="Check the response file path.", exit_code=EXIT_NOT_FOUND)
+            else:
+                raw = response_json
+            receipt = complete_request(directory, json.loads(raw))
+        output(receipt)
+
     @app.command("ask")
     @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
     @click.option("--output", "output_path", required=True, type=click.Path(path_type=Path))

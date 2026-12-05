@@ -120,6 +120,7 @@ Top-level commands available in the CLI:
 | `unshare` | Remove user access to an object. |
 | `unzip` | Alias for `ep unpack`. |
 | `update-metadata` | Update remote metadata without object changes. |
+| `user-input` | Read pending user surveys and submit host-collected responses. |
 | `validate` | Validate questions, surveys, and jobs. |
 | `workflow` | Define and verify evidence-backed task workflow gates. |
 
@@ -687,6 +688,21 @@ sampling, shared-state steps or probabilistic responses. Choice answers use
 the displayed labels, including when questions configure answer enumeration.
 Hosts can retry the same completed response safely; conflicting responses are
 rejected, and retries cannot clear a newer pending survey.
+
+Host adapters use the public CLI without importing Python helpers:
+
+```bash
+ep user-input pending
+ep user-input respond --file response.json
+ep user-input respond --file - < response.json
+```
+
+Both commands use `EP_USER_INPUT_DIR`, with an optional `--directory PATH`
+override. `pending` returns `data.state` (`awaiting_user` or `idle`) and
+`data.request` (the frozen request or null). `respond` also accepts `--json`
+instead of `--file`; submit only answers collected from the user. See the
+[host adapter contract](harnesses/user-input.md) for the response schema,
+cancellation, retries and session lifecycle.
 
 ## Opening Objects
 
