@@ -17,7 +17,7 @@ For a pilot, inspect a saved decision prompt for one respondent. Check the syste
 
 To verify a handoff, use `ep compare approved/staff.ep alder/staff.ep birch/staff.ep`. This checks the complete reopened definitions, including list order. Read each candidate's `matches` and `differences`. A changed roster entry includes its saved names when present. Use `ep agents show FILE --index N` for the full profile. Add `--require-match` to enforce equality in a script. For a question-level survey revision review, use `ep surveys diff`.
 
-For a previous version of a local `.ep` file, use `ep log survey.ep` to identify the commit. Use `ep inspect survey.ep --ref COMMIT --markdown` to read it, or `ep inspect survey.ep --ref COMMIT --save fielded.ep` to give a colleague an independent copy containing only that revision.
+For a previous version of a local `.ep` file, use `ep log survey.ep` to identify the commit. Use `ep inspect survey.ep --ref COMMIT --markdown` to read it, or `ep inspect survey.ep --ref COMMIT --save fielded.ep` to give a colleague an independent copy containing only that revision. For Results, the review and recorded-prompt commands in the inspection JSON pin the resolved commit. Share one of those commands when a colleague needs to reproduce the signed evidence after later edits.
 
 Keep object construction in readable source files, export named EDSL objects, and save durable objects with their supported `.git.save(...)` interface. Build `Jobs` from the saved component objects with `ep jobs build`; run it with `ep run ... --output results.ep`. Do not run inference as an import-time side effect of a Python source file.
 

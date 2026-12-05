@@ -100,6 +100,8 @@ A zero represented base yields a blank percentage in CSV.
 
 For a quick count of distinct responses and group-level numeric means, use
 `ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district`.
+
+For a signed or historical Results package, use `ep log results.ep` and `ep inspect results.ep --ref COMMIT`. Follow `commands.inspect_recorded_prompts` to read the saved prompt alongside its answer. Use the full commit ID in a handoff command so it still reads the same interview after another save. When delivering a CSV with custom headings, use `ep results export results.ep --ref COMMIT --field answer.rating Rating --output signed.csv`. Repeat `--field SOURCE HEADING` for each column.
 For a before/after comparison within groups, pass both columns with separate `--group-by` flags. Use `joint_segment_summary` for the combinations and `segment_summaries` for pooled values.
 Each segment's `count` includes every result row. Use `numeric_counts` for
 the denominator of each mean. When preparing a complete frequency table, check
