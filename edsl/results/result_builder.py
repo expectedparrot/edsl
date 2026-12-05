@@ -122,6 +122,10 @@ class ResultBuilder:
 
         for data_type in data_types:
             for key in sub_dicts[data_type]:
+                # The stored agent name is qualified-only. A study's existing
+                # answer.name or scenario.name keeps its unqualified alias.
+                if data_type == "agent" and key == "name":
+                    continue
                 if key in key_mappings:
                     import warnings
 
@@ -258,7 +262,7 @@ class ResultBuilder:
 
         return {
             "agent": agent.traits
-            | {"agent_name": agent_name}
+            | {"name": agent.name, "agent_name": agent_name}
             | {"agent_instruction": agent.instruction},
         }
 

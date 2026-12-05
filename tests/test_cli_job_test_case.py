@@ -1,6 +1,7 @@
 """Verify scripted interviews using the real option renderer and validators."""
 
 import json
+import shlex
 
 from click.testing import CliRunner
 
@@ -8,6 +9,7 @@ from edsl import (
     Agent,
     Jobs,
     Model,
+    ModelList,
     QuestionBudget,
     QuestionCheckBox,
     QuestionFreeText,
@@ -62,6 +64,7 @@ def test_scripted_case_preserves_selected_assignment_and_validates_replies(tmp_p
     )
     assert good.exit_code == 0, good.output
     assert json.loads(good.output)["data"]["answers"] == expected
+    assert json.loads(good.output)["data"]["model_source"] == "scripted_responses"
     saved = Results.git.load(output, sync_coop=False)
     r = saved[0]
     assert r.model.model == "test" and r.agent.name == "resident"
@@ -259,3 +262,33 @@ def test_batch_respects_planned_treatment_schedule(tmp_path):
     ]
     failure = runner.invoke(app, [*args, "-n", "4"])
     assert failure.exit_code == 5 and "requires 2 iterations" in failure.stdout
+
+
+def test_inspected_panel_command_preserves_saved_model_settings(tmp_path):
+    study = tmp_path / "study.ep"
+    panel = tmp_path / "two readers.ep"
+    output = tmp_path / "results.ep"
+    question = QuestionFreeText(question_name="choice", question_text="Pick a button.")
+    Survey([question]).by(Model("test", canned_response="old")).git.save(
+        study, sync_coop=False
+    )
+    readers = ModelList([
+        Model("test", temperature=0.25, canned_response="Cancel"),
+        Model("test", temperature=0.75, canned_response="Collect"),
+    ])
+    readers.git.save(panel, sync_coop=False)
+    original = (study.read_bytes(), panel.read_bytes())
+
+    runner = CliRunner()
+    receipt = runner.invoke(app, ["inspect", str(panel)])
+    assert receipt.exit_code == 0, receipt.output
+    command = shlex.split(json.loads(receipt.stdout)["data"]["commands"]["run_with_job"])
+    assert command == ["ep", "run", "JOB.ep", "--models", str(panel), "--local", "--output", "RESULTS.ep"]
+    paths = {"JOB.ep": str(study), "RESULTS.ep": str(output)}
+    actual = runner.invoke(app, [paths.get(token, token) for token in command[1:]])
+    assert actual.exit_code == 0, actual.output
+    saved = Results.git.load(output, sync_coop=False)
+    assert sorted((row.model.parameters["temperature"], row.answer["choice"]) for row in saved) == [
+        (0.25, "Cancel"), (0.75, "Collect")
+    ]
+    assert (study.read_bytes(), panel.read_bytes()) == original
