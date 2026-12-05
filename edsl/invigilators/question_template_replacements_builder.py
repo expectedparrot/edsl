@@ -133,7 +133,7 @@ class QuestionTemplateReplacementsBuilder:
 
     @staticmethod
     def _find_file_keys(scenario: "Scenario") -> list:
-        """We need to find all the keys in the scenario that refer to FileStore objects.
+        """Find scenario fields containing FileStore or FileTree inputs.
         These will be used to append to the prompt a list of files that are part of the scenario.
         Uses module-level caching with a robust cache key to avoid re-scanning large scenarios.
 
@@ -148,6 +148,7 @@ class QuestionTemplateReplacementsBuilder:
         ...     QuestionTemplateReplacementsBuilder._find_file_keys(scenario)
         ['fs_file']
         """
+        from ..file_trees import FileTree
         from ..scenarios import FileStore
 
         # Create a robust cache key using (id, key, value_id, value_type) for each item
@@ -171,7 +172,9 @@ class QuestionTemplateReplacementsBuilder:
 
         # Find file keys for the first time
         result = [
-            key for key, value in scenario.items() if isinstance(value, FileStore)
+            key
+            for key, value in scenario.items()
+            if isinstance(value, (FileStore, FileTree))
         ]
 
         # Cache the result
