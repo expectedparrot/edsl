@@ -67,6 +67,14 @@ including options nobody selected. For example, `ep results rate results.ep
 can be reused when next month's service menu changes. An empty checkbox list
 counts as an answer and a null does not.
 
+When the requested percentage is **among all eligible people**, including those who skipped
+the choice, use `--denominator filtered`. Set eligibility and the intended interview with
+`--filter`, for example `--filter "iteration.iteration == 0 and answer.eligible == 'Yes'"`.
+Each retained interview row counts once. Combine with `--all-options` for zero-count cells,
+`--report-column total eligible` for the base, and `--output` to write the table directly.
+For weighted reports, use `total_weight` for this base. The default `answered` denominator
+excludes null answers.
+
 When a researcher asks which choices people selected **when offered**, use
 `ep results rate results.ep --column answer.services --all-options --among-offered -o services.csv`.
 Use `offered` as the CSV base and `matched` as the count selected. The receipt

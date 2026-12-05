@@ -380,3 +380,47 @@ def test_among_offered_requires_display_answer_and_menu(tmp_path):
     path.write_text(json.dumps(data))
     assert "outside its recorded menu" in run(path, *args, "-o", out, success=False)["error"]["message"]
     assert out.read_bytes() == original
+
+
+def test_filtered_denominator_counts_skips_after_filtering(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("A", None), ("B", None), ("excluded", "Yes")])
+    args = ("--value", "Yes", "--value", "No", "--group-by", "scenario.site",
+            "--filter", "scenario.site != 'excluded'")
+    filtered = run(path, *args, "--denominator", "filtered")["data"]
+    assert filtered["denominator"] == "filtered"
+    assert [(r["total"], r["answered"], r["matched"], r["percent"]) for r in filtered["rows"]] == [
+        (2, 1, 1, 50.0), (2, 1, 0, 0.0), (1, 0, 0, 0.0), (1, 0, 0, 0.0)
+    ]
+    default = run(path, *args)["data"]
+    assert run(path, *args, "--denominator", "answered")["data"] == default
+    assert [r["percent"] for r in default["rows"]] == [100.0, 0.0, None, None]
+
+
+def test_filtered_weight_uses_every_retained_row(tmp_path):
+    path = saved(tmp_path, [("A", ["X"]), ("A", []), ("A", None), ("B", None)],
+                 weights=[2, 1, 5, 0])
+    args = ("--weight", "scenario.w", "--denominator", "filtered", "--value", "X",
+            "--group-by", "scenario.site")
+    a, b = run(path, *args)["data"]["rows"]
+    assert (a["total"], a["answered"], a["total_weight"], a["matched_weight"], a["percent"]) == (3, 2, 8, 2, 25)
+    assert b["total_weight"] == 0 and b["percent"] is None
+    out = tmp_path / "table.csv"
+    receipt = run(path, *args, "-o", out, "--report-column", "total_weight", "Base",
+                  "--report-column", "percent", "Share")["data"]
+    assert receipt["denominator"] == "filtered"
+    with out.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [["Base", "Share"], ["8.0", "25.0"], ["0.0", ""]]
+
+
+def test_filtered_weight_validation_and_conflicting_denominators(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("B", None)], weights=[2, None])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    out = tmp_path / "keep.csv"
+    out.write_text("original")
+    result = run(path, *args, "-o", out, "--denominator", "filtered", success=False)
+    assert result["error"]["code"] == "VALIDATION_ERROR" and "row 2" in result["error"]["message"]
+    assert out.read_text() == "original"
+    assert run(path, *args, "--denominator", "filtered", "--filter", "scenario.site == 'A'")["data"]["rows"][0]["percent"] == 100
+    assert run(path, *args)["data"]["rows"][0]["percent"] == 100
+    for mode in ("filtered", "answered"):
+        assert run(path, *args, "--among-offered", "--denominator", mode, success=False)["error"]["code"] == "USAGE_ERROR"

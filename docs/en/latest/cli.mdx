@@ -911,6 +911,24 @@ It covers a fixed menu of single-choice or checkbox options. For a menu
 generated from a scenario or a previous answer, pass the resolved labels with
 `--value` or `--value-json`.
 
+To include eligible people who skipped the choice, use `--denominator filtered`.
+Define eligibility and the interview to count in `--filter`. Each retained Results
+row contributes once, so a panel with repeat interviews needs an iteration filter
+to report only first interviews. Without a filter, every saved row counts.
+
+```bash
+ep results rate pilot.ep --column answer.booking --all-options --denominator filtered \
+  --filter "iteration.iteration == 0 and answer.eligible == 'Yes'" --group-by scenario.invitation \
+  --report-column scenario.invitation arm --report-column value option --report-column matched readers \
+  --report-column total eligible --report-column percent percent -o booking.csv
+```
+
+If five eligible readers received a letter, four answered and three chose Morning,
+`--denominator filtered` reports 60% (3/5). The default `--denominator answered`
+reports 75% (3/4). With `--weight`, every retained row needs a finite nonnegative
+weight for the filtered denominator. Use `total_weight` to export its sum. A group
+with eligible rows and no answers has 0% for every choice when its base is positive.
+
 If each respondent saw a different menu, use the recorded offers for each choice:
 
 ```bash
