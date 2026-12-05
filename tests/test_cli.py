@@ -3374,20 +3374,9 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
-        assert out["data"]["commands"] == [
-            "build",
-            "edit",
-            "set-treatment-assignment",
-            "list",
-            "status",
-            "wait",
-            "results",
-            "errors",
-            "manifest",
-            "page",
-            "cancel",
-            "cost",
-        ]
+        commands = out["data"]["commands"]
+        assert commands == sorted(cli_module.jobs.commands)
+        assert {"build", "status", "variants", "compare-assignments"}.issubset(commands)
 
     def test_jobs_set_treatment_assignment_and_clear(self, tmp_path):
         from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, ScenarioList, Survey

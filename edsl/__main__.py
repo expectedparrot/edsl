@@ -243,11 +243,12 @@ def results(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def jobs(ctx):
-    """Inspect and manage remote jobs.
+    """Build and audit local interview schedules or manage remote jobs.
 
     \b
     Examples:
       ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
+      ep jobs compare-assignments approved.ep revised.ep --by agent.name --by scenario.ticket
       ep jobs set-treatment-assignment jobs.ep --policy treatment-policy.json
       ep run --jobs jobs.ep --background
       ep jobs list --status completed --page_size 20
@@ -258,7 +259,7 @@ def jobs(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["build", "edit", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep jobs <command> --help' for details.",
         })
 
