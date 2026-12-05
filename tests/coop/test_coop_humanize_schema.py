@@ -1646,6 +1646,50 @@ class TestQuestionJavaScript:
         )
 
 
+def test_native_question_defaults_for_preview_and_create():
+    from unittest.mock import Mock
+    from edsl import QuestionCheckBox, QuestionMatrix, QuestionRank, Survey
+    from edsl.coop.coop import Coop
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    c = Mock(spec=Coop)
+    c.url = "https://example.org"
+    c.push.return_value = {"uuid": "survey"}
+    c._send_server_request.return_value.json.return_value = {"uuid": "preview"}
+    survey = Survey(
+        [
+            QuestionCheckBox(
+                "diet", "Which apply?", ["A", "None"], exclusive_options=["None"]
+            ),
+            QuestionMatrix(
+                "m", "Rate the rows.", ["X", "Y"], ["Low", "High"], allow_partial=True
+            ),
+        ]
+    )
+    explicit = {"questions": {"m": {"optional": False}}}
+    Coop.get_survey_preview_url(c, survey, explicit)
+    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"] == {
+        "questions": {"diet": {"exclusive_options": ["None"]}, "m": {"optional": False}}
+    }
+    assert explicit == {"questions": {"m": {"optional": False}}}
+    Coop.create_human_survey(c, survey)
+    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"][
+        "questions"
+    ]["m"] == {"optional": True}
+    rank = Survey(
+        [
+            QuestionRank(
+                "r", "Rank both.", ["X", "Y"], choice_fields={"X": {"type": "text"}}
+            )
+        ]
+    )
+    for call in (Coop.create_human_survey, Coop.get_survey_preview_url):
+        c.reset_mock()
+        with pytest.raises(HumanizeSchemaValidationError, match="rank values"):
+            call(c, rank)
+        c.push.assert_not_called()
+        c._send_server_request.assert_not_called()
+
 def test_describe_assistant_page_permissions_and_stale_override_names():
     from edsl import QuestionFreeText, QuestionInterview, Survey
     from edsl.instructions import Instruction

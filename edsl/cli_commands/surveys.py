@@ -87,6 +87,23 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
         fields[key] = value
 
 
+def _routing_check_hint(survey, path):
+    from shlex import join
+
+    has_routing = survey.rule_collection.non_default_rules or survey.question_order["blocks"]
+    if survey.question_sampling or not has_routing:
+        return {}
+    return {
+        "path_check": {
+            "instructions": (
+                "Write expected paths from the research brief, including which follow-up each group should see. "
+                "Keep those expectations when reviewing a replacement file. Each any_order step also checks the saved block is shuffled."
+            ),
+            "command_template": join(["ep", "surveys", "check-paths", "--cases", "EXPECTED_PATHS.json", "--", path]),
+        }
+    }
+
+
 class SurveyEditCommand(click.Command):
     """Serialize in-place edits from load through save, across CLI processes."""
 
@@ -981,6 +998,8 @@ def register(surveys_group: click.Group) -> None:
                 return
             mismatch = package_content_warning(source, survey_path)
             data = {"source_object_type": type(source).__name__}
+            if source is survey and Path(survey_path).is_file():
+                data.update(_routing_check_hint(survey, survey_path))
             if source is survey and survey.question_groups and Path(survey_path).is_file():
                 from shlex import join
 
@@ -1113,6 +1132,7 @@ def register(surveys_group: click.Group) -> None:
                     "object_type": "Survey",
                     "commands": commands,
                     **settings,
+                    **(_routing_check_hint(survey, survey_path) if source is survey and ref is None and Path(survey_path).is_file() else {}),
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
                     "question_count": len(questions),
@@ -1146,7 +1166,9 @@ def register(surveys_group: click.Group) -> None:
           ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'no'"
 
         When several destination rules match the same question, the last added wins.
-        Make fallback conditions disjoint and check cutoffs on the reopened survey.
+        If no skip condition matches, the respondent answers this question and then
+        follows its normal routing. To make two follow-ups alternatives, check
+        the full path for each group with ep surveys check-paths.
         """
         try:
             survey = _load_survey(survey_path, preview=True)
@@ -1510,7 +1532,7 @@ def _rule_summary(rule, question_names) -> dict:
         effect = f"Skip {question} and continue at {next_name}" if rule.before_rule else f"Continue at {next_name}"
     else:
         effect = f"Skip {question} and end the survey" if rule.before_rule else "End the survey"
-    return {
+    summary = {
         "question": question,
         "when_true": effect,
         "current_q": rule.current_q,
@@ -1519,6 +1541,18 @@ def _rule_summary(rule, question_names) -> dict:
         "priority": rule.priority,
         "before_rule": rule.before_rule,
     }
+    if rule.block_exit:
+        summary["block_exit"] = True
+    if rule.before_rule and question is not None:
+        fallback = f"Present {question}."
+        if rule.current_q + 1 < len(question_names):
+            following = question_names[rule.current_q + 1]
+            fallback += (
+                f" Its ordinary successor in the survey definition is {following}. "
+                "After-answer rules, entry rules, and randomization still apply."
+            )
+        summary["when_no_skip_matches"] = fallback
+    return summary
 
 
 def _non_default_rules(survey) -> list:

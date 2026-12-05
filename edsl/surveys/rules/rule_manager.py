@@ -92,6 +92,8 @@ class RuleManager:
         expression: str,
         next_question: Union["QuestionBase", str, int],
         before_rule: bool = False,
+        *,
+        block_exit: bool = False,
     ) -> "Survey":
         """
         Add a rule to a Question of the Survey with the appropriate priority.
@@ -124,6 +126,7 @@ class RuleManager:
                 question_name_to_index=self.survey.question_name_to_index,
                 priority=new_priority,
                 before_rule=before_rule,
+                block_exit=block_exit,
             )
         )
 

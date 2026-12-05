@@ -1,0 +1,315 @@
+---
+title: "Survey randomization"
+description: "Shuffle choices, rotate scales, draw items, route after a shuffled block, or assign respondents to experimental conditions."
+---
+
+Suppose you are testing a grocery delivery service. Showing shoppers the delivery options in a different order helps you study position effects. Showing each shopper only two delivery options changes the choice they are making. Giving half the shoppers free delivery changes the treatment they receive. Each design calls for a different draw.
+
+| What should vary? | How to set it up | What to inspect after a model run |
+| --- | --- | --- |
+| Order of all choices, perhaps with “Other” fixed | `Survey(..., questions_to_randomize=..., options_to_pin=...)` | `question_options.<name>` beside `answer.<name>` |
+| Which choices appear in one question | `QuestionMultipleChoice(..., option_sample_size=k)` | `randomization.option_orders` |
+| Order of rows in a rating grid | `QuestionMatrix(..., randomize_items=True)` | `randomization.matrix_row_orders` |
+| Whether a scale runs low-to-high or high-to-low | `survey.randomize_scale_direction(...)` | `randomization.scale_directions` and `randomization.option_orders` |
+| Which questions each respondent gets | `survey.sample_questions(...)` | `randomization.sampled_questions` and `randomization.unselected_questions` |
+| Order of questions everyone reaching a section should answer | `survey.randomize_question_order(...)` | `randomization.planned_question_order` and actual exposure |
+| Which path a respondent follows by chance | `QuestionRandom` followed by a routing rule | The draw in `answer.<name>` and the branch answers |
+| Which treatment or questionnaire version a respondent gets | `jobs.set_treatment_assignment(...)` with a saved schedule | `randomization.treatment_assignment` and `randomization.treatment_exposure` |
+| Exactly how often a concept appears first, second, or third | Build counterbalanced forms as scenarios and assign the forms | Form ID and stimulus at each position in `scenario.*` |
+
+The Python recipes below use the local model runner. The worked choice example runs without a provider key. For web respondents, see [assigning versions to human participants](#assign-versions-to-human-participants).
+
+## Shuffle all choices, or show only a few
+
+A shopper chooses a delivery window. Keep “No preference” last and shuffle the other three. This example uses a scripted model that always picks position zero, so you can check how EDSL decodes that position back to the label the shopper saw.
+
+```python
+from edsl import Model, QuestionMultipleChoice, Survey
+
+window = QuestionMultipleChoice(
+    question_name="window",
+    question_text="Which delivery window would you book?",
+    question_options=["Morning", "Afternoon", "Evening", "No preference"],
+    use_code=True,
+)
+windows = Survey(
+    [window],
+    questions_to_randomize=["window"],
+    options_to_pin={"window": ["No preference"]},
+)
+results = windows.by(Model("test", canned_response="0")).run(
+    n=4, disable_remote_inference=True, disable_remote_cache=True, cache=False,
+)
+for shown, answer in results.select("question_options.window", "answer.window").to_list():
+    assert shown[-1] == "No preference"
+    assert answer == shown[0]
+    print(shown, answer)
+```
+
+Pinning preserves a choice's **original slot**. Put “No preference” last in the source list if it must always appear last. Two interviews may draw the same order. Each model interview gets its own draw, including when two models answer for the same shopper.
+
+To **show two choices out of a larger menu**, set the sample size on the question. Here each scenario supplies a different store's menu.
+
+```python
+from edsl import QuestionMultipleChoice, ScenarioList, Survey
+
+stores = ScenarioList.from_list("menu", [
+    ["Morning", "Afternoon", "Evening"],
+    ["Weekday", "Weekend", "Overnight"],
+])
+shortlist = QuestionMultipleChoice(
+    question_name="slot",
+    question_text="Which of these two windows would you book?",
+    question_options="{{ scenario.menu }}",
+    option_sample_size=2,
+    use_code=True,
+)
+shortlist_job = Survey([shortlist]).by(stores)
+```
+
+EDSL resolves the pool when it reaches the question and samples without replacement. A fixed list or a prior list answer such as `"{{ suggestions.answer }}"` works too. The pool needs at least two distinct choices in this example. Sampling and pinning the same question are incompatible. A skipped question has no sampled display.
+
+### Give every model the same option order
+
+If two models must see **identical choices in identical positions**, draw the form once before building the job. For a fixed option list, this makes an independent question with a reproducible ordering:
+
+```python
+from edsl import Survey
+
+fixed_window = window.draw(random_seed=42, pin_options=["No preference"])
+fixed_form = Survey([fixed_window])
+```
+
+Save the fixed form and run each model against it. For a small number of choices, `window.option_permutations()` creates a separately named question for every ordering. Four choices have 24 orders; ten have over three million. For larger lists, sample a manageable set of forms. [Question variants](/en/latest/questions)
+
+## Shuffle matrix rows or reverse a scale
+
+A shopper rates three aspects of delivery. Shuffle the **rows** to vary which aspect they consider first. Keep the response columns in their meaningful order. For a separate satisfaction question, reverse the **whole scale** on some interviews to test which endpoint appears first.
+
+```python
+from edsl import QuestionLinearScale, QuestionMatrix, Survey
+
+service = QuestionMatrix(
+    question_name="service",
+    question_text="How would you rate each aspect of delivery?",
+    question_items=["Packaging", "Punctuality", "Overall experience"],
+    question_options=["Poor", "Fair", "Good"],
+    randomize_items=True,
+    items_to_pin=["Overall experience"],
+)
+satisfaction = QuestionLinearScale(
+    question_name="satisfaction",
+    question_text="How satisfied are you with the delivery?",
+    question_options=[1, 2, 3, 4, 5],
+    option_labels={1: "Very dissatisfied", 5: "Very satisfied"},
+)
+ratings = Survey([service, satisfaction]).randomize_scale_direction("satisfaction")
+```
+
+The matrix leaves “Overall experience” in its original row. On the scale, a saved answer of `5` always means “Very satisfied”, even when it appeared first. The runner makes a 50/50 forward/reverse draw for each configured scale and shares it across models for the same agent, scenario, and iteration. Small samples can be uneven. Choose either direction reversal or ordinary choice shuffling for a given scale.
+
+## Ask a subset of questions
+
+Every shopper answers a common outcome question. To shorten the interview, add one randomly chosen diagnostic from a question bank. Make the outcome required and count it toward the sample size.
+
+```python
+from edsl import QuestionFreeText, Survey
+
+def text(name, wording):
+    return QuestionFreeText(question_name=name, question_text=wording)
+
+bank = Survey([
+    text("outcome", "How was your delivery?"),
+    text("packaging", "How well was the order packed?"),
+    text("timing", "How convenient was the delivery time?"),
+    text("closing", "What else should we know?"),
+])
+bank.sample_questions(
+    eligible_questions=["outcome", "packaging", "timing"],
+    sample_size=2,
+    required_questions=["outcome"],
+)
+```
+
+Each shopper gets three questions: `outcome`, one of `packaging` and `timing`, and `closing`. Questions outside the pool stay fixed. Selected questions keep their declared order. All models for the same agent, scenario, and iteration receive the same sample. Use `unselected_questions` to distinguish a planned omission from a missing answer. If a later question needs an answer from the pool, make its prerequisite required. Use this policy on a survey without custom routing rules or display groups overlapping the pool.
+
+## Shuffle a section, then branch on the answers
+
+Two screening questions determine whether a shopper qualifies for a follow-up. Ask both in either order, then make **one decision after the section**. The following example runs both the qualifying and nonqualifying path locally.
+
+```python
+from edsl import Model, QuestionFreeText, Survey
+
+def ask(name, wording):
+    return QuestionFreeText(question_name=name, question_text=wording)
+
+screen = Survey([
+    ask("fresh", "Did you order fresh food? Answer yes or no."),
+    ask("late", "Was the delivery late? Answer yes or no."),
+    ask("general", "What could make delivery easier?"),
+    ask("cold_chain", "How did the delay affect your fresh food?"),
+    ask("closing", "Any final comment?"),
+])
+screen.randomize_question_order("filters", ["fresh", "late"])
+screen.add_block_exit_rule(
+    "filters", "{{ fresh.answer }} == 'yes' and {{ late.answer }} == 'yes'", "cold_chain"
+)
+screen.add_rule("general", "True", "closing")
+
+for late, followup in [("yes", "cold_chain"), ("no", "general")]:
+    replies = dict(fresh="yes", late=late, general="ok", cold_chain="ok", closing="ok")
+    pilot = screen.by(Model("test", canned_response=replies)).run(
+        n=2, disable_remote_inference=True, disable_remote_cache=True, cache=False,
+    )
+    for row in pilot:
+        trace = row["randomization"]
+        first_two = trace["planned_question_order"][:2]
+        assert set(first_two) == {"fresh", "late"}
+        assert trace["exposure_order"] == [*first_two, followup, "closing"]
+```
+
+To verify the route locally, save `screen` as `screen.ep` and put these expectations in `paths.json`. Each `any_order` step requires the entire saved shuffle block. The path through the follow-up and closing is exact.
+
+```json
+{"cases":[
+  {"name":"late groceries","answers":{"fresh":"yes","late":"yes"},"expected_path":[{"any_order":["fresh","late"]},"cold_chain","closing"]},
+  {"name":"on-time groceries","answers":{"fresh":"yes","late":"no"},"expected_path":[{"any_order":["fresh","late"]},"general","closing"]}
+]}
+```
+
+```bash
+ep surveys check-paths screen.ep --cases paths.json
+```
+
+Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, build explicit A-then-B and B-then-A forms. Putting every question from both sections in one shuffle block would allow the two topics to interleave.
+
+## Send a respondent down a path by chance
+
+Use one saved draw when several later decisions must agree. This design offers free delivery with probability 0.25. Everyone else sees the standard offer. A fresh interview can draw a different value for the same shopper.
+
+```python
+from edsl import QuestionFreeText, QuestionRandom, Survey
+
+draw = QuestionRandom(question_name="offer_draw")
+standard = QuestionFreeText(question_name="standard", question_text="Would you pay $5 for delivery?")
+free = QuestionFreeText(question_name="free", question_text="Would you order with free delivery?")
+end = QuestionFreeText(question_name="end", question_text="Why?")
+offers = Survey([draw, standard, free, end])
+offers.add_rule("offer_draw", "{{ offer_draw.answer }} < 0.25", "free")
+offers.add_rule("standard", "True", "end")
+```
+
+`QuestionRandom` generates a number from zero up to (but excluding) one without calling a model. Inspect `answer.offer_draw` to reconstruct the assignment. Branch expressions also accept `random()`, but each evaluation draws again. Use a named draw for routing that needs to be auditable. A 25% probability allows uneven realized counts. For a fixed count or an assignment that must stay the same across models, use a schedule.
+
+## Assign exactly half the respondents to each treatment
+
+A treatment schedule maps each assignment unit to a scenario. Here four shoppers evaluate two prices. Shuffle two “free” and two “paid” labels with a seed, save the resulting allocation on the job, and use the shopper ID to keep that allocation stable across models.
+
+```python
+from random import Random
+from edsl import Agent, Jobs, Model, QuestionFreeText, ScenarioList, Survey
+
+ids = ["r1", "r2", "r3", "r4"]
+labels = ["free", "free", "paid", "paid"]
+Random(2026).shuffle(labels)
+prices = ScenarioList.from_list("fee", ["free", "$5"])
+purchase = QuestionFreeText(
+    question_name="purchase", question_text="Would you order if delivery were {{ scenario.fee }}?"
+)
+job = Jobs(
+    survey=Survey([purchase]),
+    agents=[Agent(traits={"shopper_id": rid}) for rid in ids],
+    scenarios=prices,
+    models=[Model("test", canned_response="yes")],
+)
+job.set_treatment_assignment({
+    "version": 1,
+    "unit": "agent",
+    "unit_id_field": "shopper_id",
+    "conditions": {"free": 0, "paid": 1},
+    "schedule": {f"agent:{rid}": label for rid, label in zip(ids, labels)},
+    "balance": "exact",
+    "planned_iterations": 1,
+    "exposure_questions": ["purchase"],
+})
+assigned = job.run(disable_remote_inference=True, disable_remote_cache=True, cache=False)
+print(assigned.select("agent.shopper_id", "scenario.fee", "answer.purchase").to_list())
+```
+
+The scenario indices in `conditions` refer to the order in `prices`. EDSL checks equal counts when you request `exact` balance. With `unit="agent"`, a shopper keeps their treatment across models and iterations. Choose `agent_iteration`, `agent_model`, or `agent_model_iteration` if those dimensions also define the unit. For matching schedule keys and CLI examples, see [treatment assignment](/en/latest/cli#assign-treatment-conditions).
+
+Set `exposure_questions` to the questions that actually present the treatment. A shopper can be assigned free delivery and exit at a screener before seeing the offer. Keep both assignment and exposure in your analysis. For a crossed study where each shopper evaluates **every** price in separate interviews, use the ordinary agent-by-scenario job. [Experimental conditions](/en/latest/guides/experimental_conditions)
+
+### Balance within groups or cross treatments over time
+
+For a **stratified experiment**, prepare the schedule within each stratum. For example, shuffle two free and two paid labels among four urban shoppers, then do the same separately for four rural shoppers. Combine those shopper-to-label mappings into the schedule. Check the counts within each stratum yourself: the `exact` check verifies the totals across the schedule.
+
+For a **two-period crossover**, schedule each respondent twice with `unit="agent_iteration"` and `planned_iterations=2`. For example, set `agent:r1|iteration:0` to free and `agent:r1|iteration:1` to paid; reverse the sequence for r2. Run with `n=2`. Each period is a separate interview. If period two needs to refer to an answer from period one, put both periods in the same interview and pipe that answer.
+
+### Counterbalance form order
+
+If everyone evaluates four concepts in one interview, independent shuffles can leave one concept first much more often than another. For exact balance, encode four orders as scenario rows. The following orders also balance which concept immediately precedes each other concept.
+
+```python
+from edsl import QuestionFreeText, Scenario, ScenarioList, Survey
+
+forms = ScenarioList([
+    Scenario({"form": order, **{f"p{i}": item for i, item in enumerate(order, 1)}})
+    for order in ["ABDC", "BCAD", "CDBA", "DACB"]
+])
+concepts = Survey([
+    QuestionFreeText(question_name=f"score{i}", question_text="Rate concept {{ scenario." + field + " }}.")
+    for i, field in enumerate(["p1", "p2", "p3", "p4"], 1)
+])
+```
+
+Give equal numbers of respondents each form using the treatment schedule pattern above, with one condition per form. All four positions are fixed in the survey. Join `answer.score1` to `scenario.p1` to learn which concept the first rating describes. If the goal is simply to draw a smaller **input population** before running a job, use `AgentList.sample(n, seed=...)` or `ScenarioList.sample(n, seed=...)`. That selects rows once for the job.
+
+## Configure a saved design with the CLI
+
+Use the command for the object that owns the draw. The examples below assume the named questions already exist in your survey. Run `ep surveys show` after editing a Survey and `ep validate --file` on the edited Survey or Jobs package. [CLI reference](/en/latest/cli#create-and-validate-study-objects)
+
+| Change | Example |
+| --- | --- |
+| Shuffle choices and keep a value in place | `ep surveys set-option-randomization windows.ep --question window --pin-options '{"window":["No preference"]}'` |
+| Reverse the presentation of a linear scale | `ep surveys set-scale-direction-randomization ratings.ep --question satisfaction` |
+| Draw two questions and always include the outcome | `ep surveys set-question-sampling bank.ep --eligible-question outcome --eligible-question packaging --eligible-question timing --sample-size 2 --required-question outcome` |
+| Define a shuffled section | `ep surveys add-question-order-block screen.ep --name filters --question fresh --question late` |
+| Apply a precomputed assignment schedule | `ep jobs set-treatment-assignment study.ep --policy treatment-policy.json` |
+
+## Rehearse and audit a saved design
+
+To try the CLI from scratch, save the `screen` survey built above in your working directory.
+
+```python
+screen.git.save("screen.ep", sync_coop=False)
+```
+
+```bash
+ep validate --file screen.ep
+ep surveys show screen.ep
+```
+
+Validation checks the definition. The scripted rehearsal above checks the actual route, including whether the wrong follow-up was skipped. To inspect the same pilot with the CLI, save its Results:
+
+```python
+pilot.git.save("pilot.ep", sync_coop=False)
+```
+
+```bash
+ep results select --file pilot.ep --column randomization.planned_question_order --column randomization.exposure_order --column "answer.*"
+```
+
+The planned order includes questions a route may skip. This block runs sequentially, so its recorded completion order also shows the route taken. For concurrent model questions, completion order can differ from presentation order. Browser responses use question-start events and can have ties. See [Results](/en/latest/results) for interpreting exposure.
+
+Within a submitted job, model variants share the **question sample, block order, and scale direction** for a given agent, scenario, and iteration. Ordinary choice shuffles, sampled choices, and matrix rows are drawn per interview. For exact comparisons across fresh job submissions, save the schedule or encode the intended forms as scenarios. Save Results to retain what each interview actually received.
+
+## Assign versions to human participants
+
+For a web survey, put each version of a stimulus in a scenario and publish the job with `scenario_list_method="randomize"`. Humanize assigns one scenario per respondent with replacement, so arm sizes can differ. `ordered` assigns scenarios sequentially, and `loop` presents all scenarios to each respondent. [Humanize scenario methods](/en/latest/humanize#scenario-list-methods)
+
+For a web rating scale, use the same `survey.randomize_scale_direction("satisfaction")` call as in the model example. Humanize draws a direction per response and preserves it when the respondent returns. Retrieved Results record the direction and the displayed options. [Scale direction in a human survey](/en/latest/surveys#in-a-human-survey)
+
+The native question-bank sample, shuffled question blocks and their exit rules, sampled answer choices, and Jobs treatment schedules above are model-run features. For assignments that depend on **previous participants**, such as allocating the next arrival to an underrepresented arm, see the separate [shared-state balanced assignment example](/en/latest/shared-state/balanced-assignment).
+
+If you are starting from a QSF, check the import diagnostics before running your pilot. The importer recognizes simple static single-choice shuffles and subsets. Source block permutations still require review. [QSF import](/en/latest/surveys#import-a-qualtrics-survey-file)

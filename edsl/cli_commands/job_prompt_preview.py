@@ -58,6 +58,14 @@ def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
     job = load_any_object(jobs_path, preview=True)
     if not isinstance(job, Jobs):
         raise ValueError(f"Expected Jobs, found {type(job).__name__}.")
+    if any(getattr(q, "option_sample_size", None) for q in job.survey.questions) or (
+        job.survey.question_order["blocks"] and job.survey.rule_collection.non_default_rules
+    ):
+        raise ValueError(
+            "Assigned-interview preview and test-case cannot reproduce option sampling "
+            "or routed question-order blocks. Use ep run --local with a test model "
+            "and inspect the recorded Results."
+        )
     job.run_config.parameters.skip_retry = skip_retry
     job.replace_missing_objects()
     if job.treatment_assignment:

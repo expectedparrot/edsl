@@ -645,6 +645,18 @@ class JobService:
         # Extract components from the EDSL Job
         t0 = time.time()
         survey = job.survey if hasattr(job, "survey") else job._survey
+        option_sample_sizes = {
+            q.question_name: q.option_sample_size
+            for q in survey.questions
+            if getattr(q, "option_sample_size", None) is not None
+        }
+        for name in option_sample_sizes:
+            if survey.options_to_pin.get(name):
+                from ..surveys.exceptions import SurveyError
+
+                raise SurveyError(
+                    f"{name!r}: option sampling cannot be combined with pinned choices."
+                )
         if survey.question_sampling is not None:
             survey._validate_question_sampling(survey.question_sampling)
         if survey.question_order["blocks"]:
@@ -775,6 +787,7 @@ class JobService:
 
         # Get questions to randomize (if any)
         questions_to_randomize = getattr(survey, "questions_to_randomize", []) or []
+        full_shuffles = [name for name in questions_to_randomize if name not in option_sample_sizes]
         scale_policy = getattr(survey, "scale_direction_randomization", None)
         scale_question_names = (scale_policy or {}).get("questions", [])
         scale_assignments = {}
@@ -842,7 +855,7 @@ class JobService:
                 # Generate randomized question options for this interview
                 question_option_permutations = self._generate_question_permutations(
                     interview_questions,
-                    questions_to_randomize,
+                    full_shuffles,
                     getattr(survey, "options_to_pin", None),
                 )
                 scale_directions = {}
@@ -880,19 +893,22 @@ class JobService:
                 }
                 # Whole-list templates cannot be permuted until their inputs exist.
                 # Persist the draw now so rendering/retries/validation use one order.
-                question_option_randomizations = {
-                    q_name: {
-                        "seed": random.getrandbits(64),
-                        "pin_options": list(survey.options_to_pin.get(q_name, [])),
-                    }
-                    for question in interview_questions
-                    if (
-                        q_name := self._get_question_name(question)
-                    ) in questions_to_randomize
-                    and isinstance(
+                question_option_randomizations = {}
+                for question in interview_questions:
+                    name = self._get_question_name(question)
+                    if name in option_sample_sizes:
+                        question_option_randomizations[name] = {
+                            "seed": random.getrandbits(64),
+                            "pin_options": [],
+                            "sample_size": option_sample_sizes[name],
+                        }
+                    elif name in full_shuffles and isinstance(
                         self._to_dict(question).get("question_options"), (str, dict)
-                    )
-                }
+                    ):
+                        question_option_randomizations[name] = {
+                            "seed": random.getrandbits(64),
+                            "pin_options": list(survey.options_to_pin.get(name, [])),
+                        }
 
                 question_order, question_order_seeds = self._realize_question_order(
                     survey,
@@ -3167,6 +3183,7 @@ class JobService:
         # Build the answer dict (matches EDSL's answer_dict structure)
         # Include None for failed/skipped questions so all questions appear in results
         _t_dicts = _time.time()
+        answer_by_name = {a.question_name: a for a in answers}
         answer_dict = {a.question_name: a.answer for a in answers}
         for qname in question_names:
             if qname not in answer_dict:
@@ -3376,9 +3393,15 @@ class JobService:
                 q_data = questions_data.get(q_id)
                 if q_data:
                     q_name = q_data.get("question_name", q_id)
-                    q_options = self._resolve_interview_options(
-                        q_data, interview_def, answer_dict, scenario, strict=False
-                    )
+                    # A skipped question has no displayed sample to reconstruct.
+                    q_options = None
+                    if (
+                        "sample_size" not in option_randomizations.get(q_name, {})
+                        or q_name in answer_by_name
+                    ):
+                        q_options = self._resolve_interview_options(
+                            q_data, interview_def, answer_dict, scenario, strict=False
+                        )
                     question_to_attributes[q_name] = {
                         "question_text": q_data.get("question_text", ""),
                         "question_type": q_data.get("question_type", ""),
@@ -3439,7 +3462,6 @@ class JobService:
             for name in item_randomization_seeds
             if question_to_attributes.get(name, {}).get("question_items") is not None
         }
-        answer_by_name = {a.question_name: a for a in answers}
         completion_order = sorted(answers, key=lambda a: a.created_at)
         scale_randomized_questions = set(scale_directions)
         ordinary_option_randomized_questions = (
@@ -3507,6 +3529,10 @@ class JobService:
                         (
                             name in scale_randomized_questions,
                             "randomized_scale_direction",
+                        ),
+                        (
+                            "sample_size" in option_randomizations.get(name, {}),
+                            "sampled_options",
                         ),
                         (name in matrix_row_orders, "randomized_matrix_row_order"),
                     )
@@ -4055,7 +4081,7 @@ class JobService:
 
     @staticmethod
     def _resolve_question_options(
-        options: Any, answer_dict: dict, scenario: Any
+        options: Any, answer_dict: dict, scenario: Any, *, require_base: bool = False
     ) -> Any:
         """Resolve template variables in question_options.
 
@@ -4079,7 +4105,9 @@ class JobService:
                     if option not in resolved:
                         resolved.append(option)
                 return resolved
-            # Couldn't resolve the "from" template
+            # A sample requires the full population, including its dynamic part.
+            if require_base:
+                return base
             return additional if additional else options
 
         # String template: "{{ q1.answer }}"
@@ -4227,15 +4255,16 @@ class JobService:
         permutations = (
             interview_def.question_option_permutations if interview_def else {}
         )
-        options = JobService._resolve_question_options(
-            permutations.get(name, question_data.get("question_options")),
-            answer_dict,
-            scenario,
-        )
         draw = (
             interview_def.question_option_randomizations.get(name)
             if interview_def
             else None
+        )
+        options = JobService._resolve_question_options(
+            permutations.get(name, question_data.get("question_options")),
+            answer_dict,
+            scenario,
+            require_base=draw is not None and "sample_size" in draw,
         )
         if draw is None:
             return options
@@ -4245,10 +4274,26 @@ class JobService:
                     f"Randomized options for question {name!r} must resolve to a list; "
                     f"got {type(options).__name__}."
                 )
-            return options
-        return JobService._shuffle_pinned(
-            options, draw["pin_options"], random.Random(draw["seed"])
-        )
+            return None if "sample_size" in draw else options
+        rng = random.Random(draw["seed"])
+        if "sample_size" in draw:
+            from ..questions.exceptions import QuestionValueError
+
+            size = draw["sample_size"]
+            if len(set(map(str, options))) != len(options):
+                if strict:
+                    raise QuestionValueError(
+                        f"{name!r} needs a pool of unique choices."
+                    )
+                return None
+            if size > len(options):
+                if strict:
+                    raise QuestionValueError(
+                        f"{name!r} needs {size} choices but its pool contains {len(options)}."
+                    )
+                return None
+            return rng.sample(options, size)
+        return JobService._shuffle_pinned(options, draw["pin_options"], rng)
 
     @staticmethod
     def _resolve_question_items(
