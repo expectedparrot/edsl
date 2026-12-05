@@ -157,11 +157,15 @@ class QuestionInstructionPromptBuilder:
         _t2 = _time.time()
 
         # Render prompt
-        rendered_prompt = self._render_prompt(enriched_prompt, fragments)
+        files = PromptFileReferences()
+        rendered_prompt = self._render_prompt(enriched_prompt, fragments, files)
         _t3 = _time.time()
 
         # Validate template variables
         self._validate_template_variables(rendered_prompt)
+        # Expand literal files only after all template processing and validation.
+        rendered_prompt, self.rendered_files = files.resolve(rendered_prompt)
+        self.captured_variables.update(rendered_prompt.captured_variables or {})
         _t4 = _time.time()
 
         # Append survey instructions
@@ -297,7 +301,7 @@ class QuestionInstructionPromptBuilder:
 
         return prompt_data
 
-    def _render_prompt(self, prompt_data: Dict, fragments=None) -> "Prompt":
+    def _render_prompt(self, prompt_data: Dict, fragments, files) -> "Prompt":
         """Renders the prompt using the replacement dictionary.
 
         Args:
@@ -308,7 +312,6 @@ class QuestionInstructionPromptBuilder:
         """
         # Build replacement dict
         _t0 = _time.time()
-        files = PromptFileReferences()
         scenario_refs = {
             key: files.scenario_reference(key, self.scenario[key])
             for key in self.qtrb.question_file_keys()
@@ -330,16 +333,11 @@ class QuestionInstructionPromptBuilder:
 
             replacement_dict[CONTEXT_KEY] = fragments
         rendered_prompt = prompt_data["prompt"].render(replacement_dict)
-        rendered_prompt, self.rendered_files = files.resolve(rendered_prompt)
         _t2 = _time.time()
 
         with _build_timing_lock:
             _build_timing_accum["render_prompt__build_dict"] += _t1 - _t0
             _build_timing_accum["render_prompt__prompt_render"] += _t2 - _t1
-
-        # Handle captured variables
-        if rendered_prompt.captured_variables:
-            self.captured_variables.update(rendered_prompt.captured_variables)
 
         return rendered_prompt
 
