@@ -29,6 +29,7 @@ from ..caching import CacheEntry
 from ..logger import get_logger
 
 if TYPE_CHECKING:
+    from ..file_trees import FileTree
     from ..agents import AgentList
     from ..dataset import Dataset
     from ..jobs import Jobs
@@ -1365,7 +1366,11 @@ class Coop(CoopFunctionsMixin):
                 f"Expected {expected_object_type=} but got {object_type=}"
             )
         edsl_class = ObjectRegistry.get_edsl_class_by_object_type(object_type)
-        object = edsl_class.from_dict(json.loads(json_string))
+        content = json.loads(json_string)
+        if object_type == "file_tree" and content.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(content, self, obj_uuid or response.json()["uuid"])
+        object = edsl_class.from_dict(content)
         if object_type == "results":
             object.initialize_cache_from_results()
         return object
@@ -1635,21 +1640,23 @@ class Coop(CoopFunctionsMixin):
         :param git_repo: True for an ``.ep`` package: Coop then returns its git
             repo's ``git_remote_url``, creating the repo the first time
         """
-        return self._patch_serialized(
+        from edsl.file_trees import FileTree
+
+        return self._patch_with_content(
             url_or_uuid=url_or_uuid,
             description=description,
             alias=alias,
-            value=value.to_dict() if value is not None else None,
+            value=value if value is None or isinstance(value, FileTree) else value.to_dict(),
             visibility=visibility,
             git_repo=git_repo,
         )
 
-    def _patch_serialized(
+    def _patch_with_content(
         self,
         url_or_uuid: Union[str, UUID],
         description: Optional[str],
         alias: Optional[str],
-        value: Optional[dict],
+        value: Optional[Union[dict, "FileTree"]],
         visibility: Optional[VisibilityType],
         git_repo: bool,
     ) -> dict:
@@ -1701,6 +1708,8 @@ class Coop(CoopFunctionsMixin):
                     obj_uuid, description, alias, value, visibility, git_repo
                 )
 
+        from edsl.file_trees import FileTree
+
         # Handle traditional format objects or metadata-only updates
         if obj_uuid:
             uri = "api/v0/object"
@@ -1718,7 +1727,7 @@ class Coop(CoopFunctionsMixin):
                 "alias": alias,
                 "json_string": (
                     json.dumps(
-                        value,
+                        value.to_dict() if isinstance(value, FileTree) else value,
                         default=self._json_handle_none,
                         allow_nan=False,
                     )
@@ -1737,7 +1746,7 @@ class Coop(CoopFunctionsMixin):
         obj_uuid: UUID,
         description: Optional[str],
         alias: Optional[str],
-        value: dict,
+        value: Union[dict, "FileTree"],
         visibility: Optional[VisibilityType],
         git_repo: bool = False,
     ) -> dict:
@@ -1773,8 +1782,15 @@ class Coop(CoopFunctionsMixin):
         if not signed_url:
             raise CoopServerResponseError("Failed to get signed upload URL")
 
+        from edsl.file_trees import FileTree
+
+        if isinstance(value, FileTree):
+            from edsl.file_trees.asset_transport import publish
+            content = publish(value, self, obj_uuid)
+        else:
+            content = value
         json_content = json.dumps(
-            value,
+            content,
             default=self._json_handle_none,
             allow_nan=False,
         )
@@ -1783,7 +1799,7 @@ class Coop(CoopFunctionsMixin):
         gcs_response = requests.put(
             signed_url,
             data=json_content,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(upload_data.get("headers") or {})},
         )
 
         if gcs_response.status_code != 200:
@@ -7252,6 +7268,10 @@ class Coop(CoopFunctionsMixin):
             return self.get(url_or_uuid, expected_object_type)
 
         object_dict = response.json()
+        resolved_type = expected_object_type or server_object_type or object_dict.get("edsl_class_name")
+        if resolved_type in ("file_tree", "FileTree") and object_dict.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(object_dict, self, obj_uuid)
         if expected_object_type is not None:
             edsl_class = ObjectRegistry.get_edsl_class_by_object_type(
                 expected_object_type
@@ -7670,13 +7690,11 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
-        object_dict = object.to_dict()
-        object_hash = object.get_hash() if hasattr(object, "get_hash") else None
-
-        # Process FileStore objects: upload to GCS and offload
-        object_dict = self._process_filestores_for_push(
-            object_dict, original_object=object
-        )
+        object_dict = object_hash = None
+        if object_type != "file_tree":
+            object_dict = object.to_dict()
+            object_hash = object.get_hash() if hasattr(object, "get_hash") else None
+            object_dict = self._process_filestores_for_push(object_dict, original_object=object)
 
         # Send the request to the API endpoint
         response = self._send_server_request(
@@ -7712,11 +7730,11 @@ class Coop(CoopFunctionsMixin):
 
                 alias_url = f"{self.url}/content/{username}/{alias}"
                 # Reuse the same payload as a new push, including uploaded file references.
-                patch_result = self._patch_serialized(
+                patch_result = self._patch_with_content(
                     url_or_uuid=alias_url,
                     description=description,
                     alias=alias,
-                    value=object_dict,
+                    value=object if object_type == "file_tree" else object_dict,
                     visibility=visibility,
                     git_repo=git_repo,
                 )
@@ -7740,6 +7758,16 @@ class Coop(CoopFunctionsMixin):
                 )
 
             raise CoopResponseError(f"Request to {url} failed: {error_message}")
+
+        if object_type == "file_tree":
+            from edsl.file_trees.asset_transport import publish
+            if git_repo and object.git.path:
+                # Persist the allocated UUID before transferring assets. Retrying
+                # an interrupted first push updates the same pending object.
+                object.git._record_pending_publication(
+                    response_json["object_uuid"], self.url
+                )
+            object_dict = publish(object, self, response_json["object_uuid"])
 
         try:
             json_data = json.dumps(
@@ -7792,7 +7820,7 @@ class Coop(CoopFunctionsMixin):
         response = requests.put(
             signed_url,
             data=json_data.encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(response_json.get("headers") or {})},
         )
         self._resolve_gcs_response(response)
 
