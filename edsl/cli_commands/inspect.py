@@ -190,10 +190,16 @@ def register(app: click.Group) -> None:
                 )
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
+                from .results_rate import offered_rate_command
+
                 review = f"ep results review {shlex.quote(local_target)}"
+                commands = {"review": review, **data.pop("commands", {})}
+                offer_rates = offered_rate_command(obj, local_target)
+                if offer_rates:
+                    commands["choice_rates_among_offered"] = offer_rates
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
-                    "commands": {"review": review, **data.pop("commands", {})},
+                    "commands": commands,
                     "command_templates": {
                         "counts_and_means_by_group": by_group,
                         "counts_and_means_by_two_groups": f"{by_group} --group-by SECOND_GROUP_COLUMN",
