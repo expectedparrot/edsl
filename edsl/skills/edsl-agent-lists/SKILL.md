@@ -18,7 +18,7 @@ formats `000` or `00` become text with the indicated width. Literal text IDs
 are copied as stored. Use `--require-unique-names` to check those final names
 before saving. Other trait columns retain their normal types.
 
-To check respondent instructions and trait definitions in a saved panel, run `ep inspect panel.ep --sample 5`. Each sampled agent shows the effective instruction, its source, and the codebook. With a partial sample, `panel_variation.varying_fields` reports differences across the entire panel. Use the returned `inspect_all` arguments when you need the remaining records.
+To check respondent instructions and trait definitions in a saved panel, run `ep inspect panel.ep --sample 5`. Each sampled agent shows the effective instruction, its source, the codebook, and `traits_presentation_template`. This template determines how traits appear to the simulated respondent. Two panels with identical trait values can present different information. With a partial sample, `panel_variation.varying_fields` reports differences across the entire panel. Use the returned `inspect_all` arguments when you need the remaining records.
 
 Compare a saved panel with its recruitment CSV using `ep agents check-quotas panel.ep --quotas quotas.csv --by region --by shift`. The check counts joint combinations and gives unlisted cells a target of zero. Add `--output exceptions.csv` for a handoff. A `QUOTA_MISMATCH` means the audit completed and the panel needs attention.
 
@@ -26,4 +26,4 @@ For a stratified pilot drawn from an existing roster, use `ep agents sample-quot
 
 Use `ep agents create --help` and `ep agents transform --help` for the installed CLI options. Related EDSL bundles: `edsl:edsl-scenario-lists`, `edsl:edsl-study-files`.
 
-To check a saved respondent list for missing or shared invitation addresses, use `ep agents check-contacts --help`. It also accepts Jobs containing a roster.
+To check a saved respondent list for missing or shared invitation addresses, use `ep agents check-contacts --help`. It also accepts Jobs containing a roster. For an aggregate handoff, add `--summary-only`. Use `--unique-email` if each respondent needs a different inbox.

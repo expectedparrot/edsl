@@ -271,6 +271,7 @@ class RenderService:
             prompts["system_prompt"],
             prompts["user_prompt"],
             iteration=task_def.iteration,
+            files_list=prompts.get("files_list"),
         )
         estimated_tokens = (
             len(prompts["system_prompt"]) + len(prompts["user_prompt"])
@@ -534,7 +535,8 @@ class RenderService:
         self._profile_counts = {}
 
     def _compute_cache_key(
-        self, model_data: dict, system_prompt: str, user_prompt: str, iteration: int = 0
+        self, model_data: dict, system_prompt: str, user_prompt: str,
+        iteration: int = 0, files_list=None,
     ) -> str:
         """Compute cache key for the rendered prompt.
 
@@ -545,7 +547,7 @@ class RenderService:
             model=model_data.get("model", "") if model_data else "",
             parameters=model_data.get("parameters", {}) if model_data else {},
             system_prompt=system_prompt,
-            user_prompt=user_prompt,
+            user_prompt=CacheEntry.prompt_with_file_hashes(user_prompt, files_list),
             iteration=iteration,
         )
 
@@ -848,6 +850,7 @@ class RenderWorker:
                         cached_question_index_map=cached_question_index_map,
                         cached_answers=cached_answers,
                         cached_task_def=task_def,
+                        cached_interview_def=interview_defs.get(interview_id),
                     )
                 except Exception as skip_exc:
                     # Defense-in-depth: skip-rule evaluation must never take down
@@ -1271,6 +1274,7 @@ class RenderWorker:
                 prompts["system_prompt"],
                 prompts["user_prompt"],
                 iteration=task_def.iteration,
+                files_list=prompts.get("files_list"),
             )
             estimated_tokens = (
                 len(prompts["system_prompt"]) + len(prompts["user_prompt"])
