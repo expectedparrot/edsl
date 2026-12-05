@@ -1872,6 +1872,7 @@ class TestPackageHelpers:
         assert out["data"]["package"] == str(package_path)
         assert out["data"]["temp"] is True
         assert out["data"]["object_type"] == "Survey"
+        assert "analysis" not in out["data"]
         assert extract_path.is_dir()
         assert (extract_path / "manifest.json").is_file()
         assert (extract_path / ".git").is_dir()
