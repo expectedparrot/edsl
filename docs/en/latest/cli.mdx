@@ -228,11 +228,35 @@ ep inspect survey.ep
 Use `ep surveys` to revise a local file from the terminal. Each successful in-place edit to a `.ep` package records a revision when its contents change. Pass `--output` to write a separate file. These edits work offline.
 
 ```bash
+ep surveys rename-option travel.ep mode Bus Coach --output renamed.ep
 ep surveys update-question travel.ep mode --option Walk --option Bus --option Train --option Other --output revised.ep
 ep surveys update-question revised.ep mode --question-text "How do you usually get to work?"
 ep surveys rename-question revised.ep mode commute_mode
 ep surveys show revised.ep --markdown --with-question-names
 ```
+
+For a wording change to one fixed answer, `rename-option` updates the label in its
+original slot, preserves a pin on that choice, and updates direct equality or
+membership routing comparisons for that question. The same words on another
+question keep their meaning. The JSON receipt lists the changed rules and any
+rules referencing the question that still contain the old label as a literal.
+For simple Jinja comparisons in question wording, choices or instructions,
+the command changes the compared label and leaves the displayed copy intact.
+For example, `{% if pickup.answer == 'Counter' %}Go to Counter 4{% endif %}`
+keeps the sign directions when the pickup choice becomes “Staffed desk.”
+The receipt identifies the affected fields and lines in `updated_wording`.
+Review remaining findings under `wording_to_review`. Computed expressions or
+variables with ambiguous bindings can require a manual edit. To check what a
+participant sees after a particular answer, run:
+
+```bash
+ep surveys check-wording revised.ep --answers '{"method":"Staffed desk"}' --expect followup "Did the Counter 4 sign match your ticket?"
+```
+
+Repeat with another answer to exercise the other branch. Use `--schema web.json`
+for specific browser settings, or `--cases approved.json` to run a saved suite.
+Use `ep surveys check-paths` to verify which questions appear.
+
 
 Repeated `--option` flags supply the complete ordered choice list. For typed values or other question fields, pass a JSON object or filename with `--patch`. Renaming updates references inside the survey, including answer piping, memory, and skip rules. Review any separate settings files or scripts that refer to the old name.
 

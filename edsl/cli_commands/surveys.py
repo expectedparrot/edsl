@@ -1379,7 +1379,7 @@ def _save_survey_edit(survey, path: str) -> dict:
     return save_edsl_object(survey, path, object_type="Survey", sync_coop=False)
 
 
-def _output_saved_survey(survey, saved: dict) -> None:
+def _output_saved_survey(survey, saved: dict, *, warnings=(), **details) -> None:
     data = {
         "object_type": "Survey",
         "question_count": len(survey.questions),
@@ -1392,7 +1392,7 @@ def _output_saved_survey(survey, saved: dict) -> None:
         ],
         "saved": saved,
     }
-    output(data, warnings=matrix_row_warnings(survey))
+    output({**data, **details}, warnings=[*matrix_row_warnings(survey), *warnings])
 
 
 def _read_stored_survey(path: str, *, ref=None):

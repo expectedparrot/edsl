@@ -106,7 +106,7 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
         from .humanize_interviews import describe_survey_context
 
         survey = _load_survey_object(survey_path, local=True)
-        humanize_schema_data = _read_json_or_gzip(schema_path)
+        humanize_schema_data = _read_json_or_gzip(schema_path) if schema_path is not None else {}
         schema_warnings = []
         _validate_humanize_schema(survey, humanize_schema_data, survey_path, warnings=schema_warnings)
         if wording_cases is not None and answers is not None:
@@ -123,7 +123,8 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
             from .humanize_wording import check_wording
 
             context["wording"] = check_wording(
-                survey, humanize_schema_data, wording_cases, wording_csv, [survey_path, schema_path]
+                survey, humanize_schema_data, wording_cases, wording_csv,
+                [survey_path, schema_path] if schema_path is not None else [survey_path]
             )
         output({"valid": True, **context, "layout": layout}, warnings=[*schema_warnings, *warnings])
     except SystemExit:
