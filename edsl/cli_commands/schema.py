@@ -35,6 +35,7 @@ def register(schema: click.Group) -> None:
         from edsl.agents import Agent, AgentList
         from edsl.scenarios import Scenario, ScenarioList
         from edsl.collections import Collection
+        from edsl.research_agent_sessions import ResearchAgentSession
         from edsl.file_trees import FileTree
         from edsl.surveys import Survey
         from edsl.language_models import Model
@@ -51,6 +52,7 @@ def register(schema: click.Group) -> None:
             "AgentList": (AgentList, "A list of Agent objects. Pass to 'ep run --agent_list'."),
             "Scenario": (Scenario, "Template parameters for questions using Jinja2 {{variable}} syntax."),
             "ScenarioList": (ScenarioList, "A list of Scenario objects. Pass to 'ep run --scenario_list'."),
+            "ResearchAgentSession": (ResearchAgentSession, "A captured conversation, Markdown transcript, and workspace files."),
             "FileTree": (FileTree, "A directory snapshot of versioned text and opaque file assets."),
             "Collection": (Collection, "An ordered collection of typed references to Coop objects."),
             "Survey": (Survey, "A collection of questions with optional flow logic."),

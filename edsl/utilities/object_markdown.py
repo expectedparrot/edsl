@@ -115,6 +115,7 @@ def _groups(obj):
         Collection,
         Evaluation,
         FileTree,
+        ResearchAgentSession,
         Jobs,
         ModelList,
         Prompt,
@@ -162,6 +163,8 @@ def _groups(obj):
         return "Results", summary, [("Results", obj)]
     if isinstance(obj, Survey):
         return obj.name or "Survey", "", [("Questions", obj.questions)]
+    if isinstance(obj, ResearchAgentSession):
+        return obj.title, _text(obj.description), [("Transcript", obj.messages), ("Paths", list(obj.files))]
     if isinstance(obj, FileTree):
         summary = ""
         if "SKILL.md" in obj:
@@ -209,6 +212,8 @@ def _section(obj, kind, items, indices, question_options):
     entries = ((i + 1, items[i]) for i in indices)
     if kind == "Judgment models":
         return _rows("Model", ((n, {"service": m.service_name, "model": m.model}) for n, m in entries))
+    if kind == "Transcript":
+        return _rows("Turn", entries)
     if kind == "Files":
         return _fields(items[0])
     if kind == "Scenarios":
