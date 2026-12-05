@@ -159,8 +159,8 @@ class ImportScenarioError(ScenarioError):
 
     Examples:
         ```python
-        # When attempting to load a PDF without the pdf dependencies
-        Scenario.from_pdf("document.pdf")  # Raises ImportScenarioError
+        # When attempting to load a Word document without python-docx
+        Scenario.from_docx("document.docx")  # Raises ImportScenarioError
         ```
     """
 
