@@ -41,6 +41,8 @@ aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
 and check `data.preview.truncated` before drawing conclusions about the whole table.
 The CSV contains every row. An ordinary export receipt omits row values.
 
+For a requested CSV and frequency counts, pass `--count-by HEADER` to `ep results export` or `ep results sql` with `--output`. Use the final header or SQL alias. Read the counts from the receipt so the handoff matches the filtered rows. Use a SQL projection with `COALESCE(NULLIF([answer.field], ''), 'Unspecified') AS label` when the output requires a replacement for a missing value.
+
 For reminders or coverage from a saved roster, inspect the fields available for a direct join with `ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe`. AgentLists expose `name` and `[traits.FIELD]`. ScenarioLists expose their stored field names. Reuse the same inputs with `--query-file reminders.sql -o reminders.csv`. Anchor the query on the expected roster so a respondent with no receipt can appear in the output. Use `ORDER BY drivers.rowid` when the handoff needs roster order.
 
 For a row with recorded assignment indices, `scenario.scenario_index` reports the scenario position within its job. Join study waves on a stable researcher-supplied identifier such as `scenario.record_id` when their scenario lists may differ.
