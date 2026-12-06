@@ -961,6 +961,26 @@ ep results export results.ep \
   --column answer.feedback --output answers.csv
 ```
 
+To check what a model actually saw in an earlier version of a local Results
+package, find the signed-off revision with `ep log`, then inspect that revision.
+The JSON field `commands.inspect_recorded_prompts` gives a copyable command
+with the full commit ID. It still reads the signed prompts and answers after
+another revision is saved. The Markdown preview also prints this command when
+the selected revision contains recorded user prompts.
+
+```bash
+ep log "station signs.ep"
+ep inspect "station signs.ep" --ref HEAD~1
+```
+
+You can also pass the commit ID to `ep results select` or `ep results review`
+yourself. For example, replace `COMMIT` below with the ID from the log.
+
+```bash
+ep results select "station signs.ep" --ref COMMIT --column scenario.station --column prompt.decision_user_prompt --column answer.decision
+ep results export "station signs.ep" --ref COMMIT --field scenario.station Station --field prompt.decision_user_prompt Wording --field answer.decision Decision --output signed.csv
+```
+
 To give a reviewer a random set of **complete interviews**, draw from a saved
 Results file. This example selects up to three consenting visits per site.
 

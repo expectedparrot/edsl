@@ -568,9 +568,16 @@ def _write_raw_object_json(obj) -> None:
     sys.stdout.write("\n")
 
 
-def load_results_object(file_path: str, *, sync_coop: bool = True):
+def load_results_object(file_path: str, *, sync_coop: bool = True, ref: str | None = None):
     from edsl.results import Results
 
+    if ref is not None:
+        path = Path(file_path)
+        if path.suffix != ".ep" or not path.is_file():
+            error("USAGE_ERROR", "--ref requires a local Results .ep file.", exit_code=EXIT_USAGE)
+        if not ref.strip() or ref.startswith("-"):
+            error("USAGE_ERROR", "Choose a revision from ep log.", exit_code=EXIT_USAGE)
+        return Results.git.load(path, ref=ref, sync_coop=False)
     if file_path == "-":
         data = read_json_file("-")
         return Results.from_dict(data)
