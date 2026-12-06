@@ -2986,7 +2986,8 @@ class Survey(Base):
         Examples:
             >>> s = Survey.example().set_full_memory_mode()
         """
-        MemoryManagement(self)._set_memory_plan(lambda i: self.question_names[:i])
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[:i])
         return self
 
     def set_lagged_memory(self, lags: int) -> Survey:
@@ -2998,7 +2999,8 @@ class Survey(Base):
 
         Args:
             lags: The number of previous questions to remember. For example, if lags=2,
-                only the two most recent questions and answers will be remembered.
+                the two preceding questions in the saved order are eligible for recall.
+                Zero clears all recall. Setting a window replaces the previous plan.
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -3008,9 +3010,13 @@ class Survey(Base):
 
             >>> s = Survey.example().set_lagged_memory(2)
         """
-        MemoryManagement(self)._set_memory_plan(
-            lambda i: self.question_names[max(0, i - lags) : i]
-        )
+        from operator import index
+
+        lags = index(lags)
+        if lags < 0:
+            raise ValueError("lags must be a non-negative integer.")
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[max(0, i - lags) : i])
         return self
 
     def _set_memory_plan(self, prior_questions_func: Callable) -> None:
