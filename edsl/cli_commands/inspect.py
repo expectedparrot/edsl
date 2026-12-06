@@ -187,7 +187,7 @@ def register(app: click.Group) -> None:
 
                 review = f"ep results review {shlex.quote(local_target)}"
                 commands = {"review": review, **data.pop("commands", {})}
-                offer_rates = offered_rate_command(obj, local_target)
+                offer_rates = offered_rate_command(obj, local_target) if ref is None else None
                 if offer_rates:
                     commands["choice_rates_among_offered"] = offer_rates
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"

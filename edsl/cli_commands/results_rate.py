@@ -64,14 +64,16 @@ def _recorded_menu(record, question):
     """Read either a human display record or a captured model prompt menu."""
     from edsl.results.exposure_order import recorded_exposure
 
-    if recorded_exposure(record, question)["presented"] is not True:
+    shown = recorded_exposure(record, question)["presented"]
+    attributes = (record.get("question_to_attributes") or {}).get(question) or {}
+    captured = (attributes.get("presentation") or {}).get("version") == 1
+    if shown is False or (shown is not True and not captured):
         return None
     provenance = record.get("randomization") or {}
     menus = provenance.get("presented_options") or {}
     if question in menus:
         return menus[question]
-    attributes = (record.get("question_to_attributes") or {}).get(question) or {}
-    if (attributes.get("presentation") or {}).get("version") == 1:
+    if captured:
         return attributes.get("question_options")
     return None
 
@@ -102,10 +104,10 @@ def offered_rate_command(results, path):
     return None
 
 
-def _choice_keys(choices, context):
+def _choice_keys(choices, context, *, coded=False):
     if any(isinstance(v, (dict, list)) for v in choices):
         raise ValueError(f"{context} contains structured answers. Choose a scalar answer or a flat list of choices.")
-    return {(isinstance(v, bool), v) for v in choices}
+    return {str(v) if coded else (isinstance(v, bool), v) for v in choices}
 
 
 def _response_rates(
@@ -128,8 +130,15 @@ def _response_rates(
             f"Unknown Results columns: {unknown}. Use ep results columns --file to see qualified names."
         )
 
-    # JSON booleans and numbers are distinct categories (True == 1 in Python).
-    targets = {(isinstance(v, bool), v): i for i, v in enumerate(values)}
+    # Coded choice answers are decoded to text by the question, even when
+    # authored options are numeric. Keep the authored values in the report,
+    # but compare menus and answers using that saved representation.
+    saved_question = results.survey.question_names_to_questions().get(question) if results.survey else None
+    coded = all_options and bool(getattr(saved_question, "use_code", False))
+    keys = [str(v) if coded else (isinstance(v, bool), v) for v in values]
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"{column} has options that decode to the same saved answer.")
+    targets = {key: i for i, key in enumerate(keys)}
 
     def new_group(labels):
         return {
@@ -173,7 +182,7 @@ def _response_rates(
                 continue
             if not isinstance(menu, list):
                 raise ValueError(f"Expected a recorded option list for {column} on filtered row {row_number}.")
-            offered = _choice_keys(menu, f"Recorded menu on filtered row {row_number}")
+            offered = _choice_keys(menu, f"Recorded menu on filtered row {row_number}", coded=coded)
             if any(v is None or isinstance(v, float) and not isfinite(v) for v in menu):
                 raise ValueError(f"Invalid option in recorded menu for {column} on filtered row {row_number}.")
             if all_options and offered.difference(targets):
@@ -197,7 +206,7 @@ def _response_rates(
         if answer is None:
             continue
         choices = answer if isinstance(answer, list) else [answer]
-        choice_keys = _choice_keys(choices, column)
+        choice_keys = _choice_keys(choices, column, coded=coded)
         if among_offered and choice_keys.difference(offered):
             raise ValueError(f"Filtered result row {row_number} selected a choice outside its recorded menu for {column}.")
         for choice_key in choice_keys:

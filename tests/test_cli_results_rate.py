@@ -424,3 +424,62 @@ def test_filtered_weight_validation_and_conflicting_denominators(tmp_path):
     assert run(path, *args)["data"]["rows"][0]["percent"] == 100
     for mode in ("filtered", "answered"):
         assert run(path, *args, "--among-offered", "--denominator", mode, success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+@pytest.mark.parametrize("shown", [None, False, True])
+def test_captured_model_menu_without_display_flags(tmp_path, shown):
+    from edsl import QuestionMultipleChoice, Survey
+
+    question = QuestionMultipleChoice(question_name="choice", question_text="Choose", question_options=["A", "B"])
+    data = results_data([("site", "A")])
+    data["survey"] = Survey([question]).to_dict()
+    row = data["data"][0]
+    row["raw_model_response"] = {} if shown is None else {"choice_question_presented": shown}
+    row["randomization"] = {}
+    row["question_to_attributes"] = {"choice": {"question_options": ["A", "B"],
+        "presentation": {"version": 1, "source": "prompt"}}}
+    path = tmp_path / "downloaded.json"
+    path.write_text(json.dumps(data))
+    report = run(path, "--all-options", "--among-offered")["data"]
+    assert report["eligible_rows"] == (0 if shown is False else 1)
+    assert [r["offered"] for r in report["rows"]] == ([0, 0] if shown is False else [1, 1])
+
+
+@pytest.mark.parametrize("checkbox", [False, True])
+@pytest.mark.parametrize("among_offered", [False, True])
+def test_coded_numeric_choices_use_saved_answer_representation(tmp_path, checkbox, among_offered):
+    from edsl import QuestionCheckBox, QuestionMultipleChoice
+
+    cls = QuestionCheckBox if checkbox else QuestionMultipleChoice
+    question = cls(question_name="choice", question_text="Choose", question_options=[1, 2], use_code=True)
+    answer = question._translate_answer_code_to_answer([0] if checkbox else 0)
+    assert answer == (["1"] if checkbox else "1")
+    path = with_survey(tmp_path, question, [("site", answer)])
+    data = json.loads(path.read_text())
+    data["data"][0]["question_to_attributes"] = {"choice": {
+        "question_options": [1, 2], "presentation": {"version": 1, "source": "prompt"}}}
+    data["data"][0]["raw_model_response"] = {"choice_question_presented": True}
+    path.write_text(json.dumps(data))
+    args = ["--all-options", *(["--among-offered"] if among_offered else [])]
+    report = run(path, *args)["data"]
+    assert report["values"] == [1, 2]
+    assert [row["matched"] for row in report["rows"]] == [1, 0]
+    assert [row["percent"] for row in report["rows"]] == [100, 0]
+
+
+def test_historical_inspection_omits_current_revision_rate_command(tmp_path):
+    from edsl import QuestionMultipleChoice
+
+    question = QuestionMultipleChoice(question_name="choice", question_text="Choose", question_options=["A", "B"])
+    source = with_survey(tmp_path, question, [("site", "A")])
+    data = json.loads(source.read_text())
+    data["data"][0]["raw_model_response"] = {"choice_question_presented": True}
+    data["data"][0]["randomization"] = {"presented_options": {"choice": ["A", "B"]}}
+    path = tmp_path / "history.ep"
+    results = Results.from_dict(data)
+    results.git.save(path, sync_coop=False)
+    results[0].answer["choice"] = "B"
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    result = CliRunner().invoke(app, ["inspect", str(path), "--ref", "HEAD~1"])
+    assert result.exit_code == 0, result.output
+    assert "choice_rates_among_offered" not in json.loads(result.output)["data"]["commands"]
