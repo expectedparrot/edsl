@@ -54,11 +54,11 @@ def field_value(interview, field):
         value = assignment["condition"]
     elif source == "scenario" and name in interview.scenario:
         value = interview.scenario[name]
-    elif source == "agent" and name == "name":
+    elif source in ("agent", "persona") and name == "name":
         value = interview.agent.name
-    elif source == "agent" and name in interview.agent.traits:
+    elif source in ("agent", "persona") and name in interview.agent.traits:
         value = interview.agent.traits[name]
-    elif field == "agent.agent_name":
+    elif field in ("agent.agent_name", "persona.agent_name"):
         value = interview.agent.name
     elif field == "model.model":
         value = interview.model.model
@@ -80,6 +80,8 @@ def _unassigned_rows(job, fields):
     by_axis = {}
     for field in fields:
         axis, sep, name = field.partition(".")
+        if axis == "persona":
+            axis = "agent"
         if axis not in ("agent", "scenario", "model") or (sep and not name):
             raise ValueError(f"Expected agent, scenario or model, optionally followed by a field, got {field!r}.")
         labels = by_axis.setdefault(axis, [])

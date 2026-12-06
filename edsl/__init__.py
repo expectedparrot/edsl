@@ -113,6 +113,8 @@ _EXPORT_TO_MODULE = {
     # agents
     "Agent": "agents",
     "AgentList": "agents",
+    "Persona": "agents",
+    "PersonaList": "agents",
     # scenarios
     "Scenario": "scenarios",
     "ScenarioList": "scenarios",

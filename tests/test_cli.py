@@ -4028,6 +4028,7 @@ class TestHumanizeCli:
             "deliveries",
             "callbacks",
             "agent-list",
+            "persona-list",
             "agent-access",
             "schema",
             "css",

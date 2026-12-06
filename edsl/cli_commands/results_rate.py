@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 
 import click
+from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import (
     EXIT_USAGE,
@@ -40,7 +41,7 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None)
     available = set(results.columns)
     if results.survey is not None:
         available.update(f"answer.{name}" for name in results.survey.question_names)
-    unknown = [name for name in columns if name not in available]
+    unknown = [name for name in columns if stored_column_name(name) not in available]
     if unknown:
         raise ValueError(
             f"Unknown Results columns: {unknown}. Use ep results columns --file to see qualified names."
@@ -60,7 +61,7 @@ def _response_rates(results, column, group_by, values, filter_expr, weight=None)
 
     groups = {} if group_by else {(): new_group(())}
     selected = results.filter(filter_expr) if filter_expr else results
-    parts = {name: name.split(".", 1) for name in columns}
+    parts = {name: stored_column_name(name).split(".", 1) for name in columns}
     for row_number, record in enumerate(selected, start=1):
         fields = record.sub_dicts
         row = {
