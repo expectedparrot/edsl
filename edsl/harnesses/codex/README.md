@@ -26,9 +26,12 @@ Inside Codex, ask:
 > to bakery.answers.json. Use the saved survey unchanged.
 
 Approve the survey tool if Codex requests permission. Arrow keys select a
-choice; Enter advances; text fields accept typed or pasted text. Navigation is
-its own field, separate from answer options. Review the answers before saving.
-Dismiss a form to pause. Then ask Codex to call `resume_user_survey` when ready.
+choice; Enter submits the answer and advances directly. Text fields accept
+typed or pasted text. There is no per-question confirmation; review the whole
+survey once before saving.
+
+Press Escape while answering to open skip, pause, cancel, and back actions.
+Escape again pauses. Then ask Codex to call `resume_user_survey` when ready.
 Use the same workspace and `--session` value after restarting to recover
 completed questions. Unsubmitted edits are not saved. Omit `--session` for a
 fresh randomly named survey session; the launcher prints its ID.

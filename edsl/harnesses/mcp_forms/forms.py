@@ -126,8 +126,7 @@ class Adapter:
                     correction = ""
                     while True:
                         result = await elicit(
-                            f"Question {index + 1}/{len(questions)}: {question['question_text']}\n"
-                            "Submit your answer, or select a navigation action. Dismissing the form pauses the survey." + correction,
+                            self.question_prompt(question, index, len(questions), correction),
                             question_schema(question),
                         )
                         if result.get("action") != "accept":
@@ -197,6 +196,10 @@ class Adapter:
             raise
         draft_path.unlink()
         return self.format_receipt(receipt, warnings, event)
+
+    def question_prompt(self, question, index, total, correction):
+        return (f"Question {index + 1}/{total}: {question['question_text']}\n"
+                "Submit your answer, or select a navigation action. Dismissing the form pauses the survey." + correction)
 
     def format_receipt(self, receipt, warnings, event):
         return {"user_survey_response": receipt, "warnings": warnings,

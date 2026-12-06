@@ -15,43 +15,62 @@ else:
 async def codex_form(elicit, message, schema):
     """Codex 0.169 drops array fields; collect each checkbox as a native bool."""
     properties = schema["properties"]
-    answer = properties.get("answer", {})
-    if answer.get("type") != "array":
-        return await elicit(message, schema)
-    options = answer["items"]["enum"]
+    if "navigation" not in properties:
+        return await elicit(message, schema)  # Final review / cancellation.
+    answer = properties["answer"]
+    translated = {"type": "object", "properties": {"answer": answer}}
+    options = answer.get("items", {}).get("enum", [])
     keys = [f"answer_{index:04d}" for index in range(len(options))]
-    translated = {
-        "type": "object",
-        "properties": {
+    if answer.get("type") == "array":
+        translated["properties"] = {
             key: {
                 "type": "boolean",
                 "title": label,
                 "description": f"Include this option: {label}",
             }
             for key, label in zip(keys, options)
-        },
-    }
-    translated["properties"]["navigation"] = properties["navigation"]
-    # Optional fields permit skip/cancel. Require explicit decisions in our
-    # decoder before accepting an answer, never interpret dropped fields as No.
-    result = await elicit(
-        message
-        + "\n"
-        + answer.get("description", "")
-        + "\nFor each option choose True to include it or False to exclude it.",
-        translated,
-    )
-    if result.get("action") != "accept":
-        return result
-    content = result.get("content") or {}
-    decoded = {"navigation": content.get("navigation", "Use this answer")}
-    if all(type(content.get(key)) is bool for key in keys):
-        decoded["answer"] = [label for key, label in zip(keys, options) if content[key]]
-    else:
-        # The shared engine repeats invalid answers. None would mean an empty
-        # checkbox selection, so use an explicitly invalid value instead.
-        decoded["answer"] = "__missing_checkbox_decisions__"
-    return {"action": "accept", "content": decoded}
+        }
+        message += (
+            "\n"
+            + answer.get("description", "")
+            + "\nFor each option choose True to include it or False to exclude it."
+        )
+    while True:
+        result = await elicit(message, translated)
+        if result.get("action") == "cancel":
+            # Keep navigation off the normal answer path. Escape opens actions;
+            # dismissing this menu pauses without submitting the current answer.
+            action = await elicit(
+                "Survey actions",
+                forms.action_schema(
+                    [
+                        "Pause for later",
+                        "Skip this question",
+                        "Cancel survey",
+                        "Back to question",
+                    ]
+                ),
+            )
+            if action.get("action") != "accept":
+                return action
+            choice = (action.get("content") or {}).get("action")
+            if choice == "Back to question":
+                continue
+            if choice not in {"Pause for later", "Skip this question", "Cancel survey"}:
+                return {"action": "cancel"}
+            return {"action": "accept", "content": {"navigation": choice}}
+        if result.get("action") != "accept":
+            return result
+        content = result.get("content") or {}
+        if answer.get("type") != "array":
+            return {"action": "accept", "content": {"answer": content.get("answer")}}
+        # Never interpret omitted native boolean controls as False.
+        value = (
+            [label for key, label in zip(keys, options) if content[key]]
+            if all(type(content.get(key)) is bool for key in keys)
+            else "__missing_checkbox_decisions__"
+        )
+        return {"action": "accept", "content": {"answer": value}}
 
 
 class Adapter(forms.Adapter):
@@ -60,6 +79,13 @@ class Adapter(forms.Adapter):
         self.workspace = str(Path(workspace).resolve())
         self.session_id = session_id
         self.state = forms.state_directory(root, session_id, self.workspace)
+
+    def question_prompt(self, question, index, total, correction):
+        return (
+            f"Question {index + 1}/{total}: {question['question_text']}\n"
+            "Submit your answer to continue. Press Escape for skip, pause, or cancel."
+            + correction
+        )
 
     async def administer(self, elicit, survey_path=None, output_path=None):
         lock = self.locks.setdefault(str(self.state), asyncio.Lock())

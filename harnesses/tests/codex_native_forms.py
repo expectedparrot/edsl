@@ -237,15 +237,18 @@ def expect(text, timeout=45):
 
 try:
     expect("Question 1/3")
-    for key in ["\r", "\r"]:
-        send(key)
+    send("\x1b")
+    expect("Survey actions")
+    for key in ["\x1b[B", "\x1b[B", "\x1b[B", "\r"]:
+        send(key)  # Back to question; no answer has been submitted.
+    expect("Question 1/3")
+    send("\r")
     expect("Question 2/3")
-    for key in ["\r", "\r", "\x1b[B", "\r", "\r"]:
+    for key in ["\r", "\r", "\x1b[B", "\r"]:
         send(key)
     expect("Question 3/3")
     for key in [
         "\x1b[200~Demo response only: morning pastries.\nCafé seating.\x1b[201~",
-        "\r",
         "\r",
     ]:
         send(key)

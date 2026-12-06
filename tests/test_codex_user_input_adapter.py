@@ -73,6 +73,8 @@ def complete():
 def test_native_controls_round_trip(bridge):
     result, calls = run(bridge, complete())
     assert result["status"] == "complete"
+    assert len(calls) == 4  # Three answers, then one final review.
+    assert all("navigation" not in schema["properties"] for _, schema in calls)
     assert calls[0][1]["properties"]["answer"]["enum"] == ["Bread, cakes", "Service"]
     assert calls[1][1]["properties"]["answer_0000"]["type"] == "boolean"
     assert calls[1][1]["properties"]["answer_0000"]["title"] == "Bread, cakes"
@@ -106,7 +108,9 @@ def test_missing_invalid_or_out_of_bounds_checkbox_decisions_repeat(bridge, bad)
 
 @pytest.mark.parametrize("dismiss", ["decline", "cancel"])
 def test_pause_restart_and_resume(bridge, dismiss):
-    result, _ = run(bridge, [accepted(answer="Service"), {"action": dismiss}])
+    result, _ = run(
+        bridge, [accepted(answer="Service"), {"action": dismiss}, {"action": "cancel"}]
+    )
     assert result["status"] == "paused"
     assert not (bridge[1] / "answers.json").exists()
     old, work = bridge
@@ -114,7 +118,8 @@ def test_pause_restart_and_resume(bridge, dismiss):
     result, calls = run(
         (resumed, work),
         [
-            accepted(navigation="Skip this question"),
+            {"action": "cancel"},
+            accepted(action="Skip this question"),
             accepted(answer=""),
             accepted(action="Submit answers"),
         ],
@@ -125,14 +130,19 @@ def test_pause_restart_and_resume(bridge, dismiss):
 
 
 def test_pending_request_cannot_be_replaced(bridge):
-    run(bridge, [{"action": "cancel"}])
+    run(bridge, [{"action": "decline"}])
     result, calls = run(bridge, [])
     assert result["status"] == "pending" and not calls
 
 
 def test_cancel_requires_confirmation(bridge):
     result, _ = run(
-        bridge, [accepted(navigation="Cancel survey"), accepted(action="Cancel survey")]
+        bridge,
+        [
+            {"action": "cancel"},
+            accepted(action="Cancel survey"),
+            accepted(action="Cancel survey"),
+        ],
     )
     assert result["user_survey_response"]["status"] == "cancelled"
     assert result["user_survey_response"]["answers"] == {}
@@ -163,7 +173,7 @@ def test_lost_acknowledgement_retries_exact_submission(bridge):
 
 def test_session_isolation(bridge):
     service, work = bridge
-    run(bridge, [{"action": "cancel"}])
+    run(bridge, [{"action": "decline"}])
     other = Adapter(service.ep, service.root, work, "other", service.run_cli)
     result, calls = run((other, work), [], False)
     assert result["status"] == "idle" and not calls
@@ -185,3 +195,18 @@ def test_launcher_binds_workspace_without_global_config(tmp_path):
     assert server_args[server_args.index("--ep") + 1] == "/path with space/ep"
     assert server_args[server_args.index("--workspace") + 1] == str(tmp_path)
     assert not any("approval" in x or "sandbox" in x for x in config)
+
+
+def test_escape_actions_can_return_to_question_without_submitting(bridge):
+    replies = [{"action": "cancel"}, accepted(action="Back to question"), *complete()]
+    result, calls = run(bridge, replies)
+    assert result["status"] == "complete"
+    assert calls[1][0] == "Survey actions"
+    assert calls[0] == calls[2]
+
+
+def test_escape_twice_pauses_without_answer(bridge):
+    result, calls = run(bridge, [{"action": "cancel"}, {"action": "cancel"}])
+    assert result["status"] == "paused"
+    assert len(calls) == 2
+    assert not (bridge[1] / "answers.json").exists()
