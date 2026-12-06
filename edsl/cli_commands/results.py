@@ -577,6 +577,10 @@ def register(results_group: click.Group) -> None:
     def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, ref):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
+        For one row per checkbox selection, rank or matrix entry, use
+        ep results sql --help. It includes a query that keeps selected items
+        even if their follow-up rating is missing.
+
         \b
         Examples:
           ep results export results.ep --output results.csv
