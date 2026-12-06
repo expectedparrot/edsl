@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from click.testing import CliRunner
 
 from edsl import Agent, AgentList, Jobs, Model, ModelList, QuestionFreeText, ScenarioList, Survey
@@ -63,9 +64,13 @@ def test_unmatched_and_ambiguous_keys_report_all_affected_rows_before_write(tmp_
     assert out.read_bytes() == b"previous"
 
 
-def test_matches_agent_name_and_uses_default_model(tmp_path):
+@pytest.mark.parametrize("flag,field", [
+    ("--match-agents-scenarios", "agent.name"),
+    ("--match-personas-scenarios", "persona.name"),
+])
+def test_matches_agent_name_and_uses_default_model(tmp_path, flag, field):
     args = save_inputs(tmp_path, [Agent(name="A"), Agent(name="B")], [{"owner": "B"}])
-    result = CliRunner().invoke(app, args + ["--match-agents-scenarios", "agent.name", "owner"])
+    result = CliRunner().invoke(app, args + [flag, field, "owner"])
     assert result.exit_code == 0, result.output
     job = Jobs.git.load(tmp_path / "study.ep", sync_coop=False)
     assert [i.agent.name for i in job.generate_interviews()] == ["B"]

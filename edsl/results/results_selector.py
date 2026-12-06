@@ -14,12 +14,7 @@ from collections import defaultdict
 # Import is_notebook but defer Dataset import to avoid potential circular imports
 
 from .exceptions import ResultsColumnNotFoundError
-
-
-def _stored_column_name(column: str) -> str:
-    if column.startswith("persona."):
-        return "agent." + column.removeprefix("persona.")
-    return column
+from .._persona_aliases import stored_column_name
 
 
 class Selector:
@@ -218,7 +213,7 @@ class Selector:
         self.items_in_order = []
 
         for column in columns:
-            source = _stored_column_name(column)
+            source = stored_column_name(column)
             matches = self._find_matching_columns(source)
             self._validate_matches(column, matches)
             output_type = "persona" if source != column else None
@@ -672,7 +667,7 @@ class Selector:
 
         selected = []
         for label in self.items_in_order:
-            source = _stored_column_name(label)
+            source = stored_column_name(label)
             if source in data_dict:
                 selected.append({label: data_dict[source]})
         return selected

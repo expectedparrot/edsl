@@ -5,8 +5,8 @@ import random
 from typing import Optional, List, Callable, TYPE_CHECKING, Union
 from jinja2 import Environment, meta
 from jinja2.exceptions import SecurityError
+from .._persona_aliases import add_persona_alias
 from ..utilities.jinja import (
-    add_persona_alias,
     make_environment,
     make_native_environment,
     require_sandbox,

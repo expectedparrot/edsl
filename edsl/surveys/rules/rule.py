@@ -343,7 +343,8 @@ class Rule:
         ...     assert len(w) == 1  # Verify warning was issued
         ...     assert result == True
         """
-        from ...utilities.jinja import add_persona_alias, safe_template as Template
+        from ..._persona_aliases import add_persona_alias
+        from ...utilities.jinja import safe_template as Template
 
         def jinja_ize_dictionary(dictionary):
             """Convert a dictionary to a Jinja2 dictionary.

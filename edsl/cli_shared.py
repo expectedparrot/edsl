@@ -255,6 +255,20 @@ def read_serialized_object(path: Path) -> dict:
     return read_json_file(str(path))
 
 
+def cli_object_type(value: str) -> str:
+    """Resolve user-facing persona aliases to their stored object type."""
+    return {
+        "agent": "agent",
+        "agentlist": "agent_list",
+        "agent-list": "agent_list",
+        "agent_list": "agent_list",
+        "persona": "agent",
+        "personalist": "agent_list",
+        "persona-list": "agent_list",
+        "persona_list": "agent_list",
+    }.get(value.casefold(), value)
+
+
 GIT_OBJECT_MODULES = {
     "Survey": "edsl.surveys",
     "AgentList": "edsl.agents",

@@ -32,6 +32,8 @@ question = QuestionFreeText(
 job = question.by(panel)
 ```
 
+The CLI accepts both command names. For example, `ep personas create --from-csv people.csv -o panel.ep` and `ep agents create --from-csv people.csv -o panel.ep` produce the same kind of panel. Pass it to `ep jobs build` or `ep run` with either `--personas` or `--agents`. Use `ep schema show --class PersonaList` to inspect the serialized format.
+
 In question text, `{{ persona.age }}` and `{{ agent.age }}` both read the respondent’s age trait. If your template already has a question or scenario field named `persona`, that name keeps its existing meaning. Use `{{ agent.age }}` for the respondent in that case.
 
 `traits` contains profile data. `instruction` describes how the agent should respond. An optional `name` identifies the agent in results; it does not automatically become a demographic trait. Use [Prompts](/en/latest/prompts) to see what is actually sent to the model.

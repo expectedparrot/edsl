@@ -9,7 +9,8 @@ from functools import lru_cache
 from jinja2 import meta, nodes, TemplateSyntaxError, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 from edsl.utilities.object_markdown import MarkdownPreviewMixin
-from ..utilities.jinja import add_persona_alias, make_environment
+from .._persona_aliases import add_persona_alias
+from ..utilities.jinja import make_environment
 
 from .exceptions import TemplateRenderError, PromptValueError, PromptImplementationError
 from ..base import PersistenceMixin, RepresentationMixin

@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from itertools import product
 
 from jinja2 import StrictUndefined, meta
-from edsl.utilities.jinja import add_persona_alias, make_environment
+from edsl._persona_aliases import add_persona_alias
+from edsl.utilities.jinja import make_environment
 
 from edsl.base import PersistenceMixin
 from .model import JudgmentModel
