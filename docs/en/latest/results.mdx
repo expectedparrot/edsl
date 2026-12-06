@@ -23,6 +23,61 @@ The counts contain one Clear and one Unclear answer for `short`, and two Clear a
 
 ## Select columns and retain provenance
 
+### Check answer health
+
+A completed run can contain blank answers, token-limited responses, or failures.
+Inspect each question without parsing provider-specific response objects:
+
+```python
+health = results.answer_health()  # a ScenarioList; no model calls
+health.select("result_index", "question_name", "model", "status",
+              "answer_present", "finish_reason", "generated_token_count")
+results.completion_summary()
+```
+
+The report includes every question in each result, including missing and known
+skipped questions. Join it to the original Results by zero-based `result_index`
+and `question_name`. `status` is one of `answered`, `empty`, `reasoning_only`,
+`truncated`, `blocked`, `failed`, `tool_call`, `incomplete`, or `missing`; known
+skipped questions use `skipped`. Failure takes precedence over other response
+states, but independent flags retain the evidence (for example, a failed
+reasoning-only response can also have `possibly_truncated=True`).
+
+| Field | Meaning |
+| --- | --- |
+| `answer_present` | A non-null answer was recorded; a string must contain non-whitespace text. Zero, false, and empty structured containers are valid recorded values. |
+| `empty_answer` | The recorded answer is an empty or whitespace-only string. A missing/null answer is different. |
+| `validated` | Recorded question-schema validation outcome, or `None` if unavailable. |
+| `question_presented` | Saved human-survey presentation evidence, or `None` if unknown. An explicit `False` identifies a known skip; missing presentation evidence does not. |
+| `finish_reason` | Normalized termination: `stop`, `length`, `content_filter`, `tool_call`, `incomplete`, `error`, or `unknown`. |
+| `provider_finish_reason`, `provider_status`, `incomplete_reason`, `block_reason` | Original provider evidence when supplied. |
+| `generated_token_count` | Provider-reported completion tokens, including reasoning tokens. `None` means unavailable; it is never estimated from string length. |
+| `possibly_truncated` | `True` for a reported token limit, `False` when a recognized response has no token-limit signal, or `None` without response evidence. This does not guess from punctuation or try to parse JSON in free text. |
+| `reasoning_only` | Reasoning evidence was returned without visible answer text. |
+| `exception_or_refusal`, `failure` | Recorded execution/validation failure or provider refusal/block, with failure details when available. |
+| `provider_calls_attempted` | Recorded call count, including retries; `None` for unknown history. A cache hit makes no new provider call. |
+
+`answered` means an answer exists, not that it is correct or satisfies an
+application-specific format. For a review that requires nonempty text, callers
+can require `status == "answered"` and then validate the requested format
+themselves. Empty free-text answers remain allowed by the question schema;
+reporting does not silently change validation or retry the study.
+
+`completion_summary()` also counts `empty_answers`, `reasoning_only_responses`,
+and `blocked_responses` alongside existing truncation and failure counts. These
+counts describe different dimensions and can overlap. Execution success and
+answer usability remain separate.
+
+New runs retain normalized provider fields in
+`raw_model_response.<question>_response_metadata`. Its existing `finish_reason`
+field remains the original provider value; `normalized_finish_reason` holds the
+normalized value. `answer_health()` can reconstruct these diagnostics from older
+saved raw responses, including `.ep`, JSON, and JSONL Results, without modifying
+the saved data. Missing evidence stays unknown. OpenAI Chat/Responses, Anthropic
+Messages, Gemini, and Bedrock Converse response formats are recognized.
+
+### Select study columns
+
 Use `results.columns` to inspect available columns. The part before the dot tells you where a value came from:
 
 | Column in this example | What it tells you |

@@ -313,7 +313,7 @@ Choose a specialized type for the behavior you need:
 | `dropdown` | Search a large option set. Supply `question_options`, optionally `question_options_details`, and `top_k` to bound the retrieved choices. |
 | `pydantic` | Validate a structured answer against a Pydantic class supplied as `pydantic_model`. |
 | `markdown`, `url` | Collect Markdown text or a valid absolute URL. URL validation does not establish whether the destination exists or supports a claim. |
-| `compute` | Render a template and record its value without an LLM call; useful for deterministic calculated fields. |
+| `compute` | Render a template and record its value without an LLM call. Set `result_type="text"` to preserve numeric-looking text, whitespace, and empty strings; the default `"auto"` converts numeric-looking values to numbers. |
 | `functional` | Run a supplied Python `func(scenario, agent_traits)` to produce the answer. Preserve the function with the study. |
 | `random` | Generate a pseudo-random number between 0 and 1 without asking a model. |
 | `thinking` | Send question text directly to a specified `model` and optional `system_prompt`, and record the response. |
@@ -326,6 +326,25 @@ Choose a specialized type for the behavior you need:
 | `interview` | Conduct a guided human interview; see [Human interviews](/en/latest/guides/human_interviews). |
 | `group_discussion` | Simulate discussion among configured `participants`, with `max_rounds`, `turn_order`, and optional decision settings. Several participant turns can incur model costs. |
 | `survey_message` | Display a routable message without asking for an answer; see [Survey messages](/en/latest/survey_messages). |
+
+To preserve an identifier or condition code as text:
+
+```python
+from edsl import QuestionCompute
+
+code = QuestionCompute(
+    question_name="code",
+    question_text="{{ scenario.condition_code }}",
+    result_type="text",
+)
+code.answer_question_directly({"condition_code": "001"})["answer"]
+# '001'
+```
+
+Text mode preserves the rendered value exactly, including `""` and `" 1 "`,
+through survey save/load, downstream string comparisons, and result export.
+Omitting `result_type` retains automatic numeric conversion and whitespace
+trimming. Both modes accept an empty rendered value as a successful computation.
 
 For example, define a text-edit question:
 

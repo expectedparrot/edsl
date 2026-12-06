@@ -31,7 +31,8 @@ class TemplateRenderer:
             require_sandbox(jinja_env) if jinja_env is not None else make_environment()
         )
 
-    def has_jinja_syntax(self, template_str: str) -> bool:
+    @staticmethod
+    def has_jinja_syntax(template_str: str) -> bool:
         """Check if the template string contains any Jinja2 syntax.
 
         Args:

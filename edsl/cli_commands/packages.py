@@ -20,13 +20,19 @@ def register(app: click.Group) -> None:
                 package_path,
                 package_suffix=ARCHIVE_PACKAGE_SUFFIX,
             )
+            object_type = manifest.get("edsl_class_name") or manifest.get("object_type")
+            commands = {}
+            if object_type == "ScenarioList":
+                from .scenario_rows import scenario_export_commands
+
+                commands["commands"] = scenario_export_commands(package_path)
             output(
                 {
+                    **commands,
                     "package": str(package_path),
                     "path": str(extract_path),
                     "temp": True,
-                    "object_type": manifest.get("edsl_class_name")
-                    or manifest.get("object_type"),
+                    "object_type": object_type,
                     "manifest": manifest,
                     "next_step": f"cd {extract_path}",
                 }

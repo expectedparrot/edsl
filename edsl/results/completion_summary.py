@@ -17,6 +17,9 @@ def completion_summary(results) -> dict:
         "answers_validated": 0,
         "answered_interviews": 0,
         "truncated_responses": 0,
+        "empty_answers": 0,
+        "reasoning_only_responses": 0,
+        "blocked_responses": 0,
         "failed_interviews": 0,
         "placeholder_rows": 0,
         "unsuccessful_interviews": 0,
@@ -53,6 +56,13 @@ def completion_summary(results) -> dict:
             counts["answers_produced"] += int(present)
             counts["answers_validated"] += int(present and validated is True)
             counts["truncated_responses"] += int(bool(metadata.get("truncated")))
+            counts["empty_answers"] += int(
+                isinstance(answers.get(name), str) and not answers[name].strip()
+            )
+            counts["reasoning_only_responses"] += int(
+                bool(metadata.get("reasoning_only"))
+            )
+            counts["blocked_responses"] += int(bool(metadata.get("refusal_or_block")))
             failed = failed or bool(metadata.get("failure")) or validated is False
             evidence = evidence or bool(metadata) or provider_response is not None
         counts["failed_interviews"] += int(failed)
