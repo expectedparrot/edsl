@@ -63,3 +63,22 @@ def test_only_report_metadata_for_the_loaded_distribution(tmp_path, monkeypatch)
     assert install_info._revision(tmp_path / "shadow" / "edsl") is None
     dist.metadata = '{"vcs_info":{"vcs":"git","commit_id":"untrusted value"}}'
     assert install_info._revision(package) is None
+
+
+def test_revision_ignores_another_repositories_git_environment(tmp_path, monkeypatch):
+    def repo(name):
+        root = tmp_path / name
+        root.mkdir()
+        subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "--allow-empty", "-m", name],
+                       check=True, capture_output=True)
+        return root, subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+
+    package_root, expected = repo("edsl-checkout")
+    other, other_revision = repo("other-checkout")
+    assert expected != other_revision
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    assert install_info._revision(package_root / "edsl") == expected

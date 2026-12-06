@@ -1,6 +1,7 @@
 """Describe the interpreter and EDSL source used by the running CLI."""
 
 import json
+import os
 import platform
 import re
 import shutil
@@ -16,6 +17,9 @@ def _revision(package):
         try:
             return subprocess.check_output(
                 ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
+                # A hook or another package can export repository overrides.
+                # Identify this checkout independently of those inherited values.
+                env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=2,
