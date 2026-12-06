@@ -1,12 +1,14 @@
 ---
 name: edsl-agent-lists
-description: Build and import AgentLists, draw random samples without replacement from a roster, and check recruitment quotas across traits.
+description: Build and import AgentLists, create matched persona variants, draw random samples without replacement from a roster, and check recruitment quotas across traits.
 tags: [edsl, reference]
 ---
 
 # EDSL AgentList
 
 To revise one item in a saved list, run `ep agents edit-item agents.ep --index 0 --patch '{"traits":{"city":"Boston"}}'`. Use `--insert` to append or insert an item and `--remove --index N` to delete one. Add `--output revised.ep` to keep the original.
+
+For matched personas, use `ep agents variants panel.ep --name 007 --variant '{"name":"007-night","traits":{"shift":"night"}}' -o study.ep`. Repeat `--variant` in one command to append several copies of that same respondent. Each keeps all other stored traits, instructions, codebook, categories and presentation template. Use `--index` for unnamed respondents or duplicate names.
 
 Use `AgentList` to represent respondent personas or other agents in EDSL. Construct from `Agent` instances or use `ep agents create` for CSV and Excel inputs. Pass shared interview directions with `--instructions`, using inline text or a UTF-8 file. For a panel with a requested speaking style, check `respondent_instructions.custom_count` in the creation receipt. Each person’s traits can describe their circumstances. See the [construction guide](references/construction.md).
 
