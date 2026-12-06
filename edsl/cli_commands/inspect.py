@@ -221,12 +221,17 @@ def register(app: click.Group) -> None:
                 local_target = f"./{target}" if target.startswith("-") else target
                 revision_args = ["--ref", obj.git.commit] if ref is not None else []
                 review = shlex.join(["ep", "results", "review", local_target, *revision_args])
-                commands = {"review": review}
+                commands = {"review": review, **data.pop("commands", {})}
                 prompts = _recorded_prompts_command(
                     local_target, data["columns"], obj.git.commit if ref is not None else None, sample
                 )
                 if prompts:
                     commands["inspect_recorded_prompts"] = prompts
+                from .results_rate import offered_rate_command
+
+                offer_rates = offered_rate_command(obj, local_target) if ref is None else None
+                if offer_rates:
+                    commands["choice_rates_among_offered"] = offer_rates
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
                     "commands": commands,

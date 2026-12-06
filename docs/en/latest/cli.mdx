@@ -1067,6 +1067,57 @@ has a numeric zero. Repeat `--group-by` to report joint groups.
 ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region --output recommendation.csv
 ```
 
+For a table covering the entire menu, read the options from the questionnaire
+saved with Results. Each group gets one row per option in questionnaire order,
+including choices nobody selected. Reuse the same command when a later survey
+adds a choice or renames one.
+
+```bash
+ep results rate results.ep --column answer.services --all-options --group-by agent.branch -o services.csv
+```
+
+This report uses the number of non-null answers in the group as its denominator.
+It covers a fixed menu of single-choice or checkbox options. For a menu
+generated from a scenario or a previous answer, pass the resolved labels with
+`--value` or `--value-json`.
+
+To include eligible people who skipped the choice, use `--denominator filtered`.
+Define eligibility and the interview to count in `--filter`. Each retained Results
+row contributes once, so a panel with repeat interviews needs an iteration filter
+to report only first interviews. Without a filter, every saved row counts.
+
+```bash
+ep results rate pilot.ep --column answer.booking --all-options --denominator filtered \
+  --filter "iteration.iteration == 0 and answer.eligible == 'Yes'" --group-by scenario.invitation \
+  --report-column scenario.invitation arm --report-column value option --report-column matched readers \
+  --report-column total eligible --report-column percent percent -o booking.csv
+```
+
+If five eligible readers received a letter, four answered and three chose Morning,
+`--denominator filtered` reports 60% (3/5). The default `--denominator answered`
+reports 75% (3/4). With `--weight`, every retained row needs a finite nonnegative
+weight for the filtered denominator. Use `total_weight` to export its sum. A group
+with eligible rows and no answers has 0% for every choice when its base is positive.
+
+If each respondent saw a different menu, use the recorded offers for each choice:
+
+```bash
+ep results rate clinic.ep --column answer.repairs --all-options --among-offered -o demand.csv \
+  --report-column value Repair --report-column offered "Offered to respondents" \
+  --report-column matched Requested --report-column percent Percent
+```
+
+A respondent qualifies if the display was confirmed, they submitted an answer, and
+Results records their displayed menu. An empty submitted checklist counts toward
+each repair shown. If six visitors qualify, three saw Handle, and two chose it,
+Handle's rate is 2/3. A choice with zero offers has a blank percentage.
+The JSON receipt reports `eligible_rows` and `excluded_rows` after filtering.
+For a saved Results file, `ep inspect` suggests a runnable example when it finds a recorded menu.
+This uses recorded human menus or captured model presentations. A questionnaire
+menu or planned shuffle alone cannot establish that a visitor saw those choices.
+With weights, the denominator is `offered_weight` for each choice. A selected
+answer outside the recorded menu raises a validation error so you can inspect the row.
+
 To deliver selected columns with reader-facing headings, repeat
 `--report-column FIELD HEADING` in the desired CSV order, for example
 `--report-column scenario.region Region --report-column answered Replies --report-column percent "Approval (%)"`.
