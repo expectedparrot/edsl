@@ -16,8 +16,6 @@ from itertools import permutations
 import pytest
 
 from edsl import Model, QuestionFreeText, Survey
-from edsl.runner.service import JobService
-from edsl.runner.storage import InMemoryStorage
 from edsl.surveys.base import EndOfSurvey
 from edsl.surveys.dag.execution import execution_dependencies
 from edsl.surveys.exceptions import SurveyError
@@ -56,14 +54,10 @@ def shown(result):
 
 
 def drawn_orders(survey, draws=96):
-    service = JobService(InMemoryStorage())
-    orders = set()
-    for seed in range(draws):
-        order = service._realize_question_order(
-            survey, survey.questions, {(0, 0, 0): seed}, (0, 0, 0)
-        )[0]
-        orders.add(tuple(order))
-    return orders
+    return {
+        tuple(survey.draw_question_plan(order_seed=seed)["order"])
+        for seed in range(draws)
+    }
 
 
 # The three ways to randomize, each over block A.
