@@ -101,7 +101,8 @@ def test_preview_lists_every_worksheet_and_can_select_beyond_the_default_page(tm
     assert selected["sheets"] == [{"name": "Stop 10", "headers": ["late"], "sample": []}]
 
 
-def test_excel_badge_padding_precedes_uniqueness_and_preserves_traits(tmp_path):
+@pytest.mark.parametrize("name_field", ["Badge", "badge"])
+def test_excel_badge_padding_precedes_uniqueness_and_preserves_traits(tmp_path, name_field):
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.title = "Staff"
@@ -113,7 +114,7 @@ def test_excel_badge_padding_precedes_uniqueness_and_preserves_traits(tmp_path):
     book.save(source)
     path = tmp_path / "north.ep"
     args = ["agents", "create", "--from-xlsx", str(source), "--sheet", "staff",
-            "--name-field", "Badge", "--excel-name-padding", "--require-unique-names"]
+            "--name-field", name_field, "--excel-name-padding", "--require-unique-names"]
     runner = CliRunner()
     result = runner.invoke(app, args + ["--output", str(path)])
     assert result.exit_code == 0, result.output

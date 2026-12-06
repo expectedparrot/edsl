@@ -27,6 +27,13 @@ def read_excel_name_padding(agents, path, sheet, field, *, apply):
         ws = worksheets[sheet.lower()] if sheet else book.worksheets[0]
         ws.reset_dimensions()  # Match pandas when the file declares a stale used range.
         headers = next(ws.values, ())
+        if field not in headers:
+            # AgentList imports accept both source headers and normalized keys.
+            # Use the same mapping, including suffixes for colliding names.
+            from edsl.scenarios.scenario_snakifier import ScenarioSnakifier
+
+            mapping = ScenarioSnakifier([dict.fromkeys(h for h in headers if isinstance(h, str))]).create_key_mapping()
+            field = next((original for original, normalized in mapping.items() if normalized == field), field)
         if headers.count(field) != 1:
             if apply:
                 error(
