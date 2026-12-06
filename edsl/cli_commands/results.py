@@ -11,7 +11,7 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output, write_json_rows
 
 
 def _validate_sheet_name(name):
@@ -114,17 +114,6 @@ def _write_question_costs(path, grouped, report_column):
                             for metric, value in metrics.items()})
             writer.writerow([row[field] for field, _ in layout])
     return {"path": str(path), "row_count": len(grouped), "columns": headings}
-
-
-def _write_json_lines(path, rows):
-    with path.open("w", newline="\n", encoding="utf-8") as stream:
-        for index, row in enumerate(rows, 1):
-            try:
-                line = json.dumps(row, ensure_ascii=False, allow_nan=False)
-            except (TypeError, ValueError) as exc:
-                error("VALIDATION_ERROR", f"Selected row {index} cannot be written as JSON Lines: {exc}",
-                      "Select JSON-compatible values, including finite numbers.", exit_code=EXIT_VALIDATION)
-            stream.write(line + "\n")
 
 
 def _bounded(value, text_chars: int):
@@ -675,7 +664,7 @@ def register(results_group: click.Group) -> None:
                         _write_csv_rows(stream, names, rows)
                 elif export_format == "jsonl":
                     with private_output(path) as temporary:
-                        _write_json_lines(temporary, rows)
+                        write_json_rows(temporary, rows, lines=True)
                 else:
                     path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
             report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
