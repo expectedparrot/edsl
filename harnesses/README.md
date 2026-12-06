@@ -23,6 +23,7 @@ saved responses. The experimental adapters currently cover:
 | OpenCode | Native terminal dialogs | Server and TUI plugins |
 | Claude Code | Native MCP forms | Hooks collect after `ep ask` |
 | Codex | Native MCP choices, text and boolean fields | Explicit survey/resume tools; [local launcher](../edsl/harnesses/codex/README.md) |
+| Antigravity CLI | Built-in native questions verified; external MCP forms cancel before display in 1.5.25 | [Prototype and reproduction](../edsl/harnesses/antigravity/README.md); **not ready for use** |
 
 Codex's local launcher is currently separate from `install.sh`. It uses native
 True/False fields for checkbox options because the terminal renderer does not
