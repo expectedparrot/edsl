@@ -1,6 +1,7 @@
 """Edit real local packages through the same commands a coding agent runs."""
 
 import json
+import pytest
 
 from click.testing import CliRunner
 
@@ -644,3 +645,29 @@ def test_option_wording_preserves_literals_whitespace_and_local_bindings():
             assert item["question_text"] == original
     assert items[0]["question_text"].count("'Counter'") == 2 and items[0]["question_text"].endswith("\n")
     assert "y.answer == 'Counter'" in items[1]["question_text"]
+
+
+@pytest.mark.parametrize("operand", ["picks|list", "picks[:2]", "picks.copy()"])
+def test_rename_option_warns_for_transformed_aliases(operand):
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    text = "{% set picks = channels.answer %}{{ 'Call' in " + operand + " }}"
+    item = {"question_name": "followup", "question_text": text}
+    changes, pending = rename_option_wording([item], "channels", "Call", "Phone", checkbox=True)
+    assert not changes and item["question_text"] == text
+    assert pending == [{"item": "followup", "field": "question_text", "line": 1,
+                        "reason": "possible_alias_comparison"}]
+
+
+def test_rename_option_warns_for_escaped_old_label_in_computed_rule():
+    from edsl.cli_commands.survey_edits import rename_option
+
+    old = "C:" + chr(92) + "Desk"
+    survey = Survey([
+        QuestionMultipleChoice(question_name="pickup", question_text="Where?", question_options=[old, "Other"]),
+        QuestionFreeText(question_name="followup", question_text="Why?"),
+    ])
+    expression = "{{ pickup.answer }}.strip() == " + repr(old)
+    survey.add_skip_rule("followup", expression)
+    _, receipt = rename_option(survey, "pickup", old, "Desk")
+    assert [entry["expression"] for entry in receipt["rules_to_review"]] == [expression]

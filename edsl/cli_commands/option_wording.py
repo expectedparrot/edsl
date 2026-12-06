@@ -22,6 +22,11 @@ def _reads_answer(expression, name):
                (expression, *expression.find_all((nodes.Getattr, nodes.Getitem))))
 
 
+def _reads_alias(expression, aliases):
+    return any(isinstance(node, nodes.Name) and node.name in aliases
+               for node in (expression, *expression.find_all(nodes.Name)))
+
+
 def _contains_label(expression, label):
     return any(isinstance(node, nodes.Const) and node.value == label
                for node in (expression, *expression.find_all(nodes.Const)))
@@ -158,8 +163,8 @@ def rename_option_wording(items, question, label, new, *, checkbox):
                     if ((_reads_answer(left, question) and _contains_label(right, label))
                             or (_reads_answer(right, question) and _contains_label(left, label))):
                         findings_by_line[comparison.lineno] = "answer_label_comparison"
-                    elif ((isinstance(left, nodes.Name) and left.name in aliases and _contains_label(right, label))
-                          or (isinstance(right, nodes.Name) and right.name in aliases and _contains_label(left, label))):
+                    elif ((_reads_alias(left, aliases) and _contains_label(right, label))
+                          or (_reads_alias(right, aliases) and _contains_label(left, label))):
                         findings_by_line.setdefault(comparison.lineno, "possible_alias_comparison")
                     left = right
             findings.extend({**location, "line": line, "reason": reason}

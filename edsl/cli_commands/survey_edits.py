@@ -81,13 +81,12 @@ def rename_option(survey, name, old, new):
         if updated != previous:
             rule["expression"] = updated
             changed.append({**location, "previous": previous, "expression": updated})
-        if old in updated:
-            nodes = list(ast.walk(ast.parse(updated, mode="eval")))
-            references_question = name in rule.get("question_name_to_index", {}) or any(
-                isinstance(node, ast.Name) and node.id == name for node in nodes
-            )
-            if references_question and any(isinstance(node, ast.Constant) and node.value == old for node in nodes):
-                review.append({**location, "expression": updated})
+        nodes = list(ast.walk(ast.parse(updated, mode="eval")))
+        references_question = name in rule.get("question_name_to_index", {}) or any(
+            isinstance(node, ast.Name) and node.id == name for node in nodes
+        )
+        if references_question and any(isinstance(node, ast.Constant) and node.value == old for node in nodes):
+            review.append({**location, "expression": updated})
     wording, pending = rename_option_wording(data["questions"], name, old, new,
                                             checkbox=question.question_type == "checkbox")
     edited_texts = {entry["item"] for entry in wording if entry["field"] == "question_text"}
