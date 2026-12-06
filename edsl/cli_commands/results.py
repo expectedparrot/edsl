@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import sys
 from functools import wraps
 from pathlib import Path
 
 import click
+from edsl._persona_aliases import stored_column_name
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output, write_json_rows
 
 
 def _validate_sheet_name(name):
@@ -26,7 +28,7 @@ def _validate_sheet_name(name):
 
 
 def _sheet_titles(results, filtered, field):
-    if field not in results.columns:
+    if stored_column_name(field) not in results.columns:
         error("USAGE_ERROR", f"Unknown worksheet grouping column: {field}.",
               "Use a fully qualified column from ep results columns.", exit_code=EXIT_USAGE)
     values = filtered.select(field).to_list() if filtered else []
@@ -76,15 +78,43 @@ def _export_labels(columns, headers):
     return labels
 
 
-def _write_json_lines(path, rows):
-    with path.open("w", newline="\n", encoding="utf-8") as stream:
-        for index, row in enumerate(rows, 1):
-            try:
-                line = json.dumps(row, ensure_ascii=False, allow_nan=False)
-            except (TypeError, ValueError) as exc:
-                error("VALIDATION_ERROR", f"Selected row {index} cannot be written as JSON Lines: {exc}",
-                      "Select JSON-compatible values, including finite numbers.", exit_code=EXIT_VALIDATION)
-            stream.write(line + "\n")
+def _write_csv_rows(stream, fields, rows):
+    writer = csv.DictWriter(stream, fieldnames=fields)
+    writer.writeheader()
+    for row_number, row in enumerate(rows, start=1):
+        cells = {}
+        for field, value in row.items():
+            if isinstance(value, (list, tuple, dict)):
+                try:
+                    value = json.dumps(value, ensure_ascii=False, allow_nan=False)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot encode CSV field {field!r} in data row {row_number} as JSON: {exc}"
+                    ) from exc
+            cells[field] = value
+        writer.writerow(cells)
+
+
+def _write_question_costs(path, grouped, report_column):
+    fields = ["question", *(f"{status}_{metric}" for status in ("fresh", "cached", "unknown")
+                             for metric in ("recorded_usd", "priced", "unpriced"))]
+    layout = report_column or [(field, field) for field in fields]
+    headings = [heading.strip() for _, heading in layout]
+    if (any(field not in fields for field, _ in layout) or not all(headings)
+            or len(set(headings)) != len(headings)):
+        error("USAGE_ERROR", f"Choose fields from {fields} and give each a distinct nonblank heading.",
+              exit_code=EXIT_USAGE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with private_output(path) as temporary, temporary.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(headings)
+        for question, groups in grouped.items():
+            row = {"question": question}
+            for status, metrics in groups.items():
+                row.update({f"{status}_{metric}": format(value, ".15g") if metric == "recorded_usd" else value
+                            for metric, value in metrics.items()})
+            writer.writerow([row[field] for field, _ in layout])
+    return {"path": str(path), "row_count": len(grouped), "columns": headings}
 
 
 def _bounded(value, text_chars: int):
@@ -164,7 +194,7 @@ def _review(
     if len(group_by) > 2:
         error("USAGE_ERROR", "Review supports at most two grouping columns.",
               "Use one or two distinct --group-by fields.", exit_code=EXIT_USAGE)
-    unknown = [field for field in group_by if field not in columns]
+    unknown = [field for field in group_by if stored_column_name(field) not in columns]
     if unknown:
         error("USAGE_ERROR", f"Unknown grouping columns: {', '.join(unknown)}.",
               "Run ep results columns --file FILE to see the qualified names.", exit_code=EXIT_USAGE)
@@ -371,6 +401,14 @@ def register(results_group: click.Group) -> None:
 
     results_group.add_command(outcomes)
 
+    from .interview_turns import interview_turns
+
+    results_group.add_command(interview_turns)
+
+    from .results_event_summary import event_summary
+
+    results_group.add_command(event_summary)
+
     from .results_sql import results_sql
 
     results_group.add_command(results_sql)
@@ -457,7 +495,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--order_by", default=None, help="Sort by column.")
     @click.option("--csv", "as_csv", is_flag=True, default=False, help="Output as CSV.")
     @click.option("--limit", default=None, type=int, help="Max rows.")
-    def results_select(file_path, column, filter_expr, order_by, as_csv, limit):
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_select(file_path, column, filter_expr, order_by, as_csv, limit, ref):
         """Extract columns from a Results file with optional filtering.
 
         \b
@@ -471,7 +510,7 @@ def register(results_group: click.Group) -> None:
         See ep skills show edsl-results-validation --reference references/item-completion.md.
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
         except Exception as e:
             error("VALIDATION_ERROR", f"Failed to load Results: {e}", exit_code=EXIT_ERROR)
 
@@ -483,18 +522,14 @@ def register(results_group: click.Group) -> None:
                 rows = rows[:limit]
 
             if as_csv:
-                import csv as csv_mod
-                import io
-
-                buffer = io.StringIO()
-                writer = csv_mod.DictWriter(buffer, fieldnames=list(dict.fromkeys(dataset.keys())))
-                writer.writeheader()
-                writer.writerows(rows)
+                buffer = io.StringIO(newline="")
+                _write_csv_rows(buffer, list(dict.fromkeys(dataset.keys())), rows)
                 sys.stdout.write(buffer.getvalue())
                 return
 
             warnings = []
-            if ("agent.agent_name" in dataset.keys() and "agent.name" not in dataset.keys()
+            source_columns = {stored_column_name(key) for key in dataset.keys()}
+            if ("agent.agent_name" in source_columns and "agent.name" not in source_columns
                     and any(row.agent.name is None for row in results_obj)):
                 warnings.append("This file contains unnamed agents. agent.agent_name includes generated display labels. Select agent.name for saved names and nulls.")
             output({"data": rows}, warnings=warnings)
@@ -544,7 +579,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+    @click.option("--ref", help="Export a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, ref):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
@@ -581,7 +617,7 @@ def register(results_group: click.Group) -> None:
             if (sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
                 error("USAGE_ERROR", "--sheet-name and --sheet-by apply to Excel workbooks.",
                       "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
-            results_obj = load_results_object(file_path, sync_coop=False)
+            results_obj = load_results_object(file_path, sync_coop=False, ref=ref)
             if sheet_name is not None and sheet_by is not None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
@@ -630,13 +666,11 @@ def register(results_group: click.Group) -> None:
                     for row in dataset.iter_dicts(remove_prefix=False)
                 )
                 if export_format == "csv":
-                    with path.open("w", newline="", encoding="utf-8") as stream:
-                        writer = csv.DictWriter(stream, fieldnames=names)
-                        writer.writeheader()
-                        writer.writerows(rows)
+                    with private_output(path) as temporary, temporary.open("w", newline="", encoding="utf-8") as stream:
+                        _write_csv_rows(stream, names, rows)
                 elif export_format == "jsonl":
                     with private_output(path) as temporary:
-                        _write_json_lines(temporary, rows)
+                        write_json_rows(temporary, rows, lines=True)
                 else:
                     path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
             report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
@@ -701,9 +735,10 @@ def register(results_group: click.Group) -> None:
         "--group-by", multiple=True,
         help="Group counts and numeric means by a field. Supply two fields for separate and joint breakdowns.",
     )
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
     def results_review(
         file_path, requested_columns, max_rows, max_columns, max_values, text_chars,
-        group_by,
+        group_by, ref,
     ):
         """Return bounded, agent-oriented diagnostics for a Results file.
 
@@ -720,7 +755,7 @@ def register(results_group: click.Group) -> None:
           ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
             output(_review(
                 results_obj, max_rows=max_rows, max_columns=max_columns,
                 max_values=max_values, text_chars=text_chars,
@@ -801,13 +836,19 @@ def register(results_group: click.Group) -> None:
     @_results_input()
     @click.option("--issue-limit", type=click.IntRange(min=0), default=10, show_default=True,
                   help="Maximum number of responses with missing prices or unknown cache status to list.")
-    def results_cost(file_path, issue_limit):
-        """Show recorded model costs for fresh, cached, and unclassified responses.
+    @click.option("--by-question", is_flag=True, help="Break down recorded prices and reply counts for each question.")
+    @click.option("--output", "-o", "output_path", type=click.Path(path_type=Path), help="Write the per-question breakdown to CSV.")
+    @click.option("--report-column", multiple=True, nargs=2, metavar="FIELD HEADING",
+                  help="Select and rename a CSV field. Use question, or fresh/cached/unknown followed by "
+                       "_recorded_usd, _priced or _unpriced. Repeat in output order.")
+    def results_cost(file_path, issue_limit, by_question, output_path, report_column):
+        """Show fresh, cached and unclassified model costs overall or by question.
 
         \b
         Examples:
           ep inspect source-results.json --save results.ep
           ep results cost results.ep --issue-limit 20
+          ep results cost results.ep --by-question --output costs.csv --report-column question Question --report-column fresh_recorded_usd "Known new USD"
           ep costs log --output costs.jsonl --actual-from results.ep
         """
         try:
@@ -815,8 +856,14 @@ def register(results_group: click.Group) -> None:
             from edsl.results.cost_reconciliation import recorded_costs
             from edsl.results.job_cost_calculator import JobCostCalculator
 
+            if report_column and not output_path:
+                error("USAGE_ERROR", "Supply --output FILE.csv to label the per-question report.", exit_code=EXIT_USAGE)
+            if output_path and (output_path.suffix.lower() != ".csv" or output_path.resolve() == Path(file_path).resolve()):
+                error("USAGE_ERROR", "Choose a separate .csv file for --output.", exit_code=EXIT_USAGE)
             results_obj = load_results_object(file_path, sync_coop=False)
-            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(issue_limit)
+            evidence = JobCostCalculator(results_obj).recorded_cost_evidence(
+                issue_limit, by_question=by_question or output_path is not None
+            )
             report = recorded_costs(results_obj)
             cost = results_obj.compute_job_cost()
             messages = []
@@ -840,6 +887,8 @@ def register(results_group: click.Group) -> None:
             warnings = (
                 [{"code": "INCOMPLETE_COST_METADATA", "message": " ".join(messages)}] if messages else []
             )
+            if output_path:
+                evidence["saved"] = _write_question_costs(output_path, evidence.pop("by_question"), report_column)
             output({"cost": cost if math.isfinite(cost) else None, **evidence, **report}, warnings=warnings)
         except SystemExit:
             raise

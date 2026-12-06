@@ -945,7 +945,7 @@ class TestObjectTransformCli:
             assert data["agents_not_shown"] == 2 - min(count, 2)
             if count == 1:
                 assert data["panel_variation"] == {
-                    "varying_fields": ["instruction", "codebook"],
+                    "varying_fields": ["instruction", "codebook", "traits_presentation_template"],
                     "scope": "all agents",
                     "inspect_all": "--sample 2",
                 }
@@ -956,7 +956,31 @@ class TestObjectTransformCli:
                 assert row["name"] == agent.name and row["traits"] == agent.traits
                 assert row["instruction"] == agent.instruction
                 assert row["instruction_source"] == ("explicit" if agent.set_instructions else "default")
+                assert row["traits_presentation_template"] == agent.traits_presentation_template
                 assert row["codebook"] == agent.codebook
+
+    def test_inspect_detects_presentation_difference_beyond_the_sample(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        templates = ["Station {{ station }}."] * 3 + ["Contact {{ relief }}."]
+        panel = AgentList([
+            Agent(name=f"H{index}", traits={"station": "Pier", "relief": "Desk"},
+                  traits_presentation_template=template)
+            for index, template in enumerate(templates)
+        ])
+        source = tmp_path / "staff.ep"
+        panel.git.save(source, sync_coop=False)
+
+        def inspect(*args):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(source), *args])
+            assert result.exit_code == 0, result.output
+            return json.loads(result.stdout)["data"]
+
+        short = inspect()
+        assert short["sample_count"] == 3
+        assert short["panel_variation"]["varying_fields"] == ["traits_presentation_template"]
+        rows = inspect("--sample", "4")["sample"]
+        assert [row["traits_presentation_template"] for row in rows] == templates
 
     def test_inspect_dynamic_agent_reads_static_traits(self):
         from edsl import Agent, AgentList
@@ -3189,6 +3213,38 @@ class TestBalanceAlert:
         assert out["error"]["code"] == "AUTH_REQUIRED"
 
 
+def test_edit_pushes_local_content_without_prompting(tmp_path, monkeypatch):
+    from edsl import Survey
+    from edsl.cli_commands import edit
+    from edsl.coop import Coop
+    from requests import Response
+
+    path = tmp_path / "local.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    load = edit.load_git_object
+    def load_local(path, *, sync_coop):
+        assert sync_coop is False
+        return load(path, sync_coop=sync_coop)
+
+    def push(accessor, **kwargs):
+        print("Server diagnostic")
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"
+        response._content = b'{"detail":"The API key you provided is invalid"}'
+        Coop()._resolve_server_response(response)
+
+    monkeypatch.setattr(edit, "load_git_object", load_local)
+    monkeypatch.setattr(type(survey.git), "coop_push", push)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unexpected update prompt"))
+    monkeypatch.setattr(Coop, "_poll_for_api_key", lambda *args: pytest.fail("Unexpected browser login"))
+    response = CliRunner().invoke(cli_module.app, ["edit", str(path), "--no-browser"])
+    assert response.exit_code == 6, response.output
+    assert "API key" in json.loads(response.stdout)["error"]["message"]
+    assert "Server diagnostic" in response.stderr
+
+
 class TestCredits:
     def test_credits_returns_url_without_browser(self):
         result = CliRunner().invoke(cli_module.app, ["credits", "--no-browser"])
@@ -3399,20 +3455,9 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
-        assert out["data"]["commands"] == [
-            "build",
-            "edit",
-            "set-treatment-assignment",
-            "list",
-            "status",
-            "wait",
-            "results",
-            "errors",
-            "manifest",
-            "page",
-            "cancel",
-            "cost",
-        ]
+        commands = out["data"]["commands"]
+        assert commands == sorted(cli_module.jobs.commands)
+        assert {"build", "status", "variants", "compare-assignments"}.issubset(commands)
 
     def test_jobs_set_treatment_assignment_and_clear(self, tmp_path):
         from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, ScenarioList, Survey
@@ -4032,6 +4077,7 @@ class TestHumanizeCli:
             "deliveries",
             "callbacks",
             "agent-list",
+            "persona-list",
             "agent-access",
             "schema",
             "css",
@@ -4411,7 +4457,9 @@ class TestHumanizeCli:
                         (None, ["fare"], []), (None, ["payment"], [])]
         assert layout["page_count"] == len(expected)
         assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
-        assert layout["assistant"] == {
+        assistant = layout["assistant"].copy()
+        assert "pages[].assistant" in assistant.pop("question_override_scope")
+        assert assistant == {
             "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
             "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
         }
@@ -10352,3 +10400,24 @@ class TestPull:
         out = json.loads(result.output)
         assert out["status"] == "error"
         assert out["error"]["code"] == "NO_REMOTE"
+
+
+@pytest.mark.parametrize("interactive,use_context", [(False, False), (True, True), (False, True)])
+def test_coop_login_respects_instance_and_context_settings(monkeypatch, interactive, use_context):
+    from contextlib import nullcontext
+    from requests import Response
+    from edsl.coop.coop import Coop, noninteractive_requests
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    def unexpected_login(*args, **kwargs):
+        pytest.fail("Noninteractive request attempted browser login")
+
+    monkeypatch.setattr(Coop, "_display_login_url", unexpected_login)
+    monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_login)
+    response = Response()
+    response.status_code = 401
+    response._content = b'{"detail":"The API key you provided is invalid"}'
+    client = Coop(interactive=interactive)
+    with noninteractive_requests() if use_context else nullcontext():
+        with pytest.raises(CoopServerResponseError, match="API key"):
+            client._resolve_server_response(response)

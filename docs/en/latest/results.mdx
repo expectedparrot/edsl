@@ -23,6 +23,61 @@ The counts contain one Clear and one Unclear answer for `short`, and two Clear a
 
 ## Select columns and retain provenance
 
+### Check answer health
+
+A completed run can contain blank answers, token-limited responses, or failures.
+Inspect each question without parsing provider-specific response objects:
+
+```python
+health = results.answer_health()  # a ScenarioList; no model calls
+health.select("result_index", "question_name", "model", "status",
+              "answer_present", "finish_reason", "generated_token_count")
+results.completion_summary()
+```
+
+The report includes every question in each result, including missing and known
+skipped questions. Join it to the original Results by zero-based `result_index`
+and `question_name`. `status` is one of `answered`, `empty`, `reasoning_only`,
+`truncated`, `blocked`, `failed`, `tool_call`, `incomplete`, or `missing`; known
+skipped questions use `skipped`. Failure takes precedence over other response
+states, but independent flags retain the evidence (for example, a failed
+reasoning-only response can also have `possibly_truncated=True`).
+
+| Field | Meaning |
+| --- | --- |
+| `answer_present` | A non-null answer was recorded; a string must contain non-whitespace text. Zero, false, and empty structured containers are valid recorded values. |
+| `empty_answer` | The recorded answer is an empty or whitespace-only string. A missing/null answer is different. |
+| `validated` | Recorded question-schema validation outcome, or `None` if unavailable. |
+| `question_presented` | Saved human-survey presentation evidence, or `None` if unknown. An explicit `False` identifies a known skip; missing presentation evidence does not. |
+| `finish_reason` | Normalized termination: `stop`, `length`, `content_filter`, `tool_call`, `incomplete`, `error`, or `unknown`. |
+| `provider_finish_reason`, `provider_status`, `incomplete_reason`, `block_reason` | Original provider evidence when supplied. |
+| `generated_token_count` | Provider-reported completion tokens, including reasoning tokens. `None` means unavailable; it is never estimated from string length. |
+| `possibly_truncated` | `True` for a reported token limit, `False` when a recognized response has no token-limit signal, or `None` without response evidence. This does not guess from punctuation or try to parse JSON in free text. |
+| `reasoning_only` | Reasoning evidence was returned without visible answer text. |
+| `exception_or_refusal`, `failure` | Recorded execution/validation failure or provider refusal/block, with failure details when available. |
+| `provider_calls_attempted` | Recorded call count, including retries; `None` for unknown history. A cache hit makes no new provider call. |
+
+`answered` means an answer exists, not that it is correct or satisfies an
+application-specific format. For a review that requires nonempty text, callers
+can require `status == "answered"` and then validate the requested format
+themselves. Empty free-text answers remain allowed by the question schema;
+reporting does not silently change validation or retry the study.
+
+`completion_summary()` also counts `empty_answers`, `reasoning_only_responses`,
+and `blocked_responses` alongside existing truncation and failure counts. These
+counts describe different dimensions and can overlap. Execution success and
+answer usability remain separate.
+
+New runs retain normalized provider fields in
+`raw_model_response.<question>_response_metadata`. Its existing `finish_reason`
+field remains the original provider value; `normalized_finish_reason` holds the
+normalized value. `answer_health()` can reconstruct these diagnostics from older
+saved raw responses, including `.ep`, JSON, and JSONL Results, without modifying
+the saved data. Missing evidence stays unknown. OpenAI Chat/Responses, Anthropic
+Messages, Gemini, and Bedrock Converse response formats are recognized.
+
+### Select study columns
+
 Use `results.columns` to inspect available columns. The part before the dot tells you where a value came from:
 
 | Column in this example | What it tells you |
@@ -35,6 +90,10 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 | `agent.agent_name` | The display name, including a generated label for an unnamed agent. |
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
+
+Use `results.select("persona.age")` to read the saved `agent.age` values into a Dataset column labeled `persona.age`. The same prefix works with wildcards such as `persona.*` and with Results saved by earlier EDSL versions. `results.columns` lists the stored `agent.*` names.
+
+When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
 
 Randomized surveys expose versioned `randomization.*` provenance in each result,
 including the assignment and unit, realized option and matrix row orders,
@@ -156,6 +215,18 @@ results.tally("scenario.condition", "answer.clarity")
 ```
 
 `results.rename("clarity", "message_clarity")` returns Results with the answer column renamed. `sample(n=2, seed="review")` and `shuffle(seed="review")` return new Results collections; sampling is without replacement by default. `results.bucket_by("scenario.condition")` returns a dictionary mapping group-key tuples to lists of Result records. `results.sql(query)` runs a query over a table named `self`; `remove_prefix=False` retains qualified column names, which need quoting in SQL.
+
+## Export participant quotes for qualitative coding
+
+To make a coding sheet from one saved QuestionInterview, name the question and the participant identifier in your Results.
+
+```bash
+ep results interview-turns interviews.ep --question debrief --id agent.participant_id --role respondent -o quotes.csv
+```
+
+The CSV contains Participant, Turn, and Quote in the original interview order. Turn is one-based and includes both speakers, so the respondent's first reply may be turn 2. Paragraphs within a reply share one CSV cell. Use `--id-heading Rider` to relabel Participant or `--role interviewer` to export the interviewer's side. Each Results row starts its own turn numbering.
+
+The JSON receipt counts exported turns, distinct contributing identifiers and all distinct identifiers in the Results, including participants whose interview was skipped. For a report with five replies from three of five participants, these counts are 5, 3 and 5 respectively.
 
 ## Inspect individual interviews
 

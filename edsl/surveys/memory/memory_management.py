@@ -14,11 +14,16 @@ class MemoryManagement:
         """Set memory plan based on a provided function determining prior questions.
         :param prior_questions_func: A function that takes an index and returns a list of prior questions.
         """
+        from .memory_plan import MemoryPlan
+
+        replacement = MemoryPlan(self.survey)
         for i, question_name in enumerate(self.survey.question_names):
-            self.survey.memory_plan.add_memory_collection(
+            replacement.add_memory_collection(
                 focal_question=question_name,
                 prior_questions=prior_questions_func(i),
             )
+        # Keep existing references to the plan valid and publish only after validation.
+        self.survey.memory_plan.data = replacement.data
 
     def add_targeted_memory(
         self,

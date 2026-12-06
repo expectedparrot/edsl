@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from click.testing import CliRunner
 
 from edsl import Agent, AgentList, Jobs, Model, ModelList, QuestionFreeText, ScenarioList, Survey
@@ -63,9 +64,130 @@ def test_unmatched_and_ambiguous_keys_report_all_affected_rows_before_write(tmp_
     assert out.read_bytes() == b"previous"
 
 
-def test_matches_agent_name_and_uses_default_model(tmp_path):
+@pytest.mark.parametrize("flag,field", [
+    ("--match-agents-scenarios", "agent.name"),
+    ("--match-personas-scenarios", "persona.name"),
+])
+def test_matches_agent_name_and_uses_default_model(tmp_path, flag, field):
     args = save_inputs(tmp_path, [Agent(name="A"), Agent(name="B")], [{"owner": "B"}])
-    result = CliRunner().invoke(app, args + ["--match-agents-scenarios", "agent.name", "owner"])
+    result = CliRunner().invoke(app, args + [flag, field, "owner"])
     assert result.exit_code == 0, result.output
     job = Jobs.git.load(tmp_path / "study.ep", sync_coop=False)
     assert [i.agent.name for i in job.generate_interviews()] == ["B"]
+
+
+def test_compound_owner_survives_save_with_parallel_models(tmp_path):
+    roster = [
+        Agent(name="North short", traits={"office": "N", "desk": "07"}),
+        Agent(name="South", traits={"office": "S", "desk": "07"}),
+        Agent(name="North long", traits={"office": "N", "desk": "007"}),
+    ]
+    cases = [
+        {"office_id": office, "owner": desk, "ticket": ticket}
+        for ticket, (office, desk) in enumerate(
+            [("S", "07"), ("N", "007"), ("N", "07"), ("S", "07")]
+        )
+    ]
+    models = [Model("test"), Model("test", temperature=0.8)]
+    args = save_inputs(tmp_path, roster, cases, models) + [
+        "--match-agents-scenarios",
+        "office",
+        "office_id",
+        "--match-agents-scenarios",
+        "desk",
+        "owner",
+        "--expect-interviews",
+        "8",
+    ]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]["matching"]
+    assert receipt["field_pairs"] == [
+        {"agent_field": "office", "scenario_field": "office_id"},
+        {"agent_field": "desk", "scenario_field": "owner"},
+    ]
+    job = Jobs.git.load(tmp_path / "study.ep", sync_coop=False)
+    assert [
+        (i.scenario["ticket"], i.agent.name, i.model.parameters["temperature"])
+        for i in job.generate_interviews()
+    ] == [
+        (ticket, who, model.parameters["temperature"])
+        for ticket, who in enumerate(["South", "North long", "North short", "South"])
+        for model in models
+    ]
+
+
+def test_no_partial_owner_match_or_overwrite_on_compound_error(tmp_path):
+    roster = [
+        Agent(name=n, traits={"branch": b, "desk": d})
+        for n, b, d in [
+            ("Maya", "North", "007"),
+            ("Lee", "South", "07"),
+            ("Vic", "South", "07"),
+        ]
+    ]
+    cases = [
+        {
+            "id": "T42",
+            "target": "South",
+            "owner": "007",
+        },  # Only the last component matches Maya.
+        {"id": "T43", "target": "South", "owner": "07"},
+        {"id": "T50", "target": "North", "owner": []},
+    ]
+    args = save_inputs(tmp_path, roster, cases)
+    path = tmp_path / "study.ep"
+    path.write_bytes(b"previous")
+    result = CliRunner().invoke(
+        app,
+        args
+        + [
+            "--match-agents-scenarios",
+            "branch",
+            "target",
+            "--match-agents-scenarios",
+            "desk",
+            "owner",
+        ],
+    )
+    assert result.exit_code == 5, result.output
+    missing, ambiguous, invalid = json.loads(result.output)["error"]["details"]
+    assert missing["reason"] == "unmatched_owner" and missing["key_value"] == {
+        "target": "South",
+        "owner": "007",
+    }
+    assert missing["scenarios"] == [{"index": 0, "ids": {"id": "T42"}}]
+    assert ambiguous["reason"] == "ambiguous_owner"
+    assert [a["name"] for a in ambiguous["candidate_agents"]] == ["Lee", "Vic"]
+    assert invalid["reason"] == "invalid_scenario_key" and invalid["key_value"] == {
+        "target": "North",
+        "owner": None,
+    }
+    assert path.read_bytes() == b"previous"
+
+
+def test_matching_another_branch_cannot_pass_interview_count_check(tmp_path):
+    args = save_inputs(
+        tmp_path,
+        [Agent(name="Maya", traits={"branch": "North", "desk": "007"})],
+        [{"owner": "007", "target": "South", "id": "T42"}],
+    )
+    result = CliRunner().invoke(
+        app,
+        args
+        + [
+            "--match-agents-scenarios",
+            "branch",
+            "target",
+            "--match-agents-scenarios",
+            "desk",
+            "owner",
+            "--expect-interviews",
+            "1",
+        ],
+    )
+    assert result.exit_code == 5, result.output
+    (problem,) = json.loads(result.output)["error"]["details"]
+    assert problem["key_value"] == {"target": "South", "owner": "007"}
+    assert problem["scenarios"][0]["ids"] == {"id": "T42"}
+    assert not (tmp_path / "study.ep").exists()
