@@ -5310,6 +5310,12 @@ class Survey(Base):
             include_question_name=include_question_name,
         )
 
+    def to_offline_html(self, filename, *, survey_id=None, title=None, sync=False):
+        """Write a fieldwork app. Set sync=True to pair it with Coopr at export."""
+        from .offline.snapshot import export_html
+
+        return export_html(self, filename, survey_id=survey_id, title=title, sync=sync)
+
     def to_markdown(
         self,
         *,

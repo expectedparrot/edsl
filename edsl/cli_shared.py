@@ -335,7 +335,10 @@ def load_any_object(
 
 
 def load_openable_json(path: Path, *, preview: bool = False):
-    data = read_serialized_object(path)
+    return deserialize_openable_json(read_serialized_object(path), preview=preview)
+
+
+def deserialize_openable_json(data, *, preview=False):
     class_name = data.get("edsl_class_name", "")
     if class_name == "Survey":
         from edsl.surveys import Survey

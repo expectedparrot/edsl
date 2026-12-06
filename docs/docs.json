@@ -80,6 +80,8 @@
         "pages": [
           "en/latest/guides/human_studies",
           "en/latest/humanize",
+          "en/latest/guides/first_offline_survey",
+          "en/latest/offline_surveys",
           "en/latest/humanize_navigation",
           "en/latest/guides/human_interviews",
           "en/latest/prolific",

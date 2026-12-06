@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Inventory fieldworker JSON backups with ep surveys offline-inventory. To recover completed interviews, use ep surveys import-offline with the matching field page. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
@@ -15,6 +15,8 @@ For study design, instrument review, or analysis of existing responses, start wi
 `ep search "<decision or method>"`. Search before previewing rows if the method
 requires blind judgments. For a routine count, export, or question rename,
 go directly to the relevant CLI or skill.
+
+For fieldworker backups, run `ep surveys offline-inventory BACKUP.json ...` to get counts and questionnaire versions without reading individual answers. With the matching field page, use `ep surveys import-offline SURVEY.html BACKUP.json ... -o responses.ep --dry-run` to preview recovery.
 
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
