@@ -52,6 +52,12 @@ def _attachment_summary(file):
 
 def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
     """Expand the saved job once in its normal assignment and iteration order."""
+    job, interviews, count = load_assignment_schedule(jobs_path, iterations=iterations, skip_retry=skip_retry)
+    return job.survey, interviews, count
+
+
+def load_assignment_schedule(jobs_path, *, iterations=None, skip_retry=False):
+    """Load the source collections and the iterator over their realized schedule."""
     from edsl.jobs import Jobs
     from edsl.jobs.async_interview_runner import AsyncInterviewRunner
 
@@ -81,7 +87,7 @@ def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
             job.run_config.parameters.n = iterations
         planned_interviews = len(job) * job.run_config.parameters.n
     interviews = AsyncInterviewRunner(job, job.run_config)._expand_interviews()
-    return job.survey, interviews, planned_interviews
+    return job, interviews, planned_interviews
 
 
 def assigned_interview(jobs_path, interview_index, *, skip_retry=False):

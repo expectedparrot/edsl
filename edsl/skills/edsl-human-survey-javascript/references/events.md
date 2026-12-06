@@ -55,3 +55,28 @@ response (events can still arrive for up to an hour after a response completes).
 | `event_type` / `source` | Always `ep.log` / `author_script` for now |
 
 Order events within a session by `client_seq`, not by timestamp.
+
+## Join saved downloads to survey responses
+
+To count who logged a particular event, start with the saved response roster and full event downloads after fielding. This runs locally:
+
+```sh
+ep results event-summary responses.ep --events early.jsonl --events late.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+Report `observed` out of `eligible_responses` and give the `inconclusive` count. `distinct_events` counts repeated actions by the same person separately. The CSV records the count and finding for each response UUID. `no_recorded_event` requires complete session evidence across all supplied log records for that response. A full download matters because server session state describes the whole session even when only part of it was downloaded.
+
+For a custom local analysis, load each JSON Lines export directly alongside the human
+survey Results. Each event is a JSON object in the SQL column `record`.
+
+```sh
+ep results sql responses.ep --table early early.jsonl --table late late.jsonl --query-file analysis.sql --output report.csv
+```
+
+Use `UNION ALL` for the event tables, then count distinct event IDs when downloads
+overlap. Join `json_extract(record, '$.response_uuid')` to `[agent.response_uuid]`,
+and select eligible completed respondents before joining. A left join keeps riders
+with no events. Filter preview and question/event names on the event side.
+An observed click is evidence even in a truncated session. When interpreting
+absence, check all recorded sessions for that response before filtering down to
+the event of interest.

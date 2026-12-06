@@ -463,6 +463,31 @@ class RenderService:
         )
         replacements = builder.build_replacement_dict(prompt_constructor.question.data)
         rendered = prompt_constructor.question.render(replacements, return_dict=True)
+        if isinstance(prompt_constructor.question.data.get("question_options"), dict):
+            from ..invigilators.question_option_processor import QuestionOptionProcessor
+            from ..questions.question_base_gen_mixin import TemplateRenderer
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            # The authored {from, add} form is not a runtime question schema.
+            # Match both prompt stages: resolve the list, then expand nested
+            # templates. Protect explicitly quoted fragments across both stages.
+            fragments = VerbatimFragments()
+            processor = QuestionOptionProcessor(
+                prompt_constructor.scenario,
+                {**prompt_constructor.prior_answers_dict(), CONTEXT_KEY: fragments},
+            )
+            options = processor.get_question_options(prompt_constructor.question.data)
+            renderer = TemplateRenderer()
+            rendered["question_options"] = fragments.restore(
+                [
+                    renderer.render_string(
+                        option,
+                        replacements,
+                        exception_class=prompt_constructor.question.MaxTemplateNestingExceeded,
+                    )
+                    for option in options
+                ]
+            )
         return _question_from_data_with_presentation_order(rendered).to_dict()
 
     def _render_with_objects(

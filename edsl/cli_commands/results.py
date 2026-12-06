@@ -11,7 +11,7 @@ from pathlib import Path
 
 import click
 
-from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
+from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output, write_json_rows
 
 
 def _validate_sheet_name(name):
@@ -114,17 +114,6 @@ def _write_question_costs(path, grouped, report_column):
                             for metric, value in metrics.items()})
             writer.writerow([row[field] for field, _ in layout])
     return {"path": str(path), "row_count": len(grouped), "columns": headings}
-
-
-def _write_json_lines(path, rows):
-    with path.open("w", newline="\n", encoding="utf-8") as stream:
-        for index, row in enumerate(rows, 1):
-            try:
-                line = json.dumps(row, ensure_ascii=False, allow_nan=False)
-            except (TypeError, ValueError) as exc:
-                error("VALIDATION_ERROR", f"Selected row {index} cannot be written as JSON Lines: {exc}",
-                      "Select JSON-compatible values, including finite numbers.", exit_code=EXIT_VALIDATION)
-            stream.write(line + "\n")
 
 
 def _bounded(value, text_chars: int):
@@ -411,6 +400,10 @@ def register(results_group: click.Group) -> None:
 
     results_group.add_command(outcomes)
 
+    from .results_event_summary import event_summary
+
+    results_group.add_command(event_summary)
+
     from .results_sql import results_sql
 
     results_group.add_command(results_sql)
@@ -497,7 +490,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--order_by", default=None, help="Sort by column.")
     @click.option("--csv", "as_csv", is_flag=True, default=False, help="Output as CSV.")
     @click.option("--limit", default=None, type=int, help="Max rows.")
-    def results_select(file_path, column, filter_expr, order_by, as_csv, limit):
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_select(file_path, column, filter_expr, order_by, as_csv, limit, ref):
         """Extract columns from a Results file with optional filtering.
 
         \b
@@ -511,7 +505,7 @@ def register(results_group: click.Group) -> None:
         See ep skills show edsl-results-validation --reference references/item-completion.md.
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
         except Exception as e:
             error("VALIDATION_ERROR", f"Failed to load Results: {e}", exit_code=EXIT_ERROR)
 
@@ -579,7 +573,8 @@ def register(results_group: click.Group) -> None:
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
-    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path):
+    @click.option("--ref", help="Export a saved revision of a local Results .ep file. Find its commit with ep log.")
+    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, ref):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         \b
@@ -616,7 +611,7 @@ def register(results_group: click.Group) -> None:
             if (sheet_name is not None or sheet_by is not None) and export_format != "xlsx":
                 error("USAGE_ERROR", "--sheet-name and --sheet-by apply to Excel workbooks.",
                       "Use an .xlsx destination or --format xlsx.", exit_code=EXIT_USAGE)
-            results_obj = load_results_object(file_path, sync_coop=False)
+            results_obj = load_results_object(file_path, sync_coop=False, ref=ref)
             if sheet_name is not None and sheet_by is not None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
@@ -669,7 +664,7 @@ def register(results_group: click.Group) -> None:
                         _write_csv_rows(stream, names, rows)
                 elif export_format == "jsonl":
                     with private_output(path) as temporary:
-                        _write_json_lines(temporary, rows)
+                        write_json_rows(temporary, rows, lines=True)
                 else:
                     path.write_text(json.dumps(list(rows), indent=2, default=str), encoding="utf-8")
             report = {"path": str(path), "format": export_format, "row_count": len(dataset)}
@@ -734,9 +729,10 @@ def register(results_group: click.Group) -> None:
         "--group-by", multiple=True,
         help="Group counts and numeric means by a field. Supply two fields for separate and joint breakdowns.",
     )
+    @click.option("--ref", help="Read a saved revision of a local Results .ep file. Find its commit with ep log.")
     def results_review(
         file_path, requested_columns, max_rows, max_columns, max_values, text_chars,
-        group_by,
+        group_by, ref,
     ):
         """Return bounded, agent-oriented diagnostics for a Results file.
 
@@ -753,7 +749,7 @@ def register(results_group: click.Group) -> None:
           ep results review pilot.ep --column answer.wait --group-by scenario.period --group-by scenario.visit_type
         """
         try:
-            results_obj = load_results_object(file_path)
+            results_obj = load_results_object(file_path, ref=ref)
             output(_review(
                 results_obj, max_rows=max_rows, max_columns=max_columns,
                 max_values=max_values, text_chars=text_chars,
