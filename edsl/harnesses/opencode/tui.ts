@@ -15,7 +15,7 @@ export default {
         const seen = new Set<string>();
         const toast = (message: string, variant = "info") => api.ui.toast({ title: "EDSL survey", message, variant });
 
-        function select(title: string, choices: { title: string; value: string }[]): Promise<string | undefined> {
+        function select(title: string, choices: { title: string; value: string; category?: string }[]): Promise<string | undefined> {
             return new Promise(resolve => {
                 let settled = false;
                 const finish = (value?: string) => {
@@ -75,7 +75,8 @@ export default {
                     if (!questions.length || questions.some(q => !["multiple_choice", "checkbox", "free_text"].includes(q.question_type))) throw new Error("This terminal adapter cannot render this survey faithfully.");
                     if (draft?.request_id !== request.request_id) draft = { request_id: request.request_id, answers: {} };
                     let cancelled = false;
-                    const actions = [{ title: "Skip this question", value: "skip" }, { title: "Cancel survey", value: "cancel" }, { title: "Pause for later", value: "pause" }];
+                    // Native groups add spacing and a non-selectable heading before navigation.
+                    const actions = [{ title: "Skip this question", value: "skip", category: "Navigation" }, { title: "Cancel survey", value: "cancel", category: "Navigation" }, { title: "Pause for later", value: "pause", category: "Navigation" }];
                     for (;;) {
                         for (const [index, q] of questions.entries()) {
                             if (draft.answers[q.question_name]) continue;
