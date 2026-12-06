@@ -155,6 +155,7 @@ def register(app: click.Group) -> None:
             serialized_types = {
                 "Survey": "survey",
                 "Evaluation": "evaluation",
+                "ResearchAgentSession": "research_agent_session",
                 "FileTree": "file_tree",
                 "Jobs": "job",
                 "AgentList": "agent_list",
@@ -177,7 +178,11 @@ def register(app: click.Group) -> None:
             error("USAGE_ERROR", "--allow-scenario-field applies to an Evaluation.",
                   suggestion="Validate a saved Evaluation with --type evaluation.", exit_code=EXIT_USAGE)
         try:
-            if obj_type == "file_tree":
+            if obj_type == "research_agent_session":
+                from edsl import ResearchAgentSession
+                session = loaded if loaded_type == "ResearchAgentSession" else ResearchAgentSession.from_dict(raw)
+                report({"valid": True, "object_type": obj_type, "message_count": len(session.messages), "file_count": len(session.files)})
+            elif obj_type == "file_tree":
                 from edsl.file_trees import FileTree
 
                 if raw.get("edsl_class_name", "FileTree") != "FileTree":

@@ -1654,6 +1654,11 @@ class Coop(CoopFunctionsMixin):
         :param git_repo: True for an ``.ep`` package: Coop then returns its git
             repo's ``git_remote_url``, creating the repo the first time
         """
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        if isinstance(value, ResearchAgentSession) and description is None:
+            description = value.search_description
+
         # Validate alias before attempting to patch
         self._validate_alias(alias)
 
@@ -7674,6 +7679,8 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
+        if object_type == "research_agent_session" and description is None:
+            description = object.search_description
         object_dict = object_hash = None
         if object_type != "file_tree":
             object_dict = object.to_dict()

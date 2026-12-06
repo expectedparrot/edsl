@@ -49,6 +49,7 @@ _LAZY_MODULES = {
     "scenarios",
     "collections",
     "file_trees",
+    "research_agent_sessions",
     "language_models",
     "embeddings",
     "evaluations",
@@ -118,6 +119,7 @@ _EXPORT_TO_MODULE = {
     "ScenarioList": "scenarios",
     "Collection": "collections",
     "FileTree": "file_trees",
+    "ResearchAgentSession": "research_agent_sessions",
     "CollectionItem": "collections",
     "FileStore": "scenarios",
     # language_models
