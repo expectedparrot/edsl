@@ -617,6 +617,14 @@ the coordinator needs:
 ep jobs variants assigned.ep --csv run-sheet.csv --column scenario.claim_id --column agent.name --column model.model
 ```
 
+For a coordinator who also needs the people and cases with **zero** interviews, include `--unassigned`. Use `--field FIELD HEADING` to give each CSV column its handoff name.
+
+```bash
+ep jobs variants assigned.ep --unassigned agent.name --unassigned scenario.claim_id --csv dispatch.csv --field scenario.claim_id claim --field agent.name reviewer --field model.model model
+```
+
+The CSV contains scheduled interviews, including repeats. The JSON receipt lists unscheduled source rows with their zero-based indices and requested labels, so two entries with the same printed label stay distinct. A bare `--unassigned scenario` returns just indices and works when scenarios have different fields. A requested label must exist and be non-null throughout its source list. A single scheduled interview is enough for a source row to count as assigned.
+
 The CSV contains a row per planned interview in assignment order, including
 intentional repeats. Include `model.inference_service` when a model name is
 available through multiple providers. Use the same fields with `--group-by`
