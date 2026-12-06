@@ -205,6 +205,8 @@ def test_first_skip_runs_once_in_assertions_and_named_traces(tmp_path):
 def test_named_routes_reject_underdetermined_paths(tmp_path):
     for name, condition, message in [
         ("chance", "random() < 0.5", "randomized"),
+        ("filter", "'{{ [0, 1] | random }}' == '1'", "randomized"),
+        ("block_filter", "'{% set pick = [0, 1] | random %}{{ pick }}' == '1'", "randomized"),
         ("agent", "'{{ agent.role }}' == 'staff'", "context"),
         ("answer", "{{ first.answer }} == 'stop'", "Supply an answer"),
     ]:

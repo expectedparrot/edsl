@@ -395,6 +395,7 @@ def question_routes(survey, definitions, *, known_names=None):
         raise ValueError("Question-route rehearsal requires a fixed question order and selection.")
     if not definitions:
         raise ValueError("Provide at least one named set of sample answers.")
+    from jinja2 import nodes
     from jinja2.meta import find_undeclared_variables
     from edsl.utilities.jinja import make_environment
 
@@ -404,9 +405,10 @@ def question_routes(survey, definitions, *, known_names=None):
                and node.func.id in {"randint", "choice", "random", "uniform"}
                for node in ast.walk(rule.ast_tree)):
             raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
-        if "{{" in rule.expression and find_undeclared_variables(
-            environment.parse(rule.expression)
-        ) & {"scenario", "agent"}:
+        template = environment.parse(rule.expression)
+        if any(node.name == "random" for node in template.find_all(nodes.Filter)):
+            raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
+        if find_undeclared_variables(template) & {"scenario", "agent"}:
             raise ValueError("This rule needs scenario or agent context. Use check-paths --cases with those inputs.")
 
     names = set(survey.question_names) if known_names is None else known_names
