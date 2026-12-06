@@ -238,18 +238,19 @@ from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-source = files("edsl").joinpath("harnesses", "pi", "survey-preview.ts")
-if not source.is_file():
-    sys.exit("The installed EDSL package is missing the Pi survey preview extension.")
-target = Path(sys.argv[2]) / "edsl-survey-preview.ts"
-target.parent.mkdir(parents=True, exist_ok=True)
-# Pi discovers this entry point at startup or on /reload.
-with NamedTemporaryFile("w", dir=target.parent, delete=False) as launcher:
-    launcher.write(f"import register from {json.dumps(str(source))};\n")
-    executable = json.dumps(os.path.abspath(sys.argv[1]))
-    launcher.write(f"export default pi => register(pi, {executable});\n")
-os.replace(launcher.name, target)
-print(f"Installed Pi survey preview in {target}")
+for name in ("survey-preview", "user-input"):
+    source = files("edsl").joinpath("harnesses", "pi", f"{name}.ts")
+    if not source.is_file():
+        sys.exit(f"The installed EDSL package is missing the Pi {name} extension.")
+    target = Path(sys.argv[2]) / f"edsl-{name}.ts"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Pi discovers these entry points at startup or on /reload.
+    with NamedTemporaryFile("w", dir=target.parent, delete=False) as launcher:
+        launcher.write(f"import register from {json.dumps(str(source))};\n")
+        executable = json.dumps(os.path.abspath(sys.argv[1]))
+        launcher.write(f"export default pi => register(pi, {executable});\n")
+    os.replace(launcher.name, target)
+    print(f"Installed Pi {name} in {target}")
 PYTHON
 fi
 if [[ "$setup" == user ]]; then

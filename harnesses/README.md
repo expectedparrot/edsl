@@ -8,8 +8,8 @@ CLI.
 
 For host-rendered clarification surveys, see the [user-input adapter
 contract](user-input.md). It documents `ep ask` and the `ep user-input`
-commands for reading requests and submitting actual user responses. Installing
-skills alone does not install a user-input adapter.
+commands for reading requests and submitting actual user responses. The Pi
+installer enables a terminal adapter; installing skills alone does not.
 
 ## When someone pastes the README prompt into a running agent
 
@@ -42,6 +42,28 @@ for available models. See [Managing Keys](https://docs.expectedparrot.com/en/lat
 for credential setup. The installer does not configure model-provider keys.
 
 The Pi installer also registers a survey preview tool. Ask Pi to “show me the updated survey” after an edit. Pi passes the saved survey to EDSL and renders the resulting Markdown in the conversation. The preview completes that turn. For a long survey you can ask for a page, for example “show me the first five questions.” If Pi is already running when you install the extension, use `/reload` to load it.
+
+With Pi 1.8 or newer, the installer also enables user survey questions in the
+terminal. When the agent invokes `ep ask`, Pi shows the frozen questionnaire,
+waits for your input, saves the validated response through EDSL and resumes the
+agent. Single-choice lists use arrow keys and Enter; checkboxes use Space to
+toggle and Enter to confirm. Free text opens a multiline editor. Review the
+answers before submitting. Ctrl+S skips a choice question, Ctrl+X requests
+cancellation, and Escape pauses without submitting.
+
+To try a saved Survey without a model call, run `/edsl-ask path/to/brief.ep`
+inside Pi. It creates a uniquely named answer JSON file in the current project.
+Use `/edsl-respond` to resume a paused survey or retry saving a response after
+an error. These manual commands display the completion in the conversation;
+send your next message when you want the model to continue. A survey initiated
+by the agent resumes its active turn automatically after successful submission.
+
+The adapter restores pending work when you resume the same Pi session. Its
+private state lives beneath Pi's agent directory in `edsl-user-input/`, with a
+separate mailbox for each session and workspace. It activates only in terminal
+mode and leaves an already configured `EP_USER_INPUT_DIR` to its existing host.
+It does not select a model or configure credentials. See the [adapter test
+instructions](user-input.md#testing-the-pi-adapter) for the local model stub test.
 
 To install and launch Pi from a local checkout:
 

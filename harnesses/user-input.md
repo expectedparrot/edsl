@@ -6,9 +6,10 @@ The host owns question rendering, collecting human input, pausing dependent
 agent work and resuming it with the saved receipt. No publication or model
 inference is involved in administering the Survey.
 
-The CLI contract is available independently of the Coopr adapter. Standalone
-Pi and Codex adapters are follow-up work; installing EDSL or its skills alone
-does not connect a host's input interface.
+The CLI contract is available independently of the Coopr adapter. A Pi terminal
+adapter is included in `edsl/harnesses/pi/user-input.ts` and installed by
+`harnesses/install.sh pi`. Codex remains follow-up work; installing EDSL skills
+alone does not connect a host's input interface.
 
 ## Session setup and request
 
@@ -130,3 +131,47 @@ with the receipt path and completion status only after a successful response.
 Adapters should use these commands instead of parsing or writing mailbox
 files directly. File names, locks and completion archives are implementation
 details; the versioned request and response contract is the integration API.
+
+## Pi terminal lifecycle
+
+The Pi adapter uses the public CLI for requests and responses. It has a separate
+adapter-owned `draft.json` next to its mailbox to retain completed answers and
+an exact submitted response until acknowledgement. It does not parse or write
+EDSL's mailbox files. Completed question drafts survive pause and restart;
+text still being edited when the process exits has not yet been saved.
+
+During an agent turn, the adapter waits inside Pi's `tool_result` hook after a
+bash command and appends the validated response receipt to that tool result.
+The next model call cannot start until this hook finishes. The agent is told
+to call `ep ask` alone in its tool batch and shell invocation: the adapter
+cannot undo commands that already ran concurrently or later in the same shell
+script. Pausing or a submission error aborts the active turn while preserving
+the pending request; `/edsl-respond` can finish it, and a subsequent user
+message resumes the conversation.
+
+The adapter enables its environment only in Pi terminal mode, after checking
+that `ep user-input pending` is available. RPC and headless modes, and hosts
+that already configured `EP_USER_INPUT_DIR`, retain their own integration.
+
+## Testing the Pi adapter
+
+Use Pi 1.8+ and a Python environment containing the EDSL dependencies and
+`pexpect`. From the repository root:
+
+```bash
+python harnesses/tests/pi_user_input_smoke.py --pi /path/to/pi
+python -m pytest tests/test_cli_ask.py -q
+```
+
+The smoke test drives the real Pi terminal through a pseudo-terminal and a
+local OpenAI-compatible stub. It makes no external model calls and uses an
+isolated agent directory and workspace. It checks all supported question
+types, checkbox bounds, multiline/Unicode values, waiting before model
+continuation, explicit empty/skipped answers, cancellation, session isolation,
+restart recovery and retry after a lost acknowledgement. It requires loopback
+network access for the stub server.
+
+For a manual smoke test, install from this checkout, start Pi, and run
+`/edsl-ask path/to/brief.ep`. Complete the survey, inspect the saved receipt,
+then repeat with a pause and resume. To exercise an actual model, ask Pi to
+administer the saved Survey with `ep ask` and summarize the resulting receipt.
