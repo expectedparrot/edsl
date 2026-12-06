@@ -489,6 +489,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "ResearchAgentSession":
+        data.update(session_id=obj.session_id, title=obj.title, description=obj.description,
+                    captured_at=obj.captured_at, message_count=len(obj.messages), file_count=len(obj.files))
     elif class_name == "FileTree":
         data.update(file_count=len(obj), paths=list(islice(obj, sample)),
                     directory_count=len(obj.directories))
