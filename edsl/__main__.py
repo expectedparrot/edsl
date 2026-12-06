@@ -223,6 +223,9 @@ def results(ctx):
       ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
+      ep results rate results.ep --column answer.services --all-options --group-by agent.branch --output services.csv
+      ep results rate results.ep --column answer.booking --all-options --denominator filtered --filter "iteration.iteration == 0 and answer.eligible == 'Yes'" --group-by scenario.invitation --output booking.csv
+      ep results rate results.ep --column answer.repairs --all-options --among-offered --output demand.csv
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
