@@ -151,9 +151,7 @@ class QuestionRenamer:
 
         memory = data["memory_plan"]
         memory["survey_question_names"] = rename_names(memory["survey_question_names"])
-        memory["survey_question_texts"] = [
-            item["question_text"] for item in items if "question_name" in item
-        ]
+        memory["survey_question_texts"] = [piping(q.question_text) for q in survey.questions]
         memory["data"] = rename_keys(memory["data"])
         for entry in memory["data"].values():
             entry["prior_questions"] = rename_names(entry["prior_questions"])
@@ -185,4 +183,12 @@ class QuestionRenamer:
 
         for stage, anchors in data.get("state_steps", {}).items():
             data["state_steps"][stage] = rename_answer_refs(rename_keys(anchors))
-        return type(survey).from_dict(data)
+        renamed = type(survey).from_dict(data)
+        for original, question in zip(survey.questions, renamed.questions):
+            # Functional questions omit their text from to_dict(). Keep the
+            # in-memory text and test controls that duplicate() also preserves.
+            question.question_text = piping(original.question_text)
+            for field in ("override_answer", "exception_to_throw"):
+                if hasattr(original, field):
+                    setattr(question, field, getattr(original, field))
+        return renamed
