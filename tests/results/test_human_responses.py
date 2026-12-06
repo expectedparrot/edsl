@@ -180,6 +180,32 @@ def make_scale_row(randomization=STORED_RANDOMIZATION):
     }
 
 
+def test_missing_human_display_does_not_inherit_the_authored_scale(tmp_path):
+    survey = make_scale_survey()
+    entries = [
+        {"question_presented": True, "answer": 4},
+        {"question_presented": False, "question_options": [1, 2, 3, 4, 5]},
+        {"question_presented": True, "question_options": [5, 4, 3, 2, 1]},
+        {"question_options": [3, 2, 1]},
+        {},
+    ]
+    rows = [make_row(str(i), {"satisfaction": entry}) for i, entry in enumerate(entries)]
+    results = Results.from_human_responses(survey, rows)
+    column = "question_options.satisfaction_question_options"
+    expected = [None, None, [5, 4, 3, 2, 1], [3, 2, 1], None]
+    assert results.select(column).to_list() == expected
+
+    # Simulate a saved package from a version that filled these from the survey.
+    for row in results[:2]:
+        row["question_to_attributes"]["satisfaction"]["question_options"] = [1, 2, 3, 4, 5]
+    path = tmp_path / "historical.ep"
+    results.git.save(path, sync_coop=False)
+    restored = Results.git.load(path, sync_coop=False)
+    assert restored.select(column).to_list() == expected
+    assert restored[0].answer["satisfaction"] == 4
+    assert restored.survey.questions[0].question_options == [1, 2, 3, 4, 5]
+
+
 def test_stored_randomization_is_queryable_beside_the_derived_record():
     results = Results.from_human_responses(make_scale_survey(), [make_scale_row()])
     row = results.select(
@@ -390,6 +416,25 @@ def test_skipped_question_keeps_what_was_recorded():
     results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
     assert results[0]["answer"]["color"] is None
     assert results[0]["raw_model_response"]["color_question_presented"] is False
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["color"]["status"] == "skipped"
+    assert health["color"]["question_presented"] is False
+    assert health["name"]["status"] == "answered"
+    assert health["name"]["question_presented"] is True
+
+
+@pytest.mark.parametrize(
+    "presentation", [{}, {"question_presented": None}, {"question_presented": True}]
+)
+def test_unanswered_human_question_is_not_a_skip_without_false_evidence(presentation):
+    entries = {"name": {"answer": None, **presentation}}
+    results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["name"]["status"] == "missing"
+    assert health["name"]["question_presented"] is presentation.get(
+        "question_presented"
+    )
+    assert health["color"]["status"] == "missing"
 
 
 def test_question_without_an_entry_reads_none():

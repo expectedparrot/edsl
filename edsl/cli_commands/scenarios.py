@@ -17,14 +17,15 @@ from .csv_inspection import CSVRecordError, report_csv_error
 def register(scenarios_group: click.Group) -> None:
     from . import list_edits
     from .scenario_checks import check_rows
-    from .scenario_rows import show
     from .scenario_reshape import pivot, unpivot
+    from .scenario_rows import export_scenarios, show
 
     list_edits.register(scenarios_group, "ScenarioList")
     scenarios_group.add_command(check_rows)
     scenarios_group.add_command(show)
     scenarios_group.add_command(pivot)
     scenarios_group.add_command(unpivot)
+    scenarios_group.add_command(export_scenarios)
 
     from .scenario_files import embed_file_columns, scenario_files
 
@@ -200,8 +201,10 @@ def register(scenarios_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    from .scenario_cross import cross_scenarios
     from .scenario_join import join_scenarios
 
+    scenarios_group.add_command(cross_scenarios)
     scenarios_group.add_command(join_scenarios)
 
     @scenarios_group.command("transform")
