@@ -462,7 +462,7 @@ class RenderService:
             prompt_constructor
         )
         replacements = builder.build_replacement_dict(prompt_constructor.question.data)
-        rendered = prompt_constructor.question.render(replacements, return_dict=True)
+        rendered = prompt_constructor.question_instruction_builder.render_question()
         if isinstance(prompt_constructor.question.data.get("question_options"), dict):
             from ..invigilators.question_option_processor import QuestionOptionProcessor
             from ..questions.question_base_gen_mixin import TemplateRenderer
