@@ -5,6 +5,7 @@ There are two problems:
 2) Keys that have the same name as a data type
 """
 
+from copy import copy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -121,6 +122,10 @@ class ResultBuilder:
 
         for data_type in data_types:
             for key in sub_dicts[data_type]:
+                # The stored agent name is qualified-only. A study's existing
+                # answer.name or scenario.name keeps its unqualified alias.
+                if data_type == "agent" and key == "name":
+                    continue
                 if key in key_mappings:
                     import warnings
 
@@ -174,6 +179,8 @@ class ResultBuilder:
         """Add indices to sub-dictionaries if available."""
         if self.indices:
             sub_dicts["agent"]["agent_index"] = self.indices["agent"]
+            # Several result rows can reference the same source Scenario.
+            sub_dicts["scenario"] = copy(sub_dicts["scenario"])
             sub_dicts["scenario"]["scenario_index"] = self.indices["scenario"]
             sub_dicts["model"]["model_index"] = self.indices["model"]
 
@@ -255,7 +262,7 @@ class ResultBuilder:
 
         return {
             "agent": agent.traits
-            | {"agent_name": agent_name}
+            | {"name": agent.name, "agent_name": agent_name}
             | {"agent_instruction": agent.instruction},
         }
 
