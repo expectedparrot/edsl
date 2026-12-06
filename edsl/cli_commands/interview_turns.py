@@ -68,7 +68,7 @@ def _turns(answer, role):
     "--id",
     "id_column",
     required=True,
-    help="Participant identifier column, for example agent.name.",
+    help="Participant identifier column, for example agent.agent_name.",
 )
 @click.option(
     "--id-heading",
@@ -132,6 +132,8 @@ def interview_turns(results_file, question, role, id_column, id_heading, destina
                     raise ValueError(
                         f"Results row {row_number} lacks a usable identifier in {id_column}."
                     )
+                # Count the exact identifier written to CSV.
+                value = str(value)
                 participants.add(value)
                 try:
                     for number, text in _turns(row.answer.get(question), role):

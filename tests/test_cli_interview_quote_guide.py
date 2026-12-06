@@ -210,3 +210,21 @@ def test_native_turn_export(tmp_path):
     before = src.read_bytes()
     invoke(src, "--question", "exit", code=2)
     assert src.read_bytes() == before
+
+
+
+def test_participant_counts_match_exported_numeric_identifiers(tmp_path):
+    survey = Survey([QuestionInterview(question_name="debrief", question_text="Why?", interview_guide="Ask why.")])
+    rows = [Result(agent=Agent(name=value), model=Model("test"), scenario=Scenario(), survey=survey,
+                   iteration=i, answer={"debrief": [{"role": "respondent", "text": "Reply"}]})
+            for i, value in enumerate([7, 7.0, "7", "007", 7.0])]
+    source, target = tmp_path / "interviews.ep", tmp_path / "quotes.csv"
+    Results(survey=survey, data=rows).git.save(source, sync_coop=False)
+    result = CliRunner().invoke(app, ["results", "interview-turns", str(source), "--question", "debrief",
+                                     "--id", "agent.agent_name", "-o", str(target)])
+    assert result.exit_code == 0, result.output
+    with target.open(newline="") as stream:
+        identifiers = {row["Participant"] for row in csv.DictReader(stream)}
+    assert identifiers == {"7", "7.0", "007"}
+    data = json.loads(result.output)["data"]
+    assert data["total_participants"] == data["contributing_participants"] == len(identifiers)
