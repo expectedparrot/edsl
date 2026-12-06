@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from click.testing import CliRunner
 
 from edsl import Scenario, ScenarioList
@@ -152,3 +154,24 @@ def test_direct_workbook_preserves_headers_ids_and_nulls(tmp_path):
         {"site code": "NA", "variable": "visit one", "value": 14},
         {"site code": "NA", "variable": "visit two", "value": 2},
     ]
+
+
+@pytest.mark.parametrize("command", ["pivot", "unpivot"])
+def test_suffixless_output_cannot_replace_source(tmp_path, command):
+    path = tmp_path / "counts.ep"
+    ScenarioList([Scenario({"variable": "score", "value": 2})]).git.save(path, sync_coop=False)
+    original = path.read_bytes()
+    args = ["--value", "value"] if command == "unpivot" else []
+    assert invoke(command, path, *args, "-o", path.with_suffix(""), code=2)["status"] == "error"
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("reserved", ["edsl_version", "edsl_class_name"])
+@pytest.mark.parametrize("option", ["--name-column", "--value-column", "pivot"])
+def test_reserved_output_columns_rejected_before_save(tmp_path, reserved, option):
+    path, target = tmp_path / "source.ep", tmp_path / "out.ep"
+    ScenarioList([Scenario({"variable": reserved, "value": 42})]).git.save(path, sync_coop=False)
+    args = ["pivot", path] if option == "pivot" else ["unpivot", path, "--value", "value", option, reserved]
+    result = invoke(*args, "-o", target, code=5)
+    assert "reserved" in result["error"]["message"].lower()
+    assert not target.exists()

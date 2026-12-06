@@ -17,6 +17,12 @@ class DuplicatePivotCell(ValueError):
         super().__init__(f"Source rows {rows[0]} and {rows[1]} both supply {field!r} for {identifiers}.")
 
 
+def _check_output_names(names):
+    reserved = {"edsl_version", "edsl_class_name"}.intersection(names)
+    if reserved:
+        raise ValueError(f"Output columns use reserved EDSL metadata names: {sorted(reserved)}.")
+
+
 class ReshapeMixin:
     """Mixin providing reshape operations on ScenarioList."""
 
@@ -32,6 +38,7 @@ class ReshapeMixin:
 
         if id_vars is None:
             id_vars = []
+        _check_output_names([*id_vars, var_name, value_name])
         if not var_name or not value_name or var_name == value_name or var_name in id_vars or value_name in id_vars:
             raise ValueError("The two output column names and identifier columns must be distinct.")
         if value_vars is None and not self._scenario_list:
@@ -65,6 +72,7 @@ class ReshapeMixin:
         if id_vars is None:
             id_vars = []
 
+        _check_output_names(id_vars)
         pivoted_dict: dict[tuple, dict] = {}
 
         source_rows = {}
@@ -85,6 +93,7 @@ class ReshapeMixin:
                 pivoted_dict[id_key] = identifiers
             variable = scenario[var_name]
             value = scenario[value_name]
+            _check_output_names([variable])
             if strict:
                 if not isinstance(variable, str) or not variable or variable in id_vars:
                     raise ValueError(f"Row {row}: {var_name!r} must name a nonempty output field distinct from {id_vars}.")

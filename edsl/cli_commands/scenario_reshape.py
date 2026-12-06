@@ -19,17 +19,19 @@ from edsl.cli_shared import (
 def _source(path, fields, destination, sheet):
     from edsl import ScenarioList
 
-    if (
-        destination
-        and destination != "-"
-        and Path(destination).exists()
-        and Path(destination).samefile(path)
-    ):
-        error(
-            "USAGE_ERROR",
-            "Write the reshaped table to a separate output file.",
-            exit_code=EXIT_USAGE,
-        )
+    if destination and destination != "-":
+        target = Path(destination)
+        # Require an explicit format so save() cannot silently append .ep and
+        # bypass the source-file guard (including through a symlink).
+        if not target.suffix or (target.suffix == ".gz" and not str(target).endswith(".json.gz")):
+            error("USAGE_ERROR", "Choose an explicit output suffix: .ep, .json, or .json.gz.",
+                  exit_code=EXIT_USAGE)
+        if target.exists() and target.samefile(path):
+            error(
+                "USAGE_ERROR",
+                "Write the reshaped table to a separate output file.",
+                exit_code=EXIT_USAGE,
+            )
     if Path(path).suffix.lower() == ".xlsx":
         scenarios = ScenarioList.from_source(
             "excel", path, sheet_name=sheet, snakify=False
