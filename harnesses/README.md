@@ -79,7 +79,12 @@ For example, `bash harnesses/install.sh antigravity --setup project --launch` se
 
 Linked skills track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
-The installer authenticates EDSL with Expected Parrot when needed. This is
+The installer installs or updates EDSL from GitHub (`main` by default, or
+`EDSL_REQUIREMENT` when supplied). It runs `ep auth status` and, if
+`data.authenticated` is false, starts `ep auth login`. Complete the Expected
+Parrot sign-in in your browser. For an existing installation, run
+`ep auth status`, use `ep auth login` if needed, and check the status again
+before reporting that cloud access is ready. Never print API keys. This is
 separate from model-provider credentials: direct inference with a provider
 requires that provider's key, while Expected Parrot account access can be used
 for available models. See [Managing Keys](https://docs.expectedparrot.com/en/latest/api_keys)

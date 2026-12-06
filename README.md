@@ -20,14 +20,24 @@ Choose your agent and paste its setup prompt into the chat. Once EDSL is ready, 
 Paste into Codex:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Codex.
+Set up EDSL for Codex:
+1. Install or update EDSL from GitHub (`edsl @ git+https://github.com/expectedparrot/edsl.git@main`) using https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh with `codex --setup user`. Omit `--launch` because this Codex session is already running. Setup details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md.
+2. Use that installation's `ep` executable. Run `ep info` and `ep auth status`. If not authenticated, run `ep auth login` and let me complete the browser sign-in. Check `ep auth status` again; never print API keys.
+3. Run `ep skills show edsl-harness` and follow its guidance for my research task.
 ```
 
-Need Codex first? Run this in your project terminal.
+To set up EDSL and launch Codex from your project terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- codex --launch
 ```
+
+This installs or updates EDSL from GitHub's `main` branch in a managed Python
+environment, installs the Codex skills, and installs Codex if needed. It checks
+`ep auth status` and runs `ep auth login` if you are not authenticated; complete
+the Expected Parrot sign-in in your browser. This is separate from signing in
+to Codex. The experimental native question adapter requires the
+[separate launcher](edsl/harnesses/codex/README.md).
 
 </details>
 
