@@ -1758,6 +1758,9 @@ class TestCliSmokeFlows:
             total_count = 1
 
         class FakeCoop:
+            def __init__(self, *, interactive=True):
+                self.interactive = interactive
+
             def fetch_working_models(self):
                 return [
                     {
