@@ -4,18 +4,19 @@ from __future__ import annotations
 
 from itertools import islice
 from pathlib import Path
-import os
 import shlex
-from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import UUID
 from shlex import quote
 
 import click
 
+from .jobs import JOB_COMPONENTS
+
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
+    EXIT_VALIDATION,
     error,
     jsonable,
     load_any_object,
@@ -25,6 +26,7 @@ from edsl.cli_shared import (
     output,
     raw_output_written,
     save_edsl_object,
+    save_new_edsl_object,
 )
 
 
@@ -40,7 +42,7 @@ def register(app: click.Group) -> None:
         "--type",
         "object_type",
         default=None,
-        help="Expected remote type, e.g. Survey or survey, for a UUID, URL, or owner/alias.",
+        help="Expected EDSL object type, e.g. Survey or survey. Checked before saving a local copy.",
     )
     @click.option("--sheet", help="Preview one worksheet in a local .xlsx workbook.")
     @click.option(
@@ -146,14 +148,17 @@ def register(app: click.Group) -> None:
                         exit_code=EXIT_USAGE,
                     )
                 obj = load_git_object(source, ref=ref, sync_coop=False)
+            inspected_commit = obj.git.commit if ref is not None else None
+            if object_type and (path.exists() or target == "-"):
+                _check_local_type(obj, object_type, target, save_path, inspected_commit)
             if markdown:
                 from edsl.jobs import Jobs
 
                 rendered = markdown_page(obj, page, page_size)
                 if isinstance(obj, Jobs) and ref is None and Path(target).exists():
                     rendered += (
-                        "\n\nTo audit the planned interviews or choose columns for a schedule CSV, "
-                        "list the assignment fields:\n\n    "
+                        "\n\nTo audit the planned interviews across rebuilt jobs, use `ep jobs compare-assignments --help`. "
+                        "To choose columns for a schedule CSV, list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
                     )
                 if save_path:
@@ -162,10 +167,29 @@ def register(app: click.Group) -> None:
                 return
             data = _summary(obj, sample=sample, target=target)
             local_file = ref is None and target != "-" and Path(target).exists()
+            if local_file and Path(target).is_file():
+                data["compare_command"] = shlex.join(["ep", "compare", "--", target, "CANDIDATE_FILE"])
+            if data["object_type"] == "Jobs" and path.is_file():
+                data = {
+                    "command_templates": {
+                        "extract_component": _extract_command(target, "COMPONENT", "OUTPUT.ep", inspected_commit)
+                    },
+                    "extractable_components": list(JOB_COMPONENTS.values()),
+                    **data,
+                }
+
+            if data["object_type"] == "ModelList" and local_file and obj:
+                command = ["ep", "run", "JOB.ep", "--models", target]
+                if all(model._inference_service_ == "test" for model in obj):
+                    command.append("--local")
+                data.setdefault("commands", {})["run_with_job"] = shlex.join(
+                    [*command, "--output", "RESULTS.ep"]
+                )
             if data["object_type"] == "Jobs" and local_file:
                 data["commands"] = {
                     **data.get("commands", {}),
                     **_schedule_commands(obj, target, data["assignment_mode"]),
+                    "compare_assignments": "ep jobs compare-assignments --help",
                 }
             if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
                 source = quote(target)
@@ -217,6 +241,17 @@ def register(app: click.Group) -> None:
                 {"code": "LOW_REASONING_OUTPUT_LIMIT", "message": message}
                 for message in token_limit_warnings(getattr(obj, "models", []))
             ]
+            if data["object_type"] == "FileTree" and "SKILL.md" in obj:
+                try:
+                    skill = obj.skill_metadata()
+                    data["skill"] = {"name": skill["name"], "description": skill["description"]}
+                except ValueError as exc:
+                    warnings.append({"code": "INVALID_SKILL_METADATA", "message": str(exc)})
+
+            if data["object_type"] == "Results":
+                from .results_answer_rows import recorded_type_warnings
+
+                warnings.extend(recorded_type_warnings(obj))
             mismatch = package_content_warning(obj, target, ref=ref)
             if mismatch:
                 warnings.append(mismatch)
@@ -294,39 +329,39 @@ def _remote_results_uuid(target):
         return None
 
 
+def _extract_command(target, component, destination, ref):
+    args = ["ep", "jobs", "extract", "--output", destination]
+    if ref is not None:
+        args.extend(["--ref", ref])
+    return shlex.join([*args, "--", target, component])
+
+
+def _check_local_type(obj, requested, target, save_path, ref):
+    actual = type(obj).__name__
+    if requested.casefold() == actual.casefold():
+        return
+
+    from edsl.coop.utils import ObjectRegistry
+
+    registry = ObjectRegistry()
+    type_name = registry.edsl_class_to_object_type.get(requested, requested)
+    expected = registry.object_type_to_edsl_class.get(type_name)
+    if expected and isinstance(obj, expected):
+        return
+
+    suggestion = "Inspect the file without --type to see its contents."
+    component = JOB_COMPONENTS.get(type_name)
+    if actual == "Jobs" and component and Path(target).is_file():
+        suggestion = _extract_command(target, component, save_path or f"{component}.ep", ref)
+    error("OBJECT_TYPE_MISMATCH", f"Expected {requested}, found {actual}.",
+          suggestion=suggestion, exit_code=EXIT_VALIDATION)
+
+
 def _save_inspected(obj, save_path: str, ref: str | None):
     if ref is None or save_path == "-":
         return save_edsl_object(obj, save_path)
 
-    # The normal .ep writer appends history when the destination exists.
-    # A historical export must instead start an independent package.
-    destination = Path(save_path)
-    if destination.suffix not in {".ep", ".json"} and not destination.name.endswith(
-        ".json.gz"
-    ):
-        error(
-            "USAGE_ERROR",
-            "Use a .ep, .json, or .json.gz filename for the revision.",
-            exit_code=EXIT_USAGE,
-        )
-    if destination.exists() or destination.is_symlink():
-        error(
-            "USAGE_ERROR",
-            "Choose a new output path for the revision.",
-            exit_code=EXIT_USAGE,
-        )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=destination.parent) as directory:
-        saved = save_edsl_object(obj, str(Path(directory) / destination.name))
-        try:
-            os.link(saved["path"], destination)
-        except FileExistsError:
-            error(
-                "USAGE_ERROR",
-                "Choose a new output path for the revision.",
-                exit_code=EXIT_USAGE,
-            )
-    return {**saved, "path": str(destination)}
+    return save_new_edsl_object(obj, save_path)
 
 
 def _summary(obj, sample: int | None, target: str | None = None) -> dict:
@@ -370,7 +405,7 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
         if 0 < len(records) < len(obj):
             data["panel_variation"] = {
                 "varying_fields": [
-                    field for field in ("instruction", "codebook")
+                    field for field in ("instruction", "codebook", "traits_presentation_template")
                     if any(getattr(agent, field) != getattr(obj[0], field) for agent in obj)
                 ],
                 "scope": "all agents",
@@ -422,6 +457,22 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
     elif class_name == "Results":
         columns = sorted(getattr(obj, "columns", []) or [])
         answers = [c for c in columns if c.startswith("answer.")]
+        if "randomization.exposure_events" in columns or any(
+            c.startswith("raw_model_response.") and c.endswith("_question_presented") for c in columns
+        ):
+            data["presentation_analysis"] = {
+                "command": "ep results sql --help",
+                "usage": "Use --exposure QUESTION to query [presented.QUESTION] (1 shown, 0 not shown, NULL unknown) and [has_answer.QUESTION] (1 nonblank, 0 blank). These fields reconcile exposure events and entry flags.",
+            }
+
+        named_rows = sum(row.agent.name is not None for row in obj)
+        data["agent_names"] = {
+            "stored_column": "agent.name",
+            "stored_rows": named_rows,
+            "unnamed_rows": len(obj) - named_rows,
+            "display_column": "agent.agent_name",
+            "description": "agent.name is null for unnamed agents. Their display labels are generated during inspection and can change across files.",
+        }
         if explicit_sample:
             data["sample"] = [
                 {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}
@@ -445,6 +496,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "FileTree":
+        data.update(file_count=len(obj), paths=list(islice(obj, sample)),
+                    directory_count=len(obj.directories))
     elif class_name == "Collection":
         data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
     elif class_name == "Prompt":
@@ -506,6 +560,7 @@ def _agent_summary(agent) -> dict:
         "has_dynamic_traits": agent.has_dynamic_traits_function,
         "instruction": agent.instruction,
         "instruction_source": "explicit" if agent.set_instructions else "default",
+        "traits_presentation_template": agent.traits_presentation_template,
         "codebook": jsonable(agent.codebook or {}),
     }
 
