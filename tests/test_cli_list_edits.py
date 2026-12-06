@@ -348,3 +348,27 @@ def test_cross_models_requires_assigned_pairs_and_nonempty_panel(tmp_path):
     assert refused.exit_code == 5
     assert "at least one model" in json.loads(refused.output)["error"]["message"]
     assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("patch", [
+    {"codebook": {"desk": "Variant desk"}},
+    {"traits_presentation_template": "Variant {{ desk }}"},
+    {"traits": {"desk": "B"}},
+])
+def test_agent_variants_preserve_shared_and_individual_settings_on_reopen(tmp_path, patch):
+    path = tmp_path / "panel.ep"
+    panel = AgentList([Agent(name="source", traits={"desk": "A"})],
+                      codebook={"desk": "Shared desk"},
+                      traits_presentation_template="Shared {{ desk }}")
+    panel.git.save(path, sync_coop=False)
+    original = panel[0].to_dict(False)
+    spec = {"name": "variant", **patch}
+    result = CliRunner().invoke(app, ["agents", "variants", str(path), "--name", "source",
+                                      "--variant", json.dumps(spec)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+    loaded = AgentList.git.load(path, sync_coop=False)
+    assert loaded[0].to_dict(False) == original
+    assert loaded[1].to_dict(False) == {**original, **spec}
+    loaded.git.save(path, sync_coop=False)
+    assert AgentList.git.load(path, sync_coop=False)[1].to_dict(False) == {**original, **spec}

@@ -57,6 +57,12 @@ def variants(path, name, index, specs, output_path):
             })
             agents.append(agent)
             used.add(new_name)
+        # List-level metadata is reapplied to every agent on package load.
+        # Keep it only while it still describes the entire expanded panel.
+        for field in ("codebook", "traits_presentation_template"):
+            shared = getattr(agents, "_" + field)
+            if shared is not None and any(getattr(agent, field) != shared for agent in agents):
+                setattr(agents, "_" + field, None)
         saved = save_edsl_object(agents, output_path or path, sync_coop=False)
         if not raw_output_written(saved):
             output({"source": {"index": index, "name": agents[index].name}, "added": added,
