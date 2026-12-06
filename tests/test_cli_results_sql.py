@@ -438,3 +438,47 @@ def test_named_inputs_run_an_unchanged_query_without_a_positional_file(tmp_path)
         assert bad.exit_code == 2, bad.output
         assert json.loads(bad.output)["error"]["code"] == "USAGE_ERROR"
     assert weekly.read_bytes() == original
+
+
+
+def test_documented_matrix_left_join_keeps_unrated_selections(tmp_path):
+    from edsl import Agent, Model, QuestionCheckBox, QuestionMatrix, Scenario, Survey
+    from edsl.results.result import Result
+
+    survey = Survey([
+        QuestionCheckBox(question_name="events", question_text="Which?", question_options=["Talk, Q&A", "Walk", "Lunch"]),
+        QuestionMatrix(question_name="ratings", question_text="Rate each", question_items=["Talk, Q&A", "Walk", "Lunch"], question_options=[0, 1, 2]),
+    ])
+    answers = [
+        (["Talk, Q&A", "Walk", "Lunch"], {"Walk": 2, "Talk, Q&A": 0}),
+        (["Lunch", "Walk"], None),
+        ([], {}),
+    ]
+    rows = [Result(agent=Agent(traits={"id": str(i).zfill(3)}), scenario=Scenario(), model=Model("test"),
+                   iteration=0, survey=survey, answer={"events": events, "ratings": ratings})
+            for i, (events, ratings) in enumerate(answers)]
+    source, target = tmp_path / "responses.ep", tmp_path / "ratings.csv"
+    Results(survey=survey, data=rows).git.save(source, sync_coop=False)
+    query = """SELECT r.[agent.id] AS ID, event.value AS Event, score.value AS Rating
+FROM self AS r
+JOIN json_each(r.[answer.events]) AS event
+LEFT JOIN json_each(r.[answer.ratings]) AS score ON score.key = event.value
+ORDER BY r.[agent.id], event.key"""
+    result = CliRunner().invoke(app, ["results", "sql", str(source), "--query", query, "--output", str(target)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["row_count"] == 5
+    with target.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["ID", "Event", "Rating"], ["000", "Talk, Q&A", "0"], ["000", "Walk", "2"],
+            ["000", "Lunch", ""], ["001", "Lunch", ""], ["001", "Walk", ""],
+        ]
+
+
+def test_documented_comment_filter_excludes_ascii_whitespace():
+    comments = [None, "", " ", chr(9), chr(10), chr(11), chr(12), chr(13),
+                "".join(map(chr, [9, 10, 11, 12, 13, 32])), "0", "Helpful", "  yes  "]
+    query = """SELECT COUNT(*) AS responses_with_comments
+FROM self
+WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''"""
+    data = Dataset([{"answer.comment": comments}])
+    assert data.sql(query, remove_prefix=False).to_dicts() == [{"responses_with_comments": 3}]
