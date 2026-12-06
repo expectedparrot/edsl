@@ -101,6 +101,7 @@ def app(ctx):
                 "state",
                 "orchestration",
                 "agents",
+                "personas",
                 "scenarios",
                 "auth",
                 "results",
@@ -272,7 +273,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Import or check respondent panels (AgentLists) and their invitation contacts.
+    """Import or check respondent panels (AgentList or PersonaList) and their invitation contacts.
 
     \b
     Examples:
@@ -280,6 +281,7 @@ def agents(ctx):
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
+      ep personas create --from-csv people.csv --output panel.ep
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
       ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
@@ -293,7 +295,7 @@ def agents(ctx):
     if ctx.invoked_subcommand is None:
         _output({
             "commands": ctx.command.list_commands(ctx),
-            "help": "Use 'ep agents <command> --help' for details.",
+            "help": f"Use 'ep {ctx.info_name} <command> --help' for details.",
         })
 
 
@@ -432,7 +434,7 @@ def humanize(ctx):
                 "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
-                "agent-list", "agent-access", "schema", "css", "custom-js-access",
+                "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
                 "assets", "prolific",
             ],
             "help": "Use 'ep humanize <command> --help' for details.",
@@ -455,6 +457,7 @@ def research_agent(ctx):
 app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
+app.add_command(agents, "personas")
 auth_commands.register(app, auth)
 costs_commands.register(costs)
 docs_commands.register(app)

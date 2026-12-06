@@ -1,6 +1,7 @@
 """Project saved answers into a table with one row per recorded question."""
 
 from itertools import islice
+from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import EXIT_USAGE, error
 
@@ -13,9 +14,10 @@ def answer_dataset(source, interviews, columns, types, answered_only, limit, she
     fields = list(dict.fromkeys(columns or item_fields))
     requested = list(dict.fromkeys([*fields, *([sheet_by] if sheet_by else [])]))
     context = {
-        field: field.split(".", 1) for field in requested if field not in item_fields
+        field: stored_column_name(field).split(".", 1) for field in requested if field not in item_fields
     }
-    unknown = set(context).difference(source.columns) if context else set()
+    available = set(source.columns) if context else set()
+    unknown = {field for field in context if stored_column_name(field) not in available}
     if unknown:
         error(
             "USAGE_ERROR",

@@ -50,6 +50,8 @@ def register(schema: click.Group) -> None:
         classes = {
             "Agent": (Agent, "A respondent with traits and optional instructions."),
             "AgentList": (AgentList, "A list of Agent objects. Pass to 'ep run --agent_list'."),
+            "Persona": (Agent, "Alias for Agent, a respondent with traits and optional instructions."),
+            "PersonaList": (AgentList, "Alias for AgentList. Pass a saved panel to 'ep run --personas'."),
             "Scenario": (Scenario, "Template parameters for questions using Jinja2 {{variable}} syntax."),
             "ScenarioList": (ScenarioList, "A list of Scenario objects. Pass to 'ep run --scenario_list'."),
             "ResearchAgentSession": (ResearchAgentSession, "A captured conversation, Markdown transcript, and workspace files."),

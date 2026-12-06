@@ -14,6 +14,7 @@ import click
 from .jobs import JOB_COMPONENTS
 
 from edsl.cli_shared import (
+    cli_object_type,
     EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -41,6 +42,7 @@ def register(app: click.Group) -> None:
     @click.option(
         "--type",
         "object_type",
+        type=cli_object_type, metavar="TEXT",
         default=None,
         help="Expected EDSL object type, e.g. Survey or survey. Checked before saving a local copy.",
     )
@@ -131,7 +133,7 @@ def register(app: click.Group) -> None:
                 )
             if ref is None:
                 obj = load_any_object(
-                    target, expected_object_type=object_type, preview=markdown
+                    target, expected_object_type=object_type, preview=markdown or object_type == "agent"
                 )
             else:
                 source = Path(target)

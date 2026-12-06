@@ -123,16 +123,16 @@ def register(jobs_group: click.Group) -> None:
 
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")
-    @click.option("--agents", "agents_path", default=None, type=click.Path(exists=True), help="AgentList object package/file.")
+    @click.option("--agents", "--personas", "agents_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList package/file.")
     @click.option("--scenarios", "scenarios_path", default=None, type=click.Path(exists=True), help="ScenarioList object package/file.")
     @click.option("--models", "models_path", default=None, type=click.Path(exists=True), help="ModelList object package/file.")
     @click.option("--output", "-o", "output_path", required=True, help="Output Jobs .ep package or serialized file.")
     @click.option(
-        "--pair-agents-scenarios", is_flag=True,
+        "--pair-agents-scenarios", "--pair-personas-scenarios", is_flag=True,
         help="Pair agent and scenario rows by position. Supply equal lengths in matching order. Each pair uses every selected model.",
     )
     @click.option(
-        "--match-agents-scenarios", nargs=2, multiple=True, metavar="AGENT_FIELD SCENARIO_FIELD",
+        "--match-agents-scenarios", "--match-personas-scenarios", nargs=2, multiple=True, metavar="AGENT_FIELD SCENARIO_FIELD",
         help="Match a scenario field to an agent trait or agent.name. Repeat for compound keys: all pairs must match the same agent. Each assigned scenario uses every model.",
     )
     @click.option(
@@ -246,7 +246,7 @@ def register(jobs_group: click.Group) -> None:
 
     @jobs_group.command("extract")
     @click.argument("path", type=local_file)
-    @click.argument("component", type=click.Choice(list(JOB_COMPONENTS.values())))
+    @click.argument("component", type=click.Choice([*JOB_COMPONENTS.values(), "personas"]))
     @click.option("--output", "-o", "destination", required=True, type=click.Path(dir_okay=False),
                   help="New .ep, .json, or .json.gz file, or - for raw JSON.")
     @click.option("--ref", help="Read a specific revision of a local .ep job.")
@@ -259,6 +259,8 @@ def register(jobs_group: click.Group) -> None:
             if not isinstance(job, Jobs):
                 error("UNSUPPORTED_OBJECT", f"Expected Jobs, got {type(job).__name__}.",
                       suggestion="Pass the saved Jobs file containing the component.", exit_code=EXIT_USAGE)
+            if component == "personas":
+                component = "agents"
             saved = save_new_edsl_object(getattr(job, component), destination)
             if not raw_output_written(saved):
                 output({"source": path, "component": component, "saved": saved})
@@ -268,7 +270,7 @@ def register(jobs_group: click.Group) -> None:
     @jobs_group.command("edit")
     @click.argument("path", type=local_file)
     @click.option("--survey", type=local_file, help="Replace the survey from a local file.")
-    @click.option("--agents", type=local_file, help="Replace the entire agent list.")
+    @click.option("--agents", "--personas", type=local_file, help="Replace the entire respondent list.")
     @click.option("--scenarios", type=local_file, help="Replace the entire scenario list.")
     @click.option("--models", type=local_file, help="Replace the entire model list.")
     @click.option("--output", "-o", "destination", type=click.Path(dir_okay=False), help="Defaults to the input file.")

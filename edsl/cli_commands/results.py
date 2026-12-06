@@ -10,6 +10,7 @@ from functools import wraps
 from pathlib import Path
 
 import click
+from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output, write_json_rows
 
@@ -27,7 +28,7 @@ def _validate_sheet_name(name):
 
 
 def _sheet_titles(results, filtered, field):
-    if field not in results.columns:
+    if stored_column_name(field) not in results.columns:
         error("USAGE_ERROR", f"Unknown worksheet grouping column: {field}.",
               "Use a fully qualified column from ep results columns.", exit_code=EXIT_USAGE)
     values = filtered.select(field).to_list() if filtered else []
@@ -193,7 +194,7 @@ def _review(
     if len(group_by) > 2:
         error("USAGE_ERROR", "Review supports at most two grouping columns.",
               "Use one or two distinct --group-by fields.", exit_code=EXIT_USAGE)
-    unknown = [field for field in group_by if field not in columns]
+    unknown = [field for field in group_by if stored_column_name(field) not in columns]
     if unknown:
         error("USAGE_ERROR", f"Unknown grouping columns: {', '.join(unknown)}.",
               "Run ep results columns --file FILE to see the qualified names.", exit_code=EXIT_USAGE)
@@ -527,7 +528,8 @@ def register(results_group: click.Group) -> None:
                 return
 
             warnings = []
-            if ("agent.agent_name" in dataset.keys() and "agent.name" not in dataset.keys()
+            source_columns = {stored_column_name(key) for key in dataset.keys()}
+            if ("agent.agent_name" in source_columns and "agent.name" not in source_columns
                     and any(row.agent.name is None for row in results_obj)):
                 warnings.append("This file contains unnamed agents. agent.agent_name includes generated display labels. Select agent.name for saved names and nulls.")
             output({"data": rows}, warnings=warnings)

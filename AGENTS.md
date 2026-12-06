@@ -251,6 +251,8 @@ Important replacement rule: component override flags replace the corresponding c
 
 ## Creating Agent Lists
 
+The `ep personas` command group is an alias for `ep agents`. Both operate on the same packages. `ep jobs build`, `ep jobs edit`, and `ep run` accept either `--personas` or `--agents`. Use `ep results select --file results.ep --column persona.age` to select the stored `agent.age` values under the requested label.
+
 Create `AgentList` objects from tabular data.
 
 ```bash
