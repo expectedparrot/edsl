@@ -382,3 +382,17 @@ def test_block_exit_and_question_stop_keep_their_timing_after_edit_and_reload():
     answers = {"fairness.answer": "keep", "trust.answer": "skip"}
     assert route.next("fairness", answers) == "trust"
     assert route.next("trust", answers) == "age"
+
+
+def test_block_exit_enters_the_first_presented_member_of_the_next_block():
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey()
+    survey.randomize_question_order("early", ["intro", "trust"])
+    survey.randomize_question_order("late", ["fairness", "satisfaction"])
+    survey.add_block_exit_rule("early", "True", "fairness")
+    restored = Survey.from_dict(survey.to_dict())
+    route = OrderedRoute(restored, ["trust", "intro", "satisfaction", "fairness", "age"])
+    assert route.next("trust", {}) == "intro"
+    assert route.next("intro", {}) == "satisfaction"
+    assert route.next("satisfaction", {}) == "fairness"

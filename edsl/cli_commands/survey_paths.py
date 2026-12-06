@@ -52,12 +52,7 @@ class _WrittenRoute:
         return None if question == EndOfSurvey else question.question_name
 
     def first(self, context):
-        question = self.survey.next_question()
-        if (
-            question != EndOfSurvey
-            and self.survey.rule_collection.skip_question_before_running(0, context)
-        ):
-            question = self.survey.next_question(question, context)
+        question = self.survey.next_question(answers=context)
         return self._name(question)
 
     def next(self, current, context):
