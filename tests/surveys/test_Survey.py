@@ -653,3 +653,30 @@ if __name__ == "__main__":
     unittest.main()
     # s = TestSurvey().gen_survey()
     # TestSurvey().test_eos_skip_logic()
+
+
+@pytest.mark.parametrize("renames", [{"prompt": "renamed"}, {"calculation": "renamed"}])
+def test_rename_with_functional_question_and_memory(renames):
+    from edsl import QuestionFreeText, QuestionFunctional
+
+    functional = QuestionFunctional.example()
+    functional.question_name = "calculation"
+    survey = Survey([QuestionFreeText(question_name="prompt", question_text="Prompt"), functional])
+    survey.add_targeted_memory("calculation", "prompt")
+    renamed = survey.rename(renames)
+    assert renamed.question_names == [renames.get(name, name) for name in survey.question_names]
+    assert renamed.memory_plan.question_texts == [q.question_text for q in renamed.questions]
+    assert list(renamed.memory_plan[renames.get("calculation", "calculation")]) == [renames.get("prompt", "prompt")]
+    assert survey.question_names == ["prompt", "calculation"]
+
+
+def test_rename_preserves_question_test_settings_during_swap():
+    from edsl import QuestionFreeText
+
+    first = QuestionFreeText(question_name="first", question_text="First")
+    second = QuestionFreeText(question_name="second", question_text="Second")
+    first.override_answer = "forced answer"
+    second.exception_to_throw = ValueError("forced failure")
+    renamed = Survey([first, second]).rename({"first": "second", "second": "first"})
+    assert renamed.get("second").override_answer == "forced answer"
+    assert renamed.get("first").exception_to_throw is second.exception_to_throw

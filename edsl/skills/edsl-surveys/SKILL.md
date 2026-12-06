@@ -103,6 +103,12 @@ python -c "from edsl import Survey; q = Survey.git.load('priorities.ep', sync_co
 
 To retire a question, use `ep surveys drop-question source.ep --question entrance --output revised.ep`. Remaining questions keep their section membership. The editor updates sampling and shuffle settings and preserves the requested draw size. If the remaining pool is too small, or a surviving rule reads the removed answer, the edit returns a validation error and preserves the source and any existing output. Read the affected rule expressions or the remaining pool and draw counts before revising the design.
 
+To swap or harmonize question identifiers, use one mapping of original to final
+names: `ep surveys rename-questions pilot.ep --rename homeward outbound --rename outbound homeward -o field.ep`.
+This keeps the original question order and updates routing, answer piping and
+memory references together. Check distinct answer paths with `ep surveys check-paths`.
+Use `ep surveys rename-question pilot.ep old new` for a single field rename.
+
 To move a question in a saved survey, use its neighbor's name. For example, `ep surveys move-question source.ep --question entrance --before closing --output revised.ep` keeps the source and writes the new order, routing, and memory to the output. Use `--after` for the other side of a neighbor or `--index` for a zero-based position.
 
 For simulated surveys that quote a previous free-text answer exactly, use `{{ reported.answer | verbatim }}` in the follow-up. This keeps literal placeholders, template-like text and unfinished braces in pasted email subjects, receipts or code. Put `verbatim` last when displaying a transformed value. Check both the recorded user prompt and question text with a sample that actually contains braces.
