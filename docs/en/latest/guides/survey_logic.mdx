@@ -83,7 +83,7 @@ Use memory when a later answer should take earlier exchanges into account withou
 | `survey.set_lagged_memory(lags=2)` | Include the preceding two questions and answers for each question. |
 | `survey.set_full_memory_mode()` | Include all preceding questions and answers. |
 
-These methods modify the survey and return it for chaining. Targeted memory is useful for a specific dependency, lagged memory for a moving conversation, and full memory for an interview in which every earlier exchange is relevant. More memory also means more text in later model prompts.
+The full and lagged modes replace any existing memory edges. Set `lags=0` to clear the plan. The window uses the saved question order. Targeted methods add individual dependencies. These methods modify the survey and return it for chaining. Targeted memory is useful for a specific dependency, lagged memory for a moving conversation, and full memory for an interview in which every earlier exchange is relevant. More memory also means more text in later model prompts.
 
 ## Jump to another question
 
