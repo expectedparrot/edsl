@@ -100,3 +100,41 @@ def test_failed_file_upload_stops_before_patching_an_article(tmp_path, monkeypat
     assert [call.kwargs["uri"] for call in send.call_args_list] == [
         "api/v0/filestore/upload-url"
     ]
+
+
+@pytest.mark.parametrize("force_alias", [False, True])
+def test_filetree_updates_publish_assets_for_the_existing_uuid(tmp_path, monkeypatch, force_alias):
+    from edsl import FileTree
+    from edsl.file_trees import asset_transport
+
+    tree = FileTree({"post.md": "Updated", "plot.png": b"image bytes"})
+    object_uuid = "11111111-2222-4333-8444-555555555555"
+    manifest = {"edsl_class_name": "FileTree", "files": {"plot.png": {"asset": "uploaded"}}}
+    publish = Mock(return_value=manifest)
+    monkeypatch.setattr(asset_transport, "publish", publish)
+    monkeypatch.setattr(Coop, "get_profile", lambda self: {"username": "alice"})
+    monkeypatch.setattr(Coop, "get_metadata", lambda *args: {"uuid": object_uuid})
+
+    def send(self, uri, method, payload=None, params=None):
+        if uri == "api/v0/object/push":
+            return response({"detail": "already have an object with the alias"}, 409)
+        if uri in ("api/v0/object/check-format", "api/v0/object/alias/info"):
+            return response({"uuid": object_uuid, "is_new_format": True})
+        if uri == "api/v0/object/upload-url":
+            assert payload["object_uuid"] == object_uuid
+            return response({"signed_url": "https://storage.test/manifest"})
+        assert uri in ("api/v0/object", "api/v0/object/confirm-upload")
+        return response({})
+
+    upload = Mock(return_value=response({}))
+    monkeypatch.setattr(Coop, "_send_server_request", send)
+    monkeypatch.setattr("edsl.coop.coop.requests.put", upload)
+    coop = Coop(api_key="test-key")
+    if force_alias:
+        coop.push(tree, alias="post", force=True)
+    else:
+        coop.patch(object_uuid, value=tree)
+    publish.assert_called_once()
+    assert publish.call_args.args[:2] == (tree, coop)
+    assert str(publish.call_args.args[2]) == object_uuid
+    assert json.loads(upload.call_args.kwargs["data"]) == manifest

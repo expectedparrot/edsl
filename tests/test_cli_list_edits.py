@@ -216,3 +216,65 @@ def test_agent_patch_receipt_distinguishes_absent_and_null(tmp_path):
     assert json.loads(result.stdout)["data"]["patch"] == {
         "before": {"traits": {"hours": None}}, "after": {"traits": {"hours": 0, "notes": None}}
     }
+
+
+@pytest.mark.parametrize("mode", ["explicit", "zip"])
+def test_cross_models_on_saved_pairs(tmp_path, mode):
+    from edsl import Jobs, QuestionFreeText, Survey
+
+    pilot = Jobs(
+        survey=Survey([QuestionFreeText(question_name="note", question_text="Your note on {{ ticket }}?")]),
+        agents=[Agent(name=name) for name in ("A", "B")],
+        scenarios=[Scenario({"ticket": ticket}) for ticket in ("X", "Y")],
+        models=[Model("test", temperature=t) for t in (0.1, 0.2)],
+    )
+    if mode == "explicit":
+        pilot.assign([(1, 0, 1), (0, 1, 0), (1, 0, 1), (1, 1, 0)])
+        pairs = [("B", "X"), ("A", "Y"), ("B", "Y")]
+    else:
+        pilot.zip_assign()
+        pairs = [("A", "X"), ("B", "Y")]
+    source, panel, destination = (tmp_path / n for n in ("pilot.ep", "panel.ep", "comparison.ep"))
+    pilot.git.save(source, sync_coop=False)
+    temperatures = [0.3, 0.6, 0.9]
+    ModelList([Model("test", temperature=t) for t in temperatures]).git.save(panel, sync_coop=False)
+    before = source.read_bytes()
+    cmd = ["jobs", "edit", str(source), "--models", str(panel), "-o", str(destination)]
+    refused = CliRunner().invoke(app, cmd)
+    assert refused.exit_code == 5
+    assert "--cross-models" in json.loads(refused.output)["error"]["suggestion"]
+    assert not destination.exists()
+    result = CliRunner().invoke(app, [*cmd, "--cross-models"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["interviews_per_iteration"] == len(pairs) * 3
+    interviews = Jobs.git.load(destination, sync_coop=False).generate_interviews()
+    assert [(i.agent.name, i.scenario["ticket"], i.model.temperature) for i in interviews] == [
+        (a, s, t) for a, s in pairs for t in temperatures
+    ]
+    assert source.read_bytes() == before
+
+
+def test_cross_models_requires_assigned_pairs_and_nonempty_panel(tmp_path):
+    from edsl import Jobs, QuestionFreeText, Survey
+
+    pilot = Jobs(Survey([QuestionFreeText(question_name="note", question_text="Your note?")]),
+                 models=[Model("test")])
+    source, panel = (tmp_path / n for n in ("pilot.ep", "panel.ep"))
+    pilot.git.save(source, sync_coop=False)
+    ModelList([Model("test")]).git.save(panel, sync_coop=False)
+    cmd = ["jobs", "edit", str(source), "--cross-models"]
+    before = source.read_bytes()
+    assert CliRunner().invoke(app, cmd).exit_code == 2
+    refused = CliRunner().invoke(app, [*cmd, "--models", str(panel)])
+    assert refused.exit_code == 5
+    assert "explicit or zipped" in json.loads(refused.output)["error"]["message"]
+    assert source.read_bytes() == before
+
+    pilot.assign([(0, 0, 0)])
+    pilot.git.save(source, sync_coop=False)
+    before = source.read_bytes()
+    ModelList([]).git.save(panel, sync_coop=False)
+    refused = CliRunner().invoke(app, [*cmd, "--models", str(panel)])
+    assert refused.exit_code == 5
+    assert "at least one model" in json.loads(refused.output)["error"]["message"]
+    assert source.read_bytes() == before
