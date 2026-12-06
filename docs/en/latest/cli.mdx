@@ -113,6 +113,15 @@ ep results select --file test-results.ep --column answer.feedback --limit 5
 
 To inspect a finished pilot, run `ep inspect test-results.ep --sample 3` for the first three answer rows. For a local Results file with recorded user prompts, the JSON summary also gives a bounded `commands.inspect_recorded_prompts` command. It selects stored wording alongside answers and available scenario fields. A missing prompt is returned as null.
 
+When you unpack a saved Results package with `ep unpack` or `ep unzip`, the JSON
+receipt includes `data.analysis.columns` and `data.analysis.preview_answers`.
+Both commands read the original package. For reports using two Results files,
+`data.analysis.two_file_sql_template` names the SQL tables `first_batch` and
+`second_batch`. Supply the second package, a query file using those tables, and
+a destination CSV. Use the public column names from each file, such as
+`[agent.shopper_id]`, in the query.
+
+
 The selected answer is `A test response.` The completed responses are saved in `test-results.ep`; the `run` command returns execution metadata rather than response rows.
 
 Read each command's JSON response and check `status` before proceeding to the next command.
