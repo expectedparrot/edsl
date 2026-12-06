@@ -527,7 +527,11 @@ def main():
     except click.exceptions.BadParameter as e:
         _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
     except click.exceptions.UsageError as e:
-        _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
+        hint = ""
+        if isinstance(e.ctx.command if e.ctx else None, click.Group) and str(e).startswith("No such command "):
+            group = "ep" + e.ctx.command_path.removeprefix(e.ctx.find_root().command_path)
+            hint = f"Run '{group} --help' for available commands and 'ep info' to identify this installation."
+        _error("USAGE_ERROR", str(e), suggestion=hint, exit_code=EXIT_USAGE)
     except click.exceptions.ClickException as e:
         _error("USAGE_ERROR", e.format_message(), exit_code=EXIT_USAGE)
 

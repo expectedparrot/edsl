@@ -62,7 +62,7 @@ ep results --help
 ep schema list
 ```
 
-`ep info` reports version and configuration diagnostics and redacts credentials.
+`ep info` reports version, configuration, and the active CLI entry point, Python interpreter, package directory, and source commit when available. Compare these paths when a documented command is missing.
 
 ## Use EDSL Skills And Package Guidance
 
