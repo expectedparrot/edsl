@@ -211,3 +211,39 @@ python harnesses/tests/opencode_user_input_smoke.py --opencode /path/to/opencode
 It drives the actual terminal with a local model stub and isolated configuration,
 checking rendering, validation, model continuation, pause/restart, cancellation,
 and retry after a lost acknowledgement. No external model calls are made.
+
+## Claude Code terminal lifecycle
+
+The Claude adapter generates a plugin with a SessionStart environment hook,
+a PostToolUse MCP hook for Bash, and a UserPromptSubmit MCP hook for recovery.
+The MCP server reads `ep user-input pending`, translates the frozen question
+into a native form, and submits only the client's form response through
+`ep user-input respond`. There is no tool argument for model-generated answers.
+The CLI remains responsible for object validation and the durable receipt.
+
+Each question has an answer field and a separate Navigation field. Choice
+labels and checkbox arrays pass through unchanged. Skipping is explicit;
+accepting empty text is distinct from skipping. The final review and cancel
+confirmation are also native forms. Dismissing a form returns `continue: false`
+from the hook, stopping the active turn while leaving the request pending.
+Completed questions and exact unacknowledged submissions survive restart.
+
+Command guards stop dependent tool calls or completion while a request remains
+pending. Hook failures are configured to block the turn; this requires Claude
+Code 2.1.328 or newer. The tests use 2.1.337. An unavailable MCP server is an
+error, never an implicit answer. One terminal per session is supported. As with
+the other adapters, `ep ask` must run alone in its tool batch and shell command.
+
+The Python MCP SDK is needed only in the plugin's interpreter, not for the EDSL
+CLI. The installer installs `mcp>=1.27,<2` there. To run the tests, additionally
+install `pexpect` and `pyte` in the test environment:
+
+```bash
+python -m pytest tests/test_claude_user_input_adapter.py tests/test_cli_ask.py -q
+python harnesses/tests/claude_user_input_smoke.py --claude /path/to/claude
+```
+
+The first suite exercises CLI validation and persisted recovery drafts with
+scripted form replies. The terminal test uses actual native forms and a local
+Anthropic-compatible stub to check that model calls wait for user submission.
+It makes no external model calls and requires loopback access.

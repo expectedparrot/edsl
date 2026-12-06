@@ -8,8 +8,8 @@ CLI.
 
 For host-rendered clarification surveys, see the [user-input adapter
 contract](user-input.md). It documents `ep ask` and the `ep user-input`
-commands for reading requests and submitting actual user responses. The Pi and
-OpenCode installers enable terminal adapters; installing skills alone does not.
+commands for reading requests and submitting actual user responses. The Pi,
+OpenCode, and Claude Code installers enable terminal adapters; installing skills alone does not.
 
 ## When someone pastes the README prompt into a running agent
 
@@ -92,6 +92,27 @@ To install and launch Pi from a local checkout:
 ```bash
 bash harnesses/install.sh pi --launch
 ```
+
+Claude Code uses native MCP forms, with a hook that waits after `ep ask` and
+adds the validated receipt before the model continues. Requires Claude Code
+2.1.328+ (tested with 2.1.337); older versions lack the required hook failure
+controls. The installer adds the Python MCP SDK and registers an `edsl-local`
+marketplace containing the generated plugin, bound to the selected EDSL CLI.
+
+```bash
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh claude-code --launch
+```
+
+Inside Claude, use `/edsl-user-input:ask path/to/survey.ep`, or ask it to
+administer a saved Survey. These commands use a model call to invoke the CLI.
+Right expands a choice field; Space selects or toggles an option; Enter moves
+to the next field. Select Accept to submit the question. The Navigation field
+provides skip, cancel, and pause. Escape or Decline pauses the turn. Send another
+message or use `/edsl-user-input:respond` to resume; pending forms are collected
+before that message reaches the model. Resume the same session after a restart.
+See the [Claude adapter documentation](../edsl/harnesses/claude_code/README.md)
+for standalone plugin setup and recovery details. This adapter is verified for
+the local terminal; it does not configure a model or credentials.
 
 Replace `pi` with a name from the table below. To run the script without
 cloning EDSL:

@@ -143,6 +143,19 @@ if ! command -v "$command_name" >/dev/null 2>&1; then
   export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 fi
 
+if [[ "$harness" == claude-code ]]; then
+  claude_version=$(claude --version)
+  if ! python3 - "$claude_version" <<'PYTHON'
+import re, sys
+match = re.search(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+raise SystemExit(0 if match and tuple(map(int, match.groups())) >= (2, 1, 328) else 1)
+PYTHON
+  then
+    printf 'The EDSL native forms adapter requires Claude Code 2.1.328+. Run claude update, then rerun setup.\n' >&2
+    exit 1
+  fi
+fi
+
 if [[ ! -x "$edsl_env/bin/python" ]]; then
   if command -v uv >/dev/null 2>&1; then
     uv venv --python 3.12 "$edsl_env"
@@ -287,6 +300,45 @@ PYTHON
   if [[ "$setup" != project ]]; then plugin_args+=(--global); fi
   # OpenCode preserves existing config and registers both package entry points.
   opencode plugin "${plugin_args[@]}" "$plugin_uri"
+fi
+if [[ "$harness" == claude-code ]]; then
+  if command -v uv >/dev/null 2>&1; then
+    uv pip install --python "$edsl_env/bin/python" 'mcp>=1.27,<2'
+  else
+    "$edsl_env/bin/python" -m pip install 'mcp>=1.27,<2'
+  fi
+  claude_marketplace="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/claude-user-input"
+  claude_scope=user
+  if [[ "$setup" == project ]]; then
+    claude_marketplace="$PWD/.claude/edsl-user-input"
+    claude_scope=project
+  fi
+  "$edsl_env/bin/python" -I - "$edsl_cli" "$claude_marketplace" <<'PYTHON'
+import json
+import runpy
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+source = files("edsl").joinpath("harnesses", "claude_code", "configure.py")
+if not source.is_file():
+    sys.exit("The installed EDSL package is missing the Claude Code user-input adapter.")
+marketplace = Path(sys.argv[2]).resolve()
+plugin = marketplace / "plugin"
+sys.argv = [str(source), "--ep", sys.argv[1], "--target", str(plugin)]
+runpy.run_path(str(source), run_name="__main__")
+manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
+(marketplace / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+(marketplace / ".claude-plugin/marketplace.json").write_text(json.dumps({
+    "name": "edsl-local", "owner": {"name": "Expected Parrot"}, "plugins": [{
+        "name": manifest["name"], "version": manifest["version"], "source": "./plugin",
+        "description": manifest["description"],
+    }],
+}))
+PYTHON
+  claude plugin marketplace add "$claude_marketplace" --scope "$claude_scope"
+  claude plugin install edsl-user-input@edsl-local --scope "$claude_scope"
+  claude plugin update edsl-user-input@edsl-local --scope "$claude_scope"
 fi
 if [[ "$setup" == user ]]; then
   # Give new shells a stable entry point without replacing an existing command.
