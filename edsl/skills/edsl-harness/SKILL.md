@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a simple descriptive report, count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
@@ -11,10 +11,15 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-For study design, instrument review, or analysis of existing responses, start with
-`ep search "<decision or method>"`. Search before previewing rows if the method
-requires blind judgments. For a routine count, export, or question rename,
-go directly to the relevant CLI or skill.
+Match the method to the requested deliverable. For a simple descriptive report,
+counts, a brief summary of a small set of responses, an export, or a question
+rename, go directly to the relevant CLI or skill. Do not turn these tasks into
+a qualitative-coding study or add a model panel unless the user asks for it or
+the analysis requires it. A discovery suggestion does not expand the task.
+
+When study design, instrument review, or substantive analysis needs a research
+method, start with `ep search "<decision or method>"`. Search before previewing
+rows if the chosen method requires blind judgments.
 
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
