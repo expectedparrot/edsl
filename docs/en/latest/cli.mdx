@@ -191,6 +191,15 @@ limits because it is permissive, the observation records the reason. Include
 `--output audit.csv --column question --column selection_count --column observed --column reason`
 to save a report.
 
+To give an integration the JSON Schema for raw model replies, export the questions by name. For a menu piped from a scenario or an earlier answer, supply the ordered labels the respondent actually saw. For example, a depot pilot's `north-menu.json` could contain `{"service":["07","007","Lift"],"faults":["Hinge","Bell"]}`.
+
+```bash
+ep surveys response-schema intake.ep visit service faults --displayed-options north-menu.json -o north.json
+ep surveys check-answers intake.ep --displayed-options north-menu.json --case '{"question":"faults","answer":[2],"expected":"reject"}'
+```
+
+If `faults` is a checkbox with zero-based codes, its two displayed choices allow codes 0 and 1. A depot showing four faults needs its own contract. A fixed-menu question such as `visit` can be exported alone without a menu file. The saved schemas describe records with an `answer` field. Decoded labels in Results can differ from the raw model reply.
+
 Prefer `.ep` packages for objects you want to save, inspect, reuse, or share. The CLI also accepts serialized JSON for many commands. A `Jobs` object combines the survey with its agents, scenarios, and models.
 
 Inspect schemas before constructing serialized objects by hand:
