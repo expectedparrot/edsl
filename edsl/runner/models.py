@@ -303,6 +303,9 @@ class InterviewDefinition:
     question_sampling_assignment_id: str | None = None
     question_order: list[str] = field(default_factory=list)
     question_order_seeds: dict[str, int] = field(default_factory=dict)
+    # The order's root seed: it draws every block order and derives each
+    # question_order_seeds entry, so it replays the whole order.
+    question_order_root_seed: int | None = None
     question_order_blocks: dict[str, list[str]] = field(default_factory=dict)
     randomization_assignment_id: str | None = None
     planned_block_order: dict[str, list[str]] = field(default_factory=dict)
@@ -336,6 +339,7 @@ class InterviewDefinition:
             "planned_block_order": self.planned_block_order,
             "question_order": self.question_order,
             "question_order_seeds": self.question_order_seeds,
+            "question_order_root_seed": self.question_order_root_seed,
             "question_order_blocks": self.question_order_blocks,
             "randomization_assignment_id": self.randomization_assignment_id,
             "indices": self.indices,
@@ -373,6 +377,7 @@ class InterviewDefinition:
             planned_block_order=data.get("planned_block_order") or {},
             question_order=data.get("question_order", []),
             question_order_seeds=data.get("question_order_seeds", {}),
+            question_order_root_seed=data.get("question_order_root_seed"),
             question_order_blocks=data.get("question_order_blocks", {}),
             randomization_assignment_id=data.get("randomization_assignment_id"),
             indices=data.get("indices"),

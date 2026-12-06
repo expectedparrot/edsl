@@ -30,7 +30,7 @@ ep orchestration --help
 ep skills list
 ```
 
-Use the installed CLI's help to check flags before constructing a command. `ep info` reports configuration diagnostics and redacts credentials. See [Installation](/en/latest/installation) for environment setup.
+Use the installed CLI's help to check flags before constructing a command. If a documented command is missing, run `ep info` in the same shell or harness. Check `data.installation.entry_point`, `python_executable`, `python_prefix`, and `package_directory` to see which installation handled the request. With `python -m edsl`, the entry point is the module file. `source_revision` reports the checkout's HEAD or a recorded Git installation commit when available, and is null for a wheel without revision metadata. The commit identifies the base revision and does not describe uncommitted edits. Configuration diagnostics redact credentials. See [Installation](/en/latest/installation) for environment setup.
 
 For shared-state machines, `ep state validate`, `ep state inspect`, and
 `ep state simulate` work with serialized Machine JSON. After a run, use
@@ -389,6 +389,16 @@ ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
 
+For a matched-persona study, vary one respondent's shift while keeping the signed-off persona and everyone else in the panel:
+
+```bash
+ep agents variants people.ep --name 007 \
+  --variant '{"name":"007-evening","traits":{"shift":"evening"}}' \
+  --variant '{"name":"007-night","traits":{"shift":"night"}}' -o shift-study.ep
+```
+
+Both copies inherit the stored configuration of `007`, including instructions, trait categories, codebook and presentation template. Each JSON object (or path to a JSON object) supplies a new name and the fields to change. The copies appear at the end in the order requested. The command validates the whole batch before saving and reports each new name and position, along with the source and variant values for the fields supplied. Use `--index` when a source has no name or when its printed name is ambiguous.
+
 A replication team may receive several copies of a saved panel or model lineup. Compare the complete definitions with one command:
 
 ```bash
@@ -693,6 +703,37 @@ and removed from the named copy. Edits to questions and instructions list their
 `added_fields` and `removed_fields` when present. Reversing the inputs reverses
 these directions.
 
+To see what a revision changes for specific respondents, provide named sample answers. They can include answers to questions a respondent skips.
+
+```json
+{"returning": {"visits": 2, "paperwork": "Pending"}, "already_filed": {"visits": 5, "paperwork": "Complete"}}
+```
+
+```bash
+ep surveys check-paths intake.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json
+ep surveys diff approved.ep proposed.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json --route-csv paths.csv --route-headers applicant previous current
+```
+
+The first command returns the visited question names for each respondent. The comparisons return `data.routes` with the route name, ordered `before` and `after` sequences, and whether those sequences changed. For several candidate packages, read each entry in `data.comparisons`. For one pair of revisions, `--route-csv` saves one row per route with space-separated question names. Default headers are `route,before,after`. A path can stay the same when wording changes. The ordinary definition diff still reports that edit.
+
+Answer-only traces follow fixed question order and answer-dependent rules. Supply answers for reached routing inputs. A question exclusive to one revision can appear in the shared answer sheet. Use `--cases` with scenario and agent context to check expected paths for rules that depend on those inputs.
+
+Save a reviewer’s CSV of the directions that changed at each question.
+
+```bash
+ep surveys diff approved.ep revised.ep --instruction-csv changes.csv
+```
+
+The CSV has one row per changed question/reminder pair. `added` and `removed`
+describe where the named reminder applies. `reworded` means it applies in both
+versions and its text or introductory line changed. With multiple candidates,
+`after_path` identifies the source of each row. An identical pair of forms
+produces a header-only file. Use `--instructions` for the same rows in JSON.
+The comparison uses saved question order and instruction definitions. Use
+`ep surveys check-prompts` to verify text rendered for a particular scenario.
+
 For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
 closing question_text` checks that the closing question’s wording changed and
 all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`
@@ -784,11 +825,7 @@ ep surveys show survey.ep
 ep validate --file survey.ep
 ```
 Required questions count toward `--sample-size`; questions outside the eligible pool are always asked. Each respondent/scenario/iteration gets one sample shared across model variants. Results expose sampled and omitted questions under `randomization.*`.
-Question-order blocks contain at least two contiguous, independent questions in
-declared order. A rule can stop before the block, bypass the whole block, or
-branch on its named answers at the exit. An exit rule belongs to the declared
-last slot. Jumps into the middle, internal piping or memory dependencies, and
-instructions inside a block are rejected. `questions_to_randomize` continues to randomize answer options. Humanize currently reports a capability error for surveys with question-order blocks or question sampling.
+Question-order blocks contain at least two contiguous, independent questions in declared order. Internal piping or memory dependencies and instructions inside a block are not supported. Skip, stop, and jump rules work as long as each means the same thing in every order a respondent can get; see [Rules in randomized surveys](/en/latest/surveys#rules-in-randomized-surveys). `questions_to_randomize` continues to randomize answer options. In Humanize, each response draws its own order and sample when it starts, and keeps them if the respondent leaves and comes back.
 
 If validation fails, correct the reported problem before running the object.
 

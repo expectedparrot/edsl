@@ -2428,31 +2428,42 @@ class Survey(Base):
         self._question_order = candidate
         return self
 
-    def draw_question_plan(self, seed: Optional[int] = None) -> dict:
+    def draw_question_plan(
+        self,
+        sampling_seed: Optional[int] = None,
+        order_seed: Optional[int] = None,
+    ) -> dict:
         """Draw which questions one respondent is asked, and in what order.
 
         Applies question sampling first, then every block order and every
-        shuffle inside a block, the same way model runs do. The same seed
-        always gives the same plan; without one, a fresh seed is drawn and
-        returned in the plan so it can be stored and reproduced.
+        shuffle inside a block. Model runs draw each respondent's plan with
+        this, so a human survey drawing with it matches them.
 
-        Returns a dict with ``seed``, ``order`` (the questions asked, in the
-        order shown), ``sampled``, ``unselected`` and ``block_order`` (each
-        block order's blocks as drawn). Pass ``order`` and ``unselected`` to
+        Two independent seeds: ``sampling_seed`` for the sample, and
+        ``order_seed`` for the order. A seed that isn't given is drawn fresh
+        and returned in the plan, so the same seeds always replay the same
+        plan.
+
+        Returns a dict with ``order`` (the questions asked, in the order
+        shown), ``sampled``, ``unselected``, ``block_order`` (each block
+        order's blocks as drawn), ``sampling_seed``,
+        ``question_order_root_seed`` (the order seed, which replays the whole
+        order) and ``question_order_seeds`` (each shuffled block's seed,
+        derived from it). Pass ``order`` and ``unselected`` to
         ``next_question_with_instructions`` or ``next_group`` to navigate it.
 
         >>> from edsl import QuestionFreeText
         >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
         >>> _ = s.randomize_question_order("pair", ["q1", "q2"])
-        >>> plan = s.draw_question_plan(seed=7)
+        >>> plan = s.draw_question_plan(order_seed=7)
         >>> plan["order"][0], sorted(plan["order"][1:])
         ('q0', ['q1', 'q2'])
-        >>> s.draw_question_plan(seed=7) == plan
+        >>> s.draw_question_plan(order_seed=7) == plan
         True
         """
         from .question_plan import draw_question_plan
 
-        return draw_question_plan(self, seed)
+        return draw_question_plan(self, sampling_seed, order_seed)
 
     def randomize_block_order(
         self,

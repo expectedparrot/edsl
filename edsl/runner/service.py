@@ -13,7 +13,6 @@ import time
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 import random
-import secrets
 import threading
 from contextlib import nullcontext
 
@@ -55,7 +54,7 @@ from ..language_models import LanguageModel
 from ..surveys import Survey
 from ..surveys.dag.execution import execution_dependencies
 from ..surveys.ordered_route import OrderedRoute
-from ..surveys.question_plan import draw_order, draw_sample
+from ..surveys.question_plan import draw_question_plan
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -800,9 +799,9 @@ class JobService:
         all_task_definitions = []  # Collect for job_data cache
         all_direct_task_info = []  # Collect all direct-answer task info
         total_tasks_created = 0
-        question_sampling_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ] = {}
+        # One question plan per respondent/scenario/iteration, shared by every
+        # model: draw_question_plan, the same function Humanize draws with.
+        plans_by_unit: dict[tuple[int, int, int], dict] = {}
         order_plan = survey.question_order
         members_of = {
             block["name"]: block["questions"] for block in order_plan["blocks"]
@@ -816,7 +815,6 @@ class JobService:
             }
             for policy in order_plan.get("block_order", [])
         }
-        order_seeds_by_unit: dict[tuple[int, int, int], int] = {}
 
         for agent_index, scenario_index, model_index in assignment_plan.iter_indices():
             scenario_id = scenario_ids[scenario_index]
@@ -837,14 +835,13 @@ class JobService:
                 interview_id = generate_id()
                 interview_ids.append(interview_id)
 
-                sampled_questions, unselected_questions, question_sampling_seed = (
-                    self._realize_question_sample(
-                        survey,
-                        questions,
-                        question_sampling_by_unit,
-                        (agent_index, scenario_index, iteration),
-                    )
-                )
+                unit = (agent_index, scenario_index, iteration)
+                if unit not in plans_by_unit:
+                    plans_by_unit[unit] = draw_question_plan(survey)
+                question_plan = plans_by_unit[unit]
+                sampled_questions = list(question_plan["sampled"])
+                unselected_questions = list(question_plan["unselected"])
+                question_sampling_seed = question_plan["sampling_seed"]
                 unselected_set = set(unselected_questions)
                 interview_questions = [
                     question
@@ -910,12 +907,14 @@ class JobService:
                             "pin_options": list(survey.options_to_pin.get(name, [])),
                         }
 
-                question_order, question_order_seeds = self._realize_question_order(
-                    survey,
-                    interview_questions,
-                    order_seeds_by_unit,
-                    (agent_index, scenario_index, iteration),
-                )
+                # A survey that orders nothing keeps its written order, recorded as
+                # no planned order.
+                if survey.question_order["blocks"]:
+                    question_order = list(question_plan["order"])
+                else:
+                    question_order = []
+                question_order_seeds = dict(question_plan["question_order_seeds"])
+                question_order_root_seed = question_plan["question_order_root_seed"]
                 interview_dag = {name: set(parents) for name, parents in dag.items()}
                 if question_order:
                     for before, after in zip(question_order, question_order[1:]):
@@ -1001,6 +1000,7 @@ class JobService:
                     },
                     question_order=question_order,
                     question_order_seeds=question_order_seeds,
+                    question_order_root_seed=question_order_root_seed,
                     question_order_blocks={block["name"]: list(block["questions"]) for block in survey.question_order["blocks"]},
                     randomization_assignment_id=(
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
@@ -3514,6 +3514,9 @@ class JobService:
             "question_order_seeds": dict(
                 getattr(interview_def, "question_order_seeds", {}) or {}
             ),
+            "question_order_root_seed": getattr(
+                interview_def, "question_order_root_seed", None
+            ),
             "question_order_blocks": dict(
                 getattr(interview_def, "question_order_blocks", {}) or {}
             ),
@@ -4009,45 +4012,6 @@ class JobService:
     # =========================================================================
     # Helper Methods
     # =========================================================================
-
-    def _realize_question_sample(
-        self,
-        survey: Any,
-        questions: list,
-        samples_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], list[str], int | None]:
-        """Draw an exact-size sample once per respondent/scenario/iteration unit."""
-        policy = getattr(survey, "question_sampling", None)
-        if policy is None:
-            return [], [], None
-        if assignment_unit not in samples_by_unit:
-            seed = random.getrandbits(64)
-            sampled, unselected = draw_sample(policy, seed)
-            samples_by_unit[assignment_unit] = (seed, sampled, unselected)
-
-        seed, sampled, unselected = samples_by_unit[assignment_unit]
-        return list(sampled), list(unselected), seed
-    def _realize_question_order(
-        self, survey: Any, questions: list,
-        seeds_by_unit: dict[tuple[int, int, int], int],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], dict[str, int]]:
-        """Use a shared assignment seed and independent draws for the two levels."""
-        plan = survey.question_order
-        if not plan["blocks"]:
-            return [], {}
-        orders = plan.get("block_order", [])
-        if assignment_unit not in seeds_by_unit:
-            # Survey.draw() can reseed the global RNG to the survey hash. Whole
-            # blocks need fresh assignments even in separately submitted jobs.
-            seeds_by_unit[assignment_unit] = secrets.randbits(64) if orders else random.getrandbits(64)
-        seed = seeds_by_unit[assignment_unit]
-        names = [self._get_question_name(q) for q in questions]
-        order, block_seeds, _ = draw_order(plan, names, seed)
-        return order, block_seeds
 
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""

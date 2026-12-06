@@ -16,6 +16,7 @@ from edsl.cli_commands import collections as collections_commands
 from edsl.cli_commands import file_trees as file_tree_commands
 from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
+from edsl.cli_commands import edit as edit_commands
 from edsl.cli_commands import humanize as humanize_commands
 from edsl.cli_commands import inspect as inspect_commands
 from edsl.cli_commands import jobs as jobs_commands
@@ -74,6 +75,7 @@ def app(ctx):
                 "validate",
                 "objects",
                 "open",
+                "edit",
                 "unpack",
                 "unzip",
                 "clone",
@@ -347,6 +349,7 @@ def surveys(ctx):
       ep surveys questions survey.ep
       ep surveys find-revisions survey.ep --question '{"question_text":"Why?"}'
       ep surveys diff survey.ep
+      ep surveys diff old.ep release.ep --instruction-csv changes.csv
       ep surveys export-wording survey.ep --output wording.csv --source-heading English --translation-heading Spanish
       ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'skip'"
       ep inspect survey.ep
@@ -476,6 +479,7 @@ for command_name in [
     objects.add_command(app.commands[command_name], command_name)
 discovery.register(app, objects.commands["search"])
 open_commands.register(app)
+edit_commands.register(app)
 package_commands.register(app)
 profiles_commands.register(app, profiles)
 present_commands.register(app)
@@ -523,7 +527,11 @@ def main():
     except click.exceptions.BadParameter as e:
         _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
     except click.exceptions.UsageError as e:
-        _error("USAGE_ERROR", str(e), exit_code=EXIT_USAGE)
+        hint = ""
+        if isinstance(e.ctx.command if e.ctx else None, click.Group) and str(e).startswith("No such command "):
+            group = "ep" + e.ctx.command_path.removeprefix(e.ctx.find_root().command_path)
+            hint = f"Run '{group} --help' for available commands and 'ep info' to identify this installation."
+        _error("USAGE_ERROR", str(e), suggestion=hint, exit_code=EXIT_USAGE)
     except click.exceptions.ClickException as e:
         _error("USAGE_ERROR", e.format_message(), exit_code=EXIT_USAGE)
 
