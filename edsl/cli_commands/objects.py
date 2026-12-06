@@ -903,8 +903,7 @@ objects that have no package format, such as prompts. Other regular files
                 error("AUTH_ERROR", "Coop denied access to this search.",
                       suggestion="Check 'ep auth status' and account permissions.", exit_code=EXIT_AUTH)
             if e.status_code == 422:
-                messages = [d["msg"] for d in getattr(e, "validation_errors", []) if isinstance(d, dict) and d.get("msg")]
-                error("VALIDATION_ERROR", "Coop rejected the search parameters. " + " ".join(messages),
+                error("VALIDATION_ERROR", f"Coop rejected the search parameters. {e.server_message}",
                       suggestion="Check the requested filters with 'ep search --help'.", exit_code=EXIT_VALIDATION)
             error("SEARCH_ERROR", str(e).splitlines()[0],
                   suggestion="Check the Expected Parrot service response and try again.", exit_code=EXIT_REMOTE)

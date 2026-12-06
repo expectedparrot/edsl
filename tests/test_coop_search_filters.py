@@ -102,3 +102,39 @@ def test_cli_preserves_implicit_and_explicit_catalog_sort(monkeypatch, order):
     else:
         assert params["sort_by"] == order
     assert json.loads(result.output)["data"]["objects"][0].get("match_rank") == row.get("match_rank")
+
+
+@pytest.mark.parametrize("command", [["search"], ["objects", "search"]])
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "The created_since filter must precede created_before.\nChoose an earlier start date.",
+        [
+            {"loc": ["query", "min_stars"], "msg": "Star threshold exceeds the server limit.", "type": "value_error"},
+            {"loc": ["query", "min_downloads"], "msg": "Download threshold exceeds the server limit.", "type": "value_error"},
+        ],
+    ],
+    ids=["message", "validation-list"],
+)
+def test_cli_preserves_server_search_validation_details(monkeypatch, command, detail):
+    import json
+    from click.testing import CliRunner
+    from requests import Response
+    from edsl.__main__ import app
+
+    response = Response()
+    response.status_code = 422
+    response._content = json.dumps({"detail": detail}).encode()
+    send = Mock(return_value=response)
+    monkeypatch.setattr(Coop, "_send_server_request", send)
+
+    reply = CliRunner().invoke(
+        app, [*command, "--community", "--min-stars", "5", "--min-downloads", "10"]
+    )
+    assert reply.exit_code == 5, reply.output
+    payload = json.loads(reply.stdout)
+    assert payload["status"] == "error"
+    assert payload["error"]["code"] == "VALIDATION_ERROR"
+    assert payload["error"]["message"] == f"Coop rejected the search parameters. {detail}"
+    assert "ep search --help" in payload["error"]["suggestion"]
+    send.assert_called_once()

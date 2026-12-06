@@ -96,6 +96,8 @@ class CoopServerResponseError(CoopErrors):
     relevant_doc = "https://docs.expectedparrot.com/en/latest/api_keys"
 
     def __init__(self, message, *, status_code=None, **kwargs):
+        # Keep server details separate from BaseException's appended documentation.
+        self.server_message = message
         super().__init__(message, **kwargs)
         self.status_code = status_code
 
