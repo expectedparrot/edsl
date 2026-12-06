@@ -337,6 +337,8 @@ def register(app: click.Group) -> None:
                     output_path=output_path or save,
                 )
                 meta["remote_job"]["wait"] = wait_data
+                if "result_count" in wait_data:
+                    meta["result_count"] = wait_data["result_count"]
                 if wait_data.get("saved") is not None:
                     meta["saved"] = wait_data["saved"]
                     if raw_output_written(wait_data["saved"]):

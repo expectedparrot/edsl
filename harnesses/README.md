@@ -55,6 +55,26 @@ Installing the Codex skills alone does not enable question forms. Antigravity's
 standard installer likewise installs only CLI/skills; its blocked prototype is
 not enabled automatically.
 
+## Small model panels and simple reports
+
+Use filters and a bounded sample instead of loading the entire model catalog:
+
+```bash
+ep models --text --sample 10 --seed 42
+```
+
+Sampling is without replacement from the filtered catalog; the seed reproduces
+the selection when that catalog is unchanged. `--sort` controls display order
+without changing the sample. `--sample` and `--limit` are mutually exclusive;
+requesting more models than match the filters returns a usage error. Save the
+selected service/model pairs in a ModelList for durable reuse.
+
+For a simple descriptive report, inspect the saved Results and summarize the
+requested information directly. Research discovery is for tasks that need a
+research method; a suggested playbook does not require adding a coding study.
+After `ep run --background --wait`, the outer `data.meta.result_count` matches
+the retrieved results count in `data.meta.remote_job.wait.result_count`.
+
 ## When someone pastes the README prompt into a running agent
 
 Start with `ep skills show edsl-harness`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.
@@ -80,7 +100,9 @@ For example, `bash harnesses/install.sh antigravity --setup project --launch` se
 Linked skills track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
-`EDSL_REQUIREMENT` when supplied). It runs `ep auth status` and, if
+`EDSL_REQUIREMENT` when supplied), including `edsl[inference]` so model panels
+can be constructed with the provider SDKs. The inference extra is also included
+when installing a local checkout. It runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
 Parrot sign-in in your browser. For an existing installation, run
 `ep auth status`, use `ep auth login` if needed, and check the status again
