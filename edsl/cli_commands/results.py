@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import sys
 from functools import wraps
@@ -9,7 +11,7 @@ from pathlib import Path
 
 import click
 
-from .results_csv import write_csv
+from .results_csv import csv_cell, write_csv
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, EXIT_VALIDATION, error, jsonable, load_any_object, load_results_object, output, private_output
 
 
@@ -74,6 +76,14 @@ def _export_labels(columns, headers):
             )
         labels[column] = label
     return labels
+
+
+def _write_csv_rows(stream, fields, rows):
+    writer = csv.DictWriter(stream, fieldnames=fields)
+    writer.writeheader()
+    for row_number, row in enumerate(rows, start=1):
+        cells = {field: csv_cell(value, field, row_number) for field, value in row.items()}
+        writer.writerow(cells)
 
 
 def _write_question_costs(path, grouped, report_column):
@@ -505,13 +515,8 @@ def register(results_group: click.Group) -> None:
                 rows = rows[:limit]
 
             if as_csv:
-                import csv as csv_mod
-                import io
-
-                buffer = io.StringIO()
-                writer = csv_mod.DictWriter(buffer, fieldnames=list(dict.fromkeys(dataset.keys())))
-                writer.writeheader()
-                writer.writerows(rows)
+                buffer = io.StringIO(newline="")
+                _write_csv_rows(buffer, list(dict.fromkeys(dataset.keys())), rows)
                 sys.stdout.write(buffer.getvalue())
                 return
 

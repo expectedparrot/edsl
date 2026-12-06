@@ -1,9 +1,22 @@
 """Write Results CSV rows and optionally summarize the cells written."""
 
 import csv
+import json
 from collections import Counter
 
 from edsl.cli_shared import EXIT_USAGE, error, private_output
+
+
+def csv_cell(value, field, row_number):
+    """Encode a structured cell before writing, previewing, or counting it."""
+    if isinstance(value, (list, tuple, dict)):
+        try:
+            return json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Cannot encode CSV field {field!r} in data row {row_number} as JSON: {exc}"
+            ) from exc
+    return value
 
 
 def write_csv(path, headers, rows, count_by=None, *, preview_rows=None):
@@ -24,6 +37,7 @@ def write_csv(path, headers, rows, count_by=None, *, preview_rows=None):
         writer = csv.writer(stream)
         writer.writerow(headers)
         for row in rows:
+            row = [csv_cell(cell, field, row_count + 1) for field, cell in zip(headers, row)]
             writer.writerow(row)
             row_count += 1
             if preview_rows and row_count <= preview_rows:
