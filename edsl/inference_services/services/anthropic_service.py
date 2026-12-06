@@ -1,10 +1,10 @@
 import os
 import re
 from typing import Any, Optional, List, TYPE_CHECKING
+from anthropic import AsyncAnthropic
 
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
-from ..dependencies import load_sdk
 from .message_builder import MessageBuilder
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
@@ -264,9 +264,7 @@ class AnthropicService(InferenceServiceABC):
                                     "text": f"[Unsupported file '{filename}' of type '{file_entry.mime_type}'. File content cannot be processed.]",
                                 }
                             )
-                client = load_sdk("anthropic", cls._inference_service_).AsyncAnthropic(
-                    api_key=self.api_token
-                )
+                client = AsyncAnthropic(api_key=self.api_token)
 
                 create_kwargs = dict(
                     model=model_name,

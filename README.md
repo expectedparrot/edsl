@@ -33,8 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 ```
 
 This installs or updates EDSL from GitHub's `main` branch in a managed Python
-environment, installs the Codex skills, and installs Codex if needed. Provider
-SDKs are optional for Expected Parrot remote execution. It checks
+environment, installs the Codex skills, and installs Codex if needed. It checks
 `ep auth status` and runs `ep auth login` if you are not authenticated; complete
 the Expected Parrot sign-in in your browser. This is separate from signing in
 to Codex. The experimental native question adapter requires the

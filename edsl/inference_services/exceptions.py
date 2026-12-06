@@ -155,17 +155,14 @@ class InferenceServiceDependencyError(InferenceServiceError):
     """
     Exception raised when a required provider SDK is not installed.
 
-    This exception occurs when a provider operation needs an SDK that is not
-    installed. Model construction and remote submission do not need these SDKs.
-    Provider SDKs are optional dependencies
+    This exception occurs when trying to use an inference service whose
+    Python SDK is not installed. Provider SDKs are optional dependencies
     that can be installed with: pip install edsl[inference]
 
     Examples:
         ```python
-        # Anthropic SDK not installed
-        # Constructing the model is allowed; executing a provider call needs its SDK.
-        model = Model("claude-sonnet-4-5", service_name="anthropic")
-        await model.async_execute_model_call("Hello")  # Requires the Anthropic SDK
+        # OpenAI SDK not installed
+        model = Model("gpt-4")  # Raises InferenceServiceDependencyError
         ```
     """
 

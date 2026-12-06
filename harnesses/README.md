@@ -100,10 +100,9 @@ For example, `bash harnesses/install.sh antigravity --setup project --launch` se
 Linked skills track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
-`EDSL_REQUIREMENT` when supplied). Base EDSL can construct, save, reopen, and
-submit model panels to Expected Parrot without provider SDKs. Install
-`edsl[inference]` in that same environment when calling providers directly from
-this machine. The installer runs `ep auth status` and, if
+`EDSL_REQUIREMENT` when supplied). It installs base EDSL; provider SDKs can be
+added with `edsl[inference]` in that same environment when needed for direct
+provider calls. The installer runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
 Parrot sign-in in your browser. For an existing installation, run
 `ep auth status`, use `ep auth login` if needed, and check the status again

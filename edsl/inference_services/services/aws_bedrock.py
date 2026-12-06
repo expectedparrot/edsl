@@ -1,8 +1,8 @@
 import os
 from typing import Any, List, Optional, TYPE_CHECKING
+import boto3
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
-from ..dependencies import load_sdk
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ class AwsBedrockService(InferenceServiceABC):
         steering users to the profile ID for everything that requires one.
         """
         region = os.getenv("AWS_REGION", "us-east-1")
-        client = load_sdk("boto3", cls._inference_service_).client("bedrock", region_name=region)
+        client = boto3.client("bedrock", region_name=region)
 
         # 1) Inference profiles (cross-region routing IDs).
         profiles: list = []
@@ -140,7 +140,7 @@ class AwsBedrockService(InferenceServiceABC):
 
         mapping: dict = {}
         try:
-            client = load_sdk("boto3", cls._inference_service_).client("bedrock", region_name=region)
+            client = boto3.client("bedrock", region_name=region)
             profiles = client.list_inference_profiles().get(
                 "inferenceProfileSummaries", []
             )
@@ -364,7 +364,7 @@ class AwsBedrockService(InferenceServiceABC):
                 effective_model_id = cls._resolve_inference_profile(
                     self._model_, region
                 )
-                client = load_sdk("boto3", cls._inference_service_).client("bedrock-runtime", region_name=region)
+                client = boto3.client("bedrock-runtime", region_name=region)
 
                 # Build content array for the user message
                 content = []

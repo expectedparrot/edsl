@@ -156,6 +156,7 @@ def test_mistral_does_not_drop_configured_output_limit(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    pytest.importorskip("mistralai")
     from edsl.inference_services.services.mistral_ai_service import MistralAIService
 
     model = MistralAIService.create_model("mistral-small-latest")(
