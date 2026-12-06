@@ -2,12 +2,9 @@ import os
 from typing import Any, Optional, List, TYPE_CHECKING
 from urllib.parse import urlparse, parse_qs
 
-from azure.ai.inference.aio import ChatCompletionsClient
-from azure.core.credentials import AzureKeyCredential
-from azure.ai.inference.models import SystemMessage, UserMessage, TextContentItem, ImageContentItem, ImageUrl
-
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
+from ..dependencies import load_sdk
 from .service_enums import OPENAI_REASONING_MODELS
 
 if TYPE_CHECKING:
@@ -269,7 +266,7 @@ class AzureAIService(InferenceServiceABC):
                 # For Azure OpenAI models, use the OpenAI SDK with Responses API
                 # This gives us full file upload + PDF support
                 if model_type == "azure_openai" and azure_base_endpoint:
-                    import openai
+                    openai = load_sdk("openai", cls._inference_service_)
 
                     # Responses API requires at least 2025-03-01-preview
                     responses_api_version = "2025-03-01-preview"
@@ -339,6 +336,9 @@ class AzureAIService(InferenceServiceABC):
 
                 # For non-OpenAI Azure models, use the Azure AI Inference SDK
                 else:
+                    sdk = load_sdk("azure.ai.inference.aio", cls._inference_service_)
+                    credentials = load_sdk("azure.core.credentials", cls._inference_service_)
+                    messages_sdk = load_sdk("azure.ai.inference.models", cls._inference_service_)
                     if deployment_name:
                         from urllib.parse import urlunparse
                         parsed = urlparse(endpoint)
@@ -349,25 +349,25 @@ class AzureAIService(InferenceServiceABC):
 
                     client_kwargs = {
                         "endpoint": endpoint,
-                        "credential": AzureKeyCredential(api_key),
+                        "credential": credentials.AzureKeyCredential(api_key),
                     }
                     if api_version:
                         client_kwargs["api_version"] = api_version
 
-                    client = ChatCompletionsClient(**client_kwargs)
+                    client = sdk.ChatCompletionsClient(**client_kwargs)
 
                     try:
                         messages = []
                         if system_prompt:
-                            messages.append(SystemMessage(content=system_prompt))
+                            messages.append(messages_sdk.SystemMessage(content=system_prompt))
 
                         if files_list:
-                            content_items = [TextContentItem(text=user_prompt)]
+                            content_items = [messages_sdk.TextContentItem(text=user_prompt)]
                             for f in files_list:
                                 if f.mime_type.startswith("image/"):
                                     content_items.append(
-                                        ImageContentItem(
-                                            image_url=ImageUrl(
+                                        messages_sdk.ImageContentItem(
+                                            image_url=messages_sdk.ImageUrl(
                                                 url=f"data:{f.mime_type};base64,{f.base64_string}"
                                             )
                                         )
@@ -378,17 +378,17 @@ class AzureAIService(InferenceServiceABC):
                                     try:
                                         text = b64mod.b64decode(f.base64_string).decode("utf-8")
                                         content_items.append(
-                                            TextContentItem(
+                                            messages_sdk.TextContentItem(
                                                 text=f"--- Content from '{filename}' ---\n{text}\n--- End of {filename} ---"
                                             )
                                         )
                                     except (UnicodeDecodeError, Exception):
                                         content_items.append(
-                                            TextContentItem(text=f"[File '{filename}' of type '{f.mime_type}' cannot be displayed]")
+                                            messages_sdk.TextContentItem(text=f"[File '{filename}' of type '{f.mime_type}' cannot be displayed]")
                                         )
-                            messages.append(UserMessage(content=content_items))
+                            messages.append(messages_sdk.UserMessage(content=content_items))
                         else:
-                            messages.append(UserMessage(content=user_prompt))
+                            messages.append(messages_sdk.UserMessage(content=user_prompt))
 
                         model_to_use = deployment_name if deployment_name else model_name
                         params = AzureParameterBuilder.build_params(

@@ -1,10 +1,9 @@
 import os
 from typing import Any, List, Optional, TYPE_CHECKING
-from mistralai import Mistral
-
 
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
+from ..dependencies import load_sdk
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
 if TYPE_CHECKING:
@@ -26,8 +25,8 @@ class MistralAIService(InferenceServiceABC):
     _sync_client_instance = None
     _async_client_instance = None
 
-    _sync_client = Mistral
-    _async_client = Mistral
+    _sync_client = None
+    _async_client = None
 
     @classmethod
     def get_model_info(cls):
@@ -36,7 +35,7 @@ class MistralAIService(InferenceServiceABC):
         if not api_key:
             raise ValueError("MISTRAL_API_KEY environment variable not set.")
 
-        client = Mistral(api_key=api_key)
+        client = load_sdk("mistralai", cls._inference_service_).Mistral(api_key=api_key)
         models_response = client.models.list()
         return models_response.data
 
@@ -49,6 +48,8 @@ class MistralAIService(InferenceServiceABC):
     @classmethod
     def sync_client(cls):
         if cls._sync_client_instance is None:
+            if cls._sync_client is None:
+                cls._sync_client = load_sdk("mistralai", cls._inference_service_).Mistral
             cls._sync_client_instance = cls._sync_client(
                 api_key=os.getenv(cls._env_key_name_)
             )
@@ -57,6 +58,8 @@ class MistralAIService(InferenceServiceABC):
     @classmethod
     def async_client(cls):
         if cls._async_client_instance is None:
+            if cls._async_client is None:
+                cls._async_client = load_sdk("mistralai", cls._inference_service_).Mistral
             cls._async_client_instance = cls._async_client(
                 api_key=os.getenv(cls._env_key_name_)
             )

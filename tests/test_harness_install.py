@@ -11,7 +11,7 @@ import pytest
 
 @pytest.mark.parametrize("use_uv", [False, True])
 @pytest.mark.parametrize("local_checkout", [False, True])
-def test_installer_includes_inference_for_default_and_override(tmp_path, use_uv, local_checkout):
+def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout):
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -48,4 +48,4 @@ def test_installer_includes_inference_for_default_and_override(tmp_path, use_uv,
     args = json.loads(captured.read_text())
     assert args[0] == ("pip" if use_uv else "-m")
     expected = env.get("EDSL_REQUIREMENT", "edsl @ git+https://github.com/expectedparrot/edsl.git@main")
-    assert args[args.index("--upgrade") + 1:] == [expected, "edsl[inference]"]
+    assert args[args.index("--upgrade") + 1:] == [expected]

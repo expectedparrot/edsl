@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Install EDSL with inference dependencies from GitHub main (or EDSL_REQUIREMENT),
+Install EDSL from GitHub main (or EDSL_REQUIREMENT),
 authenticate with Expected Parrot,
 and install the EDSL harness skill for one coding harness.
 
@@ -170,9 +170,9 @@ export PATH="$edsl_env/bin:$PATH"
 edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
 printf 'Installing EDSL from %s...\n' "$edsl_requirement"
 if command -v uv >/dev/null 2>&1; then
-  uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement" 'edsl[inference]'
+  uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
 else
-  "$edsl_env/bin/python" -m pip install --upgrade "$edsl_requirement" 'edsl[inference]'
+  "$edsl_env/bin/python" -m pip install --upgrade "$edsl_requirement"
 fi
 
 # The console script imports the installed package even inside another EDSL checkout.
