@@ -26,16 +26,21 @@ class WordingSuite(BaseModel):
     cases: list[WordingCase] = Field(min_length=1)
 
 
-def check_wording(survey, schema, cases_path, csv_path, source_paths):
+def check_wording(survey, schema, cases, csv_path, source_paths):
+    inline = isinstance(cases, WordingSuite)
+    if inline:
+        suite = cases
+    else:
+        source_paths = [*source_paths, cases]
+        suite = WordingSuite.model_validate(json.loads(cases.read_text(encoding="utf-8-sig")))
     if csv_path:
         destination = csv_path.resolve()
-        for source in [cases_path, *map(Path, source_paths)]:
+        for source in map(Path, source_paths):
             if (source.resolve() in destination.parents
                     or (destination.exists() and destination.samefile(source))):
                 error("USAGE_ERROR", "Choose a CSV destination separate from the inputs.",
                       exit_code=EXIT_USAGE)
 
-    suite = WordingSuite.model_validate(json.loads(cases_path.read_text(encoding="utf-8-sig")))
     seen = set()
     rows = []
     for case in suite.cases:
@@ -70,21 +75,31 @@ def check_wording(survey, schema, cases_path, csv_path, source_paths):
             details=[{**report, "examples": failures[:10]}],
             exit_code=EXIT_VALIDATION,
         )
+    if inline:
+        report["comparisons"] = rows
     return report
 
 
 @click.command("check-wording", short_help="Verify exact web survey wording for example respondents.")
 @click.argument("survey_path", type=click.Path(exists=True))
-@click.option("--schema", "schema_path", required=True, type=click.Path(exists=True, dir_okay=False),
-              help="Browser schema JSON for the survey.")
-@click.option("--cases", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
+@click.option("--schema", "schema_path", type=click.Path(exists=True, dir_okay=False),
+              help="Use settings from this browser schema. Defaults to local survey wording without overrides.")
+@click.option("--cases", type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="JSON with a cases list. Each case supplies name, answers, and expected question wording.")
+@click.option("--answers", help="One sample answer history as an inline JSON object, for use with --expect.")
+@click.option("--expect", multiple=True, nargs=2, metavar="QUESTION TEXT",
+              help="Check this question against exact respondent wording. Repeat for several questions.")
 @click.option("--output", "-o", type=click.Path(dir_okay=False, path_type=Path),
               help="Write all comparisons to CSV, including failures.")
-def check_web_wording(survey_path, schema_path, cases, output):
+def check_web_wording(survey_path, schema_path, cases, answers, expect, output):
     """Check respondent-facing question text before publishing a web survey.
 
-    For example, a case may contain:
+    For a single check, no cases file is needed:
+
+    \b
+    ep surveys check-wording intake.ep --answers '{"channel":"Phone"}' --expect next "When should we call?"
+
+    For a suite, a case may contain:
 
     \b
     {"name":"phone","answers":{"channel":"Phone"},"expected":{"next":"When should we call?"}}
@@ -94,4 +109,16 @@ def check_web_wording(survey_path, schema_path, cases, output):
     """
     from .humanize import validate_local_schema
 
+    if cases is not None and (answers is not None or expect):
+        error("USAGE_ERROR", "Choose either --cases or inline --expect checks.", exit_code=EXIT_USAGE)
+    if cases is None:
+        if not expect or len(dict(expect)) != len(expect):
+            error("USAGE_ERROR", "Supply --cases FILE or --expect QUESTION TEXT once per target.", exit_code=EXIT_USAGE)
+        try:
+            samples = json.loads(answers) if answers is not None else {}
+        except ValueError:
+            error("INVALID_JSON", "--answers requires a JSON object of earlier answers.", exit_code=EXIT_USAGE)
+        if not isinstance(samples, dict):
+            error("USAGE_ERROR", "--answers requires a JSON object.", exit_code=EXIT_USAGE)
+        cases = WordingSuite(cases=[WordingCase(name="inline", answers=samples, expected=dict(expect))])
     validate_local_schema(survey_path, schema_path, wording_cases=cases, wording_csv=output)

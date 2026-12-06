@@ -97,6 +97,7 @@ the exact question text the researcher approved for that example.
 
 ```bash
 ep surveys check-wording pickup.ep --schema web.json --cases approved.json --output wording-check.csv
+ep surveys check-wording pickup.ep --answers '{"channel":"Phone"}' --expect next "When should we call?"
 ```
 
 The same check is also available during schema validation with `--wording-cases` and
