@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import sys
 from functools import wraps
@@ -74,6 +75,23 @@ def _export_labels(columns, headers):
             )
         labels[column] = label
     return labels
+
+
+def _write_csv_rows(stream, fields, rows):
+    writer = csv.DictWriter(stream, fieldnames=fields)
+    writer.writeheader()
+    for row_number, row in enumerate(rows, start=1):
+        cells = {}
+        for field, value in row.items():
+            if isinstance(value, (list, tuple, dict)):
+                try:
+                    value = json.dumps(value, ensure_ascii=False, allow_nan=False)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot encode CSV field {field!r} in data row {row_number} as JSON: {exc}"
+                    ) from exc
+            cells[field] = value
+        writer.writerow(cells)
 
 
 def _write_question_costs(path, grouped, report_column):
@@ -505,13 +523,8 @@ def register(results_group: click.Group) -> None:
                 rows = rows[:limit]
 
             if as_csv:
-                import csv as csv_mod
-                import io
-
-                buffer = io.StringIO()
-                writer = csv_mod.DictWriter(buffer, fieldnames=list(dict.fromkeys(dataset.keys())))
-                writer.writeheader()
-                writer.writerows(rows)
+                buffer = io.StringIO(newline="")
+                _write_csv_rows(buffer, list(dict.fromkeys(dataset.keys())), rows)
                 sys.stdout.write(buffer.getvalue())
                 return
 
@@ -656,10 +669,8 @@ def register(results_group: click.Group) -> None:
                     for row in dataset.iter_dicts(remove_prefix=False)
                 )
                 if export_format == "csv":
-                    with path.open("w", newline="", encoding="utf-8") as stream:
-                        writer = csv.DictWriter(stream, fieldnames=names)
-                        writer.writeheader()
-                        writer.writerows(rows)
+                    with private_output(path) as temporary, temporary.open("w", newline="", encoding="utf-8") as stream:
+                        _write_csv_rows(stream, names, rows)
                 elif export_format == "jsonl":
                     with private_output(path) as temporary:
                         _write_json_lines(temporary, rows)

@@ -78,6 +78,12 @@ using the analyst's database filename.
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
 
+For a CSV handoff with structured answers, `ep results export` writes lists
+and dictionaries as JSON inside individual CSV cells. Select and label
+columns with `--field answer.choices Choices`. Blank is missing, and `[]`
+is a recorded empty list. Parse the CSV before decoding the structured cells.
+Use `ep inspect handoff.csv --sample 0` to check the width of every record.
+
 ## Choose the estimand before writing code
 
 There are two distinct goals:
