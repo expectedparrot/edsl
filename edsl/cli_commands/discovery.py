@@ -17,7 +17,7 @@ from uuid import UUID
 import click
 from platformdirs import user_cache_path, user_config_path
 
-from edsl.cli_commands.objects import object_search_options
+from edsl.cli_commands.objects import TIME_FILTERS, object_search_options
 from edsl.cli_commands.playbooks import _identifier
 from edsl.cli_shared import output, private_output
 from edsl.skills.cli import _package_catalog, _SearchQuery, _words, matching_skills
@@ -364,6 +364,10 @@ def register(app, legacy_search):
             for k in ctx.params
             if ctx.get_parameter_source(k) == click.core.ParameterSource.COMMANDLINE
         }
+        if terms and explicit.intersection({*TIME_FILTERS, "sort_by", "sort_ascending", "no_total", "ownership", "text", "starred_by_me", "min_stars", "min_downloads"}):
+            if explicit & {"collection", "playbook", "kinds", "limit", "refresh"}:
+                raise click.UsageError("Object filters and sorting cannot be combined with discovery options.")
+            return ctx.invoke(legacy_search, terms=terms, **options)
         if not terms:
             if explicit & {"collection", "playbook", "kinds", "limit", "refresh"}:
                 raise click.UsageError(
