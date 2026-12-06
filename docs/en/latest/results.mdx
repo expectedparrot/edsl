@@ -214,6 +214,18 @@ results.tally("scenario.condition", "answer.clarity")
 
 `results.rename("clarity", "message_clarity")` returns Results with the answer column renamed. `sample(n=2, seed="review")` and `shuffle(seed="review")` return new Results collections; sampling is without replacement by default. `results.bucket_by("scenario.condition")` returns a dictionary mapping group-key tuples to lists of Result records. `results.sql(query)` runs a query over a table named `self`; `remove_prefix=False` retains qualified column names, which need quoting in SQL.
 
+## Export participant quotes for qualitative coding
+
+To make a coding sheet from one saved QuestionInterview, name the question and the participant identifier in your Results.
+
+```bash
+ep results interview-turns interviews.ep --question debrief --id agent.participant_id --role respondent -o quotes.csv
+```
+
+The CSV contains Participant, Turn, and Quote in the original interview order. Turn is one-based and includes both speakers, so the respondent's first reply may be turn 2. Paragraphs within a reply share one CSV cell. Use `--id-heading Rider` to relabel Participant or `--role interviewer` to export the interviewer's side. Each Results row starts its own turn numbering.
+
+The JSON receipt counts exported turns, distinct contributing identifiers and all distinct identifiers in the Results, including participants whose interview was skipped. For a report with five replies from three of five participants, these counts are 5, 3 and 5 respectively.
+
 ## Inspect individual interviews
 
 Indexing Results or calling `first()` gives a single `Result`:

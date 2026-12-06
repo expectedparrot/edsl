@@ -235,6 +235,7 @@ def results(ctx):
       ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open -o opens.csv
       ep results sql responses.ep --table events events.jsonl --query-file analysis.sql -o report.csv
       ep results cost results.ep
+      ep results interview-turns interviews.ep --question debrief --id agent.name -o quotes.csv
       ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
     if ctx.invoked_subcommand is None:
