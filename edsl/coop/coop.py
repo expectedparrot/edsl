@@ -1,5 +1,7 @@
 import aiohttp
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import requests
@@ -64,6 +66,19 @@ from .ep_key_handling import ExpectedParrotKeyHandler
 from .coop_humanize_notifications import DeliveryMap
 
 # from ..inference_services.data_structures import ServiceToModelsMapping
+
+
+_interactive_prompts = ContextVar("coop_interactive_prompts", default=True)
+
+
+@contextmanager
+def noninteractive_requests():
+    """Perform Coop requests without starting browser login or asking about upgrades."""
+    token = _interactive_prompts.set(False)
+    try:
+        yield
+    finally:
+        _interactive_prompts.reset(token)
 
 
 class JobRunExpense(TypedDict):
@@ -504,7 +519,7 @@ class Coop(CoopFunctionsMixin):
         # Get EDSL version from header
         server_edsl_version = response.headers.get("X-EDSL-Version")
 
-        if server_edsl_version:
+        if server_edsl_version and _interactive_prompts.get():
             if self._user_version_is_outdated(
                 user_version_str=self._edsl_version,
                 server_version_str=server_edsl_version,
@@ -551,7 +566,7 @@ class Coop(CoopFunctionsMixin):
                 )
                 raise CoopServerResponseError(decode_error, status_code=response.status_code)
             # print(response.text)
-            if "The API key you provided is invalid" in message and check_api_key and self.interactive:
+            if "The API key you provided is invalid" in message and check_api_key and self.interactive and _interactive_prompts.get():
                 import secrets
 
                 self._logger.info("Invalid API key detected, starting login flow")
@@ -1641,6 +1656,10 @@ class Coop(CoopFunctionsMixin):
             repo's ``git_remote_url``, creating the repo the first time
         """
         from edsl.file_trees import FileTree
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        if isinstance(value, ResearchAgentSession) and description is None:
+            description = value.search_description
 
         return self._patch_with_content(
             url_or_uuid=url_or_uuid,
@@ -2980,10 +2999,6 @@ class Coop(CoopFunctionsMixin):
         Create a human survey on Coop, first creating any linked agent list,
         then the survey and scenario list (if scenarios are used).
         """
-        if getattr(survey, "question_sampling", None) is not None:
-            raise CoopValueError("Humanize does not yet support question sampling. Remove the question_sampling policy before publishing this survey.")
-        if getattr(survey, "question_order", {}).get("blocks"):
-            raise CoopValueError("Humanize does not yet support question-order randomization. Remove the question_order blocks before publishing this survey.")
         if scenario_list is None and scenario_list_method is not None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
@@ -7690,6 +7705,8 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
+        if object_type == "research_agent_session" and description is None:
+            description = object.search_description
         object_dict = object_hash = None
         if object_type != "file_tree":
             object_dict = object.to_dict()

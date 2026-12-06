@@ -14,6 +14,7 @@ import click
 from .jobs import JOB_COMPONENTS
 
 from edsl.cli_shared import (
+    cli_object_type,
     EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -41,6 +42,7 @@ def register(app: click.Group) -> None:
     @click.option(
         "--type",
         "object_type",
+        type=cli_object_type, metavar="TEXT",
         default=None,
         help="Expected EDSL object type, e.g. Survey or survey. Checked before saving a local copy.",
     )
@@ -131,7 +133,7 @@ def register(app: click.Group) -> None:
                 )
             if ref is None:
                 obj = load_any_object(
-                    target, expected_object_type=object_type, preview=markdown
+                    target, expected_object_type=object_type, preview=markdown or object_type == "agent"
                 )
             else:
                 source = Path(target)
@@ -153,6 +155,7 @@ def register(app: click.Group) -> None:
                 _check_local_type(obj, object_type, target, save_path, inspected_commit)
             if markdown:
                 from edsl.jobs import Jobs
+                from edsl.results import Results
 
                 rendered = markdown_page(obj, page, page_size)
                 if isinstance(obj, Jobs) and ref is None and Path(target).exists():
@@ -161,11 +164,18 @@ def register(app: click.Group) -> None:
                         "To choose columns for a schedule CSV, list the assignment fields:\n\n    "
                         + _list_schedule_fields(target)
                     )
+                if isinstance(obj, Results) and ref is not None:
+                    prompts = _recorded_prompts_command(target, obj.columns, obj.git.commit, 3)
+                    if prompts:
+                        rendered += (
+                            "\n\nTo read the actual user prompts recorded alongside these answers, run"
+                            "\n\n    " + prompts
+                        )
                 if save_path:
                     _save_inspected(obj, save_path, ref)
                 click.echo(rendered)
                 return
-            data = _summary(obj, sample=sample, target=target)
+            data = _summary(obj, sample=sample)
             local_file = ref is None and target != "-" and Path(target).exists()
             if local_file and Path(target).is_file():
                 data["compare_command"] = shlex.join(["ep", "compare", "--", target, "CANDIDATE_FILE"])
@@ -191,6 +201,10 @@ def register(app: click.Group) -> None:
                     **_schedule_commands(obj, target, data["assignment_mode"]),
                     "compare_assignments": "ep jobs compare-assignments --help",
                 }
+            if data["object_type"] == "ScenarioList" and local_file:
+                from .scenario_rows import scenario_export_commands
+
+                data = {"commands": scenario_export_commands(target), **data}
             if data["object_type"] == "AgentList" and local_file and Path(target).is_file():
                 source = quote(target)
                 data = {
@@ -207,10 +221,22 @@ def register(app: click.Group) -> None:
                 )
             if data["object_type"] == "Results" and target != "-" and Path(target).exists():
                 local_target = f"./{target}" if target.startswith("-") else target
-                review = f"ep results review {shlex.quote(local_target)}"
+                revision_args = ["--ref", obj.git.commit] if ref is not None else []
+                review = shlex.join(["ep", "results", "review", local_target, *revision_args])
+                commands = {"review": review, **data.pop("commands", {})}
+                prompts = _recorded_prompts_command(
+                    local_target, data["columns"], obj.git.commit if ref is not None else None, sample
+                )
+                if prompts:
+                    commands["inspect_recorded_prompts"] = prompts
+                from .results_rate import offered_rate_command
+
+                offer_rates = offered_rate_command(obj, local_target) if ref is None else None
+                if offer_rates:
+                    commands["choice_rates_among_offered"] = offer_rates
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
-                    "commands": {"review": review, **data.pop("commands", {})},
+                    "commands": commands,
                     "command_templates": {
                         "counts_and_means_by_group": by_group,
                         "counts_and_means_by_two_groups": f"{by_group} --group-by SECOND_GROUP_COLUMN",
@@ -228,6 +254,13 @@ def register(app: click.Group) -> None:
                         },
                         **data,
                     }
+            if local_file and data["object_type"] == "Results" and any(
+                q.question_type == "interview" for q in getattr(obj.survey, "questions", ())
+            ):
+                data["commands"]["interview_turns_help"] = "ep results interview-turns --help"
+                data["commands"]["export_interview_quotes_guide"] = (
+                    "ep skills show edsl-results-validation --reference references/interview-quotes.md"
+                )
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             warnings = [
@@ -274,6 +307,20 @@ def register(app: click.Group) -> None:
                 ),
                 exit_code=EXIT_ERROR,
             )
+
+
+def _recorded_prompts_command(target, columns, commit, sample):
+    if not any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
+        return None
+    command = ["ep", "results", "select", "--file", target]
+    if commit:
+        command.extend(["--ref", commit])
+    for family in ("scenario", "answer"):
+        if any(c.startswith(family + ".") for c in columns):
+            command.extend(["--column", family + ".*"])
+    limit = sample if sample is not None and sample > 0 else 3
+    command.extend(["--column", "prompt.*_user_prompt", "--limit", str(limit)])
+    return shlex.join(command)
 
 
 def _workbook_summary(path: Path, sheet: str | None, sample: int) -> dict:
@@ -357,7 +404,7 @@ def _save_inspected(obj, save_path: str, ref: str | None):
     return save_new_edsl_object(obj, save_path)
 
 
-def _summary(obj, sample: int | None, target: str | None = None) -> dict:
+def _summary(obj, sample: int | None) -> dict:
     explicit_sample = sample is not None
     sample = 3 if sample is None else max(0, sample)
     class_name = type(obj).__name__
@@ -471,13 +518,6 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 {c: jsonable(row.answer.get(c.removeprefix("answer."))) for c in answers}
                 for row in islice(obj, sample)
             ]
-        if target and Path(target).exists() and any(c.startswith("prompt.") and c.endswith("_user_prompt") for c in columns):
-            command = ["ep", "results", "select", "--file", target]
-            for family in ("scenario", "answer"):
-                if any(c.startswith(family + ".") for c in columns):
-                    command.extend(["--column", family + ".*"])
-            command.extend(["--column", "prompt.*_user_prompt", "--limit", str(sample or 3)])
-            data["commands"] = {"inspect_recorded_prompts": shlex.join(command)}
         data.update(
             {
                 "result_count": len(obj),
@@ -489,6 +529,9 @@ def _summary(obj, sample: int | None, target: str | None = None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "ResearchAgentSession":
+        data.update(session_id=obj.session_id, title=obj.title, description=obj.description,
+                    captured_at=obj.captured_at, message_count=len(obj.messages), file_count=len(obj.files))
     elif class_name == "FileTree":
         data.update(file_count=len(obj), paths=list(islice(obj, sample)),
                     directory_count=len(obj.directories))
@@ -574,12 +617,19 @@ def _schedule_commands(job, path: str, assignment_mode: str) -> dict[str, str]:
                     columns.append(f"scenario.{key}")
         if job.agents and all(agent.name is not None for agent in job.agents):
             columns.append("agent.name")
+    coverage_fields = list(columns)
+    for axis in ("agent", "scenario"):
+        if not any(field.startswith(axis + ".") for field in coverage_fields):
+            coverage_fields.append(axis)
+    coverage_fields.append("model.model")
+    coverage_flags = " ".join(f"--unassigned {quote(field)}" for field in coverage_fields)
     columns.append("model.model")
     if assignment_mode == "treatment_schedule":
         columns.extend(("iteration", "treatment.condition"))
     flags = " ".join(f"--column {quote(field)}" for field in columns)
     return {
         "list_schedule_fields": _list_schedule_fields(path),
+        "check_unassigned": f"ep jobs variants {coverage_flags} -- {quote(path)}",
         "export_schedule_csv": f"ep jobs variants --csv schedule.csv {flags} -- {quote(path)}",
     }
 

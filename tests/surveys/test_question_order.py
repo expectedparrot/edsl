@@ -138,10 +138,8 @@ def test_multiple_blocks_keep_their_fixed_positions_and_have_independent_seeds()
     )
     survey.randomize_question_order("first", ["a1", "a2"])
     survey.randomize_question_order("second", ["b1", "b2"])
-    service = JobService(InMemoryStorage())
-    order, seeds = service._realize_question_order(
-        survey, survey.questions, {}, (0, 0, 0)
-    )
+    plan = survey.draw_question_plan()
+    order, seeds = plan["order"], plan["question_order_seeds"]
 
     assert order[0] == "fixed_start"
     assert set(order[1:3]) == {"a1", "a2"}

@@ -272,6 +272,18 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
 
         return completion_summary(self)
 
+    def answer_health(self) -> "ScenarioList":
+        """Report presence, failures, and provider termination for each question.
+
+        Returns one Scenario per result/question, identified by ``result_index``
+        and ``question_name``. ``answered`` means a nonempty answer was recorded;
+        it does not establish semantic correctness. Missing provider evidence is
+        reported as unknown/None, including for older saved Results.
+        """
+        from .answer_health import answer_health
+
+        return answer_health(self)
+
     @classmethod
     def from_job_info(cls, job_info: dict) -> "Results":
         """Instantiate a Results object from a job info dictionary.
@@ -1046,6 +1058,7 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
             - Column names are automatically disambiguated if needed
             - When column names are ambiguous, specify the full path with data type
             - You can use wildcard patterns with "*" to select multiple related fields
+            - "persona.age" and "persona.*" select stored agent fields using persona-prefixed Dataset labels
             - Selecting with no arguments returns all data
             - Results are restructured in a columnar format in the Dataset
 

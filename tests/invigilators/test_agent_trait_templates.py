@@ -10,6 +10,32 @@ from edsl import Agent, Cache, Model, QuestionFreeText, Scenario, Survey
 from edsl.utilities.jinja import make_environment, make_native_environment
 
 
+def test_persona_alias_in_question_text_and_previews():
+    agent = Agent(traits={"age": 37})
+    question = QuestionFreeText(
+        question_name="age_check", question_text="Age {{ persona.age }} / {{ agent.age }}"
+    )
+    job = Survey([question]).by(agent).by(Model("test"))
+    assert str(job.prompts().to_dicts()[0]["user_prompt"]) == "Age 37 / 37"
+    assert str(question.prompt_preview(agent=agent)) == "Age 37 / 37"
+    assert question.render({"agent": agent}).question_text == "Age 37 / 37"
+
+
+def test_explicit_persona_field_and_question_keep_precedence():
+    agent = Agent(traits={"age": 37})
+    question = QuestionFreeText(
+        question_name="compare", question_text="{{ persona.age }} / {{ agent.age }}"
+    )
+    scenario = Scenario({"persona": {"age": 21}})
+    job = Survey([question]).by(agent).by(scenario).by(Model("test"))
+    assert str(job.prompts().to_dicts()[0]["user_prompt"]) == "21 / 37"
+
+    followup = QuestionFreeText(
+        question_name="confirm", question_text="{{ persona.answer }} / {{ agent.age }}"
+    )
+    assert "Teacher / 37" in followup.html(agent=agent, answers={"persona": "Teacher"})
+
+
 @pytest.mark.parametrize(
     "name",
     ["prompt", "instruction", "traits", "duplicate", "codebook", "to_dict", "round"],
@@ -121,7 +147,7 @@ def test_colliding_trait_reaches_model():
         return "ok"
 
     question = QuestionFreeText(
-        question_name="choice", question_text="{{ agent.prompt }}"
+        question_name="choice", question_text="{{ persona.prompt }}"
     )
     survey = Survey([question])
     invigilator = Agent(

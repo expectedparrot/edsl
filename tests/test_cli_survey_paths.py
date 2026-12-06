@@ -106,7 +106,7 @@ def test_context_first_skip_and_answers_from_skipped_questions(tmp_path):
     path = tmp_path / "context.ep"
     survey = Survey([question("intro"), question("detail"), question("end")])
     survey.add_skip_rule("intro", "'{{ scenario.region }}' == 'West'")
-    survey.add_stop_rule("detail", "'{{ agent.role }}' == 'manager'")
+    survey.add_stop_rule("detail", "'{{ persona.role }}' == 'manager'")
     survey.git.save(path, sync_coop=False)
     first = {
         **case("west manager", ["detail"]),
@@ -189,3 +189,30 @@ def test_choose_question_or_group_mode(tmp_path):
             result.exit_code == 2
             and json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
         )
+
+
+def test_first_skip_runs_once_in_assertions_and_named_traces(tmp_path):
+    path = tmp_path / "start.ep"
+    survey = Survey([question(name) for name in ("intro", "detail", "close")])
+    survey.add_skip_rule("intro", "True")
+    survey.git.save(path, sync_coop=False)
+    assert check(path, [case("first skip", ["detail", "close"])])[0] == 0
+    reply = CliRunner().invoke(app, ["surveys", "check-paths", str(path), "--routes", '{"probe":{}}'])
+    assert reply.exit_code == 0, reply.output
+    assert json.loads(reply.output)["data"]["routes"] == [{"name": "probe", "visited": ["detail", "close"]}]
+
+
+def test_named_routes_reject_underdetermined_paths(tmp_path):
+    for name, condition, message in [
+        ("chance", "random() < 0.5", "randomized"),
+        ("filter", "'{{ [0, 1] | random }}' == '1'", "randomized"),
+        ("block_filter", "'{% set pick = [0, 1] | random %}{{ pick }}' == '1'", "randomized"),
+        ("agent", "'{{ agent.role }}' == 'staff'", "context"),
+        ("answer", "{{ first.answer }} == 'stop'", "Supply an answer"),
+    ]:
+        path = tmp_path / f"{name}.ep"
+        survey = Survey([question("first"), question("end")])
+        survey.add_stop_rule("first", condition)
+        survey.git.save(path, sync_coop=False)
+        reply = CliRunner().invoke(app, ["surveys", "check-paths", str(path), "--routes", '{"sample":{}}'])
+        assert reply.exit_code == 5 and message in json.loads(reply.output)["error"]["message"], reply.output

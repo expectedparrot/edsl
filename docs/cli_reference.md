@@ -2,6 +2,40 @@
 
 The `edsl` command is designed for agent and script use: stdout is a single JSON document, commands do not prompt, and errors use a consistent envelope.
 
+## Capture a Research Agent session
+
+List sessions, choose an idle session, and capture its visible conversation and
+workspace files into a portable, Git-backed `ResearchAgentSession`.
+
+```bash
+ep research-agent sessions --filter all --page 1 --page-size 20
+ep research-agent capture SESSION_UUID -o pretesting.ep --description "Survey pretesting decisions"
+ep inspect pretesting.ep
+ep open pretesting.ep
+```
+
+The local reader shows the ordered turns, offers the original Markdown transcript
+as a download, and lets you download each captured file. It works offline.
+In Python, `ResearchAgentSession.load("pretesting.ep")` exposes `.messages`,
+`.transcript` and `.files` (a `FileTree`). Capture into the same package after a
+later turn to add a revision. Use `ep open pretesting.ep --ref HEAD~1` to read
+the previous snapshot.
+
+On Expected Parrot, you can publish the snapshot privately, share it with a
+teammate, and find it in the object catalog once your server supports session objects.
+
+```bash
+ep push pretesting.ep --alias pretesting --visibility private
+ep share pretesting.ep --user teammate@example.org
+ep objects search --type research_agent_session --query pretesting --page 1 --page_size 20
+ep unshare pretesting.ep --user teammate@example.org
+```
+
+The default catalog description contains the session title and capture description.
+Sharing grants access to the published object, its transcript and files. The live
+session retains its own access settings. Unsharing revokes hosted access. A
+teammate who cloned or downloaded a copy can still read that copy.
+
 ## Envelope
 
 Success:
