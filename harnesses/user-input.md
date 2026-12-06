@@ -175,3 +175,39 @@ For a manual smoke test, install from this checkout, start Pi, and run
 `/edsl-ask path/to/brief.ep`. Complete the survey, inspect the saved receipt,
 then repeat with a pause and resume. To exercise an actual model, ask Pi to
 administer the saved Survey with `ep ask` and summarize the resulting receipt.
+
+## OpenCode terminal lifecycle
+
+The OpenCode package has separate server and TUI entry points. Install both
+with `opencode plugin file:///absolute/path/to/edsl/harnesses/opencode`, or use
+the EDSL installer to bind them to the installed `ep` executable. The standalone
+plugin uses `ep` on PATH; plugin options can specify `ep` and `stateRoot`.
+Tested against OpenCode 1.19.6; other plugin API versions need verification.
+
+The server supplies a separate mailbox per session through `shell.env` and
+waits in `tool.execute.after` for bash/shell calls. It also checks pending work
+before the next model call. The TUI renders native dialogs, maintains private
+completed-question drafts and exact submissions, and sends responses through
+`ep user-input respond`. A small adapter-owned cue/acknowledgement bridge
+connects these processes; neither parses EDSL mailbox files. The server
+revalidates the submitted response using the CLI's idempotent retry contract.
+
+Escape, pause, or submission failure interrupts the active model turn before
+releasing the waiting hook. `/edsl-respond` can finish the retained request;
+send a new message to continue after manual recovery. Text still being edited
+and unconfirmed checkbox selections are not saved drafts. A terminal heartbeat
+lets the server stop when the terminal disconnects. Use one local terminal per
+session; remote attach, browser clients, and headless execution are outside
+this adapter's scope. Run `ep ask` alone in its shell invocation and tool batch:
+hooks cannot undo other commands that already ran.
+
+The test requires EDSL dependencies, `pexpect`, `pyte`, loopback access, and an
+OpenCode 1.19.6 executable:
+
+```bash
+python harnesses/tests/opencode_user_input_smoke.py --opencode /path/to/opencode
+```
+
+It drives the actual terminal with a local model stub and isolated configuration,
+checking rendering, validation, model continuation, pause/restart, cancellation,
+and retry after a lost acknowledgement. No external model calls are made.

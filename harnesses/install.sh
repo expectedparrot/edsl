@@ -153,8 +153,8 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-printf 'Installing EDSL from feat/edsl-harness-guidance...\n'
-edsl_requirement='edsl @ git+https://github.com/expectedparrot/edsl.git@feat/edsl-harness-guidance'
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@feat/edsl-harness-guidance'}
+printf 'Installing EDSL from %s...\n' "$edsl_requirement"
 if command -v uv >/dev/null 2>&1; then
   uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
 else
@@ -252,6 +252,41 @@ for name in ("survey-preview", "user-input"):
     os.replace(launcher.name, target)
     print(f"Installed Pi {name} in {target}")
 PYTHON
+fi
+if [[ "$harness" == opencode ]]; then
+  opencode_adapter="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/opencode-user-input"
+  if [[ "$setup" == project ]]; then opencode_adapter="$PWD/.opencode/edsl-user-input"; fi
+  plugin_uri=$("$edsl_env/bin/python" -I - "$edsl_cli" "$opencode_adapter" <<'PYTHON'
+import json
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+target = Path(sys.argv[2]).resolve()
+source = files("edsl").joinpath("harnesses", "opencode")
+for name in ("server", "tui"):
+    if not source.joinpath(f"{name}.ts").is_file():
+        sys.exit(f"The installed EDSL package is missing the OpenCode {name} adapter.")
+target.mkdir(parents=True, exist_ok=True)
+for name in ("server", "tui"):
+    module = Path(str(source.joinpath(f"{name}.ts"))).as_uri()
+    executable = json.dumps(str(Path(sys.argv[1]).absolute()))
+    (target / f"{name}.ts").write_text(
+        f"import plugin from {json.dumps(module)};\n"
+        f"export default {{...plugin, {name}: (api, options) => "
+        f"plugin.{name}(api, {{...options, ep: {executable}}})}};\n"
+    )
+(target / "package.json").write_text(json.dumps({
+    "name": "edsl-opencode-user-input", "version": "0.1.0", "private": True,
+    "type": "module", "exports": {".": "./server.ts", "./server": "./server.ts", "./tui": "./tui.ts"},
+}))
+print(target.as_uri())
+PYTHON
+)
+  plugin_args=()
+  if [[ "$setup" != project ]]; then plugin_args+=(--global); fi
+  # OpenCode preserves existing config and registers both package entry points.
+  opencode plugin "${plugin_args[@]}" "$plugin_uri"
 fi
 if [[ "$setup" == user ]]; then
   # Give new shells a stable entry point without replacing an existing command.

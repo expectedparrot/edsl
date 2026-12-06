@@ -8,8 +8,8 @@ CLI.
 
 For host-rendered clarification surveys, see the [user-input adapter
 contract](user-input.md). It documents `ep ask` and the `ep user-input`
-commands for reading requests and submitting actual user responses. The Pi
-installer enables a terminal adapter; installing skills alone does not.
+commands for reading requests and submitting actual user responses. The Pi and
+OpenCode installers enable terminal adapters; installing skills alone does not.
 
 ## When someone pastes the README prompt into a running agent
 
@@ -64,6 +64,28 @@ separate mailbox for each session and workspace. It activates only in terminal
 mode and leaves an already configured `EP_USER_INPUT_DIR` to its existing host.
 It does not select a model or configure credentials. See the [adapter test
 instructions](user-input.md#testing-the-pi-adapter) for the local model stub test.
+
+OpenCode's local terminal adapter (tested with 1.19.6) offers the same survey
+protocol through native dialogs. Run `/edsl-ask` and enter the saved Survey's
+path, or ask the agent to call `ep ask`. Use arrows and Enter to select an
+answer. For checkboxes, Enter toggles each choice; select **Confirm selections**
+when finished. Free text opens an editor. Skip, cancel, and pause are explicit
+menu actions; Escape pauses. `/edsl-respond` resumes completed question drafts
+in the same session. After a manual response, send a message to continue the
+agent; an active agent turn continues automatically after submission.
+
+The OpenCode installer registers both server and TUI plugins using
+`opencode plugin`. This adapter requires both processes to share the local
+filesystem; remote attach, web, and headless clients are not supported.
+It does not change the selected model or credentials. State is stored under
+`$XDG_STATE_HOME/edsl/opencode` (default `~/.local/state/edsl/opencode`).
+See [OpenCode testing and lifecycle](user-input.md#opencode-terminal-lifecycle).
+
+To install this experimental OpenCode adapter from the current checkout:
+
+```bash
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh opencode --launch
+```
 
 To install and launch Pi from a local checkout:
 
