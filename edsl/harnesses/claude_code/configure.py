@@ -16,6 +16,7 @@ def configure(target, ep, root, python=sys.executable):
     for name in ("adapter.py", "server.py", "hook.py", "README.md"):
         target.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, target / name)
+    shutil.copyfile(source.parent / "mcp_forms/forms.py", target / "forms.py")
     for directory in (".claude-plugin", "hooks", "commands"):
         (target / directory).mkdir(exist_ok=True)
     # Exec-form hooks avoid interpolating paths through a shell.
@@ -34,7 +35,7 @@ def configure(target, ep, root, python=sys.executable):
              "UserPromptSubmit": [{"hooks": [collect("UserPromptSubmit")]}],
              "PreToolUse": [{"hooks": [command]}], "Stop": [{"hooks": [command]}]}
     (target / "hooks/hooks.json").write_text(json.dumps({"hooks": hooks}, indent=2))
-    revision = hashlib.sha256((ep + python + root + ''.join((source / name).read_text() for name in ("adapter.py", "server.py", "hook.py", "configure.py"))).encode()).hexdigest()[:12]
+    revision = hashlib.sha256((ep + python + root + (source.parent / "mcp_forms/forms.py").read_text() + ''.join((source / name).read_text() for name in ("adapter.py", "server.py", "hook.py", "configure.py"))).encode()).hexdigest()[:12]
     manifest = {"name": "edsl-user-input", "version": f"0.1.0-dev.{revision}", "license": "MIT", "description": "Native user forms for ep ask surveys",
                 "author": {"name": "Expected Parrot"}, "mcpServers": {"forms": {
                     "command": python, "args": ["${CLAUDE_PLUGIN_ROOT}/server.py", "--ep", ep, "--state-root", root],

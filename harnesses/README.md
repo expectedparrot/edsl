@@ -11,6 +11,24 @@ contract](user-input.md). It documents `ep ask` and the `ep user-input`
 commands for reading requests and submitting actual user responses. The Pi,
 OpenCode, and Claude Code installers enable terminal adapters; installing skills alone does not.
 
+## Native user-question adapters
+
+CLI and skill installation does not imply native question UI support.
+Prefer each host's own question controls; EDSL owns survey validation and
+saved responses. The experimental adapters currently cover:
+
+| Host | Native interface | Integration |
+| --- | --- | --- |
+| Pi | Choice lists, checkboxes, multiline editor | Extension intercepts `ep ask` |
+| OpenCode | Native terminal dialogs | Server and TUI plugins |
+| Claude Code | Native MCP forms | Hooks collect after `ep ask` |
+| Codex | Native MCP choices, text and boolean fields | Explicit survey/resume tools; [local launcher](../edsl/harnesses/codex/README.md) |
+
+Codex's local launcher is currently separate from `install.sh`. It uses native
+True/False fields for checkbox options because the terminal renderer does not
+yet render multi-select arrays. Other listed harnesses have CLI/skill setup;
+their native question integrations still need capability and lifecycle tests.
+
 ## When someone pastes the README prompt into a running agent
 
 Start with `ep skills show edsl-harness`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.
