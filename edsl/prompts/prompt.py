@@ -9,7 +9,7 @@ from functools import lru_cache
 from jinja2 import meta, nodes, TemplateSyntaxError, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 from edsl.utilities.object_markdown import MarkdownPreviewMixin
-from ..utilities.jinja import make_environment
+from ..utilities.jinja import add_persona_alias, make_environment
 
 from .exceptions import TemplateRenderError, PromptValueError, PromptImplementationError
 from ..base import PersistenceMixin, RepresentationMixin
@@ -307,7 +307,9 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         ['title']
         """
         template_vars = self.template_variables()
-        return [var for var in template_vars if var not in replacement_dict]
+        available = replacement_dict.copy()
+        add_persona_alias(available)
+        return [var for var in template_vars if var not in available]
 
     def unused_traits(self, traits: dict) -> list[str]:
         """Return the traits that are not used in the template."""
@@ -411,6 +413,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
             **additional_replacements,
             **additional,
         }
+        add_persona_alias(all_replacements)
         _t_repl_end = time.time()
 
         # If no replacements and no Jinja variables, just return the text.

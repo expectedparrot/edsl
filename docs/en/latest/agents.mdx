@@ -19,6 +19,21 @@ Four profiles times two messages gives eight interviews per model and iteration.
 
 ## Traits, instructions, and names
 
+You can import `Persona` and `PersonaList` as aliases for `Agent` and `AgentList`. Both names refer to the same Python classes and work with existing surveys and saved panels.
+
+```python
+from edsl import Persona, PersonaList, QuestionFreeText
+
+panel = PersonaList([Persona(age=27), Persona(age=53)])
+question = QuestionFreeText(
+    question_name="advice",
+    question_text="At age {{ persona.age }}, what advice would you give your younger self?",
+)
+job = question.by(panel)
+```
+
+In question text, `{{ persona.age }}` and `{{ agent.age }}` both read the respondent’s age trait. If your template already has a question or scenario field named `persona`, that name keeps its existing meaning. Use `{{ agent.age }}` for the respondent in that case.
+
 `traits` contains profile data. `instruction` describes how the agent should respond. An optional `name` identifies the agent in results; it does not automatically become a demographic trait. Use [Prompts](/en/latest/prompts) to see what is actually sent to the model.
 
 For data imported from a CSV or DataFrame, see [Importing data](/en/latest/guides/importing_data). Inspect field names, missing values, and category definitions before using those rows as profiles.

@@ -13,6 +13,12 @@ from .verbatim import verbatim
 _MISSING_TRAIT = object()
 
 
+def add_persona_alias(context: dict) -> None:
+    """Bind persona to the agent in a render context, preserving explicit bindings."""
+    if "agent" in context:
+        context.setdefault("persona", context["agent"])
+
+
 _READ_ONLY_METHODS = {
     dict: frozenset({"get", "items", "keys", "values", "copy"}),
     list: frozenset({"count", "index", "copy"}),

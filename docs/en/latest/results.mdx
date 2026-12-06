@@ -91,6 +91,8 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
 
+Use `results.select("persona.age")` to read the saved `agent.age` values into a Dataset column labeled `persona.age`. The same prefix works with wildcards such as `persona.*` and with Results saved by earlier EDSL versions. `results.columns` lists the stored `agent.*` names.
+
 When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
 
 Randomized surveys expose versioned `randomization.*` provenance in each result,
