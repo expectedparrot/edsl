@@ -60,6 +60,7 @@ def register(agents_group: click.Group) -> None:
     @click.option("--sheet", default=None, help="Excel sheet name. Use ep inspect FILE.xlsx to see sheets and sample rows.")
     @click.option("--select", "select_fields", multiple=True, help="Import only these source columns. Repeat for multiple traits. The name field is included automatically.")
     @click.option("--name-field", default=None, help="Column to use as Agent.name instead of a trait.")
+    @click.option("--excel-name-padding", is_flag=True, help="Read badge names as text using each Excel cell's integer zero mask (e.g. 007 or 07). Requires --from-xlsx and --name-field.")
     @click.option("--require-unique-names", is_flag=True, help="Reject blank or duplicate respondent names before saving. Reports data record numbers and, for Excel, worksheet rows.")
     @click.option("--instructions", default=None, help="Shared instruction string or path to a text file.")
     @click.option("--codebook", default=None, help="Codebook dict JSON string or path supported by AgentList.from_source.")
@@ -71,6 +72,7 @@ def register(agents_group: click.Group) -> None:
         sheet: str | None,
         name_field: str | None,
         require_unique_names: bool,
+        excel_name_padding: bool,
         select_fields: tuple[str, ...],
         instructions: str | None,
         codebook: str | None,
@@ -105,6 +107,9 @@ def register(agents_group: click.Group) -> None:
                 exit_code=EXIT_USAGE,
             )
 
+        if excel_name_padding and not (xlsx_path and name_field):
+            error("USAGE_ERROR", "--excel-name-padding requires --from-xlsx and --name-field.", exit_code=EXIT_USAGE)
+
         if check_only == (output_path is not None):
             error("USAGE_ERROR", "Choose either --check-only or --output PATH.", exit_code=EXIT_USAGE)
 
@@ -123,6 +128,7 @@ def register(agents_group: click.Group) -> None:
             if codebook:
                 kwargs["codebook"] = codebook
 
+            padding_warning = None
             if csv_path:
                 agents = AgentList.from_source("csv", csv_path, validate_rows=True, **kwargs)
                 source = csv_path
@@ -133,10 +139,18 @@ def register(agents_group: click.Group) -> None:
                 if sheet:
                     kwargs["sheet_name"] = sheet
                 agents = AgentList.from_source("excel", xlsx_path, **kwargs)
+                check_padding = (
+                    require_unique_names and name_field and Path(xlsx_path).suffix.lower() in {".xlsx", ".xlsm"}
+                    and any(type(agent.name) in (int, float) for agent in agents)
+                )
+                if excel_name_padding or check_padding:
+                    from .excel_agent_names import read_excel_name_padding
+
+                    padding_warning = read_excel_name_padding(agents, xlsx_path, sheet, name_field, apply=excel_name_padding)
                 source = xlsx_path
 
             if require_unique_names:
-                _check_respondent_names(agents, name_field or "name", excel=bool(xlsx_path))
+                _check_respondent_names(agents, name_field or "name", excel=bool(xlsx_path), padding_warning=padding_warning)
 
             default_count = sum(agent.instructions.is_default_instruction() for agent in agents)
             summary = {
@@ -149,11 +163,11 @@ def register(agents_group: click.Group) -> None:
                 },
                 "trait_keys": sorted(_trait_keys(agents)),
             }
+            warnings = [padding_warning] if padding_warning else []
             if check_only:
-                output({**summary, "check_only": True})
+                output({**summary, "check_only": True}, warnings=warnings)
                 return
 
-            warnings = []
             destination = Path(output_path)
             if not destination.suffix and output_path != "-":
                 destination = destination.with_suffix(".ep")
@@ -280,7 +294,7 @@ def register(agents_group: click.Group) -> None:
             )
 
 
-def _check_respondent_names(agents, field, *, excel=False):
+def _check_respondent_names(agents, field, *, excel=False, padding_warning=None):
     """Validate the identities on the AgentList that will actually be saved."""
     records_by_name = {}
     missing = []
@@ -303,6 +317,9 @@ def _check_respondent_names(agents, field, *, excel=False):
             "blank_records": missing,
             "duplicate_names": duplicates,
         }
+        suggestion = "Correct the listed source records or choose a different --name-field, then retry."
+        if padding_warning:
+            suggestion = padding_warning
         if excel:
             # The CLI imports row 1 as the header and skips no data rows.
             detail["blank_excel_rows"] = [record + 1 for record in missing]
@@ -312,7 +329,7 @@ def _check_respondent_names(agents, field, *, excel=False):
             "VALIDATION_ERROR",
             f"Respondent names from {field!r} include {len(missing)} blank record(s) "
             f"and {len(duplicates)} duplicated name(s).",
-            suggestion="Correct the listed source records or choose a different --name-field, then retry.",
+            suggestion=suggestion,
             details=[detail],
             exit_code=EXIT_VALIDATION,
         )
