@@ -61,6 +61,29 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
     <ParamField path="survey.presentation" type="string" default="question">
       `"question"` requests question-by-question presentation (the default); `"group"` requests one question group per page. Define groups on the survey with `add_question_group()` and include every question you want displayed. See [Grouped surveys](/en/latest/humanize_groups) for setup and branching between pages. Question time limits (`time_limit`) are ignored under `"group"`.
     </ParamField>
+    <ParamField path="survey.page_timers" type="list" required={false}>
+      Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
+      By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.
+      Use `min_seconds` to delay Next, `auto_advance_seconds` to submit automatically, and `show_timer` to display the clock. An omitted or zero auto-advance deadline leaves Next under respondent control.
+      With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
+      For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs.
+
+      ```python
+      from edsl import QuestionFreeText, Survey
+
+      survey = Survey([QuestionFreeText(question_name="reading", question_text="What stood out?")])
+      schema = {"survey": {"page_timers": [{
+          "key": "reading_time",
+          "page": {"question": "reading"},
+          "min_seconds": 2,
+          "auto_advance_seconds": 20,
+          "show_timer": True,
+      }]}}
+      info = survey.humanize(humanize_schema=schema)
+      ```
+
+      Page timers require a Coopr instance with Humanize page-timing support. EDSL model runs use the original survey questions.
+    </ParamField>
     <ParamField path="survey.navigation" type="dict" required={false}>
       Navigation controls introduced in PR #2577. `back_button` is a strict boolean, defaulting to `false`. Set it to `true` to enable Back. See [Back navigation](/en/latest/humanize_navigation) for setup and hosted availability requirements.
     </ParamField>
