@@ -136,6 +136,7 @@ ep workflow freeze --evidence "User approved the plan and gate set"
 ep workflow gate attest plan-approved --by user --evidence "Approved in conversation turn 8"
 ep workflow gate verify report-rendered
 ep workflow status
+ep workflow audit-files
 ```
 
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,

@@ -75,6 +75,8 @@ with that installed EDSL version. If a relevant skill is missing, check the
 installed version and use that version's CLI help and documentation rather
 than guessing command flags.
 
+A project with `.ep-workflow/` has a saved approval history. Use `ep workflow status` to inspect sign-offs and `ep workflow audit-files` to compare the present files with the active receipts. Add `--csv review.csv` for a handoff. The audit returns all file findings, including on a mismatch, without rerunning the study.
+
 For durable EDSL objects and source conventions, use `edsl:edsl-study-files`.
 For question construction, use `edsl:edsl-surveys`; for a CLI or API edge case,
 use `edsl:edsl-quirks`. Search the catalog for other topics instead of loading
