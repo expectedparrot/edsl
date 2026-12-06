@@ -400,6 +400,10 @@ def register(results_group: click.Group) -> None:
 
     results_group.add_command(outcomes)
 
+    from .interview_turns import interview_turns
+
+    results_group.add_command(interview_turns)
+
     from .results_event_summary import event_summary
 
     results_group.add_command(event_summary)
