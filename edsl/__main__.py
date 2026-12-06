@@ -234,6 +234,8 @@ def results(ctx):
       ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
+      ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open -o opens.csv
+      ep results sql responses.ep --table events events.jsonl --query-file analysis.sql -o report.csv
       ep results cost results.ep
       ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
@@ -299,7 +301,7 @@ def agents(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def scenarios(ctx):
-    """Create and inspect ScenarioList objects.
+    """Create, preview and export scenario rows (JSON or JSON Lines).
 
     \b
     Examples:
@@ -307,6 +309,8 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios export scenarios.ep --output rows.ndjson
+
       ep scenarios cross sites.ep messages.ep time_slots.ep -o design.ep
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
@@ -379,10 +383,10 @@ def costs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def workflow(ctx):
-    """Manage evidence-backed task workflow gates."""
+    """Track task approvals and audit signed-off files."""
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["setup", "init", "status", "verify", "freeze", "repair", "gate"],
+            "commands": ["setup", "init", "status", "audit-files", "verify", "freeze", "repair", "gate"],
             "help": "Use 'ep workflow <command> --help' for details.",
         })
 
