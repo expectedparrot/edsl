@@ -1149,6 +1149,28 @@ The command works locally, respects the job's assignment plan and ignores Result
 
 Success returns the planned and recorded counts. Exit code 5 includes counts and examples of missing, duplicate or unexpected assignments, rows with changed component data, and rows whose identities could not be resolved. `--limit` bounds examples per category. Validate answer completion and the survey definition separately.
 
+### Count respondents who logged a browser event
+
+Suppose you want to know how many finished riders opened a route map. Save the Humanize responses as Results and download the full browser logs when fielding has ended. Use `--events` once per JSON Lines file. Downloads may overlap.
+
+```bash
+ep humanize responses <uuid> --output responses.ep
+ep humanize events <uuid> --all --output events.jsonl
+ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+The denominator is the number of distinct completed response UUIDs matching the optional Results filter. Add `--include-partial` to also include in-progress responses. The command ignores preview events. Use the Results filter to exclude any staff or test responses present in your roster.
+
+The JSON response reports `eligible_responses`, `distinct_events`, and the number of responses in each category below. For example, four distinct map openings by three of eight riders give `observed_fraction` of 0.375. Omitting `-o` prints the summary alone. Supplying it also writes a CSV with `response_uuid`, `event_count`, and `finding`.
+
+| Finding | Evidence in the supplied downloads |
+| --- | --- |
+| `observed` | At least one distinct event ID matched the question and event name, even if another event is missing. |
+| `no_recorded_event` | The response has log records, all identify a session and report it complete, and none match. |
+| `inconclusive` | No match was observed and there are no log records, or some session evidence is incomplete. |
+
+Completeness uses log events from every question. Supply full downloads from the same survey, including the other event names. A filtered file or single page can omit a matching event even if the server marked the session complete. If overlapping downloads disagree on a session's completeness, the command treats absence conservatively. A fresh full download after fielding gives the latest state.
+
 ### Calculate a report with SQL
 
 To calculate a response rate among people who actually saw a question, add `--exposure QUESTION`. For a question named `remark`, `[presented.remark]` is 1 for a recorded display, 0 for a recorded non-display, and SQL NULL for unknown. `[has_answer.remark]` is 0 for a missing or whitespace-only answer and 1 for a recorded value, including zero or an empty selection. The two fields are independent. A recorded exposure event takes precedence over the legacy entry flag, including an explicit unknown event flag. Answer text alone cannot establish display.
@@ -1166,6 +1188,15 @@ identifier, as in `spring."answer.rating"`. CSV tables use their original header
 `--table roster roster.csv` and join on `roster.branch = spring."scenario.branch"`
 when the CSV header is `branch`. Missing-column errors identify fields on the named
 input. For a query alias, the hint lists which loaded inputs have the dotted field.
+
+To join browser event downloads, add `--table events events.jsonl`. Each JSON
+object occupies one row in the column `record`. Use SQLite's `json_extract`
+for nested fields. An absent field yields SQL NULL. An empty download has zero
+rows and can still participate in a left join. For example:
+
+```sh
+ep results sql responses.ep --table events events.jsonl --query "SELECT r.[agent.response_uuid] AS rider, COUNT(DISTINCT json_extract(e.record, '$.id')) AS logged_events FROM self AS r LEFT JOIN events AS e ON json_extract(e.record, '$.response_uuid') = r.[agent.response_uuid] GROUP BY rider"
+```
 
 When the analyst supplies a SQL file with named tables, use one `--table NAME FILE` for each input. For example, `ep results sql --table spring before.ep --table fall after.ep --query-file compare.sql -o changes.csv` runs their query unchanged. To inspect a lookup on its own, use `ep results sql --table sites directory.ep --describe`. A positional input creates the table `self` by default. Use `--as NAME` to give it another name.
 

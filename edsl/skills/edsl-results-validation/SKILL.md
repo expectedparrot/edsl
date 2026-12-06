@@ -56,6 +56,10 @@ unlinked rows remain. A net change in uptake can hide switches in both direction
 
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
+For “how many finished respondents did X on question Y?”, use `ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open --output map-opens.csv`. Pass the study's cohort with `--filter`, repeat `--events` for overlapping full downloads, and report `observed` out of `eligible_responses` alongside `inconclusive`. The CSV includes eligible responses with no logs.
+
+For a custom join to Humanize events or another JSON Lines export, add `--table events events.jsonl`. Each row has one JSON column, `record`. Join `json_extract(events.record, '$.response_uuid')` to the response UUID in the Results. Use `COUNT(DISTINCT json_extract(events.record, '$.id'))` for overlapping downloads.
+
 When running a supplied SQL file, match its table names with repeated `--table NAME FILE` for every input, or name the positional input with `--as NAME`. The default positional table is `self`. Use `--as spring` if an existing query calls it
 `spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
