@@ -10,6 +10,7 @@ import click
 from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
+from edsl.cli_commands.compare import compare
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
 from edsl.cli_commands import file_trees as file_tree_commands
@@ -201,7 +202,11 @@ def profiles(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def results(ctx):
-    """Query and extract data from Results files.
+    """Query, export, or join rosters with results sql.
+
+    To compare saved responses with an AgentList or ScenarioList, pass each
+    lookup to ep results sql as --table NAME FILE. Use --describe to list
+    their fields before running a saved query.
 
     For model agreement or a model switch, results sql --pair answer.FIELD matches answers
     by participant, scenario and iteration. It reports excluded pairs and can
@@ -225,6 +230,8 @@ def results(ctx):
       ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
       ep results sql results.ep --pair answer.choice --on agent.id --on scenario.offer --on iteration.iteration
       ep results sql before.ep --as baseline --table followup after.ep --table roster roster.csv --query-file panel.sql -o changes.csv
+      ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open -o opens.csv
+      ep results sql responses.ep --table events events.jsonl --query-file analysis.sql -o report.csv
       ep results cost results.ep
       ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
@@ -238,11 +245,12 @@ def results(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def jobs(ctx):
-    """Inspect and manage remote jobs.
+    """Build and audit local interview schedules or manage remote jobs.
 
     \b
     Examples:
       ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
+      ep jobs compare-assignments approved.ep revised.ep --by agent.name --by scenario.ticket
       ep jobs set-treatment-assignment jobs.ep --policy treatment-policy.json
       ep run --jobs jobs.ep --background
       ep jobs list --status completed --page_size 20
@@ -253,7 +261,7 @@ def jobs(ctx):
     """
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["build", "edit", "set-treatment-assignment", "list", "status", "wait", "results", "errors", "manifest", "page", "cancel", "cost"],
+            "commands": ctx.command.list_commands(ctx),
             "help": "Use 'ep jobs <command> --help' for details.",
         })
 
@@ -265,6 +273,7 @@ def agents(ctx):
 
     \b
     Examples:
+      ep compare approved-panel.ep proposed-panel.ep
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
@@ -288,7 +297,7 @@ def agents(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def scenarios(ctx):
-    """Create and inspect ScenarioList objects.
+    """Create, preview and export scenario rows (JSON or JSON Lines).
 
     \b
     Examples:
@@ -296,6 +305,8 @@ def scenarios(ctx):
       ep scenarios create --from-jsonl events.jsonl --filter "not is_preview" --output participants.ep
       ep scenarios create --from-xlsx topics.xlsx --sheet Sheet1 --output scenarios.ep
       ep scenarios create --from-image image1.png --from-image image2.png --output image_scenarios.ep
+      ep scenarios export scenarios.ep --output rows.ndjson
+
       ep scenarios cross sites.ep messages.ep time_slots.ep -o design.ep
       ep scenarios join visits.ep rates.ep --on site --id-field visit_id --check-only
       ep scenarios join visits.ep rates.ep --on site --output priced.ep
@@ -368,10 +379,10 @@ def costs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def workflow(ctx):
-    """Manage evidence-backed task workflow gates."""
+    """Track task approvals and audit signed-off files."""
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["setup", "init", "status", "verify", "freeze", "repair", "gate"],
+            "commands": ["setup", "init", "status", "audit-files", "verify", "freeze", "repair", "gate"],
             "help": "Use 'ep workflow <command> --help' for details.",
         })
 
@@ -437,6 +448,7 @@ def research_agent(ctx):
 
 
 
+app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
 auth_commands.register(app, auth)

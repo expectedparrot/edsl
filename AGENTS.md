@@ -136,6 +136,7 @@ ep workflow freeze --evidence "User approved the plan and gate set"
 ep workflow gate attest plan-approved --by user --evidence "Approved in conversation turn 8"
 ep workflow gate verify report-rendered
 ep workflow status
+ep workflow audit-files
 ```
 
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,
@@ -503,6 +504,21 @@ Rules:
 - `results columns` and `results select` accept `.ep`, `.json`, and `.json.gz`.
 - Use `results export` for CSV or other file outputs.
 - Keep result-heavy data out of stdout unless a results subcommand intentionally returns a small selected subset.
+
+For respondent counts, use full Humanize event downloads from the same survey. The JSON summary distinguishes people observed, people with complete logs and no match, and people with inconclusive logs.
+
+```bash
+ep results event-summary responses.ep --events early.jsonl --events late.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+For custom analyses of browser events saved by `ep humanize events`, join the original JSON Lines
+exports directly. The named table exposes a JSON `record` per line. For example,
+`json_extract(events.record, '$.response_uuid')` joins to `[agent.response_uuid]`.
+Use a left join from eligible respondents to retain people with no events.
+
+```bash
+ep results sql responses.ep --table events events.jsonl --query-file analysis.sql --output report.csv
+```
 
 ## Models
 

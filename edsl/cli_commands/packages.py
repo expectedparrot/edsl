@@ -46,6 +46,10 @@ def register(app: click.Group) -> None:
                         "OTHER_RESULTS.ep", "--query-file", "ANALYSIS.sql", "-o", "REPORT.csv", "--", source,
                     ]),
                 }
+            elif object_type == "ScenarioList":
+                from .scenario_rows import scenario_export_commands
+
+                receipt["commands"] = scenario_export_commands(package_path)
             receipt.update(manifest=manifest, next_step=f"cd {extract_path}")
             output(receipt)
         except SystemExit:

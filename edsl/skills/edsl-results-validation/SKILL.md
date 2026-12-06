@@ -29,6 +29,8 @@ Before handing off a CSV, reopen the delivered file with `ep inspect report.csv`
 
 If the analysis depends on which question a respondent saw first, run `ep results exposure responses.ep --question shade --question lights`. Inspect recorded presentation times, ties and missing evidence. For model interviews, concurrent answers can finish in a different order from their prompts. Use the report’s separate completion-order and presentation fields.
 
+For rates conditional on seeing a question, use `ep results sql results.ep --exposure remark`. Group on the study's site or arm. Count shown rows with `[presented.remark]=1`, keep 0 and NULL separate, and use `AVG([has_answer.remark]) FILTER (WHERE [presented.remark]=1)` for the fraction with substantive replies. Multiply by 100 for percent. This also handles exposure-event records when legacy entry flags are missing.
+
 For a grouped scorecard, cross-tabulation, or pooled comparison from a saved
 Results file, `ep results sql feedback.ep --query-file analysis.sql --output report.csv`
 can write the table directly. Query `self` and use qualified names such as
@@ -38,6 +40,10 @@ headings with SQL aliases. If the researcher also needs a headline from a short
 aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
 and check `data.preview.truncated` before drawing conclusions about the whole table.
 The CSV contains every row. An ordinary export receipt omits row values.
+
+For reminders or coverage from a saved roster, inspect the fields available for a direct join with `ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe`. AgentLists expose `name` and `[traits.FIELD]`. ScenarioLists expose their stored field names. Reuse the same inputs with `--query-file reminders.sql -o reminders.csv`. Anchor the query on the expected roster so a respondent with no receipt can appear in the output. Use `ORDER BY drivers.rowid` when the handoff needs roster order.
+
+For a row with recorded assignment indices, `scenario.scenario_index` reports the scenario position within its job. Join study waves on a stable researcher-supplied identifier such as `scenario.record_id` when their scenario lists may differ.
 
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
@@ -50,13 +56,23 @@ unlinked rows remain. A net change in uptake can hide switches in both direction
 
 For a panel or roster comparison, load the other inputs in the same query with
 `ep results sql before.ep --table followup after.ep --table roster roster.csv --query-file analysis.sql --output report.csv`.
-The primary wave is `self`. Use `--as spring` if an existing query calls it
+For “how many finished respondents did X on question Y?”, use `ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open --output map-opens.csv`. Pass the study's cohort with `--filter`, repeat `--events` for overlapping full downloads, and report `observed` out of `eligible_responses` alongside `inconclusive`. The CSV includes eligible responses with no logs.
+
+For a custom join to Humanize events or another JSON Lines export, add `--table events events.jsonl`. Each row has one JSON column, `record`. Join `json_extract(events.record, '$.response_uuid')` to the response UUID in the Results. Use `COUNT(DISTINCT json_extract(events.record, '$.id'))` for overlapping downloads.
+
+When running a supplied SQL file, match its table names with repeated `--table NAME FILE` for every input, or name the positional input with `--as NAME`. The default positional table is `self`. Use `--as spring` if an existing query calls it
 `spring`. Join using the study's identifiers. A dot inside an EDSL field name is literal. For a CSV with header `site` and a Results column named `scenario.site`, join them with
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
 On a missing-column error, read the suggested field for that input. If the query
 uses an alias such as `s`, check which table the alias names before applying the hint.
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
+
+For a CSV handoff with structured answers, `ep results export` writes lists
+and dictionaries as JSON inside individual CSV cells. Select and label
+columns with `--field answer.choices Choices`. Blank is missing, and `[]`
+is a recorded empty list. Parse the CSV before decoding the structured cells.
+Use `ep inspect handoff.csv --sample 0` to check the width of every record.
 
 ## Choose the estimand before writing code
 
@@ -94,6 +110,8 @@ A zero represented base yields a blank percentage in CSV.
 
 For a quick count of distinct responses and group-level numeric means, use
 `ep results review results.ep --column answer.choice --column answer.rating --group-by agent.district`.
+
+For a signed or historical Results package, use `ep log results.ep` and `ep inspect results.ep --ref COMMIT`. Follow `commands.inspect_recorded_prompts` to read the saved prompt alongside its answer. Use the full commit ID in a handoff command so it still reads the same interview after another save. When delivering a CSV with custom headings, use `ep results export results.ep --ref COMMIT --field answer.rating Rating --output signed.csv`. Repeat `--field SOURCE HEADING` for each column.
 For a before/after comparison within groups, pass both columns with separate `--group-by` flags. Use `joint_segment_summary` for the combinations and `segment_summaries` for pooled values.
 Each segment's `count` includes every result row. Use `numeric_counts` for
 the denominator of each mean. When preparing a complete frequency table, check
@@ -218,3 +236,8 @@ Use `edsl:edsl-human-survey` for deploying and retrieving human surveys, and
 `edsl:edsl-prolific` when the user wants a paid, screened sample.
 
 For a cost handoff, `ep inspect source.json --save results.ep` creates the shareable package. Run `ep results cost results.ep` on the saved copy to verify the recorded fresh, cached, and unknown amounts and review gaps.
+
+For question-level budget comparisons, use `ep results cost results.ep --by-question`
+or `ep results cost results.ep -o costs.csv`. Repeat `--report-column FIELD HEADING`
+to select the CSV columns. Use `fresh_recorded_usd` for the known new subtotal
+and `fresh_unpriced` for the number of new replies still missing a price.
