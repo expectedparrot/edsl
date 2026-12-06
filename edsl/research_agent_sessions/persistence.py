@@ -37,6 +37,11 @@ def _write(path, session):
         or previous.get("session_id") != session.session_id
     ):
         raise ValueError("Choose a new package path for a different session or object")
+    # Preserve snapshot bytes regardless of machine-specific Git attributes.
+    (path / ".gitattributes").write_text(
+        "* -text -ident -filter -working-tree-encoding -export-ignore -export-subst\n",
+        encoding="ascii",
+    )
     data = session.to_dict(False)
     transcript = data.pop("transcript")
     (path / "session.json").write_text(
@@ -53,6 +58,11 @@ def _write(path, session):
     )
     gitpkg.carry_package_metadata(previous, manifest)
     gitpkg.write_manifest_dict(path, manifest)
+    # Required package files must be committed even when global ignores match.
+    gitpkg.git(
+        path, "add", "-f", "--",
+        ".gitattributes", "manifest.json", "session.json", "chat_history.md",
+    )
     return {}
 
 

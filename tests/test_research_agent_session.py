@@ -107,3 +107,52 @@ def test_changes_during_capture_do_not_replace_package(tmp_path, monkeypatch):
     )
     assert json.loads(result.output)["error"]["code"] == "SESSION_CHANGED"
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "ignored", ["session.json", "chat_history.md", "manifest.json", "*"]
+)
+def test_snapshot_round_trips_despite_global_git_ignore(tmp_path, monkeypatch, ignored):
+    import subprocess
+
+    excludes = tmp_path / "global-ignore"
+    excludes.write_text(ignored + "\n", encoding="utf-8")
+    config = tmp_path / "gitconfig"
+    config.write_text(f"[core]\n\texcludesFile = {json.dumps(str(excludes))}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    session = ResearchAgentSession.example()
+    package = tmp_path / "saved.ep"
+    session.git.save(package, sync_coop=False)
+    first = session.to_dict()
+    assert ResearchAgentSession.git.load(package, sync_coop=False).to_dict() == first
+    tracked = subprocess.check_output(
+        ["git", "-C", str(session.git.worktree_path), "ls-tree", "--name-only", "HEAD"],
+        text=True,
+    ).splitlines()
+    assert {"manifest.json", "session.json", "chat_history.md", ".gitattributes"} <= set(tracked)
+
+    session.transcript += "\nA later decision.\n"
+    session.git.save(package, sync_coop=False)
+    assert ResearchAgentSession.git.load(package, sync_coop=False).to_dict() == session.to_dict()
+    assert ResearchAgentSession.git.load(package, ref="HEAD~1", sync_coop=False).to_dict() == first
+
+
+def test_snapshot_keeps_original_transcript_with_autocrlf(tmp_path, monkeypatch):
+    config = tmp_path / "gitconfig"
+    config.write_text("[core]\n\tautocrlf = true\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    session = ResearchAgentSession.example()
+    session.transcript = "# Décisions\r\n\r\nOriginal Markdown.\r\n"
+    package = tmp_path / "saved.ep"
+    session.git.save(package, sync_coop=False)
+    original = session.transcript.encode("utf-8")
+    assert ResearchAgentSession.git.load(package, sync_coop=False).transcript.encode("utf-8") == original
+
+    session.transcript += "A second decision.\r\n"
+    session.git.save(package, sync_coop=False)
+    assert ResearchAgentSession.git.load(package, sync_coop=False).transcript == session.transcript
+    assert ResearchAgentSession.git.load(package, ref="HEAD~1", sync_coop=False).transcript.encode("utf-8") == original
