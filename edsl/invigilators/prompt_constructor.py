@@ -874,6 +874,10 @@ class PromptConstructor:
         _t5 = _time.time()
 
         if question_instructions.file_references:
+            from ..inference_services.file_tree_inputs import validate_file_tree_inputs
+
+            model = getattr(self.question, "_model", None) or self.model
+            validate_file_tree_inputs(model, question_instructions.file_references)
             prompts["files_list"] = list(question_instructions.file_references.values())
         _t6 = _time.time()
 

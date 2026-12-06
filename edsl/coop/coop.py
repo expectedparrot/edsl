@@ -1365,7 +1365,11 @@ class Coop(CoopFunctionsMixin):
                 f"Expected {expected_object_type=} but got {object_type=}"
             )
         edsl_class = ObjectRegistry.get_edsl_class_by_object_type(object_type)
-        object = edsl_class.from_dict(json.loads(json_string))
+        content = json.loads(json_string)
+        if object_type == "file_tree" and content.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(content, self, obj_uuid or response.json()["uuid"])
+        object = edsl_class.from_dict(content)
         if object_type == "results":
             object.initialize_cache_from_results()
         return object
@@ -1755,8 +1759,15 @@ class Coop(CoopFunctionsMixin):
         if not signed_url:
             raise CoopServerResponseError("Failed to get signed upload URL")
 
+        from edsl.file_trees import FileTree
+
+        if isinstance(value, FileTree):
+            from edsl.file_trees.asset_transport import publish
+            content = publish(value, self, obj_uuid)
+        else:
+            content = value.to_dict()
         json_content = json.dumps(
-            value.to_dict(),
+            content,
             default=self._json_handle_none,
             allow_nan=False,
         )
@@ -1765,7 +1776,7 @@ class Coop(CoopFunctionsMixin):
         gcs_response = requests.put(
             signed_url,
             data=json_content,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(upload_data.get("headers") or {})},
         )
 
         if gcs_response.status_code != 200:
@@ -2953,10 +2964,6 @@ class Coop(CoopFunctionsMixin):
         if scenario_list is None and scenario_list_method is not None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
-            )
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before creating a human survey."
             )
         if scenario_list is not None and scenario_list_method is None:
             raise CoopValueError(
@@ -5818,10 +5825,6 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
-        if getattr(survey, "scale_direction_randomization", None) is not None:
-            raise CoopValueError(
-                "Scale-direction randomization is currently supported for model runs only; clear the policy before previewing a human survey."
-            )
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()
@@ -7242,6 +7245,10 @@ class Coop(CoopFunctionsMixin):
             return self.get(url_or_uuid, expected_object_type)
 
         object_dict = response.json()
+        resolved_type = expected_object_type or server_object_type or object_dict.get("edsl_class_name")
+        if resolved_type in ("file_tree", "FileTree") and object_dict.get("file_tree_format") == 2:
+            from edsl.file_trees.asset_transport import receive
+            return receive(object_dict, self, obj_uuid)
         if expected_object_type is not None:
             edsl_class = ObjectRegistry.get_edsl_class_by_object_type(
                 expected_object_type
@@ -7656,13 +7663,11 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
-        object_dict = object.to_dict()
-        object_hash = object.get_hash() if hasattr(object, "get_hash") else None
-
-        # Process FileStore objects: upload to GCS and offload
-        object_dict = self._process_filestores_for_push(
-            object_dict, original_object=object
-        )
+        object_dict = object_hash = None
+        if object_type != "file_tree":
+            object_dict = object.to_dict()
+            object_hash = object.get_hash() if hasattr(object, "get_hash") else None
+            object_dict = self._process_filestores_for_push(object_dict, original_object=object)
 
         # Send the request to the API endpoint
         response = self._send_server_request(
@@ -7727,6 +7732,16 @@ class Coop(CoopFunctionsMixin):
 
             raise CoopResponseError(f"Request to {url} failed: {error_message}")
 
+        if object_type == "file_tree":
+            from edsl.file_trees.asset_transport import publish
+            if git_repo and object.git.path:
+                # Persist the allocated UUID before transferring assets. Retrying
+                # an interrupted first push updates the same pending object.
+                object.git._record_pending_publication(
+                    response_json["object_uuid"], self.url
+                )
+            object_dict = publish(object, self, response_json["object_uuid"])
+
         try:
             json_data = json.dumps(
                 object_dict,
@@ -7778,7 +7793,7 @@ class Coop(CoopFunctionsMixin):
         response = requests.put(
             signed_url,
             data=json_data.encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **(response_json.get("headers") or {})},
         )
         self._resolve_gcs_response(response)
 

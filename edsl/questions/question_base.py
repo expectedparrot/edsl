@@ -533,6 +533,7 @@ class QuestionBase(
             "_include_comment": True,
             "_use_code": False,
             "_enumeration": "none",
+            "_result_type": "auto",
         }
 
         def ok(key, value):

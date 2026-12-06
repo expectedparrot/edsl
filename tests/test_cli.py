@@ -945,7 +945,7 @@ class TestObjectTransformCli:
             assert data["agents_not_shown"] == 2 - min(count, 2)
             if count == 1:
                 assert data["panel_variation"] == {
-                    "varying_fields": ["instruction", "codebook"],
+                    "varying_fields": ["instruction", "codebook", "traits_presentation_template"],
                     "scope": "all agents",
                     "inspect_all": "--sample 2",
                 }
@@ -956,7 +956,31 @@ class TestObjectTransformCli:
                 assert row["name"] == agent.name and row["traits"] == agent.traits
                 assert row["instruction"] == agent.instruction
                 assert row["instruction_source"] == ("explicit" if agent.set_instructions else "default")
+                assert row["traits_presentation_template"] == agent.traits_presentation_template
                 assert row["codebook"] == agent.codebook
+
+    def test_inspect_detects_presentation_difference_beyond_the_sample(self, tmp_path):
+        from edsl import Agent, AgentList
+
+        templates = ["Station {{ station }}."] * 3 + ["Contact {{ relief }}."]
+        panel = AgentList([
+            Agent(name=f"H{index}", traits={"station": "Pier", "relief": "Desk"},
+                  traits_presentation_template=template)
+            for index, template in enumerate(templates)
+        ])
+        source = tmp_path / "staff.ep"
+        panel.git.save(source, sync_coop=False)
+
+        def inspect(*args):
+            result = CliRunner().invoke(cli_module.app, ["inspect", str(source), *args])
+            assert result.exit_code == 0, result.output
+            return json.loads(result.stdout)["data"]
+
+        short = inspect()
+        assert short["sample_count"] == 3
+        assert short["panel_variation"]["varying_fields"] == ["traits_presentation_template"]
+        rows = inspect("--sample", "4")["sample"]
+        assert [row["traits_presentation_template"] for row in rows] == templates
 
     def test_inspect_dynamic_agent_reads_static_traits(self):
         from edsl import Agent, AgentList
@@ -3350,20 +3374,9 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
-        assert out["data"]["commands"] == [
-            "build",
-            "edit",
-            "set-treatment-assignment",
-            "list",
-            "status",
-            "wait",
-            "results",
-            "errors",
-            "manifest",
-            "page",
-            "cancel",
-            "cost",
-        ]
+        commands = out["data"]["commands"]
+        assert commands == sorted(cli_module.jobs.commands)
+        assert {"build", "status", "variants", "compare-assignments"}.issubset(commands)
 
     def test_jobs_set_treatment_assignment_and_clear(self, tmp_path):
         from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, ScenarioList, Survey
@@ -4362,7 +4375,9 @@ class TestHumanizeCli:
                         (None, ["fare"], []), (None, ["payment"], [])]
         assert layout["page_count"] == len(expected)
         assert [(p["group"], p["question_names"], p["instruction_names"]) for p in layout["pages"]] == expected
-        assert layout["assistant"] == {
+        assistant = layout["assistant"].copy()
+        assert "pages[].assistant" in assistant.pop("question_override_scope")
+        assert assistant == {
             "enabled": True, "role": "express_intent", "presentation": "sidebar", "can_fill_answers": False,
             "question_overrides": {"payment": {"chat": False, "context": True, "fillable": True}},
         }
@@ -5760,6 +5775,44 @@ class TestHumanizeCli:
         assert schema["questions"]["feedback"]["javascript"] == {
             "hooks": {"question.ready": "ep.log('shown');\n"}
         }
+
+    def test_humanize_schema_create_clears_only_selected_scripts(self, tmp_path):
+        from edsl import QuestionFreeText, Survey
+
+        names = ["crossing", "reason", "board"]
+        survey = Survey([QuestionFreeText(question_name=name, question_text=name) for name in names])
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(survey.to_dict()))
+        pilot = {
+            "survey": {"custom_css": ".edsl-question-text { color: navy; }"},
+            "questions": {
+                name: {"optional": True, "javascript": {"hooks": {"question.ready": f"ep.log('{name}');"}}}
+                for name in names
+            },
+        }
+        source = tmp_path / "pilot.json.gz"
+        original = gzip.compress(json.dumps(pilot).encode())
+        source.write_bytes(original)
+        output = tmp_path / "public.json"
+        args = [
+            "humanize", "schema", "create", "--survey", str(survey_path),
+            "--base-schema", str(source), "--output", str(output),
+            "--clear-javascript", "crossing", "--clear-javascript", "reason",
+        ]
+        result = CliRunner().invoke(cli_module.app, args)
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["status"] == "ok"
+        assert source.read_bytes() == original
+        for name in ("crossing", "reason"):
+            pilot["questions"][name]["javascript"] = None
+        assert json.loads(output.read_text()) == pilot
+
+        saved = output.read_bytes()
+        result = CliRunner().invoke(cli_module.app, args + ["--clear-javascript", "misspelled"])
+        assert result.exit_code == cli_module.EXIT_VALIDATION, result.output
+        assert "misspelled" in json.loads(result.output)["error"]["message"]
+        assert output.read_bytes() == saved
 
     def test_humanize_schema_create_javascript_on_compute_fails_validation(self, tmp_path):
         script_path = tmp_path / "total.js"

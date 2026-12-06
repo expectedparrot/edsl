@@ -175,10 +175,7 @@ class JobsPrompts:
 
         # Generate cache keys for each iteration
         files_list = prompts.get("files_list", None)
-        if files_list:
-            # Sort hashes to ensure consistent cache keys regardless of file order
-            files_hash = "+".join(sorted([str(hash(file)) for file in files_list]))
-            user_prompt_with_hashes = user_prompt + f" {files_hash}"
+        user_prompt_with_hashes = CacheEntry.prompt_with_file_hashes(user_prompt, files_list)
         cache_keys = []
 
         for iteration in range(iterations):
@@ -186,7 +183,7 @@ class JobsPrompts:
                 model=model,
                 parameters=invigilator.model.parameters,
                 system_prompt=system_prompt,
-                user_prompt=user_prompt_with_hashes if files_list else user_prompt,
+                user_prompt=user_prompt_with_hashes,
                 iteration=iteration,
             )
             cache_keys.append(cache_key)

@@ -9,6 +9,7 @@ from edsl import (
     Instruction,
     QuestionFreeText,
     QuestionInterview,
+    QuestionLinearScale,
     QuestionMultipleChoice,
     Survey,
 )
@@ -136,6 +137,136 @@ def test_randomization_question_references_follow_result_rename():
     }
     assert "favorite_color" in renamed["randomization"]["exposure_events"]
     assert renamed["randomization"]["exposure_order"] == ["name", "favorite_color"]
+
+
+def make_scale_survey():
+    return Survey(
+        [
+            QuestionLinearScale(
+                question_name="satisfaction",
+                question_text="How satisfied are you?",
+                question_options=[1, 2, 3, 4, 5],
+                option_labels={1: "Very dissatisfied", 5: "Very satisfied"},
+            )
+        ]
+    ).randomize_scale_direction("satisfaction")
+
+
+SCALE_ENTRIES = {
+    "satisfaction": {
+        "answer": 1,
+        "started_at": "2026-01-01T12:00:01Z",
+        "answered_at": "2026-01-01T12:00:02Z",
+        "question_presented": True,
+        "question_options": [5, 4, 3, 2, 1],
+    }
+}
+
+STORED_RANDOMIZATION = {
+    "schema_version": 1,
+    "design_version": 1,
+    "assignment_unit": "human_response",
+    "scale_directions": {"satisfaction": "reverse"},
+    "scale_direction_seeds": {"satisfaction": 1234567890123},
+    "scale_direction_assignment_id": "r1",
+    "scale_direction_assignment_unit": "human_response",
+}
+
+
+def make_scale_row(randomization=STORED_RANDOMIZATION):
+    return {
+        **make_row(entries=SCALE_ENTRIES),
+        "randomization_json_string": json.dumps(randomization),
+    }
+
+
+def test_missing_human_display_does_not_inherit_the_authored_scale(tmp_path):
+    survey = make_scale_survey()
+    entries = [
+        {"question_presented": True, "answer": 4},
+        {"question_presented": False, "question_options": [1, 2, 3, 4, 5]},
+        {"question_presented": True, "question_options": [5, 4, 3, 2, 1]},
+        {"question_options": [3, 2, 1]},
+        {},
+    ]
+    rows = [make_row(str(i), {"satisfaction": entry}) for i, entry in enumerate(entries)]
+    results = Results.from_human_responses(survey, rows)
+    column = "question_options.satisfaction_question_options"
+    expected = [None, None, [5, 4, 3, 2, 1], [3, 2, 1], None]
+    assert results.select(column).to_list() == expected
+
+    # Simulate a saved package from a version that filled these from the survey.
+    for row in results[:2]:
+        row["question_to_attributes"]["satisfaction"]["question_options"] = [1, 2, 3, 4, 5]
+    path = tmp_path / "historical.ep"
+    results.git.save(path, sync_coop=False)
+    restored = Results.git.load(path, sync_coop=False)
+    assert restored.select(column).to_list() == expected
+    assert restored[0].answer["satisfaction"] == 4
+    assert restored.survey.questions[0].question_options == [1, 2, 3, 4, 5]
+
+
+def test_stored_randomization_is_queryable_beside_the_derived_record():
+    results = Results.from_human_responses(make_scale_survey(), [make_scale_row()])
+    row = results.select(
+        "randomization.scale_directions",
+        "randomization.scale_direction_seeds",
+        "randomization.scale_direction_assignment_id",
+        "randomization.scale_direction_assignment_unit",
+        "randomization.assignment_id",
+        "randomization.presented_options",
+    ).to_dicts(remove_prefix=False)[0]
+
+    assert row["randomization.scale_directions"] == {"satisfaction": "reverse"}
+    assert row["randomization.scale_direction_seeds"] == {"satisfaction": 1234567890123}
+    assert row["randomization.scale_direction_assignment_id"] == "r1"
+    assert row["randomization.scale_direction_assignment_unit"] == "human_response"
+    # Keys the row doesn't carry are still derived from its entries.
+    assert row["randomization.assignment_id"] == "r1"
+    assert row["randomization.presented_options"] == {"satisfaction": [5, 4, 3, 2, 1]}
+
+
+def test_stored_randomization_wins_over_the_derived_record():
+    stored = {**STORED_RANDOMIZATION, "schema_version": 2, "assignment_id": "attempt-7"}
+    results = Results.from_human_responses(make_scale_survey(), [make_scale_row(stored)])
+
+    assert results[0]["randomization"]["schema_version"] == 2
+    assert results[0]["randomization"]["assignment_id"] == "attempt-7"
+
+
+def test_a_row_without_stored_randomization_gets_the_derived_record():
+    with_field = Results.from_human_responses(
+        make_survey(), [{**make_row(entries=ANSWERED), "randomization_json_string": None}]
+    )
+    without_field = Results.from_human_responses(
+        make_survey(), [make_row(entries=ANSWERED)]
+    )
+
+    assert with_field[0]["randomization"] == without_field[0]["randomization"]
+    assert "scale_directions" not in without_field[0]["randomization"]
+
+
+def test_stored_randomization_round_trips_and_follows_rename():
+    results = Results.from_human_responses(make_scale_survey(), [make_scale_row()])
+
+    restored = Results.from_dict(results.to_dict())
+    assert restored[0]["randomization"] == results[0]["randomization"]
+    renamed = results[0].rename({"satisfaction": "overall_satisfaction"})
+    assert renamed["randomization"]["scale_directions"] == {
+        "overall_satisfaction": "reverse"
+    }
+    assert renamed["randomization"]["scale_direction_seeds"] == {
+        "overall_satisfaction": 1234567890123
+    }
+
+
+@pytest.mark.parametrize(
+    "stored", ["{not json", "[1, 2]"], ids=["malformed", "not an object"]
+)
+def test_unreadable_stored_randomization_is_a_validation_error(stored):
+    row = {**make_row(entries=SCALE_ENTRIES), "randomization_json_string": stored}
+    with pytest.raises(ValidationError):
+        Results.from_human_responses(make_scale_survey(), [row])
 
 
 RECORDINGS = [
@@ -285,6 +416,25 @@ def test_skipped_question_keeps_what_was_recorded():
     results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
     assert results[0]["answer"]["color"] is None
     assert results[0]["raw_model_response"]["color_question_presented"] is False
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["color"]["status"] == "skipped"
+    assert health["color"]["question_presented"] is False
+    assert health["name"]["status"] == "answered"
+    assert health["name"]["question_presented"] is True
+
+
+@pytest.mark.parametrize(
+    "presentation", [{}, {"question_presented": None}, {"question_presented": True}]
+)
+def test_unanswered_human_question_is_not_a_skip_without_false_evidence(presentation):
+    entries = {"name": {"answer": None, **presentation}}
+    results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["name"]["status"] == "missing"
+    assert health["name"]["question_presented"] is presentation.get(
+        "question_presented"
+    )
+    assert health["color"]["status"] == "missing"
 
 
 def test_question_without_an_entry_reads_none():

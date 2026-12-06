@@ -6,7 +6,9 @@ tags: [edsl, reference]
 
 # EDSL ScenarioList
 
-For a custom sampling or analysis script, export the records with `ep scenarios show frame.ep --limit 0 -o rows.json`. Work with the JSON array, then write the selected records through `ep scenarios create --from-json selected.json -o selected.ep`. Reopen the output with `ep validate --file selected.ep --type scenario_list`. In Python, use `ScenarioList.git.load(path, sync_coop=False)` and `ScenarioList(rows).git.save(output_path, sync_coop=False)` when the script needs native EDSL types.
+For a factorial design with every combination of rows from two or more saved lists, run `ep scenarios cross sites.ep messages.ep slots.ep -o design.ep`. Use `--check-only` to see the product size first. Reuse the command when an input changes. For a lookup with matching keys, use `ep scenarios join` instead.
+
+For a custom sampling or analysis script, export every record with `ep scenarios export frame.ep -o rows.json`. For a partner that accepts one JSON object per line, use `-o rows.ndjson`. The receipt gives the exported count. Use `ep scenarios show` to preview a page. Work with the JSON array, then write the selected records through `ep scenarios create --from-json selected.json -o selected.ep`. Reopen the output with `ep validate --file selected.ep --type scenario_list`. In Python, use `ScenarioList.git.load(path, sync_coop=False)` and `ScenarioList(rows).git.save(output_path, sync_coop=False)` when the script needs native EDSL types.
 
 To revise one item in a saved list, run `ep scenarios edit-item scenarios.ep --index 0 --patch '{"city":"Boston"}'`. Use `--insert` to append or insert an item and `--remove --index N` to delete one. Add `--output revised.ep` to keep the original.
 

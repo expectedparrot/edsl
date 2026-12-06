@@ -126,6 +126,7 @@ class InferenceServiceRegistry:
         "azure",
         "ollama",
         "openai_compatible",
+        "persimmon",
     )
     # Use lazy loading - discover service modules without importing them
     _default_service_module_map = discover_service_modules()
@@ -311,6 +312,11 @@ class InferenceServiceRegistry:
             self._model_info_data = self._source_handler.fetch_model_info_data()
 
         return self._model_info_data
+
+    def cached_model_info(self, service: str, name: str) -> Optional["ModelInfo"]:
+        """Return already loaded metadata without network access during rendering."""
+        records = (self._model_info_data or {}).get(service, ())
+        return next((record for record in records if record.id == name), None)
 
     def get_all_model_names(self):
         "Gets all known models"

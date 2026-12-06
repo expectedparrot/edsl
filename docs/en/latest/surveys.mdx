@@ -139,9 +139,10 @@ If an assignment unit includes iterations, `planned_iterations` must match the r
 
 ## Randomize a linear scale's direction
 
-`QuestionLinearScale` displays options in their declared order. For a model-run
-experiment, you can randomize whether each selected scale appears in that order
-or in reverse. The numeric values and their labels stay together: if `1` means
+`QuestionLinearScale` displays options in their declared order, which may run
+low to high or high to low. For a model run or a [human survey](#in-a-human-survey),
+you can randomize whether each selected scale appears in that order or in
+reverse. The numeric values and their labels stay together: if `1` means
 "Very dissatisfied", it still means that when the display starts at `5`. This
 changes presentation order; it does not reverse-score responses.
 
@@ -203,6 +204,33 @@ agent/scenario/iteration assignment. `scale_direction_seeds` records the draw
 seeds for audit. The ordinary interview `randomization.assignment_id` remains
 unique to each model interview.
 
+### In a human survey
+
+Publish the survey with the policy as usual (see [Humanize](/en/latest/humanize)).
+Each response gets its own draw: a respondent who leaves and comes back sees
+the same directions, and a respondent who takes the survey again gets a new
+draw. A preview draws again each time it opens, so you can check both
+directions. Scales answered by a model inside the survey follow the policy too.
+
+Responses you retrieve record the draw in the same columns as a model run:
+
+```python
+results = coop.get_human_survey_responses("your-human-survey-uuid")
+results.select(
+    "agent.response_uuid",
+    "answer.satisfaction",
+    "randomization.scale_directions",
+    "randomization.scale_direction_seeds",
+    "randomization.scale_direction_assignment_id",
+    "question_options.satisfaction_question_options",
+)
+```
+
+Each result row is one response. `scale_direction_assignment_id` is the
+response's ID, because nothing else shares its draw.
+`question_options.satisfaction_question_options` shows the values in the order
+the respondent saw them.
+
 ### Save or edit the policy with the CLI
 
 The survey policy is serialized with JSON and `.ep` surveys. Set it on a saved
@@ -222,10 +250,9 @@ Remove the policy with `--clear`:
 ep surveys set-scale-direction-randomization survey.ep --clear
 ```
 
-This policy currently applies to model runs through the local runner. Full
-remote job offload and Humanize deployments do not support it; a survey with
-the policy is rejected before either unsupported path starts. The local runner
-can still use an API proxy for model calls.
+Model runs apply this policy through the local runner. Full remote job offload
+does not support it, and a job whose survey has the policy is rejected before
+offload starts. The local runner can still use an API proxy for model calls.
 
 ## Sample questions per respondent
 Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
@@ -238,10 +265,10 @@ survey.sample_questions(
 )
 ```
 
-The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Custom skip/stop/jump rules and display groups that overlap the eligible pool are rejected. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
+The sample size must be at least one and no larger than the eligible pool; required questions must fit within it. Sampling keeps declared question order among selected questions. A sampled question cannot depend on another eligible question unless that prerequisite is required. Display groups that overlap the eligible pool are rejected. Skip, stop, and jump rules work with sampling: a rule on a question that wasn't sampled never fires, a jump to it lands on the next question asked, and a condition that reads it sees no answer (`None`). So `{{ q.answer }} != 'Yes'` is true for an unsampled `q`, and `{{ q.answer }} == 'No'` is false. By default, each agent/scenario/iteration gets one sample shared across its model variants. The realized sample and seed are stored with each assignment, reused on retry/resume, and recorded in `randomization.sampled_questions` and `randomization.unselected_questions`. The latter identifies planned omissions separately from unanswered questions. Humanize does not yet support this policy and rejects it before publishing.
 Use `ep surveys set-question-sampling` to configure the policy in a saved package and `ep surveys show` to inspect it. The [CLI Guide](/en/latest/cli#create-and-validate-study-objects) has an example.
 ## Randomize question order within blocks
-Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The block moves as a unit among fixed surrounding questions; answer names and question definitions stay the same. `questions_to_randomize` remains the separate setting for answer-option order.
+Use `randomize_question_order()` to mark a contiguous set of independent questions as a named block. The questions change order inside the block. Surrounding questions keep their positions. `questions_to_randomize` remains the separate setting for answer-option order.
 ```python
 survey = Survey([consent, trust, fairness, satisfaction, age])
 survey.randomize_question_order(
@@ -249,8 +276,86 @@ survey.randomize_question_order(
 )
 ```
 
-V1 preserves the named memory plan and rejects internal piping or memory dependencies, custom skip/stop/jump rules, and instructions between block members. Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
+V1 preserves the named memory plan and rejects internal piping or memory dependencies and instructions between block members. Skip, stop, and jump rules follow the rules described in [Rules in randomized surveys](#rules-in-randomized-surveys). Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. Humanize does not yet support question-order blocks and rejects them at publication time.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
+
+## Randomize whole blocks in one survey
+
+Use `randomize_block_order()` when everyone should answer every section and the order of the sections should vary. For example, a survey can open with consent, present three concepts in any of six orders, and close with a debrief. A concept's rating and follow-up travel together.
+
+```python
+from edsl import Model, QuestionFreeText, Survey
+
+blocks = {
+    "A": ["rating_a", "why_a"],
+    "B": ["rating_b", "why_b"],
+    "C": ["rating_c", "why_c"],
+}
+names = ["consent", *blocks["A"], *blocks["B"], *blocks["C"], "debrief"]
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in names])
+survey.randomize_block_order("concepts", blocks)
+results = survey.by(Model("test", canned_response="ok")).run(
+    n=6, disable_remote_inference=True, disable_remote_cache=True,
+)
+print(results.select("randomization.planned_block_order", "answer.rating_a"))
+```
+
+Each agent, scenario, and iteration gets one uniform draw. Model variants share that draw within a job. Small samples can repeat an order or miss one entirely. To draw only from particular sequences, pass `allowed_orders=[["A","B","C"], ["B","C","A"], ["C","B","A"]]`. Every sequence must contain every block exactly once.
+
+The first argument names the order. The interview stores its assigned order at submission. Results record `randomization.planned_block_order` as a mapping from order name to blocks in the order shown, such as `{"concepts": ["C", "A", "B"]}`, and `randomization.planned_question_order`. A rating for A is always in `answer.rating_a`, even when A comes last.
+
+To configure a saved survey and inspect a local run:
+
+```bash
+ep surveys set-block-order survey.ep --name concepts --blocks '{"A":["rating_a","why_a"],"B":["rating_b","why_b"],"C":["rating_c","why_c"]}'
+ep models create --model test --canned-response ok --output test-model.ep
+ep run --survey survey.ep --model_list test-model.ep --local --n 6 --output pilot.ep
+ep results select --file pilot.ep --column randomization.planned_block_order --column answer.rating_a
+```
+
+Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions, or add `--name concepts` to clear only that order.
+
+List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
+
+### Several block orders
+
+A survey can have more than one block order. Each call to `randomize_block_order()` adds one, and calling again with a name already used replaces that order. An order's blocks must sit inside a single block of another order, or apart from it entirely. For example, shuffle three sections, and inside section A shuffle three pages after a fixed introduction:
+
+```python
+survey.randomize_block_order("sections", {
+    "A": ["a_intro", "red1", "red2", "green1", "blue1"],
+    "B": ["b1"],
+    "C": ["c1", "c2"],
+})
+survey.randomize_block_order("pages", {
+    "red": ["red1", "red2"],
+    "green": ["green1"],
+    "blue": ["blue1"],
+})
+```
+
+Each order is drawn independently, and `randomization.planned_block_order` records both: `{"sections": ["C", "A", "B"], "pages": ["green", "blue", "red"]}`. Block names must be unique across orders. A block that holds another order can't also shuffle its own questions, but a block inside it can, for example `survey.randomize_question_order("red", ["red1", "red2"])`. Use `clear_block_order("pages")` to remove one order, or `clear_block_order()` to remove all of them.
+
+## Rules in randomized surveys
+
+Skip, stop, and jump rules work alongside question order, whole-block order, and sampling, as long as each rule means the same thing in every order a respondent can get. EDSL checks this when you randomize and when you add a rule to a randomized survey, and refuses a rule that doesn't.
+
+- **Skip rules** are accepted when every question the condition reads is asked first in every permitted order. Reading a question before the shuffled region is always fine. Reading a question in another moving block is refused unless `allowed_orders` always puts that block first.
+- **Stop rules** are accepted anywhere. The interview ends at that point in the respondent's own order.
+- **Jump rules** are accepted when they pass over the same questions in every order: within the fixed start or end, within a block that moves but isn't shuffled inside, or from before the shuffled region to after it.
+
+```python
+survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in
+                 ["intro", "uses_product", "a1", "a_why", "b1", "debrief"]])
+survey.add_skip_rule("a_why", "{{ uses_product.answer }} != 'Yes'")    # accepted
+survey.randomize_block_order("sections", {"A": ["a1", "a_why"], "B": ["b1"]})
+survey.add_skip_rule("b1", "{{ a1.answer }} == 'No'")
+# SurveyError: 'b1' is skipped based on 'a1', but a permitted order can ask 'b1' first.
+```
+
+A skipped question waits only for the questions its condition reads, so skip rules don't limit which orders are possible.
+
+To check routes through a randomized survey, `ep surveys check-paths --cases` accepts `block_order`, `question_order`, or `sampled_questions` on each case. Give `block_order` as a mapping, such as `{"sections": ["B", "A"]}`; a plain list is accepted when the survey has one block order. A case without them must hold in every permitted order, up to 24. Past that, name the order the case is about.
 
 ## Prepare a run
 
@@ -376,6 +481,23 @@ ep surveys add-instruction menu.ep --name budget --text budget.txt --for-questio
 ```
 
 The command creates one named survey instruction and activates it at the selected questions in the current survey order. The JSON field `instruction_questions` lists where the instruction applies. Question wording and memory settings are preserved. For simulated prompts, a later `ChangeInstruction(drop=["budget"])` disables the cue even after an earlier `keep` restored it. Older EDSL versions could keep a restored cue active after a later drop. Use the updated EDSL version to run the saved design. Check the prompts again if you reorder the questionnaire.
+
+You can revise an existing instruction by the name shown in `ep surveys show`.
+For example, a driver study used a monthly reminder for fuel and repairs. The
+new weekly reminder applies to mileage and fuel, with a route question in between.
+
+```bash
+ep surveys update-instruction fleet.ep reporting_period \
+  --text "Use the last seven days, including today." \
+  --for-question miles --for-question fuel --output weekly.ep
+```
+
+The receipt lists `miles` and `fuel` in `instruction_questions`. The named
+questions are the complete new scope. For a wording-only edit, omit the
+`--for-question` flags to retain the existing placements. `--text` also
+accepts a text file and `--preamble` changes the instruction's introductory
+line. Reopen the survey with `ep surveys check-prompts` to verify what the
+model receives at a target question and at a question in between.
 
 ## Prepare a translation worksheet
 

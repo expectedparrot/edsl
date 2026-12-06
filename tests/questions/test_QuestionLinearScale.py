@@ -128,6 +128,43 @@ def test_QuestionLinearScale_serialization():
         )
 
 
+descending_question = {
+    "question_text": "On a scale from 5 to 1, how much do you like pizza?",
+    "question_options": [5, 4, 3, 2, 1],
+    "option_labels": {5: "Love it", 1: "Hate it"},
+    "question_name": "pizza",
+}
+
+
+def test_QuestionLinearScale_descending_options():
+    """A scale may run high to low; it is presented in the order declared."""
+    q = QuestionLinearScale(**descending_question)
+    assert q.question_options == [5, 4, 3, 2, 1]
+    assert q.option_labels == {5: "Love it", 1: "Hate it"}
+
+    # Rebuilding from the dict, as render and duplicate do, keeps the order.
+    assert q.duplicate().question_options == [5, 4, 3, 2, 1]
+    assert q.render({}).question_options == [5, 4, 3, 2, 1]
+    assert QuestionBase.from_dict(q.to_dict()).question_options == [5, 4, 3, 2, 1]
+
+    # The prompt lists the options in the declared order.
+    prompt = q.get_instructions().render(q.data).text
+    assert prompt.index("5 : Love it") < prompt.index("1 : Hate it")
+
+    # Answers are the option values, whatever the order.
+    assert q._validate_answer({"answer": 1})["answer"] == 1
+    with pytest.raises(QuestionAnswerValidationError):
+        q._validate_answer({"answer": 6})
+
+
+@pytest.mark.parametrize(
+    "options", [[1, 3, 2, 4, 5], [5, 4, 1, 2, 3]], ids=["shuffled", "turns back"]
+)
+def test_QuestionLinearScale_unordered_options_are_refused(options):
+    with pytest.raises(QuestionCreationValidationError, match="ascending or descending"):
+        QuestionLinearScale(**{**valid_question, "question_options": options})
+
+
 def test_QuestionLinearScale_answers():
     q = QuestionLinearScale(**valid_question)
 
