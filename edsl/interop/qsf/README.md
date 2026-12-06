@@ -1,0 +1,44 @@
+# QSF import and native feature gaps
+
+The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
+
+## What the OSF corpus shows
+
+Run the audit from the repository root with an EDSL development environment:
+
+```sh
+python -m scripts.audit_qsf_capabilities /path/to/osf/downloads
+```
+
+The audit deduplicates files by SHA-256, parses the survey definition, and examines each question referenced by a block in survey flow once per file. Branches count as potentially reachable. These counts measure authored configurations. They cannot establish which pages a respondent saw. The command also runs small hand-authored questions against the EDSL answer validators, independently of QSF import.
+
+The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those, 3,597 parsed. The two remaining files were empty or HTML. Parsing is only the first stage of an executable migration.
+
+| Source configuration | Distinct files | Questions | Native behavior observed |
+| --- | ---: | ---: | --- |
+| Multiple-row, single-answer Likert matrix with force response explicitly off and validation type unset or `None` | 570 | 3,457 | The importer builds 3,414 of these items with `allow_partial=True`. Another 26 have validation settings requiring review and 17 lack static column options. Dropdown presentation and request-response reminders are flagged separately. |
+| Checkbox with an exclusive choice | 36 | 135 | All 135 items map their authored exclusive choices to `exclusive_options`. Selecting an exclusive choice alone satisfies the minimum selection count. Mixing it with another answer fails native validation. |
+| Rank item with per-choice text entry | 4 | 4 | Three items produce draft ranks with `choice_fields`. The fourth (QID576) asks for three of 13 in prose and has no machine-readable rank count. The importer reports that ambiguity and omits the item. |
+
+- **Partial matrices.** In the Chou study, QID10 has 20 rows. Using the CSV machine header to identify those rows gave 633 complete matrices, 25 partial and 115 blank. Replaying the 658 nonblank records through the imported matrix reproduced every original cell across its 20 columns. The 115 blank records alone cannot establish whether respondents saw the matrix. To repeat the cell comparison, run `EDSL_QSF_CORPUS=/path/to/downloads pytest -q tests/surveys/test_qsf_import.py -k chou`. [Source survey](https://osf.io/3f49d/) · [Coded responses](https://osf.io/3h7a8/) · [EDSL #2814](https://github.com/expectedparrot/edsl/issues/2814)
+- **Exclusive checkbox.** In QID125 of the longitudinal diet survey, source choice 7 is exclusive and reads “None of the above”. The local model validator rejects this choice together with another answer. `report.checkboxes[name].encode(answer)` recovers selected source IDs and write-in text, including QID125’s choice 8. [Source survey](https://osf.io/2j54x/) · [EDSL #2843](https://github.com/expectedparrot/edsl/issues/2843)
+- **Rank with attached values.** QID6 in the travel pilot asks for ten rankings and an amount for each trip. The native answer carries an ordered `ranking` and a `choice_values` dictionary keyed by option label. The importer reads the ten numeric bounds (0 through 500). Use `report.rankings[name].decode_response(rank_cells, value_cells)` and `encode_response(answer)` with original choice IDs for both column sets. Humanize currently has no per-choice rank input. [Source survey](https://osf.io/ag57m/) · [EDSL #2844](https://github.com/expectedparrot/edsl/issues/2844)
+
+## Choice sampling and routed question order
+
+The importer maps simple `All` and `SubSet` layouts on static single-answer
+choice questions. In the movie/vacuum study the local model runner shows all 30
+options for QID4 and QID6 and draws three from 30 for QID5 and QID7. Results
+retain the displayed labels. Each label maps to its choice ID and recode in the
+normalized source. The enclosing balanced flow still needs review.
+[Source QSF](https://osf.io/rjefs/) · [Randomization inventory](https://github.com/expectedparrot/edsl/issues/2845)
+
+Native EDSL also supports routing before and after a permuted block of independent
+questions. QSF block-randomization settings still produce an import diagnostic.
+[PreventCure design and validation cases](https://github.com/expectedparrot/edsl/issues/2823)
+
+## A limitation resolved in the converter
+
+Exact top-three and top-five ranks already work in `QuestionRank`. The importer reads equal consecutive-choice bounds, applies simple all-choice shuffling per interview, and maps the ordered labels to source IDs. Unequal or missing bounds need review. For source CSVs, associate the columns with the original choice IDs before calling `report.rankings[name].decode(cells)`; specify `blank="NA"` for an export that uses that sentinel.
+
+For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)

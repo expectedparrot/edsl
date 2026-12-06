@@ -49,6 +49,33 @@ class OrderedRoute:
         ]
         self.position = {name: index for index, name in enumerate(self.order)}
         self._limit = 2 * len(self.names) + 2
+        self.block_entries = {}
+        exits = {}
+        for block in getattr(survey, "_question_order", {}).get("blocks", []):
+            if block["method"] != "permute":
+                continue
+            members = block["questions"]
+            shown = sorted((n for n in members if n in self.position), key=self.position.get)
+            if shown:
+                self.block_entries[self.written[members[0]]] = self.position[shown[0]]
+                if shown[-1] != members[-1]:
+                    exits[self.written[members[-1]]] = self.written[shown[-1]]
+        # Move only explicitly declared exit rules. Ordinary rules still belong
+        # to the named question, even if its position in the block changes.
+        if exits and any(r.block_exit for r in self.rules.non_default_rules):
+            from copy import copy
+            from .rules.rule_collection import RuleCollection
+
+            rules = []
+            for rule in self.rules:
+                if rule.block_exit and rule.current_q in exits:
+                    rule = copy(rule)
+                    rule.current_q = exits[rule.current_q]
+                rules.append(rule)
+            self.rules = RuleCollection(
+                rules=rules, num_questions=len(self.names),
+                question_name_to_index=self.rules.question_name_to_index,
+            )
 
     def _env(self, answers: dict[str, Any]) -> dict[str, Any]:
         env = {f"{name}.answer": None for name in self.unselected}
@@ -72,6 +99,8 @@ class OrderedRoute:
         """Position in this order of a jump target, or None for the end."""
         if target == EndOfSurvey or not isinstance(target, int):
             return None
+        if target in self.block_entries:
+            return self.block_entries[target]
         for name in self.names[target:]:
             if name in self.position:
                 return self.position[name]

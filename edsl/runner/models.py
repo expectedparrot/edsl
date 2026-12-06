@@ -259,11 +259,15 @@ class JobStatus:
 # =============================================================================
 
 
-class OptionRandomization(TypedDict):
+class _OptionDraw(TypedDict):
     """Persisted draw parameters for an option list resolved at interview time."""
 
     seed: int
     pin_options: list
+
+
+class OptionRandomization(_OptionDraw, total=False):
+    sample_size: int
 
 
 @dataclass

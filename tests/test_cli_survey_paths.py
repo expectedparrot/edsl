@@ -135,6 +135,23 @@ def test_context_first_skip_and_answers_from_skipped_questions(tmp_path):
     )
 
 
+def test_first_question_can_be_conditionally_skipped_before_shuffled_block(tmp_path):
+    survey = Survey([question(name) for name in ["consent", "fresh", "late"]])
+    survey.add_skip_rule("consent", "'{{ scenario.channel }}' != 'web'")
+    survey.randomize_question_order("screeners", ["fresh", "late"])
+    path = tmp_path / "entry.ep"
+    survey.git.save(path, sync_coop=False)
+    block = {"any_order": ["fresh", "late"]}
+    code, result = check(
+        path,
+        [
+            {**case("web", ["consent", block]), "scenario": {"channel": "web"}},
+            {**case("phone", [block]), "scenario": {"channel": "phone"}},
+        ],
+    )
+    assert code == 0 and result["data"]["passed"] == 2
+
+
 def test_missing_routing_answer_cannot_pass_by_default(tmp_path):
     survey = Survey([question("signed"), question("end")])
     survey.add_stop_rule("signed", "{{ signed.answer }} == 'no'")
@@ -174,6 +191,80 @@ def test_empty_and_randomized_surveys(tmp_path):
     named = {**case("named", ["b", "a"]), "question_order": ["b", "a"]}
     assert check(path, [named])[0] == 0
 
+    canonical = {"any_order": ["a", "b"]}
+    reverse = {"any_order": ["b", "a"]}
+    code, result = check(path, [case("shuffled", [reverse])])
+    assert code == 0
+    assert result["data"]["cases"][0]["visited"] == [canonical]
+
+    for expected in [
+        [{"any_order": ["a", "b", "c"]}],
+        [{"any_order": ["a", "a"]}],
+    ]:
+        code, result = check(path, [case("wrong block", expected)])
+        assert code == 5
+        assert result["error"]["details"][0]["actual"] == canonical
+
+    fixed = Survey([question("a"), question("b")])
+    fixed.git.save(path, sync_coop=False)
+    assert check(path, [case("missing shuffle", [canonical])])[0] == 5
+    fixed.sample_questions(["a", "b"], sample_size=1)
+    fixed.git.save(path, sync_coop=False)
+    assert (
+        check(path, [case("sample", ["a"])])[1]["error"]["code"]
+        == "PATH_CHECK_FAILED"
+    )
+
+
+def test_shuffled_block_exit_bypass_and_unwanted_followup(tmp_path):
+    names = ["consent", "outage", "restart", "equipment", "reliability", "closing"]
+    survey = Survey([question(name) for name in names])
+    survey.randomize_question_order("screeners", ["outage", "restart"])
+    survey.add_rule("consent", "{{ consent.answer }} == 'skip'", "closing")
+    survey.add_stop_rule("consent", "{{ consent.answer }} == 'no'")
+    survey.add_block_exit_rule(
+        "screeners",
+        "{{ outage.answer }} != 'yes' or {{ restart.answer }} != 'yes'",
+        "reliability",
+    )
+    path = tmp_path / "workshop.ep"
+    survey.git.save(path, sync_coop=False)
+    step = {"any_order": ["restart", "outage"]}
+    cases = [
+        case("opt out", ["consent"], consent="no"),
+        case("bypass", ["consent", "closing"], consent="skip"),
+    ]
+    for outage in ["yes", "no"]:
+        for restart in ["yes", "no"]:
+            followup = "equipment" if outage == restart == "yes" else "reliability"
+            cases.append(
+                case(
+                    f"{outage}/{restart}",
+                    ["consent", step, followup, "closing"],
+                    consent="yes",
+                    outage=outage,
+                    restart=restart,
+                )
+            )
+
+    code, result = check(path, cases)
+    assert code == 5
+    (failure,) = result["error"]["details"]
+    assert (
+        failure["name"],
+        failure["after"],
+        failure["expected"],
+        failure["actual"],
+    ) == ("yes/yes", "equipment", "closing", "reliability")
+    survey.add_rule("equipment", "True", "closing")
+    survey.git.save(path, sync_coop=False)
+    assert check(path, cases)[1]["data"]["passed"] == 6
+    del cases[-1]["answers"]["restart"]
+    assert (
+        "Supply an answer for routing input 'restart'"
+        in check(path, cases)[1]["error"]["message"]
+    )
+
 
 def test_choose_question_or_group_mode(tmp_path):
     path = tmp_path / "test.ep"
@@ -189,6 +280,32 @@ def test_choose_question_or_group_mode(tmp_path):
             result.exit_code == 2
             and json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
         )
+
+
+def test_route_hint_from_current_local_survey_replays_independent_cases(tmp_path):
+    import shlex
+
+    runner = CliRunner()
+    path = tmp_path / "team's survey.ep"
+    survey = Survey([question("join"), question("followup")])
+    survey.git.save(path, sync_coop=False)
+    commands = [("surveys", "questions"), ("surveys", "show")]
+    for cmd in commands:
+        assert "path_check" not in json.loads(runner.invoke(app, [*cmd, str(path)]).stdout)["data"]
+    survey.add_stop_rule("join", "{{ join.answer }} == 'No'")
+    survey.git.save(path, sync_coop=False)
+    for cmd in commands:
+        r = runner.invoke(app, [*cmd, str(path)])
+        assert r.exit_code == 0, r.output
+        hint = json.loads(r.stdout)["data"]["path_check"]
+        argv = shlex.split(hint["command_template"])
+        cases_path = tmp_path / "brief.json"
+        cases_path.write_text(json.dumps({"cases": [case("declines", ["join"], join="No")]}))
+        argv[argv.index("EXPECTED_PATHS.json")] = str(cases_path)
+        checked = runner.invoke(app, argv[1:])
+        assert checked.exit_code == 0, checked.output
+    past = runner.invoke(app, ["surveys", "questions", str(path), "--ref", "HEAD"])
+    assert past.exit_code == 0 and "path_check" not in json.loads(past.stdout)["data"]
 
 
 def test_first_skip_runs_once_in_assertions_and_named_traces(tmp_path):
