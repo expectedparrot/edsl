@@ -166,7 +166,7 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@feat/edsl-harness-guidance'}
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
 printf 'Installing EDSL from %s...\n' "$edsl_requirement"
 if command -v uv >/dev/null 2>&1; then
   uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"

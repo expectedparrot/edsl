@@ -20,13 +20,13 @@ Choose your agent and paste its setup prompt into the chat. Once EDSL is ready, 
 Paste into Codex:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Codex.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Codex.
 ```
 
 Need Codex first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- codex --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- codex --launch
 ```
 
 </details>
@@ -37,13 +37,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Claude Code:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Claude Code.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Claude Code.
 ```
 
 Need Claude Code first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- claude-code --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- claude-code --launch
 ```
 
 </details>
@@ -54,13 +54,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into GitHub Copilot CLI:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for GitHub Copilot CLI.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for GitHub Copilot CLI.
 ```
 
 Need GitHub Copilot CLI first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- copilot --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- copilot --launch
 ```
 
 </details>
@@ -71,13 +71,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Cursor:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Cursor.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Cursor.
 ```
 
 To install and launch Cursor Agent in your terminal, run this command.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- cursor --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cursor --launch
 ```
 
 </details>
@@ -88,13 +88,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into OpenCode:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for OpenCode.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for OpenCode.
 ```
 
 Need OpenCode first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- opencode --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- opencode --launch
 ```
 
 </details>
@@ -105,13 +105,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Pi:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Pi.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Pi.
 ```
 
 Need Pi first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- pi --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- pi --launch
 ```
 
 </details>
@@ -122,13 +122,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Google Antigravity CLI:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Google Antigravity CLI.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Google Antigravity CLI.
 ```
 
 Need Google Antigravity CLI first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- antigravity --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- antigravity --launch
 ```
 
 </details>
@@ -139,13 +139,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Vercel fx:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Vercel fx.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Vercel fx.
 ```
 
 Need Vercel fx first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- fx --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- fx --launch
 ```
 
 </details>
@@ -156,13 +156,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Meta Muse Code:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Meta Muse Code.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Meta Muse Code.
 ```
 
 Need Meta Muse Code first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- muse --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- muse --launch
 ```
 
 </details>
@@ -173,18 +173,43 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Mistral Vibe:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Mistral Vibe.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Mistral Vibe.
 ```
 
 Need Mistral Vibe first? Run this in your project terminal.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- vibe --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- vibe --launch
 ```
 
 </details>
 
 The installer sets up EDSL once for use across your projects. [Setup options](harnesses/README.md#installing-the-agent-from-a-terminal) · [Amp, Kiro CLI, and Cline setup](harnesses/README.md#amp-kiro-cli-and-cline)
+
+## Answer Survey Questions Inside Your Agent
+
+Experimental adapters let an agent administer a saved EDSL Survey using its
+host's question controls. EDSL validates and saves your answers; the adapter
+returns the receipt so the agent can continue with your input.
+
+| Harness | Question interface | Setup and status |
+| --- | --- | --- |
+| Pi | Choice lists, checkboxes, multiline editor | Installer enables the extension; tested with 1.8.0 |
+| OpenCode | Terminal dialogs and editor | Installer enables server and TUI plugins; tested with 1.19.6 |
+| Claude Code | Native MCP forms | Installer enables the plugin; requires 2.1.328+, tested with 2.1.337 |
+| Codex | Native MCP choices, text, and True/False fields for checkbox options | [Separate launcher](edsl/harnesses/codex/README.md); tested with 0.169.0 |
+| Antigravity CLI | Prototype only | **Not ready:** external MCP forms cancel before display in 1.5.25; [findings and reproduction](edsl/harnesses/antigravity/README.md) |
+
+Pi, OpenCode, and Claude Code collect answers when the agent invokes `ep ask`.
+Codex uses explicit `ask_user_survey` and `resume_user_survey` tools. Answers
+advance directly in Codex, with one final review; Escape opens navigation
+options. These integrations have been tested in local terminals. Other harnesses
+listed above have CLI and skill setup, but no verified question adapter yet.
+
+See [adapter setup and controls](harnesses/README.md#native-user-question-adapters)
+and the [host-neutral request/response contract](harnesses/user-input.md).
+To try the adapters before this branch is merged, use the
+[checkout installation instructions](harnesses/README.md#trying-the-adapters-from-a-checkout).
 
 ## Build and Edit Surveys
 

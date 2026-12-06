@@ -19,16 +19,41 @@ saved responses. The experimental adapters currently cover:
 
 | Host | Native interface | Integration |
 | --- | --- | --- |
-| Pi | Choice lists, checkboxes, multiline editor | Extension intercepts `ep ask` |
-| OpenCode | Native terminal dialogs | Server and TUI plugins |
-| Claude Code | Native MCP forms | Hooks collect after `ep ask` |
-| Codex | Native MCP choices, text and boolean fields | Explicit survey/resume tools; [local launcher](../edsl/harnesses/codex/README.md) |
+| Pi (tested with 1.8.0) | Choice lists, checkboxes, multiline editor | Extension intercepts `ep ask` |
+| OpenCode (tested with 1.19.6) | Native terminal dialogs | Server and TUI plugins |
+| Claude Code (tested with 2.1.337; requires 2.1.328+) | Native MCP forms | Hooks collect after `ep ask` |
+| Codex (tested with 0.169.0) | Native MCP choices, text and boolean fields | Explicit survey/resume tools; [local launcher](../edsl/harnesses/codex/README.md) |
 | Antigravity CLI | Built-in native questions verified; external MCP forms cancel before display in 1.5.25 | [Prototype and reproduction](../edsl/harnesses/antigravity/README.md); **not ready for use** |
 
 Codex's local launcher is currently separate from `install.sh`. It uses native
 True/False fields for checkbox options because the terminal renderer does not
 yet render multi-select arrays. Other listed harnesses have CLI/skill setup;
 their native question integrations still need capability and lifecycle tests.
+Codex advances on each answer without another confirmation, then shows one
+final review. Escape opens optional navigation actions.
+
+## Trying the adapters from a checkout
+
+The standard installer uses EDSL from `main`. While this PR is pending, check
+out `harness-improvements` and explicitly install that checkout so the CLI and
+adapter code match:
+
+```bash
+git clone --branch harness-improvements https://github.com/expectedparrot/edsl.git edsl-harness-improvements
+cd edsl-harness-improvements
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh pi --launch
+```
+
+Replace `pi` with `opencode` or `claude-code` for those adapters. The installer
+uses a managed EDSL environment and registers the selected adapter. Omit
+`--launch` to finish setup without opening the agent. Rerun the same command
+after updating the checkout, then start a fresh session.
+
+For Codex, follow the [separate launcher instructions](../edsl/harnesses/codex/README.md)
+with an `ep` from this checkout and Python with the optional MCP dependency.
+Installing the Codex skills alone does not enable question forms. Antigravity's
+standard installer likewise installs only CLI/skills; its blocked prototype is
+not enabled automatically.
 
 ## When someone pastes the README prompt into a running agent
 
@@ -109,7 +134,7 @@ EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh opencode --launch
 To install and launch Pi from a local checkout:
 
 ```bash
-bash harnesses/install.sh pi --launch
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh pi --launch
 ```
 
 Claude Code uses native MCP forms, with a hook that waits after `ep ask` and
@@ -137,7 +162,7 @@ Replace `pi` with a name from the table below. To run the script without
 cloning EDSL:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- pi --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- pi --launch
 ```
 
 User skill directories are listed below. Harness conventions can change; check the
@@ -175,13 +200,13 @@ With router setup, rerun the installer to refresh the routing skill. With fx, a 
 Paste into Amp:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Amp.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Amp.
 ```
 
 To install and launch from your terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- amp --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- amp --launch
 ```
 
 ### Kiro CLI
@@ -189,13 +214,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Kiro CLI:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Kiro CLI.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Kiro CLI.
 ```
 
 To install and launch from your terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- kiro --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- kiro --launch
 ```
 
 ### Cline
@@ -203,13 +228,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Cline:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Cline.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Cline.
 ```
 
 To install and launch from your terminal, with npm installed:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- cline --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cline --launch
 ```
 
 ## Project layout
