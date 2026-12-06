@@ -255,3 +255,15 @@ interview.q_and_a()
 To use responses as inputs to another study, select the fields first: `results.select("scenario.record_id", "answer.clarity").to_scenario_list()`. Use `to_agent_list()` instead when the selected fields should become respondent traits. See [table exports](/en/latest/dataset#export-and-convert-tables) for files and DataFrames.
 
 Inspect `results.select("cache_used.*")` for reuse indicators and `results.cache` for retained cache entries. `results.relevant_cache(cache)` returns the entries in a supplied Cache referenced by these Results. `results.show_exceptions()` displays recorded interview exceptions, when available; `traceback=True` includes traceback details. A saved Results object may not include all execution history.
+
+
+## Export a CSV with group counts
+
+When a delivery team needs a file and the number of records in each group, count the rows as you export them. For example, these commands give the dispatcher a callback list and the requested time-window totals. Choose the SQL version when a missing window should have a label in the file.
+
+```bash
+ep results export responses.ep --filter "answer.callback == 'Yes'" --field agent.ticket_code ticket --field answer.window window --output calls.csv --count-by window
+ep results sql responses.ep --query "SELECT [agent.ticket_code] AS ticket, COALESCE(NULLIF([answer.window], ''), 'Unspecified') AS window FROM self WHERE [answer.callback] = 'Yes'" --output calls.csv --count-by window
+```
+
+Use the final CSV header for `--count-by`. `data.row_count` gives the number of exported records. `data.count_by.counts` lists the 20 most frequent cell values and their row counts. Ties follow the order in which a value first appears. A null or empty cell counts under the empty string. Text identifiers such as `07` and `007` remain separate. Check `distinct_values` and `truncated` before treating the list as exhaustive. For all groups in a high-cardinality field, use a SQL query with `GROUP BY`.

@@ -211,6 +211,10 @@ def results(ctx):
     lookup to ep results sql as --table NAME FILE. Use --describe to list
     their fields before running a saved query.
 
+    For a CSV with group totals, use results export or results sql with
+    --count-by HEADER. Use SQL aliases and COALESCE for custom headings and
+    missing-value labels. The receipt counts the rows written to the file.
+
     For model agreement or a model switch, results sql --pair answer.FIELD matches answers
     by participant, scenario and iteration. It reports excluded pairs and can
     export disagreements to CSV. Run ep results sql --help for the syntax.
