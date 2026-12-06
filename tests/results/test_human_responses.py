@@ -416,6 +416,25 @@ def test_skipped_question_keeps_what_was_recorded():
     results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
     assert results[0]["answer"]["color"] is None
     assert results[0]["raw_model_response"]["color_question_presented"] is False
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["color"]["status"] == "skipped"
+    assert health["color"]["question_presented"] is False
+    assert health["name"]["status"] == "answered"
+    assert health["name"]["question_presented"] is True
+
+
+@pytest.mark.parametrize(
+    "presentation", [{}, {"question_presented": None}, {"question_presented": True}]
+)
+def test_unanswered_human_question_is_not_a_skip_without_false_evidence(presentation):
+    entries = {"name": {"answer": None, **presentation}}
+    results = Results.from_human_responses(make_survey(), [make_row(entries=entries)])
+    health = {row["question_name"]: row for row in results.answer_health()}
+    assert health["name"]["status"] == "missing"
+    assert health["name"]["question_presented"] is presentation.get(
+        "question_presented"
+    )
+    assert health["color"]["status"] == "missing"
 
 
 def test_question_without_an_entry_reads_none():

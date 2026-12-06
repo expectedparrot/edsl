@@ -286,6 +286,50 @@ def test_column_hint_respects_named_input(tmp_path):
     assert '"id"' in hint and "scenario.absent" not in hint
 
 
+def test_join_overlapping_jsonl_events_and_empty_log(tmp_path):
+    results = tmp_path / "responses.ep"
+    Results.example().git.save(results, sync_coop=False)
+    early, late = tmp_path / "early.jsonl", tmp_path / "late.ndjson"
+    first = '{"id":"001","row":1,"payload":{"ms":33.5}}'
+    early.write_text("\ufeff" + first + "\n\n")
+    late.write_text(first + '\n{"id":"002","row":2,"is_preview":true}\n')
+    query = """WITH logs AS (
+        SELECT record FROM early UNION ALL SELECT record FROM late
+    )
+    SELECT s.rowid AS rider, COUNT(DISTINCT json_extract(record, '$.id')) AS opens,
+           MAX(json_extract(record, '$.payload.ms')) AS ms
+    FROM self AS s LEFT JOIN logs
+      ON json_extract(record, '$.row') = s.rowid
+     AND COALESCE(json_extract(record, '$.is_preview'), 0) = 0
+    GROUP BY s.rowid ORDER BY rider"""
+    command = ["results", "sql", str(results), "--table", "early", str(early),
+               "--table", "late", str(late), "--query", query]
+    runner = CliRunner()
+    def rows():
+        result = runner.invoke(app, command)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]["rows"]
+    output_rows = rows()
+    assert output_rows[0] == {"rider": 1, "opens": 1, "ms": 33.5}
+    assert all(row["opens"] == 0 and row["ms"] is None for row in output_rows[1:])
+    bad = runner.invoke(app, [*command[:-1], "SELECT early.id FROM early"])
+    assert bad.exit_code == 5
+    assert "json_extract(table_alias.record, '$.id')" in json.loads(bad.output)["error"]["suggestion"]
+    early.write_text("")
+    late.write_text("\n")
+    assert len(rows()) == 4
+    assert all(row["opens"] == 0 for row in rows())
+
+    output = tmp_path / "report.csv"
+    output.write_text("previous report\n")
+    for invalid in ["{broken", "[]", "null", "42", '{"id":NaN}']:
+        late.write_text(first + "\n\n" + invalid + "\n")
+        result = runner.invoke(app, [*command, "--output", str(output)])
+        assert result.exit_code == 5, result.output
+        assert "line 3" in json.loads(result.output)["error"]["message"]
+        assert output.read_text() == "previous report\n"
+
+
 def test_sql_joins_native_rosters_and_directories_without_losing_types(tmp_path):
     from edsl import Agent, AgentList, Scenario, ScenarioList
 
@@ -438,3 +482,44 @@ def test_named_inputs_run_an_unchanged_query_without_a_positional_file(tmp_path)
         assert bad.exit_code == 2, bad.output
         assert json.loads(bad.output)["error"]["code"] == "USAGE_ERROR"
     assert weekly.read_bytes() == original
+
+
+def test_jsonl_inputs_work_with_named_tables_description_and_export_preview(tmp_path):
+    from edsl import Agent, AgentList
+
+    events = tmp_path / "events.ndjson"
+    events.write_text('{"badge":"007","count":2}\n{"badge":"008","count":0}\n')
+    roster = tmp_path / "roster.ep"
+    AgentList([Agent(name="007"), Agent(name="008")]).git.save(roster, sync_coop=False)
+    report = tmp_path / "counts.csv"
+    original = events.read_bytes()
+    runner = CliRunner()
+    named = ["results", "sql", "--table", "events", str(events)]
+    positional = ["results", "sql", str(events), "--as", "events"]
+    for args in (named, positional):
+        describe = runner.invoke(app, [*args, "--describe"])
+        assert describe.exit_code == 0, describe.output
+        assert json.loads(describe.output)["data"]["tables"] == {
+            "events": {"columns": ["record"], "row_count": 2}
+        }
+        result = runner.invoke(app, [
+            *args, "--table", "riders", str(roster), "--query",
+            "SELECT riders.name AS badge, json_extract(events.record, '$.count') AS n "
+            "FROM riders JOIN events ON riders.name = json_extract(events.record, '$.badge') "
+            "ORDER BY riders.name",
+            "--output", str(report), "--preview-rows", "1",
+        ])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["row_count"] == 2
+        assert data["preview"] == {"rows": [{"badge": "007", "n": "2"}], "truncated": True}
+        with report.open(newline="") as stream:
+            assert list(csv.reader(stream)) == [["badge", "n"], ["007", "2"], ["008", "0"]]
+        bad = runner.invoke(app, [*args, "--query", "SELECT events.badge FROM events"])
+        assert bad.exit_code == 5, bad.output
+        assert "json_extract(table_alias.record, '$.badge')" in json.loads(bad.output)["error"]["suggestion"]
+    for option in ("--column", "--exposure"):
+        invalid = runner.invoke(app, [*positional, option, "badge", "--query", "SELECT * FROM events"])
+        assert invalid.exit_code == 5, invalid.output
+        assert "Results file" in json.loads(invalid.output)["error"]["message"]
+    assert events.read_bytes() == original
