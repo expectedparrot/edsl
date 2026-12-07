@@ -1641,12 +1641,117 @@ def _validate_group_presentation(survey: Survey) -> None:
                 )
 
 
+def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
+    """Describe one pass through a validated survey before respondent-specific routing."""
+    from bisect import bisect_left
+    from ..instructions import ChangeInstruction, Instruction
+
+    settings = SurveyHumanizeSchema.model_validate(schema.get("survey") or {})
+    grouped = settings.presentation == "group"
+    groups = survey._navigator._ordered_question_groups() if grouped else []
+    ends = [end for _, _, end in groups]
+    pages = []
+    for item in survey.recombined_questions_and_instructions():
+        if isinstance(item, ChangeInstruction) or _is_background_question(item):
+            continue
+        # Group bounds index questions. An instruction between two groups
+        # belongs to the following group, as in the survey navigator.
+        group = None
+        if grouped:
+            group = groups[bisect_left(ends, survey._pseudo_indices[item.name])][0]
+        if not grouped or not pages or pages[-1]["group"] != group:
+            pages.append({"group": group, "question_names": [], "instruction_names": []})
+        if isinstance(item, Instruction):
+            pages[-1]["instruction_names"].append(item.name)
+        else:
+            pages[-1]["question_names"].append(item.question_name)
+
+    assistant = settings.assistant
+    permissions = {"enabled": False, "can_fill_answers": False}
+    if assistant is not None:
+        permissions.update(
+            enabled=assistant.enabled,
+            role=assistant.role,
+            presentation=assistant.presentation.type,
+            can_fill_answers=assistant.enabled and assistant.can_fill_answers,
+            question_overrides={
+                name: override.model_dump(include={"chat", "context", "fillable"})
+                for name, override in assistant.question_overrides.items()
+            },
+        )
+        if assistant.question_overrides:
+            permissions["question_override_scope"] = (
+                "question_overrides includes defaults for omitted fields. A false chat or context "
+                "on any item applies to its entire screen. Read pages[].assistant for the resolved "
+                "settings. An item with fillable=true still requires survey-wide can_fill_answers."
+            )
+        if assistant.enabled:
+            questions = survey.question_names_to_questions()
+            overrides = assistant.question_overrides
+            for page in pages:
+                names = page["question_names"] + page["instruction_names"]
+                chat_off = [n for n in names if n in overrides and not overrides[n].chat]
+                context_off = [n for n in names if n in overrides and not overrides[n].context]
+                interviews = [n for n in page["question_names"] if questions[n].question_type == "interview"]
+                page["assistant"] = {
+                    "chat": not (chat_off or interviews),
+                    "context": not context_off,
+                    "chat_disabled_by": chat_off,
+                    "context_excluded_by": context_off,
+                    "interview_questions": interviews,
+                }
+    return {
+        "scope": "One pass before skip rules and scenario repetition.",
+        "presentation": settings.presentation,
+        "page_count": len(pages),
+        "pages": pages,
+        "assistant": permissions,
+    }
+
+
+def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> list[str]:
+    """Report actual selectable values outside static, enforced numerical bounds."""
+    from fractions import Fraction
+    from math import isfinite
+
+    if question.permissive:
+        return []
+    if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
+        return [f"{question.question_name}: specify finite slider endpoints and step."]
+    # The browser's range input starts its grid at min. A displayed maximum
+    # between grid points is not an answer the respondent can select.
+    first, limit, step = (Fraction(str(v)) for v in (slider.min, slider.max, slider.step))
+    last = first + ((limit - first) // step) * step
+    messages = []
+    for endpoint, bound, side in (
+        (first, question.min_value, "minimum"),
+        (last, question.max_value, "maximum"),
+    ):
+        # Templated bounds depend on the respondent's scenario or earlier answers.
+        if not isinstance(bound, (int, float)) or (isinstance(bound, float) and not isfinite(bound)):
+            continue
+        threshold = bound if isinstance(bound, int) else Fraction(str(bound))
+        outside = endpoint < threshold if side == "minimum" else endpoint > threshold
+        if outside:
+            value = int(endpoint) if endpoint.denominator == 1 else float(endpoint)
+            messages.append(
+                f"{question.question_name}: the slider offers {value}, outside the "
+                f"question's {side} of {bound}. Adjust the slider {side} or review "
+                "the questionnaire's answer bounds."
+            )
+    return messages
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
+    *,
+    warnings: Optional[list[str]] = None,
 ) -> None:
     """
     Validate a humanize schema against the survey.
+
+    Pass a list to collect advisory diagnostics about slider answers and assistant overrides.
 
     Validates overall structure with HumanizeSchema, then for each question in
     the schema validates that entry with the humanize model class for that
@@ -1660,6 +1765,20 @@ def validate_humanize_schema(
         raise HumanizeSchemaValidationError(str(e)) from e
 
     questions: Dict[str, QuestionType] = survey.question_names_to_questions()
+    assistant = validated_schema.survey.assistant if validated_schema.survey else None
+    if warnings is not None and assistant and assistant.question_overrides:
+        from difflib import get_close_matches
+        from ..instructions import Instruction
+
+        known = set(questions)
+        known.update(item.name for item in survey.recombined_questions_and_instructions()
+                     if isinstance(item, Instruction))
+        for name in sorted(assistant.question_overrides.keys() - known):
+            matches = get_close_matches(name, sorted(known), n=1)
+            message = f"Assistant override {name!r} matches no survey question or instruction and has no effect."
+            if matches:
+                message += f" Did you mean {matches[0]!r}?"
+            warnings.append(message)
     raw_questions = humanize_schema.get("questions") or {}
 
     # For each question in the schema, validate the raw entry against the
@@ -1667,9 +1786,13 @@ def validate_humanize_schema(
     # FreeTextHumanizeSchema).
     for question_name in validated_schema.questions:
         if question_name not in questions:
+            names = survey.question_names
+            available = ", ".join(names[:12]) or "(none)"
+            if len(names) > 12:
+                available += f", … ({len(names)} total)"
             raise HumanizeSchemaValidationError(
                 f"Humanize schema references question {question_name!r}, "
-                "which is not in the survey."
+                f"which is not in the survey. Available question names: {available}."
             )
         q: QuestionType = questions[question_name]
         if not isinstance(q, QuestionBase):
@@ -1694,6 +1817,9 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
+            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+                warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     # Paging by group is a claim about the survey's structure, not about any one
     # question, so it is checked once at the end with the whole survey in hand.

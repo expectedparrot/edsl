@@ -23,6 +23,61 @@ The counts contain one Clear and one Unclear answer for `short`, and two Clear a
 
 ## Select columns and retain provenance
 
+### Check answer health
+
+A completed run can contain blank answers, token-limited responses, or failures.
+Inspect each question without parsing provider-specific response objects:
+
+```python
+health = results.answer_health()  # a ScenarioList; no model calls
+health.select("result_index", "question_name", "model", "status",
+              "answer_present", "finish_reason", "generated_token_count")
+results.completion_summary()
+```
+
+The report includes every question in each result, including missing and known
+skipped questions. Join it to the original Results by zero-based `result_index`
+and `question_name`. `status` is one of `answered`, `empty`, `reasoning_only`,
+`truncated`, `blocked`, `failed`, `tool_call`, `incomplete`, or `missing`; known
+skipped questions use `skipped`. Failure takes precedence over other response
+states, but independent flags retain the evidence (for example, a failed
+reasoning-only response can also have `possibly_truncated=True`).
+
+| Field | Meaning |
+| --- | --- |
+| `answer_present` | A non-null answer was recorded; a string must contain non-whitespace text. Zero, false, and empty structured containers are valid recorded values. |
+| `empty_answer` | The recorded answer is an empty or whitespace-only string. A missing/null answer is different. |
+| `validated` | Recorded question-schema validation outcome, or `None` if unavailable. |
+| `question_presented` | Saved human-survey presentation evidence, or `None` if unknown. An explicit `False` identifies a known skip; missing presentation evidence does not. |
+| `finish_reason` | Normalized termination: `stop`, `length`, `content_filter`, `tool_call`, `incomplete`, `error`, or `unknown`. |
+| `provider_finish_reason`, `provider_status`, `incomplete_reason`, `block_reason` | Original provider evidence when supplied. |
+| `generated_token_count` | Provider-reported completion tokens, including reasoning tokens. `None` means unavailable; it is never estimated from string length. |
+| `possibly_truncated` | `True` for a reported token limit, `False` when a recognized response has no token-limit signal, or `None` without response evidence. This does not guess from punctuation or try to parse JSON in free text. |
+| `reasoning_only` | Reasoning evidence was returned without visible answer text. |
+| `exception_or_refusal`, `failure` | Recorded execution/validation failure or provider refusal/block, with failure details when available. |
+| `provider_calls_attempted` | Recorded call count, including retries; `None` for unknown history. A cache hit makes no new provider call. |
+
+`answered` means an answer exists, not that it is correct or satisfies an
+application-specific format. For a review that requires nonempty text, callers
+can require `status == "answered"` and then validate the requested format
+themselves. Empty free-text answers remain allowed by the question schema;
+reporting does not silently change validation or retry the study.
+
+`completion_summary()` also counts `empty_answers`, `reasoning_only_responses`,
+and `blocked_responses` alongside existing truncation and failure counts. These
+counts describe different dimensions and can overlap. Execution success and
+answer usability remain separate.
+
+New runs retain normalized provider fields in
+`raw_model_response.<question>_response_metadata`. Its existing `finish_reason`
+field remains the original provider value; `normalized_finish_reason` holds the
+normalized value. `answer_health()` can reconstruct these diagnostics from older
+saved raw responses, including `.ep`, JSON, and JSONL Results, without modifying
+the saved data. Missing evidence stays unknown. OpenAI Chat/Responses, Anthropic
+Messages, Gemini, and Bedrock Converse response formats are recognized.
+
+### Select study columns
+
 Use `results.columns` to inspect available columns. The part before the dot tells you where a value came from:
 
 | Column in this example | What it tells you |
@@ -31,8 +86,14 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 | `scenario.condition` | Which message condition was evaluated. |
 | `scenario.record_id` | Which source record the answer belongs to. |
 | `model.model` | Which model generated it. |
+| `agent.name` | The name saved on the agent, or `None` for an unnamed agent. |
+| `agent.agent_name` | The display name, including a generated label for an unnamed agent. |
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
+
+Use `results.select("persona.age")` to read the saved `agent.age` values into a Dataset column labeled `persona.age`. The same prefix works with wildcards such as `persona.*` and with Results saved by earlier EDSL versions. `results.columns` lists the stored `agent.*` names.
+
+When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
 
 Randomized surveys expose versioned `randomization.*` provenance in each result,
 including the assignment and unit, realized option and matrix row orders,
@@ -45,18 +106,31 @@ for the same agent/scenario/iteration assignment; the interview-level
 sampling records the realized sample in `randomization.sampled_questions` and
 planned omissions in `randomization.unselected_questions`, separately from
 selected questions left unanswered.
-Randomized surveys also expose `randomization.*` provenance in each result. The versioned record includes an assignment ID and unit, realized option and matrix row orders (when randomized), and available seeds. Question-sampling runs record the eligible sample in `randomization.sampled_questions` and planned omissions in `randomization.unselected_questions`; these are distinct from questions selected but left unanswered. Human responses include the options shown to each respondent and question presentation times. `randomization.exposure_order` is ordered by observed question start times for human responses; for model runs it is answer completion order, which can differ from prompt order when tasks run concurrently. `randomization.not_presented_questions` lists questions known to have been skipped or intentionally omitted; for model runs, a missing exposure event stays unknown when the task status cannot establish whether it was shown. Older Results files return an empty randomization record. Inspect and export these fields with `ep results columns --file results.ep` and `ep results select --file results.ep --column randomization.assignment_id --column randomization.sampled_questions --column randomization.unselected_questions --column randomization.exposure_order`.
-Randomized surveys also expose `randomization.*` provenance in each result. The versioned record includes an assignment ID and unit, realized option and matrix row orders (when randomized), and available seeds. Surveys with question-order blocks record the complete `randomization.planned_question_order`, its named blocks, and block seeds; the assignment ID is shared across models for the same respondent, scenario, and iteration. Human responses include the options shown to each respondent and question presentation times. `randomization.exposure_order` is ordered by observed question start times for human responses; for model runs it is answer completion order, which can differ from prompt order when tasks run concurrently. `randomization.not_presented_questions` lists questions known to have been skipped; for model runs, a missing exposure event stays unknown when the task status cannot establish whether it was shown. Older Results files return an empty randomization record. Inspect and export these fields with `ep results columns --file results.ep` and `ep results select --file results.ep --column randomization.assignment_id --column randomization.planned_question_order --column randomization.exposure_order`.
 
-Human responses include the options shown to each respondent and question
-presentation times. `randomization.exposure_order` is ordered by observed
-question start times for human responses; for model runs it is answer
-completion order, which can differ from prompt order when tasks run
-concurrently. `randomization.not_presented_questions` lists questions known to
-have been skipped or intentionally omitted; for model runs, a missing exposure
-event stays unknown when the task status cannot establish whether it was shown.
-Older Results files return an empty randomization record. Inspect and export
-these fields with:
+Question-order blocks record their complete assigned order in
+`randomization.planned_question_order`. Human responses record the options
+shown and question start times. Compare a pair of questions for each respondent
+with the CLI:
+
+```bash
+ep results exposure responses.ep --question shade --question lights --column scenario.session
+```
+
+`first_question` names the earlier question when both have recorded
+presentation and distinct start times. A simultaneous start, a missing time,
+or uncertain presentation yields `null`. An explicit skip sets
+`all_presented` to `false`. Unknown presentation leaves it `null` unless a skip
+is already known. The report reads the original events even in older packages.
+
+New human imports sort `randomization.exposure_order` by the start instant in
+UTC. Questions tied at the same instant appear in survey order within the flat
+list and are recorded together in `randomization.exposure_order_ties`.
+For model runs the runner records answer completion order, which can differ
+from prompt order when tasks run concurrently. The exposure report labels that
+sequence `answer_completion_order`. Questions known to have been skipped or
+omitted are listed in `randomization.not_presented_questions`.
+
+Inspect the full provenance with:
 
 ```bash
 ep results columns --file results.ep
@@ -76,6 +150,21 @@ Inspect prompts and raw responses when diagnosing validation failures. Report mi
 Filter a Results object before selecting columns when you need to preserve its study context. Use a Dataset or pandas DataFrame for grouping and reshaping. Export to CSV with `results.select(...).to_csv("answers.csv")` or use the [CLI Guide](/en/latest/cli) for bounded previews and file exports.
 
 Use [Dataset](/en/latest/dataset) for tabular transformations. Put record identifiers and treatment labels in scenarios before execution; they remain available in results even if they are not inserted into question text. [Human validation](/en/latest/research/human_validation#match-predictions-to-reviewed-labels) demonstrates matching external labels by record identifier and checking for duplicate matches.
+
+### Compare two models on the same decisions
+
+Two models can choose pickup equally often and still disagree about which shoppers would choose it. To check agreement in a saved simulation, match answers from the same participant, offer and iteration. Replace the field names below with identifiers from your study.
+
+```bash
+ep results sql pilot.ep --pair answer.choice \
+  --on agent.badge --on scenario.offer --on iteration.iteration \
+  --query 'SELECT [agent.badge] AS shopper, [scenario.offer] AS offer, [iteration.iteration] AS attempt, left_value, right_value FROM pairs WHERE left_value <> right_value' \
+  --output disagreements.csv
+```
+
+The JSON response identifies the models assigned to `left_value` and `right_value`. It counts all distinct keys observed on either side, how many have two answers, how many lack a model record, and how many have two records with a missing answer. A combination absent from both models requires a separate study roster to detect. For agreement rates, use only pairs where both values are non-NULL. Text identifiers keep their leading zeros. If multiple observations share the same key and side, the CLI returns the key and counts so you can check your matching fields.
+
+With exactly two stored model names, the CLI uses their lexical order. To specify the order or compare two of several models, add `--levels FIRST_MODEL SECOND_MODEL`. Use `--across scenario.condition` to compare two text conditions instead. Include subgroup fields among the keys if you want to group the matched results by them.
 
 ## Human responses and saved work
 
@@ -127,6 +216,18 @@ results.tally("scenario.condition", "answer.clarity")
 
 `results.rename("clarity", "message_clarity")` returns Results with the answer column renamed. `sample(n=2, seed="review")` and `shuffle(seed="review")` return new Results collections; sampling is without replacement by default. `results.bucket_by("scenario.condition")` returns a dictionary mapping group-key tuples to lists of Result records. `results.sql(query)` runs a query over a table named `self`; `remove_prefix=False` retains qualified column names, which need quoting in SQL.
 
+## Export participant quotes for qualitative coding
+
+To make a coding sheet from one saved QuestionInterview, name the question and the participant identifier in your Results.
+
+```bash
+ep results interview-turns interviews.ep --question debrief --id agent.participant_id --role respondent -o quotes.csv
+```
+
+The CSV contains Participant, Turn, and Quote in the original interview order. Turn is one-based and includes both speakers, so the respondent's first reply may be turn 2. Paragraphs within a reply share one CSV cell. Use `--id-heading Rider` to relabel Participant or `--role interviewer` to export the interviewer's side. Each Results row starts its own turn numbering.
+
+The JSON receipt counts exported turns, distinct contributing identifiers and all distinct identifiers in the Results, including participants whose interview was skipped. For a report with five replies from three of five participants, these counts are 5, 3 and 5 respectively.
+
 ## Inspect individual interviews
 
 Indexing Results or calling `first()` gives a single `Result`:
@@ -154,3 +255,15 @@ interview.q_and_a()
 To use responses as inputs to another study, select the fields first: `results.select("scenario.record_id", "answer.clarity").to_scenario_list()`. Use `to_agent_list()` instead when the selected fields should become respondent traits. See [table exports](/en/latest/dataset#export-and-convert-tables) for files and DataFrames.
 
 Inspect `results.select("cache_used.*")` for reuse indicators and `results.cache` for retained cache entries. `results.relevant_cache(cache)` returns the entries in a supplied Cache referenced by these Results. `results.show_exceptions()` displays recorded interview exceptions, when available; `traceback=True` includes traceback details. A saved Results object may not include all execution history.
+
+
+## Export a CSV with group counts
+
+When a delivery team needs a file and the number of records in each group, count the rows as you export them. For example, these commands give the dispatcher a callback list and the requested time-window totals. Choose the SQL version when a missing window should have a label in the file.
+
+```bash
+ep results export responses.ep --filter "answer.callback == 'Yes'" --field agent.ticket_code ticket --field answer.window window --output calls.csv --count-by window
+ep results sql responses.ep --query "SELECT [agent.ticket_code] AS ticket, COALESCE(NULLIF([answer.window], ''), 'Unspecified') AS window FROM self WHERE [answer.callback] = 'Yes'" --output calls.csv --count-by window
+```
+
+Use the final CSV header for `--count-by`. `data.row_count` gives the number of exported records. `data.count_by.counts` lists the 20 most frequent cell values and their row counts. Ties follow the order in which a value first appears. A null or empty cell counts under the empty string. Text identifiers such as `07` and `007` remain separate. Check `distinct_values` and `truncated` before treating the list as exhaustive. For all groups in a high-cardinality field, use a SQL query with `GROUP BY`.

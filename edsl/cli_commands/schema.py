@@ -2,9 +2,27 @@
 
 from __future__ import annotations
 
+import inspect
+
 import click
 
 from edsl.cli_shared import EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE, error, output
+
+
+def question_constructor_parameters(cls):
+    """Describe explicitly named keyword parameters of the installed question type."""
+    parameters = {}
+    for param in inspect.signature(cls.__init__).parameters.values():
+        if param.name == "self" or param.kind not in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY):
+            continue
+        field = {"required": param.default is param.empty}
+        if param.annotation is not param.empty:
+            field["annotation"] = (param.annotation if isinstance(param.annotation, str)
+                                   else inspect.formatannotation(param.annotation))
+        if param.default is not param.empty:
+            field["default"] = param.default
+        parameters[param.name] = field
+    return parameters
 
 
 def register(schema: click.Group) -> None:
@@ -17,6 +35,8 @@ def register(schema: click.Group) -> None:
         from edsl.agents import Agent, AgentList
         from edsl.scenarios import Scenario, ScenarioList
         from edsl.collections import Collection
+        from edsl.research_agent_sessions import ResearchAgentSession
+        from edsl.file_trees import FileTree
         from edsl.surveys import Survey
         from edsl.language_models import Model
         from edsl.language_models.model_list import ModelList
@@ -30,8 +50,12 @@ def register(schema: click.Group) -> None:
         classes = {
             "Agent": (Agent, "A respondent with traits and optional instructions."),
             "AgentList": (AgentList, "A list of Agent objects. Pass to 'ep run --agent_list'."),
+            "Persona": (Agent, "Alias for Agent, a respondent with traits and optional instructions."),
+            "PersonaList": (AgentList, "Alias for AgentList. Pass a saved panel to 'ep run --personas'."),
             "Scenario": (Scenario, "Template parameters for questions using Jinja2 {{variable}} syntax."),
             "ScenarioList": (ScenarioList, "A list of Scenario objects. Pass to 'ep run --scenario_list'."),
+            "ResearchAgentSession": (ResearchAgentSession, "A captured conversation, Markdown transcript, and workspace files."),
+            "FileTree": (FileTree, "A directory snapshot of versioned text and opaque file assets."),
             "Collection": (Collection, "An ordered collection of typed references to Coop objects."),
             "Survey": (Survey, "A collection of questions with optional flow logic."),
             "Model": (Model, "An LLM configuration. Pass to 'ep run --model'."),
@@ -44,18 +68,22 @@ def register(schema: click.Group) -> None:
         # Add question types
         type_map = RegisterQuestionsMeta.question_types_to_classes()
         for qtype, cls in sorted(type_map.items()):
-            classes[qtype] = (cls, f"Question type '{qtype}'.")
+            doc = inspect.cleandoc(cls.__doc__ or "")
+            summary = " ".join(doc.partition("\n\n")[0].split())
+            classes[qtype] = (cls, summary or f"Question type '{qtype}'.")
 
         return classes
 
 
     @schema.command("list")
-    def schema_list():
+    @click.option("--search", help="Match each word in the type name or description (case-insensitive).")
+    def schema_list(search):
         """List all types available for schema introspection.
 
         \b
         Examples:
           ep schema list
+          ep schema list --search prices
           ep schema show --class Survey
           ep schema show --question_type free_text
         """
@@ -63,7 +91,11 @@ def register(schema: click.Group) -> None:
 
         object_types = []
         question_types = []
+        terms = (search or "").casefold().replace("_", " ").split()
         for name, (cls, desc) in classes.items():
+            searchable = f"{name} {desc}".casefold().replace("_", " ")
+            if not all(term in searchable for term in terms):
+                continue
             entry = {"name": name, "description": desc}
             if name[0].isupper():
                 object_types.append(entry)
@@ -75,9 +107,9 @@ def register(schema: click.Group) -> None:
 
     @schema.command("show")
     @click.option("--class", "class_name", default=None, help="EDSL class to inspect (e.g. Agent, ScenarioList, Survey, Jobs).")
-    @click.option("--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
+    @click.option("--question-type", "--question_type", default=None, help="Question type to inspect (e.g. free_text, multiple_choice).")
     def schema_show(class_name, question_type):
-        """Show the serialized schema of an EDSL type via its .example().to_dict().
+        """Show a serialized example and, for questions, the named constructor parameters.
 
         \b
         Examples:
@@ -117,11 +149,19 @@ def register(schema: click.Group) -> None:
             error("RUN_ERROR", f"Failed to generate example for '{schema_type}': {e}",
                    exit_code=EXIT_ERROR)
 
-        output({
-            "type": schema_type,
-            "description": desc,
-            "example": serialized,
-        })
+        data = {"type": schema_type, "description": desc, "example": serialized}
+        if schema_type[0].islower():
+            data["constructor_parameters"] = question_constructor_parameters(cls)
+        if question_type:
+            related = [
+                {"name": name, "description": description}
+                for name, (_, description) in classes.items()
+                if (name.startswith(question_type + "_") or name.endswith("_" + question_type)
+                    or question_type.startswith(name + "_") or question_type.endswith("_" + name))
+            ]
+            if related:
+                data["related_question_types"] = related
+        output(data)
 
 
     @schema.command("error")

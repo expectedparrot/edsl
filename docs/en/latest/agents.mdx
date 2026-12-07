@@ -19,6 +19,23 @@ Four profiles times two messages gives eight interviews per model and iteration.
 
 ## Traits, instructions, and names
 
+You can import `Persona` and `PersonaList` as aliases for `Agent` and `AgentList`. Both names refer to the same Python classes and work with existing surveys and saved panels.
+
+```python
+from edsl import Persona, PersonaList, QuestionFreeText
+
+panel = PersonaList([Persona(age=27), Persona(age=53)])
+question = QuestionFreeText(
+    question_name="advice",
+    question_text="At age {{ persona.age }}, what advice would you give your younger self?",
+)
+job = question.by(panel)
+```
+
+The CLI accepts both command names. For example, `ep personas create --from-csv people.csv -o panel.ep` and `ep agents create --from-csv people.csv -o panel.ep` produce the same kind of panel. Pass it to `ep jobs build` or `ep run` with either `--personas` or `--agents`. Use `ep schema show --class PersonaList` to inspect the serialized format.
+
+In question text, `{{ persona.age }}` and `{{ agent.age }}` both read the respondent’s age trait. If your template already has a question or scenario field named `persona`, that name keeps its existing meaning. Use `{{ agent.age }}` for the respondent in that case.
+
 `traits` contains profile data. `instruction` describes how the agent should respond. An optional `name` identifies the agent in results; it does not automatically become a demographic trait. Use [Prompts](/en/latest/prompts) to see what is actually sent to the model.
 
 For data imported from a CSV or DataFrame, see [Importing data](/en/latest/guides/importing_data). Inspect field names, missing values, and category definitions before using those rows as profiles.
@@ -52,7 +69,12 @@ Inspect prompts for every affected question and preserve the function with the s
 | `agent.add_trait("role", "reviewer")` | Return a new Agent with the added or replaced trait. |
 | `agent.remove_trait("role")` | Return a new Agent without that trait. |
 | `agents.select("role", "experience")` | Return an AgentList containing only the named traits. |
+| `agents.keep("name", "instruction", "role")` | Keep respondent identities, their directions and the role trait. |
 | `agents.filter("experience == 'new user'")` | Return an AgentList with profiles matching the expression. |
+
+For an existing panel, use `ep agents transform panel.ep --select role --keep name --keep instruction --output briefing.ep` to create a copy with the selected fields. Agents using the default instruction retain it.
+
+To check the directions and trait descriptions that accompany a saved panel, run `ep inspect panel.ep --sample 5`. Each sampled agent includes its name, stored traits, effective instruction, instruction source, and codebook. The response gives the number of agents outside the sample. For a partial, nonempty sample, `panel_variation.varying_fields` lists which of `instruction` and `codebook` differ across the entire panel. Add the arguments in `inspect_all` to inspect every record. Dynamic traits are identified and are evaluated when the agent runs.
 
 Using the profiles above, select new users before adding them to a job:
 

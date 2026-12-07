@@ -197,7 +197,8 @@ class Survey(Base):
             question_sampling: Versioned policy for exact-count sampling from
                 explicitly named eligible questions. Prefer ``sample_questions``.
             question_order: Versioned plan of named question blocks. Prefer
-                ``randomize_question_order`` to validate and add blocks.
+                ``randomize_question_order`` for within-block shuffling or
+                ``randomize_block_order`` to shuffle complete blocks.
 
         Examples:
             Create a basic survey with three questions:
@@ -2366,14 +2367,34 @@ class Survey(Base):
         blocks = self.question_order["blocks"] + other.question_order["blocks"]
         if blocks:
             plan = {"version": 1, "blocks": blocks, "memory": {"mode": "preserve"}}
+            orders = [
+                policy
+                for s in (self, other)
+                for policy in s.question_order.get("block_order", [])
+            ]
+            names = [policy["name"] for policy in orders]
+            for name in names:
+                if names.count(name) > 1:
+                    raise SurveyCreationError(
+                        f"Both surveys have a block order named {name!r}; rename one "
+                        "with randomize_block_order before combining."
+                    )
+            if orders:
+                plan.update(version=2, block_order=orders)
             combined._validate_question_order(plan)
             combined._question_order = plan
         return combined
 
     def move_question(self, identifier: Union[str, int], new_index: int) -> Survey:
-        """
-        >>> from edsl import QuestionMultipleChoice, Survey
-        >>> s = Survey.example()
+        """Move a question to a zero-based position, in place.
+
+        Default routing follows the new order. A before-rule pointing to the
+        immediate successor skips one question in the new order. Other jumps
+        retain their destinations. Instructions stay at their positions.
+        A move that breaks a dependency or splits a group raises before editing.
+
+        >>> from edsl import Survey
+        >>> s = Survey(Survey.example().questions)
         >>> s.question_names
         ['q0', 'q1', 'q2']
         >>> s.move_question("q0", 2).question_names
@@ -2469,10 +2490,6 @@ class Survey(Base):
                 "eligible_questions must follow the survey's declared question order."
             )
 
-        if self.rule_collection.non_default_rules:
-            raise SurveyError(
-                "Question sampling does not yet support custom skip, stop, or jump rules."
-            )
         eligible_set = set(eligible)
         required_set = set(required)
         names_by_index = {index: q.question_name for index, q in enumerate(self.questions)}
@@ -2484,7 +2501,9 @@ class Survey(Base):
                     f"Question sampling does not yet support display group {group_name!r}."
                 )
 
-        for child_index, parents in self.dag().items():
+        from .dag.execution import content_dependencies
+
+        for child_index, parents in content_dependencies(self).items():
             child = names_by_index.get(child_index)
             for parent_index in parents:
                 parent = names_by_index.get(parent_index)
@@ -2523,6 +2542,7 @@ class Survey(Base):
             "method": "uniform_without_replacement",
         }
         self._validate_question_sampling(policy)
+        self._validate_block_order_sampling(self.question_order, policy)
         self._question_sampling = policy
         return self
 
@@ -2550,20 +2570,24 @@ class Survey(Base):
         return copy.deepcopy(self._question_order)
 
     def _validate_question_order(self, plan: dict) -> None:
-        """Validate the supported v1 fixed-block permutation plan."""
+        """Validate within-block shuffling and optional whole-block ordering."""
         from .exceptions import SurveyError
+        from .block_order import (
+            validate_block_order,
+            validate_order_dependencies,
+            validate_order_rules,
+        )
+        from .dag.execution import execution_dependencies
 
-        if not isinstance(plan, dict) or set(plan) != {
-            "version",
-            "blocks",
-            "memory",
-        }:
+        version = plan.get("version") if isinstance(plan, dict) else None
+        if version not in (1, 2):
+            raise SurveyError("Unsupported question_order version (expected 1 or 2).")
+        keys = {"version", "blocks", "memory"}
+        if version == 2:
+            keys.add("block_order")
+        if set(plan) != keys:
             raise SurveyError(
-                "question_order must contain exactly version, blocks, and memory."
-            )
-        if plan["version"] != 1:
-            raise SurveyError(
-                "Unsupported question_order version; supported version is 1."
+                f"question_order version {version} requires {sorted(keys)}."
             )
         if plan["memory"] != {"mode": "preserve"}:
             raise SurveyError(
@@ -2576,7 +2600,6 @@ class Survey(Base):
         sequence = self._recombined_questions_and_instructions()
         sequence_names = [getattr(item, "question_name", None) for item in sequence]
         all_names = [name for name in sequence_names if name is not None]
-        claimed: set[str] = set()
         blocks_seen: set[str] = set()
         for block in plan["blocks"]:
             if not isinstance(block, dict) or set(block) != {
@@ -2593,15 +2616,17 @@ class Survey(Base):
                     "Question-order block names must be unique, non-empty strings."
                 )
             blocks_seen.add(name)
-            if block["method"] != "permute":
-                raise SurveyError("Question-order block method must be 'permute'.")
+            if block["method"] != "permute" and not (
+                version == 2 and block["method"] == "fixed"
+            ):
+                raise SurveyError("Invalid question-order block method.")
             if (
                 not isinstance(members, list)
-                or len(members) < 2
+                or len(members) < (2 if block["method"] == "permute" else 1)
                 or not all(isinstance(q, str) for q in members)
             ):
                 raise SurveyError(
-                    "Each question-order block must name at least two questions."
+                    "Each block needs named questions (at least two for within-block shuffling)."
                 )
             if len(set(members)) != len(members):
                 raise SurveyError(f"Question-order block {name!r} repeats a question name.")
@@ -2611,13 +2636,6 @@ class Survey(Base):
                     f"Question-order block {name!r} names unknown questions: "
                     f"{sorted(missing)}."
                 )
-            overlap = claimed.intersection(members)
-            if overlap:
-                raise SurveyError(
-                    "Question-order blocks must be disjoint; repeated members: "
-                    f"{sorted(overlap)}."
-                )
-            claimed.update(members)
             positions = [sequence_names.index(q) for q in members]
             if positions != list(range(min(positions), max(positions) + 1)):
                 raise SurveyError(
@@ -2637,64 +2655,242 @@ class Survey(Base):
             for group_name, (start, end) in self.question_groups.items():
                 grouped = set(self.question_names[start : end + 1])
                 intersection = grouped.intersection(members)
+                if block["method"] == "fixed" and grouped.issubset(members):
+                    continue
                 if intersection and grouped != set(members):
                     raise SurveyError(
                         f"Question-order block {name!r} intersects display group "
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
-        if plan["blocks"] and self.rule_collection.non_default_rules:
-            raise SurveyError(
-                "Question-order blocks do not yet support custom skip, stop, "
-                "or jump rules."
-            )
+        self._validate_block_nesting(plan)
+        if version == 2:
+            validate_block_order(plan, sequence_names)
+            self._validate_block_order_sampling(plan, self.question_sampling)
 
-        # A permutation is valid only when no member depends on another member.
-        names_by_index = {i: q.question_name for i, q in enumerate(self.questions)}
-        position_by_name = {
-            name: index
-            for index, name in enumerate(sequence_names)
-            if name is not None
-        }
-        dependencies = self.dag()
-        for child_index, parents in dependencies.items():
-            child = names_by_index.get(child_index)
-            for parent_index in parents:
-                parent = names_by_index.get(parent_index)
-                if child in claimed and parent in claimed:
-                    raise SurveyError(
-                        "Question-order block cannot be permuted because "
-                        f"{child!r} depends on {parent!r}."
-                    )
-                if child in claimed and parent in position_by_name:
-                    block = next(
-                        item
-                        for item in plan["blocks"]
-                        if child in item["questions"]
-                    )
-                    block_positions = [
-                        position_by_name[name] for name in block["questions"]
-                    ]
-                    if position_by_name[parent] > max(block_positions):
-                        raise SurveyError(
-                            f"Question-order block {block['name']!r} cannot be "
-                            f"permuted because {child!r} depends on later fixed "
-                            f"question {parent!r}."
-                        )
+        if plan["blocks"]:
+            validate_order_rules(
+                plan, sequence_names, self.rule_collection, self.question_names
+            )
+            validate_order_dependencies(
+                plan, sequence_names, execution_dependencies(self, written_order=False)
+            )
 
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""
         from .exceptions import SurveyError
 
-        if any(existing["name"] == block for existing in self._question_order["blocks"]):
+        candidate = self.question_order
+        existing = next((b for b in candidate["blocks"] if b["name"] == block), None)
+        if existing is None:
+            candidate["blocks"].append(
+                {"name": block, "questions": list(questions), "method": "permute"}
+            )
+        elif existing["method"] == "fixed" and existing["questions"] == list(questions):
+            existing["method"] = "permute"
+        else:
             raise SurveyError(f"Question-order block {block!r} already exists.")
-        candidate = copy.deepcopy(self._question_order)
-        candidate["blocks"].append(
-            {"name": block, "questions": list(questions), "method": "permute"}
-        )
         self._validate_question_order(candidate)
         self._question_order = candidate
         return self
+
+    @staticmethod
+    def _validate_block_nesting(plan: dict) -> None:
+        """Blocks may sit inside one another, but not partly overlap.
+
+        A block holding another block can't also shuffle its own questions.
+        """
+        from .exceptions import SurveyError
+
+        order_of = {
+            name: policy["name"]
+            for policy in plan.get("block_order") or []
+            for name in policy["blocks"]
+        }
+        blocks = plan["blocks"]
+        for index, first in enumerate(blocks):
+            for second in blocks[index + 1 :]:
+                a, b = set(first["questions"]), set(second["questions"])
+                if not a & b:
+                    continue
+                if not (a <= b or b <= a):
+                    raise SurveyError(
+                        f"Blocks {first['name']!r} and {second['name']!r} partly "
+                        "overlap. Blocks must be disjoint, or sit inside one block "
+                        "of another order."
+                    )
+                outer, inner = (second, first) if a <= b else (first, second)
+                if outer["method"] == "permute":
+                    held = order_of.get(inner["name"])
+                    what = f"order {held!r}" if held else f"block {inner['name']!r}"
+                    raise SurveyError(
+                        f"Block {outer['name']!r} contains {what}, so its questions "
+                        "can't also be shuffled."
+                    )
+
+    def _within_block_order(self) -> dict:
+        plan = self.question_order
+        plan.pop("block_order", None)
+        plan["version"] = 1
+        plan["blocks"] = [b for b in plan["blocks"] if b["method"] == "permute"]
+        return plan
+
+    def _without_block_order(self, name: str) -> dict:
+        """The plan with one block order removed, and its unshuffled blocks."""
+        plan = self.question_order
+        orders = [o for o in plan.get("block_order", []) if o["name"] != name]
+        kept = {block for o in orders for block in o["blocks"]}
+        plan["blocks"] = [
+            b for b in plan["blocks"] if b["method"] == "permute" or b["name"] in kept
+        ]
+        if orders:
+            plan["block_order"] = orders
+        else:
+            plan.pop("block_order", None)
+            plan["version"] = 1
+        return plan
+
+    def clear_block_order(self, name: Optional[str] = None) -> Survey:
+        """Restore authored block positions, preserving within-block shuffling.
+
+        With a name, clear only that block order; otherwise clear every one.
+        """
+        from .exceptions import SurveyError
+
+        if name is None:
+            candidate = self._within_block_order()
+        else:
+            if name not in [o["name"] for o in self._question_order.get("block_order", [])]:
+                raise SurveyError(f"The survey has no block order named {name!r}.")
+            candidate = self._without_block_order(name)
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    def draw_question_plan(
+        self,
+        sampling_seed: Optional[int] = None,
+        order_seed: Optional[int] = None,
+    ) -> dict:
+        """Draw which questions one respondent is asked, and in what order.
+
+        Applies question sampling first, then every block order and every
+        shuffle inside a block. Model runs draw each respondent's plan with
+        this, so a human survey drawing with it matches them.
+
+        Two independent seeds: ``sampling_seed`` for the sample, and
+        ``order_seed`` for the order. A seed that isn't given is drawn fresh
+        and returned in the plan, so the same seeds always replay the same
+        plan.
+
+        Returns a dict with ``order`` (the questions asked, in the order
+        shown), ``sampled``, ``unselected``, ``block_order`` (each block
+        order's blocks as drawn), ``sampling_seed``,
+        ``question_order_root_seed`` (the order seed, which replays the whole
+        order) and ``question_order_seeds`` (each shuffled block's seed,
+        derived from it). Pass ``order`` and ``unselected`` to
+        ``next_question_with_instructions`` or ``next_group`` to navigate it.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("pair", ["q1", "q2"])
+        >>> plan = s.draw_question_plan(order_seed=7)
+        >>> plan["order"][0], sorted(plan["order"][1:])
+        ('q0', ['q1', 'q2'])
+        >>> s.draw_question_plan(order_seed=7) == plan
+        True
+        """
+        from .question_plan import draw_question_plan
+
+        return draw_question_plan(self, sampling_seed, order_seed)
+
+    def randomize_block_order(
+        self,
+        name: str,
+        blocks: dict[str, list[str]],
+        *,
+        allowed_orders: Optional[list[list[str]]] = None,
+    ) -> Survey:
+        """Move adjacent named blocks as units, once per agent/scenario/iteration.
+
+        Name the order, then list its blocks and their members in questionnaire
+        order. By default all permutations are equally likely. Supply
+        allowed_orders to draw uniformly from a specific set of sequences.
+        Questions keep their within-block order unless the same block also uses
+        randomize_question_order().
+
+        A survey can have several orders: each call adds one, and calling again
+        with a name already used replaces that order. An order's blocks must sit
+        inside a single block of another order, or apart from it:
+
+            survey.randomize_block_order("sections", {"a": [...], "b": [...]})
+            survey.randomize_block_order("pages", {"p1": [...], "p2": [...]})  # inside "a"
+        """
+        from .exceptions import SurveyError
+
+        if not isinstance(name, str) or not name.strip():
+            raise SurveyError("Name the block order with a non-empty string.")
+        if not isinstance(blocks, dict):
+            raise SurveyError("blocks must map block names to lists of question names.")
+        candidate = self._without_block_order(name)
+        existing = {b["name"]: b for b in candidate["blocks"]}
+        order_of = {
+            block: o["name"]
+            for o in candidate.get("block_order", [])
+            for block in o["blocks"]
+        }
+        for block, members in blocks.items():
+            if block in order_of:
+                raise SurveyError(
+                    f"Block {block!r} is already in order {order_of[block]!r}."
+                )
+            if block not in existing:
+                candidate["blocks"].append(
+                    {
+                        "name": block,
+                        "questions": copy.deepcopy(members),
+                        "method": "fixed",
+                    }
+                )
+            elif existing[block]["questions"] != members:
+                raise SurveyError(
+                    f"Block {block!r} is already defined with other questions."
+                )
+        candidate["version"] = 2
+        candidate["block_order"] = [
+            *candidate.get("block_order", []),
+            {
+                "name": name,
+                "blocks": list(blocks),
+                "allowed_orders": copy.deepcopy(allowed_orders),
+            },
+        ]
+        self._validate_question_order(candidate)
+        self._question_order = candidate
+        return self
+
+    @staticmethod
+    def _validate_block_order_sampling(plan, sampling):
+        """Every moving block must remain intact in every interview."""
+        from .exceptions import SurveyError
+
+        if (
+            not sampling
+            or "block_order" not in plan
+            or sampling["sample_size"] == len(sampling["eligible_questions"])
+        ):
+            return
+        optional = set(sampling["eligible_questions"]) - set(
+            sampling["required_questions"]
+        )
+        moving = {name for policy in plan["block_order"] for name in policy["blocks"]}
+        for block in plan["blocks"]:
+            if block["name"] in moving and optional.intersection(
+                block["questions"]
+            ):
+                raise SurveyError(
+                    f"Question sampling can omit members of whole block {block['name']!r}."
+                )
 
     def _inherit_question_order(self, new_survey: Survey) -> None:
         """Carry complete blocks into derived surveys and reject partial blocks."""
@@ -2715,6 +2911,21 @@ class Survey(Base):
         if blocks:
             plan = copy.deepcopy(self._question_order)
             plan["blocks"] = blocks
+            kept = {b["name"] for b in blocks}
+            orders = []
+            for policy in plan.get("block_order", []):
+                retained = kept.intersection(policy["blocks"])
+                if retained and retained != set(policy["blocks"]):
+                    raise SurveyError(
+                        f"Subset contains only part of block order {policy['name']!r}."
+                    )
+                if retained:
+                    orders.append(policy)
+            if orders:
+                plan["block_order"] = orders
+            else:
+                plan.pop("block_order", None)
+                plan["version"] = 1
             new_survey._validate_question_order(plan)
             new_survey._question_order = plan
 
@@ -3114,7 +3325,8 @@ class Survey(Base):
         Examples:
             >>> s = Survey.example().set_full_memory_mode()
         """
-        MemoryManagement(self)._set_memory_plan(lambda i: self.question_names[:i])
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[:i])
         return self
 
     def set_lagged_memory(self, lags: int) -> Survey:
@@ -3126,7 +3338,8 @@ class Survey(Base):
 
         Args:
             lags: The number of previous questions to remember. For example, if lags=2,
-                only the two most recent questions and answers will be remembered.
+                the two preceding questions in the saved order are eligible for recall.
+                Zero clears all recall. Setting a window replaces the previous plan.
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -3136,9 +3349,13 @@ class Survey(Base):
 
             >>> s = Survey.example().set_lagged_memory(2)
         """
-        MemoryManagement(self)._set_memory_plan(
-            lambda i: self.question_names[max(0, i - lags) : i]
-        )
+        from operator import index
+
+        lags = index(lags)
+        if lags < 0:
+            raise ValueError("lags must be a non-negative integer.")
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[max(0, i - lags) : i])
         return self
 
     def _set_memory_plan(self, prior_questions_func: Callable) -> None:
@@ -4156,6 +4373,9 @@ class Survey(Base):
         current_group: Optional[str] = None,
         answers: Optional[Dict[str, Any]] = None,
         include_instructions: bool = True,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Return the next renderable group for human-facing grouped survey presentation.
@@ -4171,6 +4391,9 @@ class Survey(Base):
             answers: Answers collected so far, including answers from current_group.
             include_instructions: Whether to include instructions that fall before or
                 inside the returned group.
+            order: For a respondent whose questions were shuffled, their stored
+                question order. Pages then follow it.
+            unselected: The questions sampling left out for this respondent.
 
         Returns:
             A dictionary with ``group_name``, ``items``, ``question_names``, and
@@ -4190,6 +4413,8 @@ class Survey(Base):
             current_group=current_group,
             answers=answers,
             include_instructions=include_instructions,
+            order=order,
+            unselected=unselected,
         )
 
     def get_question_group(self, question: Union[str, "QuestionBase"]) -> Optional[str]:
@@ -4223,6 +4448,9 @@ class Survey(Base):
         self,
         current_item: Optional[Union[str, "QuestionBase", "Instruction"]] = None,
         answers: Optional[Dict[str, Any]] = None,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Union["QuestionBase", "Instruction", EndOfSurveyParent]:
         """
         Return the next question or instruction in a survey, including instructions in sequence.
@@ -4239,6 +4467,14 @@ class Survey(Base):
         - For questions, it uses the rule logic to determine the next question, then returns any
           instructions that come before that target question, or the target question itself.
         - If the next item would be past the end of the survey, an EndOfSurvey object is returned.
+
+        For a respondent whose questions were shuffled or sampled, pass their
+        stored order as ``order`` and the questions sampling left out as
+        ``unselected``. Rules then apply in that order, unselected questions are
+        never returned, and a rule that reads one sees no answer (None).
+        Instructions keep their written places, so one just before a shuffled
+        region shows before whichever question comes first. Without either,
+        navigation follows the written order.
 
         Returns:
             Union["QuestionBase", "Instruction", EndOfSurveyParent]: The next question, instruction, or EndOfSurvey.
@@ -4258,7 +4494,9 @@ class Survey(Base):
             >>> hasattr(next_item, 'question_name')  # Questions have question_name attribute
             True
         """
-        return self._navigator.next_question_with_instructions(current_item, answers)
+        return self._navigator.next_question_with_instructions(
+            current_item, answers, order=order, unselected=unselected
+        )
 
     def start_session(self, humanize_schema=None):
         """Start a stateful local session using human navigation policy."""
@@ -4764,7 +5002,9 @@ class Survey(Base):
         """Return a new Survey with the specified questions renamed.
 
         Args:
-            rename_dict: A dictionary mapping old question names to new question names.
+            rename_dict: Original question names mapped to their final names. Swaps
+                and cycles are applied simultaneously. Rule references, piped answers,
+                memory, and randomization settings follow the renamed questions.
 
         Returns:
             A new Survey instance with the renamed questions.
@@ -4787,37 +5027,9 @@ class Survey(Base):
             ...
             ValueError: The following question names in rename_dict do not exist in the survey: {'nonexistent'}
         """
-        # Validate that all keys in rename_dict exist in the survey
-        existing_question_names = set(self.question_names)
-        rename_keys = set(rename_dict.keys())
-        invalid_keys = rename_keys - existing_question_names
+        from .question_renamer import QuestionRenamer
 
-        if invalid_keys:
-            raise ValueError(
-                f"The following question names in rename_dict do not exist in the survey: {invalid_keys}"
-            )
-
-        new_questions = []
-        for question in self.questions:
-            new_question = question.duplicate()
-            if question.question_name in rename_dict:
-                new_question.question_name = rename_dict[question.question_name]
-            new_questions.append(new_question)
-        scale_policy = self.scale_direction_randomization
-        if scale_policy is not None:
-            scale_policy["questions"] = [
-                rename_dict.get(name, name) for name in scale_policy["questions"]
-            ]
-        question_sampling = copy.deepcopy(self._question_sampling)
-        if question_sampling is not None:
-            for key in ("eligible_questions", "required_questions"):
-                question_sampling[key] = [rename_dict.get(name, name) for name in question_sampling[key]]
-        question_order = copy.deepcopy(self._question_order)
-        for block in question_order["blocks"]:
-            block["questions"] = [rename_dict.get(name, name) for name in block["questions"]]
-        return Survey(questions=new_questions, scale_direction_randomization=scale_policy,
-                      question_sampling=question_sampling,
-                      question_order=question_order if question_order["blocks"] else None)
+        return QuestionRenamer.with_renamed_questions(self, rename_dict)
 
     def with_edited_question(
         self,

@@ -146,6 +146,37 @@ results.compute_job_cost()
 
 By default this excludes cached responses. `include_cached_responses_in_cost=True` includes their recorded costs for comparison; those costs are not necessarily new charges. Missing provider usage or pricing information can limit the estimate. Use your account or provider's billing record to reconcile actual charges.
 
+### Check a saved Results handoff
+
+```bash
+ep inspect pilot.json --save pilot.ep
+ep results cost pilot.ep
+```
+
+For a budget review by survey question, use the saved cost and cache evidence:
+
+```bash
+ep results cost pilot.ep --by-question
+ep results cost pilot.ep -o questions.csv \
+  --report-column question Question \
+  --report-column fresh_recorded_usd "Known new USD" \
+  --report-column cached_recorded_usd "Reused USD" \
+  --report-column unknown_recorded_usd "Unclassified USD" \
+  --report-column fresh_unpriced "New replies missing a price"
+```
+
+For each question, the breakdown counts priced and unpriced replies in each
+cache category and sums the recorded prices. An explicit zero is priced.
+A question skipped before a provider call has no priced or unpriced reply.
+Even a question nobody reached has a row when the saved survey lists it.
+A known new amount is a subtotal when fresh replies lack prices or cache
+attribution is incomplete. The JSON receipt also includes overall accounting.
+
+
+The second command reads the saved copy locally. In `by_cache_status`, `fresh`, `cached`, and `unknown` each have a recorded USD subtotal and counts of priced and unpriced responses. A zero price counts as priced. A missing price on a cache hit leaves its historical price unknown. The `issues` list identifies missing prices and unknown cache flags by result index, respondent, iteration, and question. Use `--issue-limit 30` to show more examples. Derived answer columns without model-response evidence do not add charges.
+
+New Results packages preserve the per-question cache flags available in the source. Older archives can lack these flags. Use a detailed source export if you need to recover them. The legacy `cost` scalar counts numeric prices with no cache flag as fresh. Use the status-specific subtotals to explain what the evidence supports, and the billing record for actual charges.
+
 ## Keep a cost ledger
 
 The CLI can record an estimate or the cost from a saved result package:

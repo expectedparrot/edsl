@@ -28,6 +28,7 @@
           "en/latest/starter_tutorial",
           "en/latest/api_keys",
           "en/latest/cli",
+          "en/latest/agent_skills",
           "en/latest/colab_setup"
         ]
       },
@@ -48,6 +49,7 @@
           "en/latest/result_metadata",
           "en/latest/dataset",
           "en/latest/filestore",
+          "en/latest/file_trees",
           "en/latest/survey_messages",
           "en/latest/enums"
         ]

@@ -271,6 +271,7 @@ class RenderService:
             prompts["system_prompt"],
             prompts["user_prompt"],
             iteration=task_def.iteration,
+            files_list=prompts.get("files_list"),
         )
         estimated_tokens = (
             len(prompts["system_prompt"]) + len(prompts["user_prompt"])
@@ -462,6 +463,31 @@ class RenderService:
         )
         replacements = builder.build_replacement_dict(prompt_constructor.question.data)
         rendered = prompt_constructor.question.render(replacements, return_dict=True)
+        if isinstance(prompt_constructor.question.data.get("question_options"), dict):
+            from ..invigilators.question_option_processor import QuestionOptionProcessor
+            from ..questions.question_base_gen_mixin import TemplateRenderer
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            # The authored {from, add} form is not a runtime question schema.
+            # Match both prompt stages: resolve the list, then expand nested
+            # templates. Protect explicitly quoted fragments across both stages.
+            fragments = VerbatimFragments()
+            processor = QuestionOptionProcessor(
+                prompt_constructor.scenario,
+                {**prompt_constructor.prior_answers_dict(), CONTEXT_KEY: fragments},
+            )
+            options = processor.get_question_options(prompt_constructor.question.data)
+            renderer = TemplateRenderer()
+            rendered["question_options"] = fragments.restore(
+                [
+                    renderer.render_string(
+                        option,
+                        replacements,
+                        exception_class=prompt_constructor.question.MaxTemplateNestingExceeded,
+                    )
+                    for option in options
+                ]
+            )
         return _question_from_data_with_presentation_order(rendered).to_dict()
 
     def _render_with_objects(
@@ -473,6 +499,7 @@ class RenderService:
         survey: "Survey",
         memory_plan: "MemoryPlan",
         current_answers: dict[str, Any],
+        remembered_question_texts: dict[str, str] | None = None,
     ) -> dict[str, str]:
         """Render prompts using pre-built EDSL objects (avoids redundant from_dict)."""
         import time as _t
@@ -489,6 +516,7 @@ class RenderService:
             survey=survey,
             model=model,
             current_answers=current_answers,
+            remembered_question_texts=remembered_question_texts,
             memory_plan=memory_plan,
             prompt_plan=PromptPlan(),
         )
@@ -532,7 +560,8 @@ class RenderService:
         self._profile_counts = {}
 
     def _compute_cache_key(
-        self, model_data: dict, system_prompt: str, user_prompt: str, iteration: int = 0
+        self, model_data: dict, system_prompt: str, user_prompt: str,
+        iteration: int = 0, files_list=None,
     ) -> str:
         """Compute cache key for the rendered prompt.
 
@@ -543,7 +572,7 @@ class RenderService:
             model=model_data.get("model", "") if model_data else "",
             parameters=model_data.get("parameters", {}) if model_data else {},
             system_prompt=system_prompt,
-            user_prompt=user_prompt,
+            user_prompt=CacheEntry.prompt_with_file_hashes(user_prompt, files_list),
             iteration=iteration,
         )
 
@@ -846,6 +875,7 @@ class RenderWorker:
                         cached_question_index_map=cached_question_index_map,
                         cached_answers=cached_answers,
                         cached_task_def=task_def,
+                        cached_interview_def=interview_defs.get(interview_id),
                     )
                 except Exception as skip_exc:
                     # Defense-in-depth: skip-rule evaluation must never take down
@@ -968,6 +998,8 @@ class RenderWorker:
             {}
         )  # interview_id -> {question_name -> answer}
 
+        remembered_texts_by_interview: dict[str, dict[str, str]] = {}
+
         # Collect all dependency task IDs from tasks being rendered
         dep_task_ids_by_interview: dict[str, set[str]] = (
             {}
@@ -995,11 +1027,17 @@ class RenderWorker:
                     job_id, interview_id, question_names
                 )
                 cache_entry = {}
+                remembered_texts = {}
                 for qn, a in answers.items():
+                    presentation = a.question_presentation or {}
+                    text = presentation.get("attributes", {}).get("question_text")
+                    if isinstance(text, str):
+                        remembered_texts[qn] = text
                     cache_entry[qn] = a.answer
                     if a.comment:
                         cache_entry[f"{qn}_comment"] = a.comment
                 answers_cache[interview_id] = cache_entry
+                remembered_texts_by_interview[interview_id] = remembered_texts
         _step_timings["step8_answer_cache"] = _time.time() - _t0
 
         if debug:
@@ -1231,6 +1269,7 @@ class RenderWorker:
                 task_def.question_id,
                 task_def.iteration,
                 _perm_key,  # None if no permutation, otherwise (qid, perm_tuple)
+                interview_id if current_answers else None,
                 answer_names,
                 shared_version,
             )
@@ -1245,6 +1284,9 @@ class RenderWorker:
                     survey=survey,
                     memory_plan=memory_plan,
                     current_answers=current_answers,
+                    remembered_question_texts=remembered_texts_by_interview.get(
+                        interview_id
+                    ),
                 )
                 _prompt_cache[prompt_key] = prompts
             _edsl_render_time += _time.time() - _t_edsl
@@ -1257,6 +1299,7 @@ class RenderWorker:
                 prompts["system_prompt"],
                 prompts["user_prompt"],
                 iteration=task_def.iteration,
+                files_list=prompts.get("files_list"),
             )
             estimated_tokens = (
                 len(prompts["system_prompt"]) + len(prompts["user_prompt"])

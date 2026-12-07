@@ -45,6 +45,18 @@ There are two layers to keep straight:
 The `.ep` suffix therefore does not mean “a JSON file with another extension.”
 It means “a portable EDSL object with its version history.”
 
+## Recover a fielded version for a colleague
+
+Use the commit message to identify the version that was fielded. The hashes in the log belong to the local package.
+
+```bash
+ep log questionnaire.ep --oneline
+ep inspect questionnaire.ep --ref <commit> --markdown
+ep inspect questionnaire.ep --ref <commit> --save fielded.ep
+```
+
+Replace `<commit>` with a hash from the log, or use `HEAD~1` for the immediately preceding commit. The last command saves a new package containing the selected object and a single commit. Its JSON receipt identifies the source revision and the new package commit. The operation reads the local archive without syncing it. Choose an unused output filename to protect existing files.
+
 ## Create the example Survey
 
 Start with EDSL's built-in example:
@@ -421,6 +433,28 @@ ep open example-survey.ep --ref <first-commit-id> --output original-survey.html
 
 This is useful in review or replication: a commit ID identifies the exact
 survey being discussed, even after the package has moved forward.
+
+## Edit a survey collaboratively in Coopr
+
+To open a Survey package in Coopr's collaborative editor, run:
+
+```bash
+ep edit example-survey.ep
+```
+
+The command pushes the package to Coopr first, then opens that survey's
+collaborative editor in your browser. For a package already linked to Coopr,
+this updates the remote survey with the package's current contents before
+opening the editor. Coopr uses your browser session to check sign-in and edit
+permissions. After saving changes in the editor, sync them back into the local
+package with:
+
+```bash
+ep pull example-survey.ep
+```
+
+Use `ep edit example-survey.ep --no-browser` to push and print the editor URL
+without launching a browser.
 
 ## Name important versions
 

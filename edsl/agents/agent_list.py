@@ -18,6 +18,7 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Sequence,
     Literal,
     Union,
     TYPE_CHECKING,
@@ -558,6 +559,7 @@ class AgentList(MarkdownPreviewMixin, UserList, Base, AgentListOperationsMixin):
         instructions: Optional[str] = None,
         codebook: Optional[dict[str, str]] = None,
         name_field: Optional[str] = None,
+        select_fields: Optional[Sequence[str]] = None,
         **kwargs,
     ) -> "AgentList":
         return AgentListBuilder.from_source(
@@ -566,6 +568,7 @@ class AgentList(MarkdownPreviewMixin, UserList, Base, AgentListOperationsMixin):
             instructions=instructions,
             codebook=codebook,
             name_field=name_field,
+            select_fields=select_fields,
             **kwargs,
         )
 

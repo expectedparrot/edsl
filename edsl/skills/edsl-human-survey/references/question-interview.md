@@ -1,5 +1,7 @@
 ## Using QuestionInterview with humanize
 
+Use `ep open survey.ep` to review the saved interview guide and turn limit in the local HTML before fielding the survey.
+
 `QuestionInterview` is supported by humanize. Respondents get a chat interface for text mode or a voice call interface for voice mode. The `question_text` is not displayed to the respondent — it is used internally. The input mode is controlled via `humanize_schema`:
 
 | `interview_mode` | Behavior |

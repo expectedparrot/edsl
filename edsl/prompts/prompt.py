@@ -6,9 +6,10 @@ import time
 import threading
 from functools import lru_cache
 
-from jinja2 import meta, Undefined
+from jinja2 import meta, nodes, TemplateSyntaxError, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 from edsl.utilities.object_markdown import MarkdownPreviewMixin
+from .._persona_aliases import add_persona_alias
 from ..utilities.jinja import make_environment
 
 from .exceptions import TemplateRenderError, PromptValueError, PromptImplementationError
@@ -286,7 +287,7 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
     def template_variables(self) -> list[str]:
         """Return the variables in the template."""
         # Fast path: if no template syntax, return empty list
-        text = str(self)
+        text = getattr(self, "_template_source", str(self))
         if "{{" not in text and "{%" not in text:
             return []
         return _find_template_variables(text)
@@ -307,7 +308,9 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         ['title']
         """
         template_vars = self.template_variables()
-        return [var for var in template_vars if var not in replacement_dict]
+        available = replacement_dict.copy()
+        add_persona_alias(available)
+        return [var for var in template_vars if var not in available]
 
     def unused_traits(self, traits: dict) -> list[str]:
         """Return the traits that are not used in the template."""
@@ -357,24 +360,28 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
         5
         """
 
-        try:
-            template_vars = TemplateVars()
-            new_text, captured_vars = self._render(
-                str(self), primary_replacement, template_vars, **additional_replacements
-            )
-            result = Prompt(text=new_text)
-            result.captured_variables = captured_vars
-            return result
-        except Exception as e:
-            print(f"Error rendering prompt: {e}")
-            raise e
-            return self
+        from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+        fragments = primary_replacement.get(CONTEXT_KEY)
+        if not isinstance(fragments, VerbatimFragments):
+            fragments = VerbatimFragments()
+        template_vars = TemplateVars()
+        new_text, captured_vars = self._render(
+            str(self), primary_replacement, template_vars, fragments, **additional_replacements
+        )
+        result = Prompt(text=fragments.restore(new_text))
+        if fragments:
+            # Lint only authored template syntax, even for an unfinished customer quote.
+            result._template_source = new_text
+        result.captured_variables = fragments.restore(captured_vars)
+        return result
 
     @staticmethod
     def _render(
         text: str,
         primary_replacement: dict,
         template_vars: TemplateVars,
+        fragments,
         **additional_replacements,
     ) -> tuple[str, Dict[str, Any]]:
         """
@@ -407,13 +414,17 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
             **additional_replacements,
             **additional,
         }
+        add_persona_alias(all_replacements)
         _t_repl_end = time.time()
 
         # If no replacements and no Jinja variables, just return the text.
         _t_find = time.time()
         has_vars = _find_template_variables(text)
         _t_find_end = time.time()
-        if not all_replacements and not has_vars:
+        if not all_replacements and not has_vars and not (
+            "verbatim" in text
+            and any(node.name == "verbatim" for node in _PARSE_ENV.parse(text).find_all(nodes.Filter))
+        ):
             with _render_timing_lock:
                 _render_timing_accum["build_replacements"] += _t_repl_end - _t_repl
                 _render_timing_accum["find_template_vars"] += _t_find_end - _t_find
@@ -423,16 +434,27 @@ class Prompt(MarkdownPreviewMixin, str, PersistenceMixin, RepresentationMixin):
 
             return restore_stem_literals(text), template_vars.get_all()
 
+        from ..utilities.verbatim import CONTEXT_KEY
+
+        all_replacements[CONTEXT_KEY] = fragments
+        all_replacements.setdefault("vars", template_vars)
         # Start with the original text
         current_text = text
         _template_render_time = 0.0
 
         for _ in range(MAX_NESTING):
             if "{{" in current_text or "{%" in current_text:
-                template = _get_compiled_template(current_text)
-
-                # Inject the vars object for this render call
-                template.globals["vars"] = template_vars
+                try:
+                    template = _get_compiled_template(current_text)
+                except TemplateSyntaxError as exc:
+                    if current_text == text:
+                        raise
+                    raise TemplateSyntaxError(
+                        f"{exc.message}. Substituted text contains invalid Jinja. "
+                        "To quote a value literally, apply the verbatim filter in "
+                        "the authored question, for example {{ prior.answer | verbatim }}.",
+                        exc.lineno, exc.name, exc.filename,
+                    ) from exc
 
                 _t_render = time.time()
                 rendered_text = template.render(**all_replacements)

@@ -52,7 +52,17 @@ The same approach works when your data comes from a spreadsheet, database, or Py
 | SQLite table | `ScenarioList.from_source("sqlite", "records.db", table="responses")` |
 | Parquet or Stata file | `ScenarioList.from_source("parquet", "records.parquet")` or `from_source("dta", "records.dta")` |
 
-`from_source()` normalizes column names to snake case by default. Pass `snakify=False` to preserve the source names. Some readers require optional format-specific dependencies. `ScenarioList.from_jsonl("scenarios.jsonl")` restores EDSL's serialized JSONL representation; it is not a general JSON row reader. For arbitrary JSON records, read them with Python's `json` module and use `from_list_of_dicts()`.
+`from_source()` normalizes column names to snake case by default. Pass `snakify=False` to preserve the source names. Some readers require optional format-specific dependencies.
+
+Import a Humanize event download or another file with one JSON object per line:
+
+```bash
+ep scenarios create --from-jsonl events.jsonl --output events.ep
+ep scenarios create --from-jsonl with-previews.jsonl --filter "not is_preview" --output participants.ep
+```
+
+`ScenarioList.from_jsonl("events.jsonl")` uses the same reader in Python. Each input object becomes one scenario, in file order, including the first record. Blank lines are skipped. Nested objects, lists, booleans and nulls keep their JSON types. Files produced by `ScenarioList.to_jsonl()` have an EDSL header that restores the codebook and identifies the format. The optional `--filter` applies before saving. Its JSON summary reports input, retained, and excluded row counts. For a single JSON array of records, use `ep scenarios create --from-json`.
+
 
 `AgentList.from_source()` supports the same source selection and accepts `instructions`, `codebook`, and `name_field` for profile imports. Instructions tell agents how to respond; a codebook explains what their trait fields mean. `AgentList.from_csv()` is a direct CSV alternative. To turn rows you have already prepared into profiles, use `AgentList.from_scenario_list(records)` or `records.to_agent_list()`.
 
@@ -62,7 +72,11 @@ Choose the import method based on where your data already lives. For example, us
 
 For documents, decide what one interview should receive: the text of a whole document, one page at a time, or the original file with its visual content. This choice determines both the scenario you construct and what the model can evaluate. Extracted text is useful for analyzing wording; the original PDF or page images are useful when charts, layout, or scanned content matter.
 
-For documents, `Scenario.from_pdf("report.pdf")` and `Scenario.from_docx("report.docx")` extract text into one Scenario. `ScenarioList.from_source("pdf", "report.pdf")` extracts one scenario per PDF page. The [PDF text examples](/en/latest/scenarios#pdf-text) show the resulting fields, page filtering, and how to run a question over the pages.
+`Scenario.from_docx("report.docx")` extracts Word document text into one Scenario.
+For PDF text, use an external PDF library and construct Scenario or ScenarioList
+objects from the extracted output. The built-in PDF extraction helpers and PDF
+sources have been removed. The [PDF migration examples](/en/latest/scenarios#pdf-text)
+show page text, combined text, and how to ask questions about the pages.
 
 To send the actual file to a model, use `Scenario.from_file(path, field_name="document")` or put a FileStore in a Scenario. See the worked examples for [whole PDFs](/en/latest/scenarios#pdf-attachments), [images](/en/latest/scenarios#images), [video](/en/latest/scenarios#video), and [audio](/en/latest/scenarios#audio). For scanned pages and visual analysis, [render PDF pages as images](/en/latest/scenarios#pdf-page-images).
 

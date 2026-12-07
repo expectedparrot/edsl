@@ -1,0 +1,15 @@
+# Qualtrics survey migration and QSF import
+
+## When you have a working test URL
+
+Read the migration package's workflow with `ep skills guide Zugunruhe`. After installation, start a capture with `zugunruhe inspect '<test-url>' --output captures/pilot`, then use `zugunruhe next -C captures/pilot` to inspect the recommended next step. Use a disposable test link because navigating a hosted survey can record responses. Check the capture's traversal status and review inferred branches against the original questionnaire.
+
+## When you have an exported .qsf file
+
+Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
+
+1. Inventory the questions, blocks and survey flow in `SurveyElements`. Follow the block and flow references for presentation order. For each question, record its `QuestionID`, `DataExportTag`, wording and selector. Use `ChoiceOrder` for display order and retain any recodes separately for reporting.
+2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.
+3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
+
+Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.

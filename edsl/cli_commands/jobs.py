@@ -3,35 +3,146 @@
 from __future__ import annotations
 
 import json
+import shlex
 import time
 from pathlib import Path
+from .job_receipts import audit_receipts, same_receipt
 
 import click
 
 from edsl.cli_shared import (
+    EXIT_ERROR,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
     jsonable,
+    load_any_object,
     load_git_object,
     load_openable_json,
     output,
     raw_output_written,
     save_edsl_object,
+    save_new_edsl_object,
     save_results,
 )
 
 
+JOB_COMPONENTS = {
+    "survey": "survey",
+    "agent_list": "agents",
+    "scenario_list": "scenarios",
+    "model_list": "models",
+}
+
+
+def scenario_field_warnings(job):
+    """Report scenario columns without a direct reference in authored survey templates."""
+    fields = job.scenarios.parameters
+    if not fields or not job.survey.questions:
+        return []
+    from jinja2 import TemplateError
+    from edsl.workflows.visibility import template_references
+
+    unused = set(fields)
+    for item in job.survey.recombined_questions_and_instructions():
+        if getattr(item, "question_type", None) == "functional":
+            return []  # Python code can read arbitrary scenario keys.
+        try:
+            for path in template_references(item.to_dict(add_edsl_version=False)):
+                if path[0] == "scenario":
+                    # Whole-scenario, dynamic-key and mapping-method access may
+                    # consume any field. Static analysis cannot rule fields out.
+                    if (
+                        len(path) == 1
+                        or not isinstance(path[1], str)
+                        or path[1] in vars(dict)
+                    ):
+                        return []
+                    unused.discard(path[1])
+                else:
+                    unused.discard(path[0])
+        except TemplateError:
+            return []  # A diagnostic must not prevent saving a supported survey.
+    if not unused:
+        return []
+    return [{
+        "code": "UNREFERENCED_SCENARIO_FIELDS",
+        "fields": sorted(unused),
+        "message": (
+            "These scenario fields have no direct reference in the survey's question "
+            "or instruction templates. Keeping fields for routing or analysis can be "
+            "intentional. Pipe any details respondents should see into the relevant "
+            "question. For simulated respondent profiles, consider an AgentList. "
+            "Check an assigned interview with ep jobs preview-prompt JOBS_FILE QUESTION_NAME."
+        ),
+    }]
+
+
+def _verify_results_receipt(job_uuid, supplied, status):
+    """Check a supplied receipt against the job record before returning or saving data."""
+    issued = status.get("results_uuid")
+    details = [
+        {
+            "job_uuid": job_uuid,
+            "supplied_results_uuid": supplied,
+            "published_results_uuid": issued,
+            "status": status.get("status"),
+        }
+    ]
+    if not issued:
+        error(
+            "RESULTS_NOT_AVAILABLE",
+            f"Job {job_uuid} has no published Results receipt.",
+            suggestion=f"Check its status with ep jobs status {shlex.quote(job_uuid)}.",
+            details=details,
+            exit_code=EXIT_NOT_FOUND,
+        )
+    if not same_receipt(issued, supplied):
+        error(
+            "RESULTS_RECEIPT_MISMATCH",
+            f"Job {job_uuid} published Results {issued}. The supplied receipt is {supplied}.",
+            suggestion="Check the job and Results IDs on the handoff before filing these answers.",
+            details=details,
+            exit_code=EXIT_VALIDATION,
+        )
+
+
 def register(jobs_group: click.Group) -> None:
+    jobs_group.add_command(audit_receipts)
+    from . import job_prompt_preview
+    from .job_test_case import test_case
+    from .job_assignment_comparison import compare_assignments
+    from .job_variants import variants
+
+    jobs_group.add_command(variants)
+    jobs_group.add_command(compare_assignments)
+    job_prompt_preview.register(jobs_group)
+    jobs_group.add_command(test_case)
+
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")
-    @click.option("--agents", "agents_path", default=None, type=click.Path(exists=True), help="AgentList object package/file.")
+    @click.option("--agents", "--personas", "agents_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList package/file.")
     @click.option("--scenarios", "scenarios_path", default=None, type=click.Path(exists=True), help="ScenarioList object package/file.")
     @click.option("--models", "models_path", default=None, type=click.Path(exists=True), help="ModelList object package/file.")
     @click.option("--output", "-o", "output_path", required=True, help="Output Jobs .ep package or serialized file.")
-    def jobs_build(survey_path, agents_path, scenarios_path, models_path, output_path):
+    @click.option(
+        "--pair-agents-scenarios", "--pair-personas-scenarios", is_flag=True,
+        help="Pair agent and scenario rows by position. Supply equal lengths in matching order. Each pair uses every selected model.",
+    )
+    @click.option(
+        "--match-agents-scenarios", "--match-personas-scenarios", nargs=2, multiple=True, metavar="AGENT_FIELD SCENARIO_FIELD",
+        help="Match a scenario field to an agent trait or agent.name. Repeat for compound keys: all pairs must match the same agent. Each assigned scenario uses every model.",
+    )
+    @click.option(
+        "--expect-interviews", type=click.IntRange(min=0),
+        help="Require this many planned interviews per iteration before saving.",
+    )
+    def jobs_build(
+        survey_path, agents_path, scenarios_path, models_path, output_path,
+        pair_agents_scenarios, match_agents_scenarios, expect_interviews,
+    ):
         """Build a Jobs object from saved EDSL object packages/files.
 
         \b
@@ -40,14 +151,18 @@ def register(jobs_group: click.Group) -> None:
           ep jobs build --survey survey.ep --agents agents.ep --output jobs.ep
           ep jobs build --survey survey.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
           ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
+          ep jobs build --survey survey.ep --agents reviewers.ep --scenarios claims.ep --match-agents-scenarios desk_code assigned_desk --output jobs.ep
           ep jobs build --survey survey.json --agents agents.json --models models.json --output jobs.json
 
         \b
         Next:
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
+          ep jobs preview-prompt jobs.ep QUESTION_NAME
           ep jobs cost jobs.ep
         """
+        if pair_agents_scenarios and match_agents_scenarios:
+            error("USAGE_ERROR", "Choose one assignment method: --pair-agents-scenarios or --match-agents-scenarios.", exit_code=EXIT_USAGE)
         try:
             from edsl.agents import AgentList
             from edsl.jobs import Jobs
@@ -74,19 +189,48 @@ def register(jobs_group: click.Group) -> None:
                 if len(models) > 0:
                     job = job.by(models)
 
+            if pair_agents_scenarios:
+                if not agents or not scenarios or len(agents) != len(scenarios):
+                    error(
+                        "VALIDATION_ERROR",
+                        "Pairing requires nonempty --agents and --scenarios lists of equal length.",
+                        suggestion="Align the two inputs in respondent order before pairing.",
+                        exit_code=EXIT_VALIDATION,
+                    )
+                job.zip_assign()
+            match_summary = {}
+            if match_agents_scenarios:
+                from .job_matching import match_scenario_owners
+
+                match_summary["matching"] = match_scenario_owners(job, match_agents_scenarios)
+            plan = job.assignment_summary()
+            if expect_interviews is not None and expect_interviews != plan["interviews_per_iteration"]:
+                error(
+                    "INTERVIEW_COUNT_MISMATCH",
+                    f"Expected {expect_interviews} interviews per iteration, but this job plans {len(job)}.",
+                    suggestion=(
+                        "Each matched scenario is scheduled once per model. Check the scenario and model counts."
+                        if match_agents_scenarios else
+                        "Check component counts. For aligned rows use --pair-agents-scenarios. For designated owners use --match-agents-scenarios AGENT_FIELD SCENARIO_FIELD."
+                    ),
+                    details=[{**plan, **match_summary}], exit_code=EXIT_VALIDATION,
+                )
             saved = save_edsl_object(job, output_path, object_type="Jobs")
             if raw_output_written(saved):
                 return
             output(
                 {
                     "object_type": "Jobs",
+                    **plan,
+                    **match_summary,
                     "question_count": len(survey.questions),
                     "question_names": list(survey.question_names),
                     "agent_count": len(agents) if agents is not None else 0,
                     "scenario_count": len(scenarios) if scenarios is not None else 0,
                     "model_count": len(models) if models is not None else 0,
                     "saved": saved,
-                }
+                },
+                warnings=scenario_field_warnings(job),
             )
         except SystemExit:
             raise
@@ -97,6 +241,86 @@ def register(jobs_group: click.Group) -> None:
                 suggestion="Check that inputs are the expected Survey, AgentList, ScenarioList, and ModelList objects.",
                 exit_code=EXIT_USAGE,
             )
+
+    local_file = click.Path(exists=True, dir_okay=False)
+
+    @jobs_group.command("extract")
+    @click.argument("path", type=local_file)
+    @click.argument("component", type=click.Choice([*JOB_COMPONENTS.values(), "personas"]))
+    @click.option("--output", "-o", "destination", required=True, type=click.Path(dir_okay=False),
+                  help="New .ep, .json, or .json.gz file, or - for raw JSON.")
+    @click.option("--ref", help="Read a specific revision of a local .ep job.")
+    def extract_component(path, component, destination, ref):
+        """Save the job's complete survey, roster, scenarios or model list for reuse."""
+        from edsl import Jobs
+
+        try:
+            job = load_any_object(path, preview=True, ref=ref)
+            if not isinstance(job, Jobs):
+                error("UNSUPPORTED_OBJECT", f"Expected Jobs, got {type(job).__name__}.",
+                      suggestion="Pass the saved Jobs file containing the component.", exit_code=EXIT_USAGE)
+            if component == "personas":
+                component = "agents"
+            saved = save_new_edsl_object(getattr(job, component), destination)
+            if not raw_output_written(saved):
+                output({"source": path, "component": component, "saved": saved})
+        except Exception as exc:
+            error("JOBS_EXTRACT_ERROR", str(exc), exit_code=EXIT_ERROR)
+
+    @jobs_group.command("edit")
+    @click.argument("path", type=local_file)
+    @click.option("--survey", type=local_file, help="Replace the survey from a local file.")
+    @click.option("--agents", "--personas", type=local_file, help="Replace the entire respondent list.")
+    @click.option("--scenarios", type=local_file, help="Replace the entire scenario list.")
+    @click.option("--models", type=local_file, help="Replace the entire model list.")
+    @click.option("--output", "-o", "destination", type=click.Path(dir_okay=False), help="Defaults to the input file.")
+    @click.option("--cross-models", is_flag=True, help="Use each replacement model once per distinct assigned agent/scenario pair, in first-seen pair order.")
+    def edit_job(path, survey, agents, scenarios, models, destination, cross_models):
+        """Replace components of a saved job locally without running it."""
+        from edsl import AgentList, Jobs, ModelList, ScenarioList, Survey
+
+        components = (
+            ("survey", survey, Survey), ("agents", agents, AgentList),
+            ("scenarios", scenarios, ScenarioList), ("models", models, ModelList),
+        )
+        if cross_models and (not models or agents or scenarios):
+            error("USAGE_ERROR", "--cross-models requires --models and the existing agents and scenarios.", exit_code=EXIT_USAGE)
+        if not any(source for _, source, _ in components):
+            error("USAGE_ERROR", "Supply at least one component to replace.", exit_code=EXIT_USAGE)
+        try:
+            job = load_any_object(path, preview=True)
+            if not isinstance(job, Jobs):
+                raise ValueError(f"Expected Jobs, got {type(job).__name__}.")
+            changed = []
+            for name, source, expected in components:
+                if source is None:
+                    continue
+                component = load_any_object(source, preview=True)
+                if not isinstance(component, expected):
+                    raise ValueError(f"--{name} requires {expected.__name__}, got {type(component).__name__}.")
+                if name == "models" and cross_models:
+                    job.cross_models_with_assigned_pairs(component)
+                elif (name == "models" and len(component) != len(job.models)
+                      and job.assignment_summary()["assignment_mode"] in ("explicit", "zip")):
+                    error(
+                        "VALIDATION_ERROR", "Changing the panel size requires a new interview assignment.",
+                        suggestion="Add --cross-models to use each model once per existing agent/scenario pair. For model-specific assignments, build a new assignment plan.",
+                        exit_code=EXIT_VALIDATION,
+                    )
+                else:
+                    setattr(job, name, component)
+                changed.append(name)
+            if job.treatment_assignment is not None:
+                job.set_treatment_assignment(job.treatment_assignment)
+            summary = job.assignment_summary()
+            saved = save_edsl_object(job, destination or path, sync_coop=False)
+            if not raw_output_written(saved):
+                output(
+                    {"object_type": "Jobs", "replaced": changed, "saved": saved, **summary},
+                    warnings=scenario_field_warnings(job),
+                )
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     @jobs_group.command("set-treatment-assignment")
     @click.argument("jobs_path", type=click.Path(exists=True))
@@ -208,12 +432,12 @@ def register(jobs_group: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
-    @jobs_group.command("status")
+    @jobs_group.command("status", short_help="Check job status or verify a job and Results receipt.")
     @click.argument("job_uuid", required=False)
-    @click.option("--results", "results_uuid", default=None, help="Results UUID associated with the job.")
+    @click.option("--results", "results_uuid", default=None, help="Look up a job by Results UUID. With JOB_UUID, verify the pair.")
     @click.option("--include_json", is_flag=True, default=False, help="Include serialized job JSON when available.")
     def jobs_status(job_uuid, results_uuid, include_json):
-        """Get remote job status."""
+        """Get remote job status. Supply both IDs to verify that the job published that Results receipt."""
         if not job_uuid and not results_uuid:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
@@ -221,10 +445,16 @@ def register(jobs_group: click.Group) -> None:
 
             result = Coop().new_remote_inference_get(
                 job_uuid=job_uuid,
-                results_uuid=results_uuid,
+                results_uuid=None if job_uuid else results_uuid,
                 include_json_string=include_json,
             )
-            output(jsonable(result))
+            if job_uuid and results_uuid:
+                _verify_results_receipt(job_uuid, results_uuid, result)
+            data = jsonable(result)
+            commands = _job_recovery_commands(job_uuid or result.get("job_uuid"), result)
+            if commands:
+                data["commands"] = commands
+            output(data)
         except SystemExit:
             raise
         except Exception as e:
@@ -235,12 +465,16 @@ def register(jobs_group: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
-    @jobs_group.command("results")
+    @jobs_group.command("results", short_help="Fetch answers by ID or verify a job and receipt before saving.")
     @click.argument("job_uuid", required=False)
-    @click.option("--results", "results_uuid", default=None, help="Results UUID to fetch directly.")
+    @click.option("--results", "results_uuid", default=None, help="Fetch this receipt directly, or verify it against JOB_UUID before saving.")
     @click.option("--output", "-o", "output_path", default=None, help="Save Results to a JSON file or .ep package.")
     def jobs_results(job_uuid, results_uuid, output_path):
-        """Fetch results for a completed remote job."""
+        """Fetch saved answers from a published Results object or the finished job runner.
+
+        With JOB_UUID and --results together, verify the receipt before downloading
+        or saving. A mismatched receipt returns RESULTS_RECEIPT_MISMATCH.
+        """
         if not job_uuid and not results_uuid:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
@@ -248,19 +482,30 @@ def register(jobs_group: click.Group) -> None:
 
             coop = Coop()
             status = None
-            if not results_uuid:
+            if job_uuid:
                 status = coop.new_remote_inference_get(job_uuid=job_uuid)
+                if results_uuid:
+                    _verify_results_receipt(job_uuid, results_uuid, status)
                 results_uuid = status.get("results_uuid")
-                if not results_uuid:
+                if not results_uuid and not _runner_ready(status):
+                    job_status = str(status.get("status") or "unknown").lower()
+                    if job_status in {"failed", "partial_failed", "partially_failed"}:
+                        suggestion = f"Read the error report with ep jobs errors {shlex.quote(job_uuid)} --output error.md."
+                    else:
+                        suggestion = f"Check the job with ep jobs status {shlex.quote(job_uuid)}."
                     error(
                         "RESULTS_NOT_AVAILABLE",
-                        f"No results UUID is available for job: {job_uuid}",
-                        suggestion="Use 'ep jobs status <job_uuid>' to check whether the job has completed.",
+                        f"No Results object is available for job {job_uuid} (status: {job_status}).",
+                        suggestion=suggestion,
                         exit_code=EXIT_NOT_FOUND,
                     )
 
-            results_obj = coop.pull(results_uuid, expected_object_type="results")
+            if results_uuid:
+                results_obj = coop.pull(results_uuid, expected_object_type="results")
+            else:
+                results_obj, results_uuid = _recover_runner_results(coop, job_uuid)
             data = {
+                "result_source": "published" if results_uuid else "runner",
                 "job_uuid": job_uuid,
                 "results_uuid": results_uuid,
                 "status": status.get("status") if status else None,
@@ -268,12 +513,21 @@ def register(jobs_group: click.Group) -> None:
             }
             if status is not None:
                 data["cost_reconciliation"] = results_obj.reconcile_job_cost(status, notify=False)
+            else:
+                data["commands"] = {"status": shlex.join(["ep", "jobs", "status", "--results", results_uuid])}
             if output_path:
                 data["saved"] = save_results(results_obj, output_path)
                 if raw_output_written(data["saved"]):
                     return
             reconciliation = data.get("cost_reconciliation", {})
-            output(data, warnings=[reconciliation["message"]] if reconciliation.get("status") == "mismatch" else [])
+            warnings = [reconciliation["message"]] if reconciliation.get("status") == "mismatch" else []
+            if str(data["status"]).lower() in {"partial_failed", "partially_failed"}:
+                warnings.append({
+                    "code": "REMOTE_PARTIAL_RESULTS",
+                    "message": "Coopr reported a partially failed job. Check the error report before interpreting these rows.",
+                })
+                data["commands"] = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+            output(data, warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
@@ -310,6 +564,8 @@ def register(jobs_group: click.Group) -> None:
             if error_format == "json":
                 task_history = Coop().get_error_report_task_history(job_uuid)
                 data = {**task_history, "saved_to": None}
+                if task_history.get("has_task_history") is False:
+                    data["commands"] = {"markdown": f"ep jobs errors {shlex.quote(job_uuid)}"}
                 if output_path:
                     path = Path(output_path)
                     path.write_text(
@@ -525,6 +781,91 @@ def _load_json_object_or_file(value: str) -> dict:
     return data
 
 
+def _runner_ready(status):
+    return (
+        str(status.get("status")).lower()
+        in {"completed", "partial_failed", "partially_failed"}
+        and (status.get("latest_job_run_details") or {}).get("results_available")
+        is True
+    )
+
+
+def _recover_runner_results(coop, job_uuid):
+    from edsl.jobs.runner_results import fetch_runner_results
+    from edsl.surveys import Survey
+
+    # The submitted questionnaire is needed even for questions skipped by every interview.
+    record = coop.new_remote_inference_get(job_uuid=job_uuid, include_json_string=True)
+    if record.get("results_uuid"):
+        # Publication may have finished between the two requests.
+        receipt = record["results_uuid"]
+        return coop.pull(receipt, expected_object_type="results"), receipt
+    job_data = record.get("job_json_string")
+    try:
+        job = json.loads(job_data) if isinstance(job_data, str) else job_data
+        survey = Survey.from_dict(job["survey"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(
+            "Could not recover the submitted questionnaire for these runner results. "
+            "Retry the job lookup when the saved job or published Results is available."
+        ) from exc
+    results = fetch_runner_results(coop, job_uuid, survey)
+    details = (record.get("latest_job_run_details") or {}).get("interview_details") or {}
+    completed = details.get("completed_interviews")
+    if (
+        record.get("status") == "completed"
+        and isinstance(completed, int)
+        and len(results) < completed
+    ):
+        raise ValueError(
+            f"The runner returned {len(results)} interviews, but the job reports "
+            f"{completed} completed. Retry when all results are available."
+        )
+    results.job_uuid = job_uuid
+    return results, None
+
+
+def _job_recovery_commands(job_uuid, status, output_path=None):
+    if not job_uuid:
+        return {}
+    if (
+        str(status.get("status")).lower() == "completed"
+        and not status.get("results_uuid")
+        and _runner_ready(status)
+    ):
+        return {
+            "results": shlex.join(
+                [
+                    "ep",
+                    "jobs",
+                    "results",
+                    job_uuid,
+                    "--output",
+                    output_path or "results.ep",
+                ]
+            )
+        }
+    if str(status.get("status")).lower() not in {
+        "failed",
+        "partial_failed",
+        "partially_failed",
+    }:
+        return {}
+    commands = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
+    if status.get("results_uuid") or _runner_ready(status):
+        commands["results"] = shlex.join(
+            [
+                "ep",
+                "jobs",
+                "results",
+                job_uuid,
+                "--output",
+                output_path or "partial-results.ep",
+            ]
+        )
+    return commands
+
+
 def _wait_for_remote_job(
     job_uuid: str,
     poll_interval: float,
@@ -532,6 +873,9 @@ def _wait_for_remote_job(
     output_path: str | None,
 ) -> dict:
     from edsl.coop import Coop
+
+    if not job_uuid:
+        error("RUN_ERROR", "Background job did not return a job UUID.", exit_code=EXIT_ERROR)
 
     coop = Coop()
     terminal_statuses = {
@@ -581,7 +925,19 @@ def _wait_for_remote_job(
             data["saved"] = save_results(results_obj, output_path)
             if raw_output_written(data["saved"]):
                 return data
-    elif normalized_status in {"failed", "partial_failed", "partially_failed"}:
-        data["commands"] = {"errors": f"ep jobs errors {job_uuid} --output error.md"}
+    elif (
+        normalized_status == "completed" and output_path and _runner_ready(status_data)
+    ):
+        obj, receipt = _recover_runner_results(coop, job_uuid)
+        data.update(
+            result_source="published" if receipt else "runner",
+            results_uuid=receipt,
+            result_count=len(obj),
+            saved=save_results(obj, output_path),
+        )
+    elif commands := _job_recovery_commands(job_uuid, status_data, output_path):
+        data["commands"] = commands
+        if results_uuid:
+            data["results_uuid"] = results_uuid
 
     return data

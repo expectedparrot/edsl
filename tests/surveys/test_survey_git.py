@@ -742,3 +742,34 @@ def test_survey_git_push_and_pull_with_remote(tmp_path):
 
     assert pull_info["status"] == "ok"
     assert second == updated
+
+
+def test_survey_html_overview_receives_the_interview_guide(tmp_path):
+    from edsl.questions.question_interview import QuestionInterview
+
+    guide = "Ask about the trip.\nThen ask about <cost>."
+    survey = Survey([
+        QuestionInterview(
+            question_name="trip", question_text="Describe your last trip.",
+            interview_guide=guide, max_turns=4,
+        ),
+        QuestionFreeText(question_name="end", question_text="Anything else?"),
+    ])
+    path = tmp_path / "trip.ep"
+    survey.git.save(path)
+
+    html_path = tmp_path / "survey.html"
+    Survey.git.open(path).html(filename=str(html_path))
+    html = html_path.read_text(encoding="utf-8")
+
+    # The drawer renders from the embedded DATA; check the values it receives.
+    start = html.index("const DATA = ") + len("const DATA = ")
+    data, _ = json.JSONDecoder().raw_decode(html, start)
+    trip, end = data["questions"]
+    assert (trip["type"], trip["raw"]["interview_guide"], trip["raw"]["max_turns"]) == (
+        "interview", guide, 4,
+    )
+    assert "interview_guide" not in end["raw"] and "max_turns" not in end["raw"]
+    assert 'question.type === "interview" && question.raw?.interview_guide' in html
+    assert '<div class="drawer-guide">${escapeHtml(question.raw.interview_guide)}</div>' in html
+    assert "<span>Max turns</span><strong>${escapeHtml(question.raw.max_turns)}</strong>" in html

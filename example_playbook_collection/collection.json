@@ -1,0 +1,311 @@
+{
+  "name": "Research Agent",
+  "purpose": "Research methods and playbooks for the EDSL research agent.",
+  "items": [
+    {
+      "alias": "message-copy-pretest",
+      "title": "Pretest two messages before choosing copy",
+      "description": "Pretest competing headlines, email subject lines, or ad copy. Compare unaided takeaways, intended action, and promises readers infer before fielding a variant.",
+      "file": "playbooks/message-copy-pretest.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-message-testing"
+      ]
+    },
+    {
+      "alias": "concept-screening",
+      "title": "Screen product concepts",
+      "description": "Screen already-written product or service concepts. Check what the audience understands, then compare appeal and barriers to adoption across comparable concept cards.",
+      "file": "playbooks/concept-screening.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-concept-testing"
+      ]
+    },
+    {
+      "alias": "instrument-pretest",
+      "title": "Find where a survey breaks down",
+      "description": "Review an existing questionnaire for interpretation, missing response options, burden, and broken paths before fielding it.",
+      "file": "playbooks/instrument-pretest.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-instrument-pretesting"
+      ]
+    },
+    {
+      "alias": "interview-guide",
+      "title": "Design a semi-structured interview",
+      "description": "Turn a research question into a guide with neutral openings, optional probes, and an ending that fits the time available.",
+      "file": "playbooks/interview-guide.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-interview-design",
+        "methods-ai-interview"
+      ]
+    },
+    {
+      "alias": "conjoint-tradeoffs",
+      "title": "Estimate trade-offs from repeated choices",
+      "description": "Estimate trade-offs among product features from repeated choices between profiles whose attributes vary independently, such as price, speed, and tracking.",
+      "file": "playbooks/conjoint-tradeoffs.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-conjoint"
+      ]
+    },
+    {
+      "alias": "bundle-pricing",
+      "title": "Compare prices for complete bundles",
+      "description": "Choose prices for already-defined tiers using willingness to pay for whole bundles, a no-purchase option, segment sizes, and switching between plans.",
+      "file": "playbooks/bundle-pricing.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-price-tiering"
+      ]
+    },
+    {
+      "alias": "usability-study",
+      "title": "Observe people attempting an interface task",
+      "description": "Design a task-based usability test with observable success, recorded friction, and a way to verify fixes.",
+      "file": "playbooks/usability-study.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-ux-testing"
+      ]
+    },
+    {
+      "alias": "slide-comprehension",
+      "title": "Check what an audience takes away from slides",
+      "description": "Find slides whose intended takeaway or visual evidence is hard for an audience to understand.",
+      "file": "playbooks/slide-comprehension.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": [
+        "research-slide-feedback"
+      ]
+    },
+    {
+      "alias": "thematic-coding",
+      "title": "Code themes in short survey answers",
+      "description": "Discover recurring reasons in a column of short answers, develop the categories, then count respondents mentioning each theme. Useful when the labels are still open.",
+      "file": "playbooks/thematic-coding.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "methods-thematic-analysis"
+      ]
+    },
+    {
+      "alias": "qualitative-corpus",
+      "title": "Trace qualitative claims back to passages",
+      "description": "Interpret full interviews, field notes, or documents in context. Trace each claim to a locatable passage and examine cases that challenge the interpretation.",
+      "file": "playbooks/qualitative-corpus.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "research-qualitative-data-analysis"
+      ]
+    },
+    {
+      "alias": "labeling-a-dataset",
+      "title": "Design and audit a row-labeling study",
+      "description": "Apply predefined labels to rows such as tickets or documents. Test the rubric on ambiguous cases and evaluate agreement or error against held-back labels.",
+      "file": "playbooks/labeling-a-dataset.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "research-data-labeling"
+      ]
+    },
+    {
+      "alias": "opinion-segments",
+      "title": "Explore groups of opinion profiles",
+      "description": "Look for recurring patterns across a battery of ratings and check whether the apparent groups are stable.",
+      "file": "playbooks/opinion-segments.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "methods-opinion-clustering"
+      ]
+    },
+    {
+      "alias": "simulation-validation",
+      "title": "Compare simulated answers with human evidence",
+      "description": "Compare simulated and observed human responses on matched questions. Assess aggregate and subgroup discrepancies, repeated language, and claims the available evidence can support.",
+      "file": "playbooks/simulation-validation.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "methods-response-validation",
+        "free-text-homogeneity"
+      ]
+    },
+    {
+      "alias": "individual-digital-twins",
+      "title": "Evaluate respondent-level digital twins",
+      "description": "Predict held-out answers for the same people using their earlier survey answers. A stable, pseudonymous ID can link a person’s responses across questions.",
+      "file": "playbooks/individual-digital-twins.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "research-digital-twins",
+        "methods-persona-calibration"
+      ]
+    },
+    {
+      "alias": "population-from-marginals",
+      "title": "Construct a synthetic population from aggregate targets",
+      "description": "Build a weighted synthetic panel from population totals, proportions, or crosstabs when respondent-level records are unavailable. Check which joint patterns the tables leave unknown.",
+      "file": "playbooks/population-from-marginals.md",
+      "group": "Analyze responses and validate simulations",
+      "macaw_skills": [
+        "research-marginal-twins",
+        "methods-calibrating-agents"
+      ]
+    },
+    {
+      "alias": "competing-hypotheses",
+      "title": "Compare explanations against diagnostic evidence",
+      "description": "Use an evidence-by-hypothesis matrix to compare rival explanations and identify evidence that would change the conclusion.",
+      "file": "playbooks/competing-hypotheses.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-competing-hypotheses"
+      ]
+    },
+    {
+      "alias": "premortem",
+      "title": "Run a prospective failure review",
+      "description": "Imagine a specific plan has failed, identify causal paths, and turn preventable failures into actions with owners.",
+      "file": "playbooks/premortem.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-premortem"
+      ]
+    },
+    {
+      "alias": "strategic-scenarios",
+      "title": "Stress-test a decision across plausible futures",
+      "description": "Stress-test one strategy across plausible external futures. Identify actions that remain useful across scenarios and signals that would trigger a change.",
+      "file": "playbooks/strategic-scenarios.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-scenario-planning"
+      ]
+    },
+    {
+      "alias": "event-forecast",
+      "title": "Forecast a resolvable event",
+      "description": "Estimate the probability of a future event with a deadline, a resolution rule, and a record of revisions.",
+      "file": "playbooks/event-forecast.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-forecasting"
+      ]
+    },
+    {
+      "alias": "numerical-estimate",
+      "title": "Estimate an uncertain quantity",
+      "description": "Estimate an amount, count, or duration by decomposing it into quantities with units and uncertainty.",
+      "file": "playbooks/numerical-estimate.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-estimation"
+      ]
+    },
+    {
+      "alias": "weighted-decision",
+      "title": "Compare fixed options on explicit criteria",
+      "description": "Help a decision owner compare a fixed shortlist when several objectives matter and trade-offs could change the choice.",
+      "file": "playbooks/weighted-decision.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": [
+        "research-decision-support"
+      ]
+    },
+    {
+      "alias": "choosing-a-voting-rule",
+      "title": "Design and compare a collective vote",
+      "description": "Choose a ballot format and vote-counting rule for a group decision and explain how the result follows from the ballots.",
+      "file": "playbooks/choosing-a-voting-rule.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": [
+        "research-voting"
+      ]
+    },
+    {
+      "alias": "matching-with-preferences",
+      "title": "Assign participants to scarce places",
+      "description": "Choose a matching mechanism for preferences, priorities, capacities, and eligibility constraints.",
+      "file": "playbooks/matching-with-preferences.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": [
+        "research-matching"
+      ]
+    },
+    {
+      "alias": "fair-division",
+      "title": "Allocate assets or costs under a fairness criterion",
+      "description": "Design an allocation when participants value items or bear costs differently and need an explicit fairness guarantee.",
+      "file": "playbooks/fair-division.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": [
+        "research-fair-division"
+      ]
+    },
+    {
+      "alias": "literature-synthesis",
+      "title": "Synthesize evidence for a research decision",
+      "description": "Turn a body of research into a traceable answer with a search scope, evidence appraisal, and unresolved questions.",
+      "file": "playbooks/literature-synthesis.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": [
+        "research-literature-review"
+      ]
+    },
+    {
+      "alias": "research-agent-manuscript-review",
+      "title": "Review a manuscript against its evidence",
+      "description": "Produce a referee-style review in which substantive concerns can be traced to a particular claim, table, or passage.",
+      "file": "playbooks/research-agent-manuscript-review.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": [
+        "research-referee-report"
+      ]
+    },
+    {
+      "alias": "product-design-space",
+      "title": "Generate viable product configurations",
+      "description": "Generate feasible combinations of product design choices when there is no fixed shortlist yet. Surface constraints, competing objectives, and which prototypes to test.",
+      "file": "playbooks/product-design-space.md",
+      "group": "Explore products, conversations, and model behavior",
+      "macaw_skills": [
+        "research-product-design"
+      ]
+    },
+    {
+      "alias": "simulated-negotiations",
+      "title": "Compare outcomes of simulated conversations",
+      "description": "Design independent conversations with private information, explicit outcomes, and a way to analyze failed negotiations.",
+      "file": "playbooks/simulated-negotiations.md",
+      "group": "Explore products, conversations, and model behavior",
+      "macaw_skills": [
+        "research-conversation"
+      ]
+    },
+    {
+      "alias": "social-simulation",
+      "title": "Test mechanisms in a simulated social setting",
+      "description": "Design a multi-agent experiment where actions change the shared setting and affect what later participants can do.",
+      "file": "playbooks/social-simulation.md",
+      "group": "Explore products, conversations, and model behavior",
+      "macaw_skills": [
+        "research-social-simulation",
+        "methods-simulation-analysis"
+      ]
+    },
+    {
+      "alias": "ai-answer-visibility",
+      "title": "Measure mentions in model answers",
+      "description": "Track mentions or recommendations of an organization across a defined panel of prompts, models, and dates.",
+      "file": "playbooks/ai-answer-visibility.md",
+      "group": "Explore products, conversations, and model behavior",
+      "macaw_skills": [
+        "research-ai-visibility"
+      ]
+    }
+  ]
+}

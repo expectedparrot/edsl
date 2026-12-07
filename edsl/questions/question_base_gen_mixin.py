@@ -5,7 +5,12 @@ import random
 from typing import Optional, List, Callable, TYPE_CHECKING, Union
 from jinja2 import Environment, meta
 from jinja2.exceptions import SecurityError
-from ..utilities.jinja import make_environment, make_native_environment, require_sandbox
+from .._persona_aliases import add_persona_alias
+from ..utilities.jinja import (
+    make_environment,
+    make_native_environment,
+    require_sandbox,
+)
 
 if TYPE_CHECKING:
     from .question_base import QuestionBase
@@ -31,7 +36,8 @@ class TemplateRenderer:
             require_sandbox(jinja_env) if jinja_env is not None else make_environment()
         )
 
-    def has_jinja_syntax(self, template_str: str) -> bool:
+    @staticmethod
+    def has_jinja_syntax(template_str: str) -> bool:
         """Check if the template string contains any Jinja2 syntax.
 
         Args:
@@ -88,6 +94,11 @@ class TemplateRenderer:
             # Render at least once if there's any Jinja2 syntax, then continue while there are unrendered variables
             should_render = self.has_jinja_syntax(result)
 
+            if not should_render:
+                return result
+            from ..utilities.verbatim import CONTEXT_KEY, VerbatimFragments
+
+            fragments = VerbatimFragments()
             while should_render:
                 if nesting_count >= self.max_nesting:
                     raise exception_class(
@@ -96,7 +107,7 @@ class TemplateRenderer:
                     )
 
                 template = self.jinja_env.from_string(result)
-                new_result = template.render(replacement_dict)
+                new_result = template.render(replacement_dict, **{CONTEXT_KEY: fragments})
                 if new_result == result:  # Break if no changes made
                     break
                 result = new_result
@@ -105,7 +116,7 @@ class TemplateRenderer:
                 # After first render, only continue if there are unrendered variables
                 should_render = self.has_unrendered_variables(result)
 
-            return result
+            return fragments.restore(result)
         except SecurityError:
             raise
         except exception_class:  # type: ignore[misc]
@@ -441,6 +452,7 @@ class QuestionBaseGenMixin:
             if not k.startswith("_")
         }
         strings_only_replacement_dict["scenario"] = scenario_dict_for_template
+        add_persona_alias(strings_only_replacement_dict)
 
         # Create or use provided template renderer
         if template_renderer is None:
@@ -563,7 +575,7 @@ class QuestionBaseGenMixin:
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
         for key, value in d.items():
-            if key in exclude_components:
+            if key in exclude_components or key == "permissive":
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():

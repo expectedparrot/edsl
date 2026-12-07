@@ -171,7 +171,7 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
                 self.data.append(item)
         else:
             for item in data or []:
-                self.data.append(item)
+                self.data.append(self._scenario_row(item))
         self.codebook = codebook or {}
         self._transformer = ScenarioListTransformer(self)
         self._joiner = ScenarioListJoiner(self)
@@ -346,9 +346,17 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
             return self.__class__(list(self.data[index]), self.codebook.copy())
         return self.data[index]
 
+    @staticmethod
+    def _scenario_row(value):
+        """Accept ordinary record dictionaries alongside existing Scenario instances."""
+        return Scenario(value) if isinstance(value, dict) else value
+
     def __setitem__(self, index, value):
         """Set item at index."""
-        self.data[index] = value
+        if isinstance(index, slice):
+            self.data[index] = [self._scenario_row(row) for row in value]
+        else:
+            self.data[index] = self._scenario_row(value)
 
     def __delitem__(self, index):
         """Delete item at index."""
@@ -360,7 +368,7 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
 
     def insert(self, index, value):
         """Insert value at index."""
-        self.data.insert(index, value)
+        self.data.insert(index, self._scenario_row(value))
 
     def at(self, index: int) -> Scenario:
         """Get the scenario at the specified index position.
@@ -540,8 +548,9 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
         self,
         id_vars: Optional[List[str]] = None,
         value_vars: Optional[List[str]] = None,
+        *, var_name: str = "variable", value_name: str = "value",
     ) -> ScenarioList:
-        return self._transformer.unpivot(id_vars, value_vars)
+        return self._transformer.unpivot(id_vars, value_vars, var_name=var_name, value_name=value_name)
 
     @_delegate_doc(ScenarioListTransformer.apply)
     def apply(
@@ -775,8 +784,9 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
         id_vars: Optional[List[str]] = None,
         var_name: str = "variable",
         value_name: str = "value",
+        *, strict: bool = False,
     ) -> ScenarioList:
-        return self._transformer.pivot(id_vars, var_name, value_name)
+        return self._transformer.pivot(id_vars, var_name, value_name, strict=strict)
 
     @_delegate_doc(ScenarioListTransformer.group_by)
     def group_by(
@@ -1729,16 +1739,22 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
     def from_jsonl(cls, source, blob_reader=None):
         """Create a ScenarioList from a JSONL source (file path, string, or iterable).
 
+        Accepts one JSON object per line or the header and rows from ``to_jsonl``.
         If *source* is a file path and a sidecar ``.blobs/`` directory exists
         alongside it, blob references are automatically resolved from there.
         """
         from .serialization.scenario_list_serializer import ScenarioListSerializer, SidecarBlobStore
 
         # Auto-detect sidecar directory for file paths
-        if blob_reader is None and isinstance(source, (str, Path)):
+        if blob_reader is None and (isinstance(source, Path) or (isinstance(source, str) and "\n" not in source)):
             candidate = Path(str(source))
             sidecar_dir = Path(str(candidate) + ".blobs")
-            if sidecar_dir.is_dir():
+            try:
+                has_sidecar = sidecar_dir.is_dir()
+            except OSError:
+                # A single JSON record can be longer than a filesystem path.
+                has_sidecar = False
+            if has_sidecar:
                 blob_reader = SidecarBlobStore(sidecar_dir).read_blob
 
         return ScenarioListSerializer.from_jsonl(source, blob_reader=blob_reader)
@@ -2010,7 +2026,7 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
 
         Args:
             source_type_or_data: Either:
-                - A string specifying the source type ('csv', 'excel', 'pdf', etc.)
+                - A string specifying the source type ('csv', 'excel', 'parquet', etc.)
                   when using explicit mode with additional args
                 - The actual data source (file path, URL, dict, DataFrame, etc.)
                   when using auto-detect mode

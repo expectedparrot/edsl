@@ -311,9 +311,10 @@ Rules define conditional navigation through surveys using Jinja2 template expres
 | Skip a question | `survey.add_skip_rule(question, expression)` |
 | Navigate to question | `survey.add_rule(question, expression, next_question)` |
 | Stop early | `survey.add_stop_rule(question, expression)` |
-| Set priority | `survey.add_rule(q, expr, next_q, priority=1)` |
 | View rules | `survey.show_rules()` |
 | Jump to end | `survey.add_rule(q, expr, EndOfSurvey)` |
+
+The last matching rule added for the same question and phase wins. See [checking survey routes](checking-survey-routes.md) for exclusive conditions and boundary checks.
 
 Expression syntax: `"{{ question_name.answer }} == 'value'"`, `"{{ age.answer }} > 18"`, compound with `and`/`or`.
 
@@ -339,7 +340,7 @@ Memory controls which previous question-answer pairs an agent sees when answerin
 | Piping | `{{ q_name.answer }}` in `question_text` | One or two specific prior answers are needed — **preferred over memory modes** |
 | Targeted | `survey.add_targeted_memory(focal_q, prior_q)` | A specific question needs context from one specific prior question, and piping is impractical |
 | Memory collection | `survey.add_memory_collection(focal_q, [prior_qs])` | A specific question needs context from several specific prior questions |
-| Lagged | `survey.set_lagged_memory(lags=N)` | Rolling conversational context — each question sees only the N most recent exchanges |
+| Lagged | `survey.set_lagged_memory(lags=N)` | Recall answers from the preceding N questions in saved order. Skipped questions do not extend the window. Zero clears the plan. |
 | Full memory | `survey.set_full_memory_mode()` | True interview/dialogue where every prior exchange is genuinely relevant |
 
 **Do not apply `set_full_memory_mode()` as a default.** It increases token cost proportionally to survey length, introduces carry-over bias, and creates unintended order effects. See `references/survey-reference.md` for the full decision guide, cost warnings, and documentation requirements.

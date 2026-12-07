@@ -35,6 +35,44 @@ OpenAI adapters accept reasoning settings, with request formatting depending on 
 
 See [Provider configuration](/en/latest/guides/providers) for selecting services and inspecting parameters, and the [adapter source](https://github.com/expectedparrot/edsl/tree/main/edsl/inference_services) for implementation details. Record effective settings with results and check provider documentation before adopting a model-specific option.
 
+## Persimmon interviews
+
+Persimmon is a conversation model. For a standard question, EDSL sends the question as the opening turn and returns the simulated respondent's next turn as the answer. For `QuestionInterview`, Persimmon generates turns for both the interviewer and respondent; the EDSL `Agent` description supplies the respondent persona. Set `PERSIMMON_API_KEY` in the environment or in `.env`.
+
+```python
+from edsl import Agent, Model, QuestionFreeText, QuestionInterview, Survey
+
+model = Model("persimmon-v0.1", service_name="persimmon")
+respondent = Agent(
+    traits={"life_stage": "busy parent", "shopping_habit": "uses grocery delivery occasionally"},
+    instruction="Answer in character with specific everyday details.",
+)
+
+question = QuestionFreeText(
+    question_name="grocery_habits",
+    question_text="How do you usually decide whether to order groceries for delivery?",
+)
+results = Survey([question]).by(respondent).by(model).run()
+results.select("answer.grocery_habits")
+```
+
+Use the same model and agent with an interview question when you want a longer exchange:
+
+```python
+from edsl import QuestionInterview, Survey
+
+question = QuestionInterview(
+    question_name="experience",
+    question_text="Understand how people choose a grocery delivery service.",
+    interview_guide="Ask about their most recent order, what went well, and what they would change.",
+    max_turns=2,
+)
+results = Survey([question]).by(respondent).by(model).run()
+results.select("answer.experience")
+```
+
+Each interview creates a Persimmon conversation and generates one interviewer turn followed by one respondent turn for each `max_turns` iteration. Each standard question creates a short conversation with one questioner turn and one respondent turn.
+
 <span id="local-models-and-execution" />
 
 ## Connect to your own model server
@@ -108,6 +146,10 @@ These test models return fixed answers. Replace them with configurations from th
 `Model.check_working_models(works_with_text=True, works_with_images=True)` retrieves Expected Parrot's working-model catalog with capability filters. It reads catalog information rather than running your survey. Use `output_format="scenario_list"` when you want catalog rows instead of model configurations.
 
 For PDF, video, and audio inputs, choose a model that supports the specific media type; the image filter only describes image support. See [Files and media as scenarios](/en/latest/scenarios#data-and-files) for examples, including Google video and audio inputs.
+
+Run `ep inspect models.ep --sample 4` to read the first four saved configurations in order. Each JSON record includes the model name, service and generation parameters, so two entries for the same model can be compared. `model_count` and `models_not_shown` report the size and coverage of the sample. Use `--sample 0` for counts only.
+
+For a replication table, run `ep models export models.ep --output lineup.csv`. The CSV keeps one row per saved entry in its original order, including repeated model names. To select columns, repeat `--column` with `model_name`, `service_name`, or a saved parameter such as `temperature`. An empty cell can mean the parameter was absent or null.
 
 A ModelList can be inspected with `to_scenario_list()` or `to_dataset()`, filtered with `filter(expression)`, and saved with `save("models.ep")` for later `ModelList.load("models.ep")`. `ModelList.from_names(names)` constructs configurations from a list of model names; use explicit `Model(name, service_name=provider)` objects when the provider needs to be unambiguous.
 
