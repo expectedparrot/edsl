@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -6,6 +7,8 @@ from click.testing import CliRunner
 from edsl import Model, QuestionNumerical, Results, Survey
 from edsl.__main__ import app
 from edsl.coop import Coop
+from edsl.jobs import RemoteJobQueue
+from edsl.jobs.remote_job_queue import RemoteJobError
 
 
 @pytest.fixture
@@ -34,6 +37,7 @@ def service(monkeypatch):
             "page_size": 1,
             "total_interviews": 2,
             "interview_ids": ["a", "b"],
+            "shared_state": {"total_votes": 2},
         }
 
     pages = [
@@ -153,3 +157,28 @@ def test_publication_during_lookup_uses_new_receipt(tmp_path, service, monkeypat
         and data["result_source"] == "published"
         and data["results_uuid"] == "published"
     )
+
+
+@pytest.mark.parametrize("status", ["completed", "partial_failed", "partially_failed"])
+def test_queue_recovers_runner_answers_before_publication(service, status):
+    survey, state, _, calls, _ = service
+    state["status"] = status
+    pending = Results.from_job_info(SimpleNamespace(job_uuid="job"))
+    job = SimpleNamespace(run=lambda **kwargs: pending)
+
+    with RemoteJobQueue(max_workers=1) as queue:
+        queue.submit(job, job_id="pilot")
+        (completion,) = queue.results()
+
+    assert calls == ["status", "survey", "manifest", 0, 1]
+    assert completion.job_id == "pilot"
+    assert completion.results is pending
+    assert pending.completed and pending.job_uuid == "job"
+    assert pending.survey == survey
+    assert pending.shared_state == {"total_votes": 2}
+    assert [row.answer["count"] for row in pending] == [0, 1]
+    if status == "completed":
+        assert completion.error is None
+    else:
+        assert isinstance(completion.error, RemoteJobError)
+        assert status in str(completion.error)

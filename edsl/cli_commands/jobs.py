@@ -479,6 +479,10 @@ def register(jobs_group: click.Group) -> None:
             error("USAGE_ERROR", "Provide JOB_UUID or --results <uuid>.", exit_code=EXIT_USAGE)
         try:
             from edsl.coop import Coop
+            from edsl.jobs.remote_job_status import (
+                recover_runner_results,
+                runner_results_available,
+            )
 
             coop = Coop()
             status = None
@@ -487,7 +491,7 @@ def register(jobs_group: click.Group) -> None:
                 if results_uuid:
                     _verify_results_receipt(job_uuid, results_uuid, status)
                 results_uuid = status.get("results_uuid")
-                if not results_uuid and not _runner_ready(status):
+                if not results_uuid and not runner_results_available(status):
                     job_status = str(status.get("status") or "unknown").lower()
                     if job_status in {"failed", "partial_failed", "partially_failed"}:
                         suggestion = f"Read the error report with ep jobs errors {shlex.quote(job_uuid)} --output error.md."
@@ -503,7 +507,7 @@ def register(jobs_group: click.Group) -> None:
             if results_uuid:
                 results_obj = coop.pull(results_uuid, expected_object_type="results")
             else:
-                results_obj, results_uuid = _recover_runner_results(coop, job_uuid)
+                results_obj, results_uuid = recover_runner_results(coop, job_uuid)
             data = {
                 "result_source": "published" if results_uuid else "runner",
                 "job_uuid": job_uuid,
@@ -781,57 +785,15 @@ def _load_json_object_or_file(value: str) -> dict:
     return data
 
 
-def _runner_ready(status):
-    return (
-        str(status.get("status")).lower()
-        in {"completed", "partial_failed", "partially_failed"}
-        and (status.get("latest_job_run_details") or {}).get("results_available")
-        is True
-    )
-
-
-def _recover_runner_results(coop, job_uuid):
-    from edsl.jobs.runner_results import fetch_runner_results
-    from edsl.surveys import Survey
-
-    # The submitted questionnaire is needed even for questions skipped by every interview.
-    record = coop.new_remote_inference_get(job_uuid=job_uuid, include_json_string=True)
-    if record.get("results_uuid"):
-        # Publication may have finished between the two requests.
-        receipt = record["results_uuid"]
-        return coop.pull(receipt, expected_object_type="results"), receipt
-    job_data = record.get("job_json_string")
-    try:
-        job = json.loads(job_data) if isinstance(job_data, str) else job_data
-        survey = Survey.from_dict(job["survey"])
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(
-            "Could not recover the submitted questionnaire for these runner results. "
-            "Retry the job lookup when the saved job or published Results is available."
-        ) from exc
-    results = fetch_runner_results(coop, job_uuid, survey)
-    details = (record.get("latest_job_run_details") or {}).get("interview_details") or {}
-    completed = details.get("completed_interviews")
-    if (
-        record.get("status") == "completed"
-        and isinstance(completed, int)
-        and len(results) < completed
-    ):
-        raise ValueError(
-            f"The runner returned {len(results)} interviews, but the job reports "
-            f"{completed} completed. Retry when all results are available."
-        )
-    results.job_uuid = job_uuid
-    return results, None
-
-
 def _job_recovery_commands(job_uuid, status, output_path=None):
+    from edsl.jobs.remote_job_status import runner_results_available
+
     if not job_uuid:
         return {}
     if (
         str(status.get("status")).lower() == "completed"
         and not status.get("results_uuid")
-        and _runner_ready(status)
+        and runner_results_available(status)
     ):
         return {
             "results": shlex.join(
@@ -852,7 +814,7 @@ def _job_recovery_commands(job_uuid, status, output_path=None):
     }:
         return {}
     commands = {"errors": f"ep jobs errors {shlex.quote(job_uuid)} --output error.md"}
-    if status.get("results_uuid") or _runner_ready(status):
+    if status.get("results_uuid") or runner_results_available(status):
         commands["results"] = shlex.join(
             [
                 "ep",
@@ -873,19 +835,16 @@ def _wait_for_remote_job(
     output_path: str | None,
 ) -> dict:
     from edsl.coop import Coop
+    from edsl.jobs.remote_job_status import (
+        TERMINAL_STATUSES,
+        recover_runner_results,
+        runner_results_available,
+    )
 
     if not job_uuid:
         error("RUN_ERROR", "Background job did not return a job UUID.", exit_code=EXIT_ERROR)
 
     coop = Coop()
-    terminal_statuses = {
-        "completed",
-        "failed",
-        "partial_failed",
-        "partially_failed",
-        "cancelled",
-        "canceled",
-    }
     started_at = time.monotonic()
     polls = 0
 
@@ -894,7 +853,7 @@ def _wait_for_remote_job(
         polls += 1
         last_status = status_data.get("status")
         normalized_status = str(last_status or "").lower()
-        if normalized_status in terminal_statuses:
+        if normalized_status in TERMINAL_STATUSES:
             break
         if timeout is not None and time.monotonic() - started_at >= timeout:
             return {
@@ -926,9 +885,9 @@ def _wait_for_remote_job(
             if raw_output_written(data["saved"]):
                 return data
     elif (
-        normalized_status == "completed" and output_path and _runner_ready(status_data)
+        normalized_status == "completed" and output_path and runner_results_available(status_data)
     ):
-        obj, receipt = _recover_runner_results(coop, job_uuid)
+        obj, receipt = recover_runner_results(coop, job_uuid)
         data.update(
             result_source="published" if receipt else "runner",
             results_uuid=receipt,
