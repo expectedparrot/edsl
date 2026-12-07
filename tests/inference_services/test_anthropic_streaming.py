@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from anthropic.types import Message
+
+Message = pytest.importorskip("anthropic.types").Message
 
 from edsl import Jobs, QuestionFreeText
 from edsl.caching import Cache
@@ -41,7 +42,8 @@ def sdk(monkeypatch):
     client.messages.create.side_effect = AssertionError("must stream")
     factory = MagicMock(return_value=client)
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic", factory
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=factory),
     )
     monkeypatch.setattr("edsl.coop.Coop.report_error", AsyncMock())
     return SimpleNamespace(
@@ -397,7 +399,8 @@ def test_real_sdk_stream_requires_message_stop(monkeypatch, complete):
         return client
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic", factory
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=factory),
     )
     monkeypatch.setattr("edsl.coop.Coop.report_error", AsyncMock())
     model = make_model(max_tokens=64000)

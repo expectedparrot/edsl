@@ -321,9 +321,10 @@ def register(humanize: click.Group) -> None:
         if ctx.invoked_subcommand is None:
             output({
                 "commands": ["get", "patch"],
-                "help": "Use 'ep humanize agent-list <command> --help' for details.",
+                "help": f"Use 'ep humanize {ctx.info_name} <command> --help' for details.",
             })
 
+    humanize.add_command(humanize_agent_list, "persona-list")
 
     @humanize.group("agent-access", invoke_without_command=True)
     @click.pass_context
@@ -1211,7 +1212,8 @@ def register(humanize: click.Group) -> None:
 
         Events from preview links are left out unless --include-previews. Each result
         carries next_cursor: pass it back as --after, with the same --include-previews,
-        to get only newer events.
+        to get only newer events. Use ep results event-summary to count respondents
+        who logged an event in full downloads. For custom joins, see ep results sql --help.
 
         \b
         Examples:
@@ -3091,16 +3093,16 @@ def register(humanize: click.Group) -> None:
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--scenario_list", "scenario_list_path", default=None, type=click.Path(exists=True), help="ScenarioList .ep, JSON, or package directory.")
     @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered"]), help="Scenario assignment method.")
-    @click.option("--agent_list", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList .ep, JSON, or package directory.")
+    @click.option("--agent_list", "--persona_list", "--persona-list", "--personas", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList .ep, JSON, or package directory.")
     @click.option("--survey_description", default=None, help="Description for uploaded survey.")
     @click.option("--survey_alias", default=None, help="Alias for uploaded survey.")
     @click.option("--survey_visibility", default="private", help="private, public, or unlisted.")
     @click.option("--scenario_list_description", default=None, help="Description for uploaded scenario list.")
     @click.option("--scenario_list_alias", default=None, help="Alias for uploaded scenario list.")
     @click.option("--scenario_list_visibility", default="private", help="private, public, or unlisted.")
-    @click.option("--agent_list_description", default=None, help="Description for uploaded agent list.")
-    @click.option("--agent_list_alias", default=None, help="Alias for uploaded agent list.")
-    @click.option("--agent_list_visibility", default="private", help="private, public, or unlisted.")
+    @click.option("--agent_list_description", "--persona_list_description", default=None, help="Description for uploaded respondent list.")
+    @click.option("--agent_list_alias", "--persona_list_alias", default=None, help="Alias for uploaded respondent list.")
+    @click.option("--agent_list_visibility", "--persona_list_visibility", default="private", help="private, public, or unlisted.")
     @click.option("--delivery_map", "delivery_map_path", default=None, type=click.Path(exists=True), help="Delivery map JSON.")
     def humanize_create(
         survey_path,

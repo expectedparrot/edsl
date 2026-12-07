@@ -322,8 +322,28 @@ def register(group):
         help="Write a separate revision. Defaults to the input.",
     )
     def rename(survey_path, old_name, new_name, output):
-        """Rename a question using the Survey renamer, including rule and piping references."""
+        """Rename one question, including rule and piping references.
+
+        To swap two occupied names or rename several fields in one revision,
+        use ep surveys rename-questions --help.
+        """
         edit(survey_path, output, lambda s: s.with_renamed_question(old_name, new_name))
+
+    @group.command("rename-questions", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=local_file)
+    @click.option("--rename", "pairs", nargs=2, multiple=True, required=True, metavar="OLD NEW",
+                  help="Map an original field to its final name. Repeat for each rename.")
+    @click.option("--output", "-o", type=click.Path(dir_okay=False),
+                  help="Write a separate revision. Defaults to the input.")
+    def rename_questions(survey_path, pairs, output):
+        """Rename several question fields together, including swaps and cycles.
+
+        ep surveys rename-questions pilot.ep --rename a b --rename b a -o field.ep
+        """
+        names = dict(pairs)
+        if len(names) != len(pairs):
+            error("USAGE_ERROR", "Each original question may appear only once in --rename.", exit_code=EXIT_USAGE)
+        edit(survey_path, output, lambda survey: survey.rename(names))
 
     @group.command("set-groups", cls=SurveyEditCommand)
     @click.argument("survey_path", type=local_file)
@@ -410,7 +430,7 @@ def register(group):
 
     @group.command(
         "check-paths",
-        short_help="Rehearse visible web pages or check expected survey paths.",
+        short_help="Trace sample answers or check expected question paths and web pages.",
     )
     @click.argument("survey_path", type=local_file)
     @click.option(
@@ -429,7 +449,7 @@ def register(group):
     )
     @click.option(
         "--routes",
-        help="Named sets of sample answers (JSON or file) for a grouped web survey. Include fixed background outcomes used in routing.",
+        help="Named sets of sample answers (JSON or file). Trace question names, or use --schema to trace grouped web pages.",
     )
     @click.option(
         "--page-csv",
@@ -446,6 +466,7 @@ def register(group):
         is traversed without serving a screen. Model outcomes are supplied locally.
 
         \b
+        ep surveys check-paths survey.ep --routes applicants.json
         ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
         routes.json: {"member":{"membership":"Current"},"new_visitor":{"membership":"New"}}
         ep surveys check-paths survey.ep --cases paths.json
@@ -467,15 +488,21 @@ def register(group):
                 "Use --cases alone for question-level assertions.",
                 exit_code=EXIT_USAGE,
             )
-        if cases is None and (schema is None or (paths is None) == (routes is None)):
+        question_trace = routes is not None and schema is None and paths is None and page_csv is None
+        if cases is None and not question_trace and (schema is None or (paths is None) == (routes is None)):
             error(
                 "USAGE_ERROR",
-                "Provide --cases, or --schema with exactly one of --paths and --routes.",
+                "Use --cases or --routes for questions, or --schema with exactly one of --paths and --routes for pages.",
                 exit_code=EXIT_USAGE,
             )
 
         try:
             survey = _load_survey(survey_path, preview=True)
+            if question_trace:
+                from .survey_paths import question_routes
+
+                visited = question_routes(survey, load_json_object(routes))
+                return output({"routes": [{"name": name, "visited": path} for name, path in visited.items()]})
             if cases is not None:
                 from .survey_paths import check_question_paths
 

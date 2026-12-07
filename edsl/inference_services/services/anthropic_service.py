@@ -1,10 +1,10 @@
 import os
 import re
 from typing import Any, Optional, List, TYPE_CHECKING
-from anthropic import AsyncAnthropic
 
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
+from ..dependencies import load_sdk
 from .message_builder import MessageBuilder
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
@@ -335,7 +335,7 @@ class AnthropicService(InferenceServiceABC):
                 # Stream every request: the SDK's nonstreaming allowance depends
                 # on model and token budget. Return only the complete Message,
                 # preserving thinking/signatures, tools, usage and stop metadata.
-                async with AsyncAnthropic(
+                async with load_sdk("anthropic", cls._inference_service_).AsyncAnthropic(
                     api_key=self.api_token, timeout=self._compute_timeout(files_list)
                 ) as client:
                     async with client.messages.stream(**create_kwargs) as stream:

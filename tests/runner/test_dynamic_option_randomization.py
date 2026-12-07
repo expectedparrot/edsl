@@ -23,7 +23,11 @@ from edsl.questions.probabilistic_response import ProbabilisticResponse
     "source",
     ["scenario", "prior_answer", "prior_with_other", "prior_with_existing_other"],
 )
-def test_dynamic_options_match_prompts_codes_and_results(monkeypatch, source):
+@pytest.mark.parametrize("randomize", [False, True])
+@pytest.mark.parametrize("use_code", [False, True])
+def test_dynamic_options_match_prompts_codes_and_results(
+    monkeypatch, source, randomize, use_code
+):
     monkeypatch.setattr(random, "getrandbits", lambda bits: 0)
     options = ["Alpha", "Beta", "Gamma", "Other"]
     questions = []
@@ -40,12 +44,12 @@ def test_dynamic_options_match_prompts_codes_and_results(monkeypatch, source):
         question_name="pick",
         question_text="Pick one.",
         question_options=option_spec,
-        use_code=True,
+        use_code=use_code,
     )
     questions.append(question)
     survey = Survey(
         questions,
-        questions_to_randomize=["pick"],
+        questions_to_randomize=["pick"] if randomize else [],
         options_to_pin={"pick": ["Other"]},
     )
     prompts = []
@@ -54,7 +58,7 @@ def test_dynamic_options_match_prompts_codes_and_results(monkeypatch, source):
         if "List the options." in user_prompt:
             return json.dumps(options[:-1] if source == "prior_with_other" else options)
         prompts.append(user_prompt)
-        return "0"
+        return "0" if use_code else json.dumps("Beta" if randomize else "Alpha")
 
     job = survey.by(Model("test", func=response))
     if source == "scenario":
@@ -67,9 +71,9 @@ def test_dynamic_options_match_prompts_codes_and_results(monkeypatch, source):
         stop_on_exception=True,
     )
 
-    expected = ["Beta", "Gamma", "Alpha", "Other"]
+    expected = ["Beta", "Gamma", "Alpha", "Other"] if randomize else options
     assert results.select("question_options.pick").to_list() == [expected] * 2
-    assert results.select("answer.pick").to_list() == ["Beta"] * 2
+    assert results.select("answer.pick").to_list() == [expected[0]] * 2
     assert len(prompts) == 2
     for prompt in prompts:
         positions = [prompt.index(option) for option in expected]

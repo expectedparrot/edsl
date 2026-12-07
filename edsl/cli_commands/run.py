@@ -34,7 +34,8 @@ def register(app: click.Group) -> None:
     @click.option("--survey", default=None, help="Path to a saved Survey .ep or JSON file.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON.")
     @click.option("--question", "-q", default=None, help="Question text.")
-    @click.option("--agents", "--agent-list", "--agent_list", "agent_list", help="Replace agents with a saved AgentList (.ep or JSON).")
+    @click.option("--agents", "--agent-list", "--agent_list", "--personas", "--persona-list", "--persona_list",
+                  "agent_list", help="Use a saved AgentList or PersonaList (.ep or JSON).")
     @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Replace scenarios with a saved ScenarioList (.ep or JSON).")
     @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
     @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")

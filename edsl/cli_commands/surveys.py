@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from .local_edit import LocalEditCommand
 from .matrix_rows import matrix_row_warnings
 from .schema import question_constructor_parameters
 
@@ -35,29 +36,6 @@ from .results_answer_rows import recorded_type_warnings
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
-
-
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path")
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
 
 
 def interview_options(command):
@@ -87,27 +65,9 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
         fields[key] = value
 
 
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path", ctx.params.get("output"))
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
+class SurveyEditCommand(LocalEditCommand):
+    source_param = "survey_path"
+    io_error = "SURVEY_EDIT_ERROR"
 
 
 def register(surveys_group: click.Group) -> None:
@@ -117,7 +77,7 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(survey_diff)
     surveys_group.add_command(find_revisions)
 
-    from .survey_answers import check_answers, response_schema
+    from .survey_answers import check_answers, menu_contract_guidance, response_schema
 
     surveys_group.add_command(check_answers)
     surveys_group.add_command(response_schema)
@@ -539,6 +499,7 @@ def register(surveys_group: click.Group) -> None:
     @surveys_group.command("set-memory", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--full", "full_memory", is_flag=True, default=False, help="Remember all prior questions for each later question.")
+    @click.option("--lags", type=int, help="Replace memory with the preceding N questions in saved order. Zero clears memory.")
     @click.option("--target", "targeted_memory", multiple=True, help="Targeted memory as FOCAL=PRIOR. Repeat for multiple prior questions.")
     @click.option("--clear-for", "clear_for", multiple=True, metavar="FOCAL", help="Clear all prior answers recalled by this question. Repeat for other questions.")
     @click.option("--forget", multiple=True, metavar="FOCAL=PRIOR", help="Remove just this prior answer from the focal question's memory. Repeat as needed.")
@@ -546,6 +507,7 @@ def register(surveys_group: click.Group) -> None:
     def set_memory(
         survey_path: str,
         full_memory: bool,
+        lags: int | None,
         targeted_memory: tuple[str, ...],
         clear_for: tuple[str, ...],
         forget: tuple[str, ...],
@@ -553,22 +515,26 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Configure which prior answers each simulated respondent sees.
 
-        Apply --full first, then --clear-for, --forget, and finally --target.
+        Start with --full or --lags N, then apply --clear-for, --forget and --target.
         Explicit answer piping in question text is independent of memory.
 
         \b
         Examples:
           ep surveys set-memory survey.ep --full
+          ep surveys set-memory diary.ep --lags 2 --output rehearsal.ep
           ep surveys set-memory survey.ep --target q2=q0 --target q2=q1
           ep surveys set-memory survey.ep --clear-for q1 --forget q2=q0 --output revised.ep
         """
-        if not any((full_memory, targeted_memory, clear_for, forget)):
-            error("USAGE_ERROR", "Provide --full, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
+        if lags is not None and (full_memory or lags < 0):
+            error("USAGE_ERROR", "Choose either --full or --lags with a non-negative count.", exit_code=EXIT_USAGE)
+        if not any((full_memory, lags is not None, targeted_memory, clear_for, forget)):
+            error("USAGE_ERROR", "Provide --full, --lags, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
         try:
             survey = _load_survey(survey_path, preview=True)
             if full_memory:
-                survey.memory_plan.clear()
                 survey.set_full_memory_mode()
+            elif lags is not None:
+                survey.set_lagged_memory(lags)
             for focal_question in clear_for:
                 survey.memory_plan.clear_memory_for(focal_question)
             for focal_question, prior_questions in _parse_pairs(forget).items():
@@ -578,6 +544,20 @@ def register(surveys_group: click.Group) -> None:
                 for prior in prior_questions:
                     if prior not in survey.memory_plan.get(focal_question, ()):
                         survey.add_targeted_memory(focal_question, prior)
+            # Validate after exceptions: a targeted clear can make a window compatible.
+            from edsl.surveys.exceptions import SurveyError
+
+            sampling = survey.question_sampling
+            order = survey.question_order
+            try:
+                if sampling is not None:
+                    survey._validate_question_sampling(sampling)
+                if order["blocks"]:
+                    survey._validate_question_order(order)
+            except SurveyError as exc:
+                error("VALIDATION_ERROR", str(exc).splitlines()[0],
+                      suggestion="Use --clear-for or --forget to remove the conflicting memory dependency.",
+                      exit_code=EXIT_VALIDATION)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -981,6 +961,8 @@ def register(surveys_group: click.Group) -> None:
                 return
             mismatch = package_content_warning(source, survey_path)
             data = {"source_object_type": type(source).__name__}
+            if source is survey and Path(survey_path).is_file():
+                data.update(menu_contract_guidance(survey_path, survey.questions))
             if source is survey and survey.question_groups and Path(survey_path).is_file():
                 from shlex import join
 
@@ -1095,6 +1077,10 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            guidance = {}
+            if ref is None and source is survey and Path(survey_path).is_file():
+                guidance = menu_contract_guidance(survey_path, questions)
+
             commands = dict(_WORDING_COMMANDS)
             if source is survey and ref is None and Path(survey_path).is_file():
                 from shlex import join
@@ -1115,6 +1101,7 @@ def register(surveys_group: click.Group) -> None:
                     **settings,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
+                    **guidance,
                     "question_count": len(questions),
                     "questions": [
                         q.to_dict(add_edsl_version=False) if full or names else _question_summary(q)

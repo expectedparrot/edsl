@@ -62,7 +62,7 @@ ep results --help
 ep schema list
 ```
 
-`ep info` reports version and configuration diagnostics and redacts credentials.
+`ep info` reports version, configuration, and the active CLI entry point, Python interpreter, package directory, and source commit when available. Compare these paths when a documented command is missing.
 
 ## Use EDSL Skills And Package Guidance
 
@@ -94,6 +94,7 @@ Top-level commands available in the CLI:
 | `costs` | Track estimated and actual job costs in a ledger. |
 | `credits` | Open or return the Expected Parrot credits page. |
 | `delete` | Delete a remote object. |
+| `edit` | Push a Survey package to Coopr and open its collaborative editor. |
 | `humanize` | Create and manage human surveys. |
 | `info` | Show version, config, and diagnostics. |
 | `inspect` | Inspect local packages/files or remote objects. |
@@ -136,6 +137,7 @@ ep workflow freeze --evidence "User approved the plan and gate set"
 ep workflow gate attest plan-approved --by user --evidence "Approved in conversation turn 8"
 ep workflow gate verify report-rendered
 ep workflow status
+ep workflow audit-files
 ```
 
 Gate setup is atomic. Gates pass in order, automatic gates cannot be attested,
@@ -248,6 +250,8 @@ Important replacement rule: component override flags replace the corresponding c
 - `--model` and `--model_list` are mutually exclusive.
 
 ## Creating Agent Lists
+
+The `ep personas` command group is an alias for `ep agents`. Both operate on the same packages. `ep jobs build`, `ep jobs edit`, and `ep run` accept either `--personas` or `--agents`. Use `ep results select --file results.ep --column persona.age` to select the stored `agent.age` values under the requested label.
 
 Create `AgentList` objects from tabular data.
 
@@ -504,6 +508,21 @@ Rules:
 - Use `results export` for CSV or other file outputs.
 - Keep result-heavy data out of stdout unless a results subcommand intentionally returns a small selected subset.
 
+For respondent counts, use full Humanize event downloads from the same survey. The JSON summary distinguishes people observed, people with complete logs and no match, and people with inconclusive logs.
+
+```bash
+ep results event-summary responses.ep --events early.jsonl --events late.jsonl --question route_choice --event map_open --filter "agent.roster_group == 'rider'" -o map-opens.csv
+```
+
+For custom analyses of browser events saved by `ep humanize events`, join the original JSON Lines
+exports directly. The named table exposes a JSON `record` per line. For example,
+`json_extract(events.record, '$.response_uuid')` joins to `[agent.response_uuid]`.
+Use a left join from eligible respondents to retain people with no events.
+
+```bash
+ep results sql responses.ep --table events events.jsonl --query-file analysis.sql --output report.csv
+```
+
 ## Models
 
 Discover available models and capabilities:
@@ -547,8 +566,13 @@ ep unshare shared_object.ep --user collaborator@example.com
 ep push shared_object.ep
 ep pull shared_object.ep
 ep log shared_object.ep --oneline
+ep edit survey.ep
 ep delete shared_object.ep --yes
 ```
+
+`ep edit survey.ep` pushes the package to Coopr before opening the collaborative
+editor. After saving in the browser, run `ep pull survey.ep` to sync the remote
+survey back into the package. Coopr browser login and edit permissions apply.
 
 Use `delete --yes` only when explicitly requested by the user.
 

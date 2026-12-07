@@ -234,7 +234,7 @@ class TestCheckTemplateSyntax:
         """Test that {{agent.field}} and {{scenario.field}} can coexist."""
         q = QuestionFreeText(
             question_name="test_q",
-            question_text="As a {{agent.persona}}, what do you think about {{scenario.topic}}?"
+            question_text="As a {{agent.persona}} aged {{ persona.age }}, what do you think about {{scenario.topic}}?"
         )
         survey = Survey(questions=[q])
         checker = CheckTemplateSyntax(survey)
@@ -276,3 +276,4 @@ class TestCheckTemplateSyntax:
         assert "is not a valid reference" in error_msg
         assert "{{scenario.field}}" in error_msg
         assert "{{agent.field}}" in error_msg
+        assert "{{persona.field}}" in error_msg
