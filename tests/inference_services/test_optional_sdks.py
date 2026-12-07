@@ -178,8 +178,11 @@ def test_mistral_lazily_initializes_and_reuses_clients(monkeypatch):
     from edsl.inference_services.services import mistral_ai_service
 
     service = mistral_ai_service.MistralAIService
-    for attr in ("_sync_client", "_async_client", "_sync_client_instance", "_async_client_instance"):
+    for attr in ("_sync_client", "_async_client"):
         monkeypatch.setattr(service, attr, None)
+    # Clients are cached per API key.
+    for attr in ("_sync_client_instances", "_async_client_instances"):
+        monkeypatch.setattr(service, attr, {})
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
     answer = {"choices": []}
     complete = AsyncMock(return_value=SimpleNamespace(model_dump=lambda: answer))

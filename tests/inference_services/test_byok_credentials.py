@@ -166,7 +166,7 @@ def test_bedrock_failed_profile_lookup_is_not_cached(monkeypatch):
         calls.append(service_name)
         return _Denied()
 
-    monkeypatch.setattr(aws_bedrock.boto3, "client", fake_client)
+    monkeypatch.setattr(boto3, "client", fake_client)
     monkeypatch.setattr(AwsBedrockService, "_profile_cache_by_region", {})
     creds = {"aws_access_key_id": "AKIAUSER", "aws_secret_access_key": "wrong"}
 

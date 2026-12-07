@@ -54,7 +54,9 @@ class MistralAIService(InferenceServiceABC):
         key = api_key or os.getenv(cls._env_key_name_)
         if key not in cls._sync_client_instances:
             if cls._sync_client is None:
-                cls._sync_client = load_sdk("mistralai", cls._inference_service_).Mistral
+                cls._sync_client = load_sdk(
+                    "mistralai", cls._inference_service_
+                ).Mistral
             cls._sync_client_instances[key] = cls._sync_client(api_key=key)
         return cls._sync_client_instances[key]
 
@@ -64,7 +66,9 @@ class MistralAIService(InferenceServiceABC):
         key = api_key or os.getenv(cls._env_key_name_)
         if key not in cls._async_client_instances:
             if cls._async_client is None:
-                cls._async_client = load_sdk("mistralai", cls._inference_service_).Mistral
+                cls._async_client = load_sdk(
+                    "mistralai", cls._inference_service_
+                ).Mistral
             cls._async_client_instances[key] = cls._async_client(api_key=key)
         return cls._async_client_instances[key]
 
