@@ -1,6 +1,9 @@
 # Changelog
 
 ## [1.0.9] - Unreleased
+### Removed
+- **Built-in Scenario PDF extraction**: Removed `Scenario.from_pdf()`, `Scenario.from_pdf_to_image()`, their factory helpers, and the `pdf`/`pdf_to_image` ScenarioList sources. Attach original PDFs with `Scenario({"doc": FileStore("document.pdf")})` or `Scenario.from_file(..., field_name="doc")`; use an external PDF library for page text or images. See the [migration examples](https://docs.expectedparrot.com/en/latest/scenarios#pdf-text). (#2413)
+
 ### Added
 - **Humanize custom JavaScript (v1)**: Attach author-written scripts to human-survey questions via the humanize schema, run them in the respondent's browser on the `question.ready` hook, and retrieve logged behavioral events. Includes new Coop endpoints, CLI (`ep humanize events`, `custom-js-access`, `--javascript`), and docs. Gated per approved account. (#2673)
 - **Agents can take humanize surveys**: New Coop methods and docs for AI agents answering human surveys through an agent link (participation modes, per-question guidance), plus a helper for humanizing with agents. (#2670, #2552)

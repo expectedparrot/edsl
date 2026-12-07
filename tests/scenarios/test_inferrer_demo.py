@@ -74,7 +74,6 @@ def test_file_detection():
         ("data.csv", "csv"),
         ("data.xlsx", "excel"),
         ("data.parquet", "parquet"),
-        ("data.pdf", "pdf"),
         ("data.db", "sqlite"),
         ("data.dta", "dta"),
     ]

@@ -2026,7 +2026,7 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
 
         Args:
             source_type_or_data: Either:
-                - A string specifying the source type ('csv', 'excel', 'pdf', etc.)
+                - A string specifying the source type ('csv', 'excel', 'parquet', etc.)
                   when using explicit mode with additional args
                 - The actual data source (file path, URL, dict, DataFrame, etc.)
                   when using auto-detect mode

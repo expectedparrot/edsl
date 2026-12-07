@@ -7,7 +7,7 @@ heuristics and try/except blocks to determine the correct source type without re
 explicit specification.
 
 Key features include:
-- Automatic detection of common data formats (CSV, Excel, PDF, Parquet, etc.)
+- Automatic detection of common data formats (CSV, Excel, Parquet, etc.)
 - URL detection and handling
 - Support for pandas DataFrames, lists, dictionaries, and file paths
 - Directory and SQLite database detection
@@ -225,6 +225,10 @@ class ScenarioSourceInferrer:
     def _handle_url(url: str, verbose: bool = False, **kwargs) -> "ScenarioList":
         """Handle URL sources by checking the URL type."""
         url_lower = url.lower()
+        # Recognize retired PDF input even on signed/download URLs; do not
+        # fall through to fetching binary PDF data as generic web text.
+        if urlparse(url).path.lower().endswith(".pdf"):
+            return ScenarioSource.from_source("pdf", url)
 
         # Check for Wikipedia
         if "wikipedia.org" in url_lower:
@@ -274,20 +278,6 @@ class ScenarioSourceInferrer:
             sheet_name = kwargs.pop("sheet_name", None)
             return ScenarioSource.from_source(
                 "excel", url, sheet_name=sheet_name, **kwargs
-            )
-        elif url_lower.endswith(".pdf"):
-            if verbose:
-                print(f"Detected source type: PDF file at {url}")
-            chunk_type = kwargs.pop("chunk_type", "page")
-            chunk_size = kwargs.pop("chunk_size", 1)
-            chunk_overlap = kwargs.pop("chunk_overlap", 0)
-            return ScenarioSource.from_source(
-                "pdf",
-                url,
-                chunk_type=chunk_type,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-                **kwargs,
             )
         elif url_lower.endswith(".parquet"):
             if verbose:
@@ -357,35 +347,9 @@ class ScenarioSourceInferrer:
                 print(f"Detected source type: Parquet file at {file_path}")
             return ScenarioSource.from_source("parquet", file_path, **kwargs)
 
-        # PDF files
+        # Give the migration error without importing PDF parsers or converters.
         elif file_lower.endswith(".pdf"):
-            # Try to infer if user wants image extraction
-            if kwargs.get("as_image", False) or kwargs.get("to_image", False):
-                if verbose:
-                    print(f"Detected source type: PDF file (as images) at {file_path}")
-                base_width = kwargs.pop("base_width", 2000)
-                include_text = kwargs.pop("include_text", True)
-                return ScenarioSource.from_source(
-                    "pdf_to_image",
-                    file_path,
-                    base_width=base_width,
-                    include_text=include_text,
-                    **kwargs,
-                )
-            else:
-                if verbose:
-                    print(f"Detected source type: PDF file at {file_path}")
-                chunk_type = kwargs.pop("chunk_type", "page")
-                chunk_size = kwargs.pop("chunk_size", 1)
-                chunk_overlap = kwargs.pop("chunk_overlap", 0)
-                return ScenarioSource.from_source(
-                    "pdf",
-                    file_path,
-                    chunk_type=chunk_type,
-                    chunk_size=chunk_size,
-                    chunk_overlap=chunk_overlap,
-                    **kwargs,
-                )
+            return ScenarioSource.from_source("pdf", file_path)
 
         # SQLite database
         elif file_lower.endswith((".db", ".sqlite", ".sqlite3")):
@@ -441,7 +405,7 @@ class ScenarioSourceInferrer:
             raise ScenarioError(
                 f"Unable to infer source type from file extension: {file_path}. "
                 "Supported extensions: .csv, .tsv, .xls, .xlsx, .xlsm, .parquet, "
-                ".pdf, .db, .sqlite, .sqlite3, .dta, .tex, .latex, .txt, .dat"
+                ".db, .sqlite, .sqlite3, .dta, .tex, .latex, .txt, .dat"
             )
 
 
