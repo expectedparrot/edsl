@@ -1,10 +1,12 @@
 ---
 name: edsl-surveys
-description: Build EDSL surveys with question types, routing, piping, and memory. For follow-ups explaining a decision, use set-memory --target FOLLOWUP=PRIOR to include the earlier question and answer.
+description: Build EDSL surveys with question types, routing, piping, memory, and whole-block randomization. For follow-ups explaining a decision, use set-memory --target FOLLOWUP=PRIOR to include the earlier question and answer.
 tags: [edsl, surveys]
 ---
 
 # Build an EDSL survey
+
+Before changing how a question works, run `ep schema show --question-type TYPE`. Read `constructor_parameters` for optional settings absent from the example. Apply the intended field with `ep surveys update-question FILE NAME --patch JSON`, then reopen the saved question to check it. A single-question response from `ep surveys questions` also lists its optional parameter names.
 
 Web presentation and respondent navigation (pages, styling, the Back button) are configured in a Humanize schema. Use `ep humanize schema create --help` for local edits to those settings.
 
@@ -20,13 +22,19 @@ EDSL questions are stateless by default. To reuse an earlier answer in later wor
 
 When a respondent must **explain a rating or decision**, give the follow-up targeted memory of the question that elicited it. For example, after adding a free-text question named `why` following `rating`, run `ep surveys set-memory survey.ep --target why=rating` (Python: `survey.add_targeted_memory("why", "rating")`). The follow-up receives the earlier question and its answer, including scenario details rendered in that question. If essential details appeared elsewhere, include those details explicitly. Inspect a saved follow-up prompt and check for both the actual answer and the evidence the respondent saw.
 
+For a rolling conversation, `ep surveys set-memory diary.ep --lags 2 -o rehearsal.ep` replaces the existing plan with the two preceding questions in saved order. Set `--lags 0` for independent questions. Apply `--clear-for` and `--target` in the same command for an exception such as a closing summary.
+
 To edit an existing memory plan, inspect `memory_plan` with `ep surveys show`. Use `ep surveys set-memory survey.ep --clear-for rating --forget followup=region --output revised.ep` to blind one question and remove one answer from another. To replace all memories of a question, combine `--clear-for` with repeated `--target FOCAL=PRIOR`. Verify the rendered prompts with `ep surveys preview-prompt`, supplying earlier `--answers` and repeating `--expect-text` or `--forbid-text` for distinctive sample values.
 
 For a separate auditor or judge on one item, keep the original question type. Use `ep surveys set-question-model survey.ep audit --service openai --model gpt-4o-mini --system-prompt "Apply the eligibility criteria."`. Pipe the earlier choice into the audit question or configure targeted memory. Reopen the package with `ep surveys preview-prompt survey.ep audit --answers '{"application":"renewal"}'` and check the model, system prompt, and actual choice in the user prompt.
 
 For directions on a grouped browser page, use `ep surveys add-instruction survey.ep --name directions --text "Count visits during the past month." --before clinic_visits`. Group the questions using their names. Inspect `item_order` in `ep surveys show survey.ep` to verify that the instruction precedes the first question on the intended page.
 
+For a web rating scale that should run forward or backward, use `ep surveys set-scale-direction-randomization`. Its `scale_direction_results.human_results_example` selects the response ID, assigned directions, and displayed options from retrieved Results. Read the entry for the requested question. An assigned direction alone does not establish that the person reached the scale.
+
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
+
+When every respondent should see every block in a random sequence, use one survey. Run `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"],"C":["c1"]}'`. List adjacent blocks in authored order. Optionally add `--allowed-orders '[["A","B","C"],["B","C","A"]]'`. To also shuffle pages inside one block, add a second named order whose blocks all sit inside that block. Run with `ep run --local` and inspect `randomization.planned_block_order`, a mapping from order name to blocks shown, alongside named answer columns. Assignment is independent per agent/scenario/iteration and shared across its model variants.
 
 For branching surveys, **before building or editing**, write named cases in `paths.json` from the research brief. Include screen-outs, both sides of each cutoff, each branch and the join. Reopen the saved survey with `ep surveys check-paths survey.ep --cases paths.json`. If it fails on an existing rule, inspect `ep surveys show survey.ep`, then use `ep surveys replace-rule survey.ep --question NAME --expression EXPR --output revised.ep`. This changes the existing rule at its original priority. Rerun the same cases on the file you deliver. See [question path cases](references/question-path-cases.md) for the JSON format.
 
@@ -42,7 +50,9 @@ To change an existing question's type, use `ep surveys replace-question intake.e
 
 For a survey with multiple versions, use `ep jobs variants` to find a representative interview index for each assignment group. On each version check a valid boundary with `ep jobs test-case --expect` and an invalid one with `--expect-rejection QUESTION`. For count-only questions use `ep jobs preview-prompt --expect-comments false` and inspect the rendered wording.
 
-For an offline regression test of a saved job, run `ep jobs test-case study.ep --interview-index 0 --responses replies.json --expect answers.json -o checked.ep`. For a full rehearsal, use `ep jobs test-case study.ep --all -n 4 --responses replies.json -o rehearsal.ep` to run four iterations per assignment and save their prompts, raw test replies and decoded answers. For a saved treatment schedule, omit `-n` to use its planned iterations. `ep run --local` runs on this machine and still calls the provider for a hosted model. Both JSON objects map question names to values. Write each expected answer from the research brief before running the case. A budget reply can name the options directly, e.g. `{"bus":75,"rail":25}`. The corresponding final answer to check in `--expect` is `[{"bus":75},{"rail":25}]`. The command exercises the actual interview, returns a nonzero exit for a mismatch or validation error, and saves the completed case as Results on success.
+To use a supplied panel of test readers, run `ep run study.ep --models readers.ep --local --output rehearsal.ep`. Each reader keeps its own settings and replies.
+
+For an offline regression test that supplies the same new replies to each assignment, run `ep jobs test-case study.ep --interview-index 0 --responses replies.json --expect answers.json -o checked.ep`. For a full rehearsal, use `ep jobs test-case study.ep --all -n 4 --responses replies.json -o rehearsal.ep` to run four iterations per assignment and save their prompts, raw test replies and decoded answers. For a saved treatment schedule, omit `-n` to use its planned iterations. `ep run --local` runs on this machine and still calls the provider for a hosted model. Both JSON objects map question names to values. Write each expected answer from the research brief before running the case. A budget reply can name the options directly, e.g. `{"bus":75,"rail":25}`. The corresponding final answer to check in `--expect` is `[{"bus":75},{"rail":25}]`. The command exercises the actual interview, returns a nonzero exit for a mismatch or validation error, and saves the completed case as Results on success.
 
 For a ratings grid based on an earlier checkbox named `used`, create a matrix with
 `--param 'question_items={{ used.answer }}'` and repeat `--option` for the rating scale.
@@ -72,7 +82,7 @@ answer is accepted because `permissive` is true, the observation explains why.
 For a hard limit, change that question's `permissive` setting to false and
 repeat the checks against the saved survey.
 
-For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
+For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. For choices piped from a scenario or earlier answer, pass `--displayed-options menus.json` to either command. Key the JSON by question name and supply each interview's actual ordered options, for example `{"repair":["07","007"],"faults":["Hinge","Bell"]}`. Export once per distinct menu. Keep the generated raw answer records and the saved question's code/label settings. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
 
 Choose the grid type by the answer you need for **each row**. For one rating per row,
 use `matrix`. Its rows can come from an earlier checkbox through
@@ -132,9 +142,15 @@ Optional EP Agent cross-references may appear as `ep-agent:<skill-name>`. They d
 
 For simulated respondents who need guidance at specific questions, use `ep surveys add-instruction menu.ep --name budget --text reminder.txt --for-question price_first --for-question price_revised --output pilot.ep`. Repeat `--for-question` for every intended question. This leaves approved question wording intact. Check the reported `instruction_questions`, then reopen the package with `ep surveys check-prompts` to verify the cue's presence at the targeted questions and absence at blind controls. Specify earlier answers in the cases when testing memory.
 
+To change a reminder already present in `ep surveys show`, use its instruction name:
+`ep surveys update-instruction fleet.ep period --text weekly.txt --for-question miles --for-question fuel -o weekly.ep`.
+Repeating `--for-question` sets its complete new scope. Omit it for a wording-only edit that retains every placement. Inspect `instruction_questions` and verify rendered prompts when placement matters.
+
 When field notes identify an older draft by wording or ordered choices, use `ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}' --output appendix.ep`. Include all known fields for one question in the same JSON object. Repeat `--question` for another question. Check `match_count` and cite the original commit. Only a unique match can be exported.
 
-For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`.
+When someone supplies sample answers and asks what changed for those respondents, use `ep surveys diff survey.ep --routes answers.json`. The file maps respondent names to answer dictionaries. Read each route’s before and after question names. Add `--route-csv paths.csv` for a spreadsheet handoff. Use `--route-headers applicant previous current` when the recipient specifies those column names. For one version use `ep surveys check-paths survey.ep --routes answers.json`.
+
+For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`. For a reviewer checking reminders, `ep surveys diff approved.ep revised.ep --instruction-csv changes.csv` lists each question where a named reminder was added, removed or reworded. Use `--instructions` for JSON.
 In each comparison, `before` is the master and `after` is the named copy.
 Read `removed_fields` as fields the named copy has already removed. To undo
 an unauthorized removal, restore the value in `fields.FIELD.before`. An empty change

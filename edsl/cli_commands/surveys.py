@@ -10,7 +10,9 @@ from pathlib import Path
 
 import click
 
+from .local_edit import LocalEditCommand
 from .matrix_rows import matrix_row_warnings
+from .schema import question_constructor_parameters
 
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -30,32 +32,10 @@ from edsl.cli_shared import (
 )
 
 from .option_order import review_option_order
+from .results_answer_rows import recorded_type_warnings
 
 
 _WORDING_COMMANDS = {"translation_worksheet": "ep surveys export-wording --help"}
-
-
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path")
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
 
 
 def interview_options(command):
@@ -85,27 +65,9 @@ def apply_interview_options(fields, question_type, guide_file, max_turns):
         fields[key] = value
 
 
-class SurveyEditCommand(click.Command):
-    """Serialize in-place edits from load through save, across CLI processes."""
-
-    def invoke(self, ctx: click.Context):
-        from filelock import FileLock, Timeout
-
-        source = Path(ctx.params["survey_path"]).resolve()
-        output_path = ctx.params.get("output_path", ctx.params.get("output"))
-        if output_path == "-" or (output_path and Path(output_path).resolve() != source):
-            return super().invoke(ctx)
-
-        # The archive can be replaced during save. Lock a stable sibling path.
-        lock = FileLock(str(source.with_name(f".{source.name}.lock")))
-        try:
-            with lock.acquire(timeout=30):
-                return super().invoke(ctx)
-        except Timeout:
-            error("EDIT_CONFLICT", f"Another edit is still using {source}.",
-                  suggestion="Retry the edit after the other writer finishes.", exit_code=EXIT_ERROR)
-        except OSError as exc:
-            error("SURVEY_EDIT_ERROR", str(exc), exit_code=EXIT_ERROR)
+class SurveyEditCommand(LocalEditCommand):
+    source_param = "survey_path"
+    io_error = "SURVEY_EDIT_ERROR"
 
 
 def register(surveys_group: click.Group) -> None:
@@ -115,7 +77,7 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(survey_diff)
     surveys_group.add_command(find_revisions)
 
-    from .survey_answers import check_answers, response_schema
+    from .survey_answers import check_answers, menu_contract_guidance, response_schema
 
     surveys_group.add_command(check_answers)
     surveys_group.add_command(response_schema)
@@ -467,7 +429,8 @@ def register(surveys_group: click.Group) -> None:
             survey = _load_survey(survey_path, preview=True)
             instruction = Instruction(name=name, text=read_text_or_value(text), preamble=preamble)
             if name in survey.question_names or name in survey._instruction_names_to_instructions:
-                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.", exit_code=EXIT_VALIDATION)
+                error("VALIDATION_ERROR", f"A survey item named {name!r} already exists.",
+                      suggestion="Use ep surveys update-instruction for an existing named reminder, or choose a new name.", exit_code=EXIT_VALIDATION)
             if target_questions:
                 if before is not None:
                     error("USAGE_ERROR", "Choose --for-question or --before.", exit_code=EXIT_USAGE)
@@ -482,16 +445,7 @@ def register(surveys_group: click.Group) -> None:
                 index = next(i for i, item in enumerate(items) if item.get("question_name") == before)
                 items.insert(index, instruction.to_dict())
                 survey = type(survey).from_dict(data)
-            saved = _save_survey_edit(survey, output_path or survey_path)
-            if raw_output_written(saved):
-                return
-            summary = _survey_summary(survey, saved=saved)
-            if target_questions:
-                summary["instruction_questions"] = [
-                    q for q in survey.question_names
-                    if any(i.name == name for i in survey._relevant_instructions(q))
-                ]
-            output(summary)
+            _save_instruction(survey, output_path or survey_path, name)
         except SystemExit:
             raise
         except Exception as e:
@@ -502,9 +456,50 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    @surveys_group.command("update-instruction", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False))
+    @click.argument("name")
+    @click.option("--text", help="Replace the wording with this text or the contents of this file.")
+    @click.option("--preamble", help="Replace the instruction preamble.")
+    @click.option("--for-question", "target_questions", multiple=True, metavar="QUESTION",
+                  help="Replace the scope with these named questions. Repeat to select several.")
+    @click.option("--output", "-o", "output_path", help="Save a separate survey, or '-' for raw JSON. Defaults to an in-place edit.")
+    def update_instruction(survey_path, name, text, preamble, target_questions, output_path):
+        """Revise an existing reminder's wording or the questions where it applies.
+
+        Without --for-question the previous instruction placement and scope are preserved.
+
+        \b
+        ep surveys update-instruction fleet.ep period --text weekly.txt --for-question miles --for-question fuel -o weekly.ep
+        """
+        from edsl.instructions import Instruction
+
+        if text is None and preamble is None and not target_questions:
+            error("USAGE_ERROR", "Supply --text, --preamble, or --for-question.", exit_code=EXIT_USAGE)
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            current = survey._instruction_names_to_instructions.get(name)
+            if not isinstance(current, Instruction):
+                available = [i.name for i in survey._instruction_names_to_instructions.values() if isinstance(i, Instruction)]
+                error("VALIDATION_ERROR", f"Unknown named instruction {name!r}.",
+                      suggestion="Choose an existing instruction or use ep surveys add-instruction.",
+                      details=[{"available_instructions": available}], exit_code=EXIT_VALIDATION)
+            revised = Instruction(name, current.text if text is None else read_text_or_value(text),
+                                  current.preamble if preamble is None else preamble)
+            if target_questions:
+                survey = _scoped_instruction(survey, revised, target_questions)
+            else:
+                # Keep all placements and shared change markers for a wording-only edit.
+                current.text = revised.text
+                current.preamble = revised.preamble
+            _save_instruction(survey, output_path or survey_path, name)
+        except Exception as exc:
+            error("SURVEYS_UPDATE_INSTRUCTION_ERROR", str(exc), exit_code=EXIT_ERROR)
+
     @surveys_group.command("set-memory", cls=SurveyEditCommand)
     @click.argument("survey_path")
     @click.option("--full", "full_memory", is_flag=True, default=False, help="Remember all prior questions for each later question.")
+    @click.option("--lags", type=int, help="Replace memory with the preceding N questions in saved order. Zero clears memory.")
     @click.option("--target", "targeted_memory", multiple=True, help="Targeted memory as FOCAL=PRIOR. Repeat for multiple prior questions.")
     @click.option("--clear-for", "clear_for", multiple=True, metavar="FOCAL", help="Clear all prior answers recalled by this question. Repeat for other questions.")
     @click.option("--forget", multiple=True, metavar="FOCAL=PRIOR", help="Remove just this prior answer from the focal question's memory. Repeat as needed.")
@@ -512,6 +507,7 @@ def register(surveys_group: click.Group) -> None:
     def set_memory(
         survey_path: str,
         full_memory: bool,
+        lags: int | None,
         targeted_memory: tuple[str, ...],
         clear_for: tuple[str, ...],
         forget: tuple[str, ...],
@@ -519,22 +515,26 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Configure which prior answers each simulated respondent sees.
 
-        Apply --full first, then --clear-for, --forget, and finally --target.
+        Start with --full or --lags N, then apply --clear-for, --forget and --target.
         Explicit answer piping in question text is independent of memory.
 
         \b
         Examples:
           ep surveys set-memory survey.ep --full
+          ep surveys set-memory diary.ep --lags 2 --output rehearsal.ep
           ep surveys set-memory survey.ep --target q2=q0 --target q2=q1
           ep surveys set-memory survey.ep --clear-for q1 --forget q2=q0 --output revised.ep
         """
-        if not any((full_memory, targeted_memory, clear_for, forget)):
-            error("USAGE_ERROR", "Provide --full, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
+        if lags is not None and (full_memory or lags < 0):
+            error("USAGE_ERROR", "Choose either --full or --lags with a non-negative count.", exit_code=EXIT_USAGE)
+        if not any((full_memory, lags is not None, targeted_memory, clear_for, forget)):
+            error("USAGE_ERROR", "Provide --full, --lags, --target, --clear-for, or --forget.", exit_code=EXIT_USAGE)
         try:
             survey = _load_survey(survey_path, preview=True)
             if full_memory:
-                survey.memory_plan.clear()
                 survey.set_full_memory_mode()
+            elif lags is not None:
+                survey.set_lagged_memory(lags)
             for focal_question in clear_for:
                 survey.memory_plan.clear_memory_for(focal_question)
             for focal_question, prior_questions in _parse_pairs(forget).items():
@@ -544,6 +544,20 @@ def register(surveys_group: click.Group) -> None:
                 for prior in prior_questions:
                     if prior not in survey.memory_plan.get(focal_question, ()):
                         survey.add_targeted_memory(focal_question, prior)
+            # Validate after exceptions: a targeted clear can make a window compatible.
+            from edsl.surveys.exceptions import SurveyError
+
+            sampling = survey.question_sampling
+            order = survey.question_order
+            try:
+                if sampling is not None:
+                    survey._validate_question_sampling(sampling)
+                if order["blocks"]:
+                    survey._validate_question_order(order)
+            except SurveyError as exc:
+                error("VALIDATION_ERROR", str(exc).splitlines()[0],
+                      suggestion="Use --clear-for or --forget to remove the conflicting memory dependency.",
+                      exit_code=EXIT_VALIDATION)
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
@@ -583,7 +597,11 @@ def register(surveys_group: click.Group) -> None:
         add: bool,
         output_path: str | None,
     ):
-        """Configure per-interview answer-option randomization.
+        """Shuffle the order of answer choices for each interview.
+
+        To change which choices appear, inspect the question's own settings
+        with ep schema show --question-type multiple_choice and apply the
+        relevant field with ep surveys update-question --patch.
 
         \b
         Examples:
@@ -693,7 +711,12 @@ def register(surveys_group: click.Group) -> None:
         required_questions: tuple[str, ...],
         output_path: str | None,
     ):
-        """Configure exact-count sampling without replacement for survey questions."""
+        """Draw a subset of whole questions from the survey.
+
+        For a subset of choices inside a question, inspect that type's settings
+        with ep schema show --question-type multiple_choice. Apply a supported
+        field with ep surveys update-question --patch.
+        """
         try:
             survey = _load_survey(survey_path, preview=True)
             survey.sample_questions(
@@ -792,6 +815,76 @@ def register(surveys_group: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
+    @surveys_group.command("set-block-order", cls=SurveyEditCommand)
+    @click.argument("survey_path")
+    @click.option(
+        "--name",
+        "order_name",
+        help="Name of the block order. Required with --blocks; with --clear, clears only this order.",
+    )
+    @click.option(
+        "--blocks",
+        help="JSON object mapping block names to questions in authored order.",
+    )
+    @click.option(
+        "--allowed-orders",
+        help="JSON list of permitted block sequences. Defaults to all permutations.",
+    )
+    @click.option(
+        "--output",
+        "output_path",
+        help="Output package or file. Defaults to SURVEY_PATH.",
+    )
+    @click.option(
+        "--clear", is_flag=True, help="Restore the authored order of whole blocks."
+    )
+    def set_block_order(
+        survey_path, order_name, blocks, allowed_orders, output_path, clear
+    ):
+        """Shuffle whole blocks while keeping all of their questions in one interview.
+
+        A survey can have several named block orders. A second order must sit
+        inside one block of the first, or apart from it:
+
+        
+        ep surveys set-block-order survey.ep --name sections --blocks '{"a":["a1","a2"],"b":["b1"]}'
+        ep surveys set-block-order survey.ep --name pages --blocks '{"p1":["a1"],"p2":["a2"]}'
+        ep surveys set-block-order survey.ep --clear --name pages
+        """
+        if (clear and (blocks is not None or allowed_orders is not None)) or (
+            not clear and (blocks is None or order_name is None)
+        ):
+            error(
+                "USAGE_ERROR",
+                "Supply --name and --blocks with optional --allowed-orders, or "
+                "--clear with optional --name.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            survey = _load_survey(survey_path, preview=True)
+            if clear:
+                survey.clear_block_order(order_name)
+            else:
+                survey.randomize_block_order(
+                    order_name,
+                    load_json_object(blocks),
+                    allowed_orders=(
+                        json.loads(read_text_or_value(allowed_orders))
+                        if allowed_orders
+                        else None
+                    ),
+                )
+            saved = _save_survey_edit(survey, output_path or survey_path)
+            if not raw_output_written(saved):
+                output(_survey_summary(survey, saved=saved))
+        except Exception as e:
+            error(
+                "SURVEYS_BLOCK_ORDER_ERROR",
+                str(e),
+                suggestion="List adjacent blocks in declared survey order and include every block once in each allowed order.",
+                exit_code=EXIT_VALIDATION,
+            )
+
     @surveys_group.command("show")
     @click.argument("survey_path")
     @click.option(
@@ -838,6 +931,7 @@ def register(surveys_group: click.Group) -> None:
         Examples:
           ep surveys show survey.ep
           ep surveys show owner/alias
+          ep humanize schema validate --survey survey.ep --schema settings.json
           ep surveys show survey.ep --markdown
           ep surveys show results.ep --markdown --with-question-names
           ep surveys show survey.ep --markdown --with-question-names --with-question-types
@@ -867,6 +961,8 @@ def register(surveys_group: click.Group) -> None:
                 return
             mismatch = package_content_warning(source, survey_path)
             data = {"source_object_type": type(source).__name__}
+            if source is survey and Path(survey_path).is_file():
+                data.update(menu_contract_guidance(survey_path, survey.questions))
             if source is survey and survey.question_groups and Path(survey_path).is_file():
                 from shlex import join
 
@@ -874,7 +970,11 @@ def register(surveys_group: click.Group) -> None:
                 data["grouped_presentation"] = {
                     "group_count": len(survey.question_groups),
                     "description": "With grouped web presentation, each visible group is one screen. "
-                    "Trace the visitor's pages using your settings file and named sample answers.",
+                    "Review the configured screens and assistant permissions with schema validate. "
+                    "Use check-paths for a specific visitor's route.",
+                    "review_web_settings": join([
+                        "ep", "humanize", "schema", "validate", "--survey", path, "--schema", "SETTINGS.json",
+                    ]),
                     "command_template": join([
                         "ep", "surveys", "check-paths", path, "--schema", "SETTINGS.json",
                         "--routes", "ANSWERS.json", "--page-csv", "screens.csv",
@@ -886,7 +986,7 @@ def register(surveys_group: click.Group) -> None:
             option_scope, option_findings = review_option_order(survey)
             summary = {**data, "routing_label_check": scope, "option_order_check": option_scope, **_survey_summary(survey)}
             summary["commands"] = _WORDING_COMMANDS
-            output(summary, warnings=[*findings, *option_findings, *([mismatch] if mismatch else [])])
+            output(summary, warnings=[*findings, *option_findings, *recorded_type_warnings(source), *([mismatch] if mismatch else [])])
         except SystemExit:
             raise
         except Exception as e:
@@ -920,7 +1020,11 @@ def register(surveys_group: click.Group) -> None:
         clear_policy: bool,
         output_path: str | None,
     ):
-        """Set or clear v1 forward/reverse randomization for linear scales."""
+        """Randomly present linear scales forward or in reverse, keeping their labels.
+
+        In Humanize each web response gets its own draw. In model jobs the draw
+        is shared across models for each agent, scenario, and iteration.
+        """
         try:
             if clear_policy == bool(question_names):
                 error(
@@ -973,19 +1077,38 @@ def register(surveys_group: click.Group) -> None:
                     exit_code=EXIT_VALIDATION,
                 )
             questions = [q for q in survey.questions if not requested or q.question_name in requested]
+            guidance = {}
+            if ref is None and source is survey and Path(survey_path).is_file():
+                guidance = menu_contract_guidance(survey_path, questions)
+
+            commands = dict(_WORDING_COMMANDS)
+            if source is survey and ref is None and Path(survey_path).is_file():
+                from shlex import join
+
+                commands["review_web_pages_and_assistant"] = join([
+                    "ep", "humanize", "schema", "validate", "--survey", survey_path, "--schema", "SETTINGS.json",
+                ])
+            settings = {}
+            if len(questions) == 1:
+                question = questions[0]
+                commands["question_schema"] = f"ep schema show --question-type {question.question_type}"
+                fields = question_constructor_parameters(type(question))
+                settings["optional_parameters"] = [name for name, field in fields.items() if not field["required"]]
             output(
                 {
                     "object_type": "Survey",
-                    "commands": _WORDING_COMMANDS,
+                    "commands": commands,
+                    **settings,
                     "source_object_type": type(source).__name__,
                     **({"commit": source.git.commit} if ref is not None else {}),
+                    **guidance,
                     "question_count": len(questions),
                     "questions": [
                         q.to_dict(add_edsl_version=False) if full or names else _question_summary(q)
                         for q in questions
                     ],
                 },
-                warnings=[mismatch] if mismatch else None,
+                warnings=[*([mismatch] if mismatch else []), *recorded_type_warnings(source, names)],
             )
         except SystemExit:
             raise
@@ -1320,6 +1443,15 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         "memory_plan": _memory_plan_summary(survey),
         "instructions": _instruction_summary(survey),
     }
+    if data["scale_direction_randomization"]:
+        data["scale_direction_results"] = {
+            "model_assignment_unit": "agent_scenario_iteration",
+            "human_assignment_unit": "human_response",
+            "human_results_example": (
+                "ep results select --file responses.ep --column randomization.assignment_id "
+                "--column randomization.scale_directions --column randomization.presented_options"
+            ),
+        }
     if survey.question_sampling:
         data["sampling_assignment_before_routing"] = sampling_assignment(survey.question_sampling)
     if saved is not None:
@@ -1497,7 +1629,20 @@ def _parse_pairs(items: tuple[str, ...]) -> dict[str, list[str]]:
     return pairs
 
 
+def _save_instruction(survey, path, name):
+    saved = _save_survey_edit(survey, path)
+    if raw_output_written(saved):
+        return
+    summary = _survey_summary(survey, saved=saved)
+    relevant = survey._relevant_instructions_dict
+    summary["instruction_questions"] = [
+        q for q in survey.question_names if any(i.name == name for i in relevant[q])
+    ]
+    output(summary)
+
+
 def _scoped_instruction(survey, instruction, target_questions):
+    """Place a new or revised instruction across the requested question runs."""
     from edsl.instructions import ChangeInstruction
 
     selected = set(target_questions)
@@ -1515,6 +1660,19 @@ def _scoped_instruction(survey, instruction, target_questions):
     introduced = False
     active = False
     for item in data["questions"]:
+        if item.get("edsl_class_name") == "Instruction" and item.get("name") == instruction.name:
+            # Keep the original declaration order unless an earlier target needed it first.
+            if not introduced:
+                items.append(instruction.to_dict())
+                introduced = active = True
+            continue
+        if item.get("edsl_class_name") == "ChangeInstruction" and (
+            instruction.name in item["keep"] or instruction.name in item["drop"]
+        ):
+            item = {**item, "keep": [n for n in item["keep"] if n != instruction.name],
+                    "drop": [n for n in item["drop"] if n != instruction.name]}
+            if not item["keep"] and not item["drop"]:
+                continue
         name = item.get("question_name")
         if name is not None and (name in selected) != active:
             active = name in selected

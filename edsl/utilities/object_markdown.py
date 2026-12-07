@@ -114,6 +114,8 @@ def _groups(obj):
         AgentList,
         Collection,
         Evaluation,
+        FileTree,
+        ResearchAgentSession,
         Jobs,
         ModelList,
         Prompt,
@@ -161,6 +163,17 @@ def _groups(obj):
         return "Results", summary, [("Results", obj)]
     if isinstance(obj, Survey):
         return obj.name or "Survey", "", [("Questions", obj.questions)]
+    if isinstance(obj, ResearchAgentSession):
+        return obj.title, _text(obj.description), [("Transcript", obj.messages), ("Paths", list(obj.files))]
+    if isinstance(obj, FileTree):
+        summary = ""
+        if "SKILL.md" in obj:
+            try:
+                skill = obj.skill_metadata()
+                summary = f"**{_text(skill['name'])}**\n\n{_text(skill['description'])}"
+            except ValueError as exc:
+                summary = _text(str(exc))
+        return "FileTree", summary, [("Paths", list(obj))]
     if isinstance(obj, Collection):
         summary = "\n\n".join(filter(None, [_text(obj.purpose), _fields(obj.metadata)]))
         if obj.tags:
@@ -199,12 +212,16 @@ def _section(obj, kind, items, indices, question_options):
     entries = ((i + 1, items[i]) for i in indices)
     if kind == "Judgment models":
         return _rows("Model", ((n, {"service": m.service_name, "model": m.model}) for n, m in entries))
+    if kind == "Transcript":
+        return _rows("Turn", entries)
     if kind == "Files":
         return _fields(items[0])
     if kind == "Scenarios":
         return _rows("Scenario", ((n, _plain(row)) for n, row in entries))
     if kind == "Members":
         return _rows("Member", ((n, row.to_dict()) for n, row in entries))
+    if kind == "Paths":
+        return "\n".join("    " + path for _, path in entries)
     if kind == "Lines":
         # Indented code keeps literal prompt text intact across page boundaries.
         return "\n".join("    " + line for _, line in entries)

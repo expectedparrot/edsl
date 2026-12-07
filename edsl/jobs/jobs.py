@@ -740,6 +740,36 @@ class Jobs(MarkdownPreviewMixin, Base):
         self._include_expression = None
         return self
 
+    def cross_models_with_assigned_pairs(self, models):
+        """Assign each new model once to each distinct saved agent/scenario pair.
+
+        The order of first occurrence of pairs and the new panel's order are
+        preserved. Model-specific allocation and repeated rows are replaced.
+        """
+        from ..language_models import ModelList
+        from .assignment_plan import AssignmentPlan
+        from .exceptions import JobsValueError
+
+        if (
+            self._assignment_plan is None
+            or self._assignment_plan.mode not in ("explicit", "zip")
+            or self._include_expression is not None
+            or self.treatment_assignment is not None
+            or getattr(self, "_interviews", None)
+        ):
+            raise JobsValueError("Crossing models with assigned pairs requires explicit or zipped assignments.")
+        panel = ModelList(models)
+        if not panel:
+            raise JobsValueError("Supply at least one model to cross with the assigned pairs.")
+        pairs = dict.fromkeys((a, s) for a, s, _ in self.assignment_plan.iter_indices())
+        rows = ((a, s, m) for a, s in pairs for m in range(len(panel)))
+        plan = AssignmentPlan.from_explicit(rows, self.agents, self.scenarios, panel)
+        # Install the validated plan and panel together. The ordinary models
+        # setter intentionally rejects resizing a panel beneath existing rows.
+        self._models, self._assignment_plan = panel, plan
+        self.run_config.environment.bucket_collection = self.create_bucket_collection()
+        return self
+
     def zip_assign(
         self,
         over=("agents", "scenarios"),
@@ -1793,6 +1823,18 @@ class Jobs(MarkdownPreviewMixin, Base):
                 "Scale-direction randomization is not supported by full remote job "
                 "offload yet. Run locally with disable_remote_inference=True or "
                 "offload_execution=False."
+            )
+
+        if (
+            "block_order" in self.survey.question_order
+            and self.run_config.parameters.offload_execution
+            and not self.run_config.parameters.disable_remote_inference
+        ):
+            from .exceptions import JobsRunError
+
+            raise JobsRunError(
+                "Whole-block randomization requires local job execution. "
+                "Use ep run --local or set offload_execution=False."
             )
 
         # Use new parameter (use_api_proxy) to determine if we should enable proxy mode

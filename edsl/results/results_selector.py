@@ -14,6 +14,7 @@ from collections import defaultdict
 # Import is_notebook but defer Dataset import to avoid potential circular imports
 
 from .exceptions import ResultsColumnNotFoundError
+from .._persona_aliases import stored_column_name
 
 
 class Selector:
@@ -212,23 +213,13 @@ class Selector:
         self.items_in_order = []
 
         for column in columns:
-            matches = self._find_matching_columns(column)
+            source = stored_column_name(column)
+            matches = self._find_matching_columns(source)
             self._validate_matches(column, matches)
-
-            if len(matches) == 1:
-                # Single match - process normally
-                matched_column = matches[0]
+            output_type = "persona" if source != column else None
+            for matched_column in matches or [source]:
                 data_type, key = self._parse_column(matched_column)
-                self._process_column(data_type, key, to_fetch)
-            elif len(matches) > 1:
-                # Multiple matches from wildcard - process each one
-                for matched_column in matches:
-                    data_type, key = self._parse_column(matched_column)
-                    self._process_column(data_type, key, to_fetch)
-            else:
-                # No matches but validation passed - this handles wildcard patterns like ".*"
-                data_type, key = self._parse_column(column)
-                self._process_column(data_type, key, to_fetch)
+                self._process_column(data_type, key, to_fetch, output_type=output_type)
 
         # Overlapping selectors can repeat a column in the requested output.
         # Fetch each source column once while preserving items_in_order.
@@ -266,7 +257,12 @@ class Selector:
         if "." in partial_name:
             search_in_list = self.columns
         else:
-            search_in_list = [s.split(".")[1] for s in self.columns]
+            # Match bare prefixes and wildcards against the pre-existing names.
+            # agent.name is a qualified-only projection of the saved Agent.
+            search_in_list = [
+                s.split(".")[1] for s in self.columns
+                if s != "agent.name" or self._key_to_data_type.get("name") == "agent"
+            ]
 
         # Handle wildcard patterns
         if "*" in partial_name:
@@ -436,7 +432,12 @@ class Selector:
             raise ResultsColumnNotFoundError(f"Column '{column}' not found in data")
 
     def _process_column(
-        self, data_type: str, key: str, to_fetch: Dict[str, List[str]]
+        self,
+        data_type: str,
+        key: str,
+        to_fetch: Dict[str, List[str]],
+        *,
+        output_type: Optional[str] = None,
     ) -> None:
         """
         Process a parsed column and add it to the list of data to fetch.
@@ -449,6 +450,7 @@ class Selector:
             data_type: The data type component (e.g., "answer", "agent")
             key: The key component (e.g., "how_feeling", "status")
             to_fetch: Dictionary to update with data to fetch
+            output_type: Optional prefix for the selected Dataset column label
 
         Raises:
             ResultsColumnNotFoundError: If the key is not found in any relevant data type
@@ -509,7 +511,7 @@ class Selector:
                 if k == key or key == "*":
                     found_once = True
                     to_fetch[dt].append(k)
-                    self.items_in_order.append(f"{dt}.{k}")
+                    self.items_in_order.append(f"{output_type or dt}.{k}")
 
         if not found_once:
             raise ResultsColumnNotFoundError(f"Key '{key}' not found in data.")
@@ -655,9 +657,6 @@ class Selector:
                         cache_key = (data_type, key)
                         fetch_list_cache[cache_key] = data_dict[column_name]
 
-            return [
-                {key: data_dict[key]} for key in self.items_in_order if key in data_dict
-            ]
         else:
             # Fallback to original method for lambdas/functions without __self__
             data_dict = {}
@@ -666,9 +665,12 @@ class Selector:
                     column_name = f"{data_type}.{key}"
                     data_dict[column_name] = self._fetch_list(data_type, key)
 
-            return [
-                {key: data_dict[key]} for key in self.items_in_order if key in data_dict
-            ]
+        selected = []
+        for label in self.items_in_order:
+            source = stored_column_name(label)
+            if source in data_dict:
+                selected.append({label: data_dict[source]})
+        return selected
 
 
 if __name__ == "__main__":
