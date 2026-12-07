@@ -9,6 +9,7 @@ calling any provider: the SDK clients are replaced with recorders.
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -130,11 +131,42 @@ def test_bedrock_runtime_client_gets_the_models_own_key_pair(boto_calls):
 
 
 def test_bedrock_with_the_process_credentials_keeps_the_default_chain(boto_calls):
-    # The process's own key pair: let boto3 find it (and any session token).
-    _call(_user_model("AKIAPLATFORM", "platform-secret"))
+    # Keys read from this process's environment: let boto3 find them (and any
+    # session token), exactly as before.
+    model = Model("us.anthropic.claude-3-haiku-20240307-v1:0", service_name="bedrock")
+    model.set_key_lookup(KeyLookupBuilder(fetch_order=("env",)).build())
+    _call(model)
 
     runtime = [kw for name, kw in boto_calls if name == "bedrock-runtime"]
     assert runtime == [{"region_name": "us-east-1"}]
+
+
+def test_a_user_key_with_the_platforms_access_key_id_never_gets_its_credentials(
+    boto_calls,
+):
+    """An access key ID is not secret. A user-supplied key that copies the
+    process's ID (with any secret) must be sent as-is, so AWS rejects it; it
+    must never switch the call to the process's own credentials."""
+    _call(_user_model("AKIAPLATFORM", "guessed-secret"))
+
+    runtime = [kw for name, kw in boto_calls if name == "bedrock-runtime"]
+    assert runtime == [
+        {
+            "region_name": "us-east-1",
+            "aws_access_key_id": "AKIAPLATFORM",
+            "aws_secret_access_key": "guessed-secret",
+        }
+    ]
+
+
+def test_a_user_key_missing_its_access_key_id_raises(boto_calls):
+    model = _model(
+        "bedrock",
+        "us.anthropic.claude-3-haiku-20240307-v1:0",
+        {"AWS_SECRET_ACCESS_KEY": "user-secret"},
+    )
+    _call(model)
+    assert not [kw for name, kw in boto_calls if name == "bedrock-runtime"]
 
 
 def test_bedrock_profile_lookup_uses_and_caches_per_account(boto_calls):
@@ -188,19 +220,52 @@ def test_a_wrong_secret_cannot_occupy_another_users_cache_entry(boto_calls):
     assert all(k[:2] == ("us-east-1", "AKIAUSER") for k in keys)
 
 
+def _key(access_key_id, secret, token_source, id_source):
+    return SimpleNamespace(
+        api_id=access_key_id,
+        api_token=secret,
+        token_source=token_source,
+        id_source=id_source,
+    )
+
+
+USER_PAIR = {"aws_access_key_id": "AKIAUSER", "aws_secret_access_key": "user-secret"}
+
+
 @pytest.mark.parametrize(
-    "access_key_id,secret,expected",
+    "key,expected",
     [
-        (None, "s", {}),
-        ("AKIAUSER", None, {}),
-        ("AKIAPLATFORM", "platform-secret", {}),
+        # The process's own env/config: boto3's default chain.
+        (_key("AKIAPLATFORM", "platform-secret", "env", "env"), {}),
+        (_key("AKIAPLATFORM", "platform-secret", "config", "config"), {}),
+        (_key(None, "platform-secret", "env", None), {}),
+        # Any other source is a user's key and is passed explicitly...
+        (_key("AKIAUSER", "user-secret", "worker_injection", "worker_injection"), USER_PAIR),
+        # ...even when its ID equals the process's.
         (
-            "AKIAUSER",
-            "user-secret",
-            {"aws_access_key_id": "AKIAUSER", "aws_secret_access_key": "user-secret"},
+            _key("AKIAPLATFORM", "x", "worker_injection", "worker_injection"),
+            {"aws_access_key_id": "AKIAPLATFORM", "aws_secret_access_key": "x"},
+        ),
+        # A user secret with the process's env ID is still explicit (AWS rejects it).
+        (
+            _key("AKIAPLATFORM", "x", "worker_injection", "env"),
+            {"aws_access_key_id": "AKIAPLATFORM", "aws_secret_access_key": "x"},
         ),
     ],
 )
-def test_client_credentials(monkeypatch, access_key_id, secret, expected):
+def test_client_credentials(monkeypatch, key, expected):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAPLATFORM")
-    assert AwsBedrockService._client_credentials(access_key_id, secret) == expected
+    assert AwsBedrockService._client_credentials(key) == expected
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        _key(None, "user-secret", "worker_injection", None),
+        _key("AKIAUSER", "", "worker_injection", "worker_injection"),
+        _key("AKIAUSER", None, None, "worker_injection"),
+    ],
+)
+def test_an_incomplete_user_key_raises_instead_of_using_the_process(key):
+    with pytest.raises(ValueError):
+        AwsBedrockService._client_credentials(key)

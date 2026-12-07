@@ -52,7 +52,9 @@ class AwsBedrockService(InferenceServiceABC):
         steering users to the profile ID for everything that requires one.
         """
         region = os.getenv("AWS_REGION", "us-east-1")
-        client = load_sdk("boto3", cls._inference_service_).client("bedrock", region_name=region)
+        client = load_sdk("boto3", cls._inference_service_).client(
+            "bedrock", region_name=region
+        )
 
         # 1) Inference profiles (cross-region routing IDs).
         profiles: list = []
@@ -132,24 +134,48 @@ class AwsBedrockService(InferenceServiceABC):
         )
         return (region, credentials.get("aws_access_key_id"), fingerprint)
 
-    @staticmethod
-    def _client_credentials(
-        access_key_id: Optional[str], secret_access_key: Optional[str]
-    ) -> dict:
-        """boto3 client kwargs for a model's own AWS key pair.
+    # Key sources that mean "read from this process's own environment/config"
+    # (see KeyLookupBuilder). Keys from anywhere else (e.g. injected per job by a
+    # remote-inference worker) belong to a user.
+    _PROCESS_KEY_SOURCES = frozenset({"env", "config"})
+
+    @classmethod
+    def _client_credentials(cls, key_info: Any) -> dict:
+        """boto3 client kwargs for a model's key pair (``key_info`` is its
+        ``LanguageModelInput``: secret = ``api_token``, ID = ``api_id``).
 
         A process can run models for many users at once (a remote-inference
-        worker), each carrying its own key pair in its key_lookup, so the pair
-        must be passed to boto3 explicitly; boto3 otherwise uses the process's
-        credentials for everyone. When the pair is missing, or is the process's
-        own ``AWS_ACCESS_KEY_ID``, nothing is passed and boto3's default chain
-        applies as before (which also keeps AWS_SESSION_TOKEN, profiles and
-        instance roles working).
+        worker), each carrying its own key pair in its key_lookup, so a user's
+        pair must be passed to boto3 explicitly; boto3 otherwise uses the
+        process's credentials for everyone.
+
+        The decision is made by where the key came from, never by comparing
+        values: an access key ID is not secret, so a user-supplied key whose ID
+        matches the process's must not unlock the process's credentials.
+
+        * Both halves from the process's own env/config: nothing is passed and
+          boto3's default chain applies as before (keeps AWS_SESSION_TOKEN,
+          profiles and instance roles working).
+        * Any other key must be a complete pair and is passed explicitly; a
+          missing half raises instead of falling back to the process's
+          credentials.
         """
+        access_key_id = getattr(key_info, "api_id", None)
+        secret_access_key = getattr(key_info, "api_token", None)
+        token_source = getattr(key_info, "token_source", None)
+        id_source = getattr(key_info, "id_source", None)
+
+        if token_source in cls._PROCESS_KEY_SOURCES and (
+            access_key_id is None or id_source in cls._PROCESS_KEY_SOURCES
+        ):
+            return {}
         if not access_key_id or not secret_access_key:
-            return {}
-        if access_key_id == os.getenv("AWS_ACCESS_KEY_ID"):
-            return {}
+            # A plain ValueError (not edsl's BaseException-derived service
+            # errors) so callers' ordinary ``except Exception`` handling sees it.
+            raise ValueError(
+                "A Bedrock key supplied for this model needs both "
+                "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY."
+            )
         return {
             "aws_access_key_id": access_key_id,
             "aws_secret_access_key": secret_access_key,
@@ -402,9 +428,8 @@ class AwsBedrockService(InferenceServiceABC):
                 # access key ID is api_id (see key_lookup_builder). Raises if
                 # no key is available, as before.
                 _ = self.api_token
-                key_info = self.key_lookup.get(self._inference_service_)
                 credentials = cls._client_credentials(
-                    getattr(key_info, "api_id", None), self.api_token
+                    self.key_lookup.get(self._inference_service_)
                 )
 
                 region = os.getenv("AWS_REGION", "us-east-1")
