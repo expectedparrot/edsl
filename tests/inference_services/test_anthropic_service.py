@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 
 from edsl.inference_services.services.anthropic_service import AnthropicService
 
@@ -35,8 +36,8 @@ def test_anthropic_request_uses_temperature_one_for_affected_models(monkeypatch)
             self.messages = DummyMessages()
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic",
-        DummyAnthropicClient,
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=DummyAnthropicClient),
     )
 
     model_class = AnthropicService.create_model("claude-sonnet-4-6-20260217")
@@ -85,8 +86,8 @@ def test_manual_thinking_uses_valid_temperature_and_fits_output_limit(monkeypatc
             self.messages = DummyMessages()
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic",
-        DummyAnthropicClient,
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=DummyAnthropicClient),
     )
     model_class = AnthropicService.create_model("claude-3-7-sonnet-20250219")
     model = model_class(max_tokens=5000, skip_api_key_check=True)
@@ -116,8 +117,8 @@ def test_manual_thinking_is_disabled_when_output_limit_is_too_small(monkeypatch)
             self.messages = DummyMessages()
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic",
-        DummyAnthropicClient,
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=DummyAnthropicClient),
     )
     model_class = AnthropicService.create_model("claude-3-7-sonnet-20250219")
     model = model_class(max_tokens=1024, skip_api_key_check=True)
@@ -144,8 +145,8 @@ def test_anthropic_request_omits_temperature_for_fable(monkeypatch):
             self.messages = DummyMessages()
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic",
-        DummyAnthropicClient,
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=DummyAnthropicClient),
     )
 
     model_class = AnthropicService.create_model("claude-fable-5")
@@ -175,8 +176,8 @@ def test_anthropic_request_preserves_temperature_for_legacy_models(monkeypatch):
             self.messages = DummyMessages()
 
     monkeypatch.setattr(
-        "edsl.inference_services.services.anthropic_service.AsyncAnthropic",
-        DummyAnthropicClient,
+        "edsl.inference_services.services.anthropic_service.load_sdk",
+        lambda module, service: SimpleNamespace(AsyncAnthropic=DummyAnthropicClient),
     )
 
     model_class = AnthropicService.create_model("claude-3-5-sonnet-20241022")

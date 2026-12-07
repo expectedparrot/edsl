@@ -415,8 +415,28 @@ def register(group):
         help="Write a separate revision. Defaults to the input.",
     )
     def rename(survey_path, old_name, new_name, output):
-        """Rename a question using the Survey renamer, including rule and piping references."""
+        """Rename one question, including rule and piping references.
+
+        To swap two occupied names or rename several fields in one revision,
+        use ep surveys rename-questions --help.
+        """
         edit(survey_path, output, lambda s: s.with_renamed_question(old_name, new_name))
+
+    @group.command("rename-questions", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=local_file)
+    @click.option("--rename", "pairs", nargs=2, multiple=True, required=True, metavar="OLD NEW",
+                  help="Map an original field to its final name. Repeat for each rename.")
+    @click.option("--output", "-o", type=click.Path(dir_okay=False),
+                  help="Write a separate revision. Defaults to the input.")
+    def rename_questions(survey_path, pairs, output):
+        """Rename several question fields together, including swaps and cycles.
+
+        ep surveys rename-questions pilot.ep --rename a b --rename b a -o field.ep
+        """
+        names = dict(pairs)
+        if len(names) != len(pairs):
+            error("USAGE_ERROR", "Each original question may appear only once in --rename.", exit_code=EXIT_USAGE)
+        edit(survey_path, output, lambda survey: survey.rename(names))
 
     @group.command("set-groups", cls=SurveyEditCommand)
     @click.argument("survey_path", type=local_file)

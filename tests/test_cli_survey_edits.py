@@ -671,3 +671,53 @@ def test_rename_option_warns_for_escaped_old_label_in_computed_rule():
     survey.add_skip_rule("followup", expression)
     _, receipt = rename_option(survey, "pickup", old, "Desk")
     assert [entry["expression"] for entry in receipt["rules_to_review"]] == [expression]
+
+
+def test_bulk_rename_preserves_directional_references_and_original(tmp_path):
+    from edsl import Instruction
+
+    source, target = tmp_path / "trips.ep", tmp_path / "field.ep"
+    survey = Survey([
+        Instruction(name="directions", text="Report Tuesday's trips."),
+        QuestionMultipleChoice(question_name="home", question_text="To work?",
+                               question_options=["Train", "Bus"]),
+        QuestionMultipleChoice(question_name="work", question_text="Going home?",
+                               question_options=["Train", "Bus"]),
+        QuestionFreeText(question_name="platform", question_text="Which platform?"),
+        QuestionFreeText(question_name="note", question_text=(
+            "To work: {{ home.answer }}. Back: {{ work.answer }}. Site: {{ scenario.work }}.")),
+    ])
+    survey.add_rule("work", "{{ home.answer }} != 'Train'", "note")
+    survey.add_question_group("home", "work", "trips")
+    survey.add_targeted_memory("platform", "home")
+    survey.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    invoke("surveys", "rename-questions", source, "--rename", "home", "work", "--rename", "work", "home", "-o", target)
+    edited = Survey.git.load(target, sync_coop=False)
+    assert source.read_bytes() == original
+    assert edited.question_names == ["work", "home", "platform", "note"]
+    assert edited.question_groups == survey.question_groups
+    assert list(edited._instruction_names_to_instructions) == ["directions"]
+    assert edited.get("note").question_text == "To work: {{ work.answer }}. Back: {{ home.answer }}. Site: {{ scenario.work }}."
+    assert list(edited.memory_plan["platform"]) == ["work"]
+    assert edited.rule_collection.non_default_rules[0].expression == "{{ work.answer }} != 'Train'"
+    assert edited.rename({"work": "home", "home": "work"}).to_dict() == survey.to_dict()
+
+
+def test_bulk_rename_rejects_collisions_before_writing(tmp_path):
+    source, target = tmp_path / "pilot.ep", tmp_path / "field.ep"
+    Survey.example().git.save(source, sync_coop=False)
+    before = source.read_bytes()
+    target.write_bytes(b"previous handoff")
+    for mappings in [("q0", "q2"), ("q0", "new", "q1", "new"), ("q0", "new", "q0", "alternate"),
+                     ("absent", "new"), ("q0", "two words")]:
+        args = [arg for old, new in zip(mappings[::2], mappings[1::2]) for arg in ("--rename", old, new)]
+        response = invoke("surveys", "rename-questions", source, *args, "-o", target, success=False)
+        assert response["error"]["code"] in {"USAGE_ERROR", "VALIDATION_ERROR"}
+        assert source.read_bytes() == before and target.read_bytes() == b"previous handoff"
+
+
+def test_survey_rename_applies_cycle_once():
+    survey = Survey.example()
+    assert survey.rename({"q0":"q1", "q1":"q2", "q2":"q0"}).question_names == ["q1", "q2", "q0"]
+    assert survey.rename({"q0":"q0"}).to_dict() == survey.to_dict()

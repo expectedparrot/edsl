@@ -74,7 +74,7 @@ retrieved_report = FileStore.pull(info["uuid"])
 document = retrieved_report.to_scenario(key_name="document")
 ```
 
-Reference `{{ scenario.document }}` in your question, then pass `document` to `question.by(document)`. You can also pass a shared file URL to `FileStore.pull()`. Access follows the object's sharing permissions. To extract PDF text after retrieval, use `ScenarioList.from_source("pdf", retrieved_report.to_tempfile())` after importing `ScenarioList`.
+Reference `{{ scenario.document }}` in your question, then pass `document` to `question.by(document)`. You can also pass a shared file URL to `FileStore.pull()`. Access follows the object's sharing permissions. To extract PDF text after retrieval, pass `retrieved_report.to_tempfile()` to an external PDF library and construct scenarios from its output; see the [PDF text examples](/en/latest/scenarios#pdf-text).
 
 ## Common methods
 
