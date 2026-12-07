@@ -2,6 +2,18 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## CLI import
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+```
+
+A local file or HTTP(S) QSF URL is accepted. The command saves a draft and a
+JSON report with normalized source IDs/recodes, question mappings, assignments,
+skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
+Existing files are not replaced. With `--strict`, any review finding returns
+exit code 5 and saves only the report. Review the report before running a draft.
+
 ## What the OSF corpus shows
 
 Run the audit from the repository root with an EDSL development environment:
@@ -23,6 +35,22 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 - **Partial matrices.** In the Chou study, QID10 has 20 rows. Using the CSV machine header to identify those rows gave 633 complete matrices, 25 partial and 115 blank. Replaying the 658 nonblank records through the imported matrix reproduced every original cell across its 20 columns. The 115 blank records alone cannot establish whether respondents saw the matrix. To repeat the cell comparison, run `EDSL_QSF_CORPUS=/path/to/downloads pytest -q tests/surveys/test_qsf_import.py -k chou`. [Source survey](https://osf.io/3f49d/) · [Coded responses](https://osf.io/3h7a8/) · [EDSL #2814](https://github.com/expectedparrot/edsl/issues/2814)
 - **Exclusive checkbox.** In QID125 of the longitudinal diet survey, source choice 7 is exclusive and reads “None of the above”. The local model validator rejects this choice together with another answer. `report.checkboxes[name].encode(answer)` recovers selected source IDs and write-in text, including QID125’s choice 8. [Source survey](https://osf.io/2j54x/) · [EDSL #2843](https://github.com/expectedparrot/edsl/issues/2843)
 - **Rank with attached values.** QID6 in the travel pilot asks for ten rankings and an amount for each trip. The native answer carries an ordered `ranking` and a `choice_values` dictionary keyed by option label. The importer reads the ten numeric bounds (0 through 500). Use `report.rankings[name].decode_response(rank_cells, value_cells)` and `encode_response(answer)` with original choice IDs for both column sets. Humanize currently has no per-choice rank input. [Source survey](https://osf.io/ag57m/) · [EDSL #2844](https://github.com/expectedparrot/edsl/issues/2844)
+
+## Randomization support at import time
+
+A flow randomizer that selects exactly one child block with even presentation
+disabled becomes a persisted `QuestionRandom` draw and equal-probability routing.
+Simple alternatives that assign fixed embedded-data tuples can also be
+translated; their source IDs and assignments are recorded in the report.
+
+Balanced/even presentation, selecting multiple child blocks, shuffled block
+order, and within-block question randomization require review. The importer
+retains these settings in the normalized source and emits diagnostics keyed to
+the affected flow or block. Such a draft can include alternatives in source
+order without allocation; it is not equivalent to the original randomization.
+Use `--strict` to prevent writing a draft with those unresolved findings.
+Native EDSL block-order and question-sampling APIs exist, but these QSF settings
+are not yet automatically mapped to them.
 
 ## Choice sampling and routed question order
 

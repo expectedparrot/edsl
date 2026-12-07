@@ -89,6 +89,9 @@ class SurveyEditCommand(LocalEditCommand):
 def register(surveys_group: click.Group) -> None:
     from .survey_diff import survey_diff
     from .survey_history_search import find_revisions
+    from .survey_qsf import import_qsf_command
+
+    surveys_group.add_command(import_qsf_command)
 
     surveys_group.add_command(survey_diff)
     surveys_group.add_command(find_revisions)

@@ -1,0 +1,255 @@
+"""The QSF CLI preserves review evidence and never silently blesses a draft."""
+
+import importlib
+import io
+import json
+
+from click.testing import CliRunner
+import pytest
+
+from edsl.__main__ import app
+from edsl.cli_shared import load_any_object
+from tests.surveys.test_qsf_import import instrument
+
+
+@pytest.fixture
+def source(tmp_path):
+    data = instrument()
+    data["SurveyElements"][1]["Payload"]["RecodeValues"] = {"7": "70", "3": "30"}
+    path = tmp_path / "source.qsf"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def invoke(source, output, *args):
+    result = CliRunner().invoke(
+        app, ["surveys", "import-qsf", str(source), "--output", str(output), *args]
+    )
+    return result, json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("suffix", [".ep", ".json", ".json.gz"])
+def test_clean_import_round_trip_and_source_mappings(source, tmp_path, suffix):
+    destination = tmp_path / ("draft" + suffix)
+    original = source.read_bytes()
+    result, envelope = invoke(source, destination, "--strict")
+    assert result.exit_code == 0, result.output
+    data = envelope["data"]
+    assert data["question_count"] == 2
+    assert data["requires_review"] is False
+    assert data["diagnostic_count"] == 0
+    assert envelope["warnings"] == []
+    survey = load_any_object(str(destination), expected_object_type="Survey")
+    assert survey.question_names == ["consent", "feedback"]
+    assert survey.questions[0].question_options == ["Oui", "Non"]
+    report = json.loads(
+        (tmp_path / (destination.name + ".qsf-report.json")).read_text()
+    )
+    assert report["format"] == "edsl-qsf-import-report-v1"
+    assert report["questions"][0]["qid"] == "QID1"
+    assert report["questions"][0]["edsl_names"] == ["consent"]
+    source_question = next(
+        q for q in report["source"]["questions"] if q["id"] == "QID1"
+    )
+    assert [(c["id"], c["recode"]) for c in source_question["choices"]] == [
+        ("7", "70"),
+        ("3", "30"),
+    ]
+    assert report["survey"] == json.loads(json.dumps(survey.to_dict()))
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_diagnostics_are_saved_even_when_strict_rejects(source, tmp_path, strict):
+    qsf = json.loads(source.read_text())
+    qsf["SurveyElements"][-1]["Payload"]["Flow"].append(
+        {"Type": "WebService", "FlowID": "FL_8"}
+    )
+    source.write_text(json.dumps(qsf))
+    destination = tmp_path / "draft.ep"
+    report_path = tmp_path / "evidence" / "report.json"
+    result, envelope = invoke(
+        source,
+        destination,
+        "--report",
+        str(report_path),
+        *(["--strict"] if strict else [])
+    )
+    report = json.loads(report_path.read_text())
+    assert report["requires_review"] is True
+    assert any(
+        d["source_id"] == "FL_8" and d["feature"] == "WebService"
+        for d in report["diagnostics"]
+    )
+    if strict:
+        assert result.exit_code == 5
+        assert envelope["error"]["code"] == "QSF_REVIEW_REQUIRED"
+        assert envelope["error"]["details"][0]["report"]["path"] == str(report_path)
+        assert not destination.exists()
+    else:
+        assert result.exit_code == 0, result.output
+        assert envelope["data"]["requires_review"] is True
+        assert envelope["warnings"][0]["code"] == "QSF_REVIEW_REQUIRED"
+        assert destination.exists()
+
+
+def test_url_and_non_utf8_export(tmp_path, monkeypatch):
+    importer = importlib.import_module("edsl.interop.qsf.importer")
+    content = json.dumps(instrument(), ensure_ascii=False).encode("cp1252")
+
+    def download(request, timeout):
+        assert request.full_url == "https://example.test/export.qsf"
+        assert timeout == 30
+        return io.BytesIO(content)
+
+    monkeypatch.setattr(importer, "urlopen", download)
+    result, envelope = invoke(
+        "https://example.test/export.qsf", tmp_path / "draft.ep", "--encoding", "cp1252"
+    )
+    assert result.exit_code == 0, result.output
+    assert envelope["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "content,code",
+    [
+        ("not json", "INVALID_JSON"),
+        ("{}", "QSF_IMPORT_ERROR"),
+        ("[]", "QSF_IMPORT_ERROR"),
+    ],
+)
+def test_invalid_inputs_return_json_without_outputs(source, tmp_path, content, code):
+    source.write_text(content)
+    destination = tmp_path / "draft.ep"
+    result, envelope = invoke(source, destination)
+    assert result.exit_code != 0
+    assert envelope["error"]["code"] == code
+    assert not destination.exists()
+    assert not (tmp_path / "draft.ep.qsf-report.json").exists()
+
+
+def test_missing_file_and_unknown_encoding(tmp_path):
+    result, envelope = invoke(tmp_path / "missing.qsf", tmp_path / "draft.ep")
+    assert result.exit_code == 3
+    assert envelope["error"]["code"] == "FILE_NOT_FOUND"
+    result, envelope = invoke(
+        tmp_path / "missing.qsf", tmp_path / "draft.ep", "--encoding", "not-an-encoding"
+    )
+    assert result.exit_code == 2
+    assert envelope["error"]["code"] == "USAGE_ERROR"
+
+
+@pytest.mark.parametrize(
+    "conflict", ["source", "report", "existing-output", "existing-report"]
+)
+def test_output_paths_are_protected(source, tmp_path, conflict):
+    destination = tmp_path / "draft.json"
+    report = tmp_path / "report.json"
+    if conflict == "source":
+        report = source
+    elif conflict == "report":
+        report = destination
+    elif conflict == "existing-output":
+        destination.write_text("keep draft")
+    else:
+        report.write_text("keep report")
+    before = {p: p.read_bytes() for p in (source, destination, report) if p.exists()}
+    result, envelope = invoke(source, destination, "--report", str(report))
+    assert result.exit_code == 2
+    assert envelope["error"]["code"] == "USAGE_ERROR"
+    assert all(p.read_bytes() == content for p, content in before.items())
+
+
+def test_no_supported_questions_keeps_report_only(source, tmp_path):
+    qsf = json.loads(source.read_text())
+    for element in qsf["SurveyElements"]:
+        if element["Element"] == "SQ":
+            element["Payload"]["QuestionType"] = "Unsupported"
+    source.write_text(json.dumps(qsf))
+    destination = tmp_path / "draft.ep"
+    result, envelope = invoke(source, destination)
+    assert result.exit_code == 5
+    assert envelope["error"]["code"] == "QSF_NO_QUESTIONS"
+    assert not destination.exists()
+    assert (tmp_path / "draft.ep.qsf-report.json").exists()
+
+
+@pytest.mark.parametrize("feature", ["Randomizer", "RandomizeQuestions"])
+def test_untranslated_randomization_cannot_pass_strict_import(
+    source, tmp_path, feature
+):
+    qsf = json.loads(source.read_text())
+    if feature == "Randomizer":
+        flow = qsf["SurveyElements"][-1]["Payload"]
+        flow["Flow"] = [
+            {
+                "Type": "BlockRandomizer",
+                "FlowID": "FL_random",
+                "SubSet": 1,
+                "EvenPresentation": True,
+                "Flow": flow["Flow"],
+            }
+        ]
+        source_id = "FL_random"
+    else:
+        block = qsf["SurveyElements"][2]["Payload"][0]
+        block["Options"] = {"RandomizeQuestions": "RandomizeAll"}
+        source_id = block["ID"]
+    source.write_text(json.dumps(qsf))
+    destination = tmp_path / "draft.ep"
+    result, envelope = invoke(source, destination, "--strict")
+    assert result.exit_code == 5
+    assert envelope["error"]["code"] == "QSF_REVIEW_REQUIRED"
+    report = json.loads((tmp_path / "draft.ep.qsf-report.json").read_text())
+    assert any(
+        d["source_id"] == source_id and d["feature"] == feature
+        for d in report["diagnostics"]
+    )
+    assert not destination.exists()
+
+
+def test_download_failure_returns_remote_error(tmp_path, monkeypatch):
+    from urllib.error import URLError
+
+    importer = importlib.import_module("edsl.interop.qsf.importer")
+
+    def fail(*args, **kwargs):
+        raise URLError("test download failure")
+
+    monkeypatch.setattr(importer, "urlopen", fail)
+    result, envelope = invoke("https://example.test/missing.qsf", tmp_path / "draft.ep")
+    assert result.exit_code == 6
+    assert envelope["error"]["code"] == "REMOTE_ERROR"
+
+
+def test_survey_write_failure_retains_report(source, tmp_path, monkeypatch):
+    from edsl.cli_commands import survey_qsf
+
+    def fail(*args, **kwargs):
+        raise OSError("test write failure")
+
+    monkeypatch.setattr(survey_qsf, "save_new_edsl_object", fail)
+    result, envelope = invoke(source, tmp_path / "draft.ep")
+    assert result.exit_code == 1
+    assert envelope["error"]["code"] == "QSF_WRITE_ERROR"
+    assert (tmp_path / "draft.ep.qsf-report.json").exists()
+
+
+def test_report_publish_does_not_overwrite_competing_file(
+    source, tmp_path, monkeypatch
+):
+    from edsl.cli_commands import survey_qsf
+
+    report = tmp_path / "report.json"
+    original_link = survey_qsf.os.link
+
+    def competing_write(src, dst):
+        report.write_text("other writer")
+        return original_link(src, dst)
+
+    monkeypatch.setattr(survey_qsf.os, "link", competing_write)
+    result, envelope = invoke(source, tmp_path / "draft.ep", "--report", str(report))
+    assert result.exit_code == 1
+    assert envelope["error"]["code"] == "QSF_REPORT_WRITE_ERROR"
+    assert report.read_text() == "other writer"
+    assert not (tmp_path / "draft.ep").exists()

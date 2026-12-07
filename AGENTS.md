@@ -306,6 +306,7 @@ Use `ep scenarios create --help` for supported source types and options.
 Survey commands let agents construct surveys without writing Python.
 
 ```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
 ep surveys create --question-type free_text --question-name q0 --question-text "What do you think?" --output survey.ep
 ep surveys add-question survey.ep --question-type multiple_choice --question-name q1 --question-text "Pick one." --option A --option B
 ep surveys update-question survey.ep q1 --option A --option B --option C

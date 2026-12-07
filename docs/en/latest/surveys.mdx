@@ -15,6 +15,29 @@ For [data labeling](/en/latest/guides/data_labeling), a survey might ask about e
 
 ## Import a Qualtrics survey file
 
+Use the CLI to save a draft and a companion conversion report:
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+ep surveys show draft.ep --markdown
+```
+
+`SOURCE` can also be an HTTP(S) QSF URL; use `--encoding cp1252` for a
+non-UTF-8 export. Without `--report`, the report is saved as
+`draft.ep.qsf-report.json`. Choose new output filenames: existing files are
+not replaced. No model calls or Expected Parrot uploads are made.
+
+The JSON receipt reports `question_count`, `diagnostic_count`,
+`requires_review`, and the saved file paths. The report retains the normalized
+source (including choice IDs and recodes), the draft survey, question mappings,
+rank/checkbox mappings, assignments, skips, and all diagnostics. Review it before
+running or fielding the draft.
+
+Add `--strict` to require a conversion with no review findings. If any remain,
+the command saves the report, returns `QSF_REVIEW_REQUIRED` with exit code 5,
+and does not write the Survey file. An import with no supported questions also
+saves only its report and returns exit code 5.
+
 Use `edsl.interop.qsf.import_qsf` to inspect a local QSF before running it. The report contains the draft survey, a mapping from each source occurrence to its EDSL question names, and diagnostics keyed by the source question, block or flow ID.
 
 ```python

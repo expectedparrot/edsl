@@ -8,7 +8,7 @@ Read the migration package's workflow with `ep skills guide Zugunruhe`. After in
 
 Work from the local JSON export. Zugunruhe's browser capture requires a working URL. A QSF contains the survey specification and can be read even after the original site closes.
 
-Start with `from edsl.interop.qsf import import_qsf` and `report = import_qsf(path)`. Review `report.questions` and `report.diagnostics` for active source IDs, partial mappings, and native question limitations. A checked conversion is available as `report.as_survey(strict=True)`. For outstanding source features:
+Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-report.json`. Add `--strict` to save only the report and return exit code 5 when findings need review. Inspect the report’s `questions` and `diagnostics` for active source IDs, partial mappings, and native question limitations. The Python equivalent is `report = import_qsf(path)` followed by `report.as_survey(strict=True)`. For outstanding source features:
 
 1. Inventory the questions, blocks and survey flow in `SurveyElements`. Follow the block and flow references for presentation order. For each question, record its `QuestionID`, `DataExportTag`, wording and selector. Use `ChoiceOrder` for display order and retain any recodes separately for reporting.
 2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.

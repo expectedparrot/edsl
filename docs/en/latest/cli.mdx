@@ -254,6 +254,20 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+### Import a Qualtrics QSF
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+ep surveys import-qsf study.qsf --output checked.ep --strict
+```
+
+The command accepts a local file or HTTP(S) QSF URL, and saves a Survey plus a
+JSON report containing source mappings, recodes, and conversion diagnostics.
+The receipt exposes `requires_review`; unresolved features produce a warning.
+With `--strict`, findings return exit code 5 and only the report is saved.
+The default report path is `OUTPUT.qsf-report.json`. Existing files are not
+replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
+
 ### Edit a saved survey locally
 
 Use `ep surveys` to revise a local file from the terminal. Each successful in-place edit to a `.ep` package records a revision when its contents change. Pass `--output` to write a separate file. These edits work offline.
