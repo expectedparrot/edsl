@@ -1,3 +1,4 @@
+import hashlib
 import os
 from typing import Any, List, Optional, TYPE_CHECKING
 from ..inference_service_abc import InferenceServiceABC
@@ -113,11 +114,23 @@ class AwsBedrockService(InferenceServiceABC):
                 return []
         return result
 
-    # Cache: (region, access_key_id) -> {bare_model_id: profile_id}. Populated
-    # lazily on first resolve call and reused for the rest of the process. Keyed
-    # by account as well as region: different AWS accounts can be granted
-    # different inference profiles, so one account's map must not serve another.
+    # Cache: (region, access_key_id, secret fingerprint) -> {bare_model_id:
+    # profile_id}. Populated lazily on the first successful lookup and reused for
+    # the rest of the process. Keyed by account as well as region: different AWS
+    # accounts can be granted different inference profiles, so one account's map
+    # must not serve another. The secret's fingerprint is part of the key because
+    # an access key ID is not secret: without it, anyone who knows a user's ID
+    # could pair it with a wrong secret and occupy that user's cache entry.
+    # Failed lookups are never cached.
     _profile_cache_by_region: dict = {}
+
+    @staticmethod
+    def _profile_cache_key(region: str, credentials: dict) -> tuple:
+        secret = credentials.get("aws_secret_access_key")
+        fingerprint = (
+            hashlib.sha256(secret.encode()).hexdigest()[:16] if secret else None
+        )
+        return (region, credentials.get("aws_access_key_id"), fingerprint)
 
     @staticmethod
     def _client_credentials(
@@ -162,7 +175,7 @@ class AwsBedrockService(InferenceServiceABC):
         boto3 kwargs from ``_client_credentials``; the map is cached per account.
         """
         credentials = credentials or {}
-        cache_key = (region, credentials.get("aws_access_key_id"))
+        cache_key = cls._profile_cache_key(region, credentials)
         if cache_key in cls._profile_cache_by_region:
             return cls._profile_cache_by_region[cache_key]
 
@@ -190,9 +203,10 @@ class AwsBedrockService(InferenceServiceABC):
                         mapping[bare] = match
                         break
         except Exception:
-            # On failure leave the cache empty for this region; resolve() will
-            # return the original ID and AWS will produce its native error.
-            pass
+            # Don't cache a failure (bad credentials, throttling, a network
+            # blip): resolve() returns the original ID, AWS produces its native
+            # error, and the next call retries the lookup.
+            return {}
 
         cls._profile_cache_by_region[cache_key] = mapping
         return mapping

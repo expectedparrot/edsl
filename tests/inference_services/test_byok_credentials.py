@@ -145,10 +145,47 @@ def test_bedrock_profile_lookup_uses_and_caches_per_account(boto_calls):
 
     control = [kw for name, kw in boto_calls if name == "bedrock"]
     assert [kw.get("aws_access_key_id") for kw in control] == ["AKIAUSER", "AKIAOTHER"]
-    assert set(AwsBedrockService._profile_cache_by_region) == {
-        ("us-east-1", "AKIAUSER"),
+    assert sorted(k[:2] for k in AwsBedrockService._profile_cache_by_region) == [
         ("us-east-1", "AKIAOTHER"),
-    }
+        ("us-east-1", "AKIAUSER"),
+    ]
+    # The secret itself is never part of the key, only a fingerprint.
+    assert not any(
+        "user-secret" in str(k) for k in AwsBedrockService._profile_cache_by_region
+    )
+
+
+def test_bedrock_failed_profile_lookup_is_not_cached(monkeypatch):
+    calls = []
+
+    class _Denied:
+        def list_inference_profiles(self):
+            raise RuntimeError("UnrecognizedClientException")
+
+    def fake_client(service_name, **kwargs):
+        calls.append(service_name)
+        return _Denied()
+
+    monkeypatch.setattr(aws_bedrock.boto3, "client", fake_client)
+    monkeypatch.setattr(AwsBedrockService, "_profile_cache_by_region", {})
+    creds = {"aws_access_key_id": "AKIAUSER", "aws_secret_access_key": "wrong"}
+
+    assert AwsBedrockService._load_profile_map("us-east-1", creds) == {}
+    assert AwsBedrockService._load_profile_map("us-east-1", creds) == {}
+    assert calls == ["bedrock", "bedrock"]  # retried, not served from cache
+    assert AwsBedrockService._profile_cache_by_region == {}
+
+
+def test_a_wrong_secret_cannot_occupy_another_users_cache_entry(boto_calls):
+    """Knowing someone's access key ID (not secret) must not let a job with a
+    wrong secret replace or share their cached profile map."""
+    bare = "meta.llama3-1-70b-instruct-v1:0"
+    _call(_user_model("AKIAUSER", "user-secret", bare))
+    _call(_user_model("AKIAUSER", "attacker-guess", bare))
+
+    keys = list(AwsBedrockService._profile_cache_by_region)
+    assert len(keys) == 2 and keys[0] != keys[1]
+    assert all(k[:2] == ("us-east-1", "AKIAUSER") for k in keys)
 
 
 @pytest.mark.parametrize(
