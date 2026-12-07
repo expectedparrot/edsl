@@ -107,7 +107,7 @@ class CheckSurveyScenarioCompatibility:
                 msg3 = f"Scenario with fields {scenario_parameters} is attached but none of these fields are used in any question. At least one scenario field must be referenced in the survey."
                 raise JobsCompatibilityError(msg3)
 
-        if in_survey_but_not_in_scenarios := survey_parameters - scenario_parameters:
+        if in_survey_but_not_in_scenarios := survey_parameters - scenario_parameters - {"agent", "persona"}:
             msg1 = f"The following parameters are in the survey but not in the scenarios: {in_survey_but_not_in_scenarios}"
         if in_scenarios_but_not_in_survey := scenario_parameters - survey_parameters:
             msg2 = f"The following parameters are in the scenarios but not in the survey: {in_scenarios_but_not_in_survey}"

@@ -331,7 +331,7 @@ def test_survey_instructions_and_dynamic_options(provider):
 
     q = QuestionMultipleChoice(
         question_name="q",
-        question_text="Classify {{ scenario.text }} for {{ agent.age }}",
+        question_text="Classify {{ scenario.text }} for {{ agent.age }} / {{ persona.age }}",
         question_options="{{ choices }}",
     )
     ev = (
@@ -343,7 +343,7 @@ def test_survey_instructions_and_dynamic_options(provider):
     )
     results = ev.run()
     assert "Use the rubric" in provider[0][1]["q"]["instructions"]
-    assert "for 40" in provider[0][1]["q"]["instructions"]
+    assert "for 40 / 40" in provider[0][1]["q"]["instructions"]
     assert results[0].answer["q"] == "B"
     assert results[0]["question_to_attributes"]["q"]["question_options"] == ["A", "B"]
 

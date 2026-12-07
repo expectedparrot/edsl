@@ -5,7 +5,12 @@ import random
 from typing import Optional, List, Callable, TYPE_CHECKING, Union
 from jinja2 import Environment, meta
 from jinja2.exceptions import SecurityError
-from ..utilities.jinja import make_environment, make_native_environment, require_sandbox
+from .._persona_aliases import add_persona_alias
+from ..utilities.jinja import (
+    make_environment,
+    make_native_environment,
+    require_sandbox,
+)
 
 if TYPE_CHECKING:
     from .question_base import QuestionBase
@@ -31,7 +36,8 @@ class TemplateRenderer:
             require_sandbox(jinja_env) if jinja_env is not None else make_environment()
         )
 
-    def has_jinja_syntax(self, template_str: str) -> bool:
+    @staticmethod
+    def has_jinja_syntax(template_str: str) -> bool:
         """Check if the template string contains any Jinja2 syntax.
 
         Args:
@@ -446,6 +452,7 @@ class QuestionBaseGenMixin:
             if not k.startswith("_")
         }
         strings_only_replacement_dict["scenario"] = scenario_dict_for_template
+        add_persona_alias(strings_only_replacement_dict)
 
         # Create or use provided template renderer
         if template_renderer is None:

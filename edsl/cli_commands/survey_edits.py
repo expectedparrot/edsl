@@ -503,7 +503,7 @@ def register(group):
 
     @group.command(
         "check-paths",
-        short_help="Rehearse visible web pages or check expected survey paths.",
+        short_help="Trace sample answers or check expected question paths and web pages.",
     )
     @click.argument("survey_path", type=local_file)
     @click.option(
@@ -522,7 +522,7 @@ def register(group):
     )
     @click.option(
         "--routes",
-        help="Named sets of sample answers (JSON or file) for a grouped web survey. Include fixed background outcomes used in routing.",
+        help="Named sets of sample answers (JSON or file). Trace question names, or use --schema to trace grouped web pages.",
     )
     @click.option(
         "--page-csv",
@@ -539,10 +539,16 @@ def register(group):
         is traversed without serving a screen. Model outcomes are supplied locally.
 
         \b
+        ep surveys check-paths survey.ep --routes applicants.json
         ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
         routes.json: {"member":{"membership":"Current"},"new_visitor":{"membership":"New"}}
         ep surveys check-paths survey.ep --cases paths.json
         {"cases":[{"name":"declines","answers":{"consent":"No"},"expected_path":["consent"]}]}
+
+        For a survey that shuffles or samples questions, a case can name
+        "block_order", "question_order" or "sampled_questions". A case without
+        them must hold in every permitted order, up to 24; past that, name one.
+        {"cases":[{"name":"B first","block_order":{"sections":["B","A"]},"answers":{"b1":"No"},"expected_path":["intro","b1"]}]}
         """
         if cases is not None and (
             schema is not None
@@ -555,15 +561,21 @@ def register(group):
                 "Use --cases alone for question-level assertions.",
                 exit_code=EXIT_USAGE,
             )
-        if cases is None and (schema is None or (paths is None) == (routes is None)):
+        question_trace = routes is not None and schema is None and paths is None and page_csv is None
+        if cases is None and not question_trace and (schema is None or (paths is None) == (routes is None)):
             error(
                 "USAGE_ERROR",
-                "Provide --cases, or --schema with exactly one of --paths and --routes.",
+                "Use --cases or --routes for questions, or --schema with exactly one of --paths and --routes for pages.",
                 exit_code=EXIT_USAGE,
             )
 
         try:
             survey = _load_survey(survey_path, preview=True)
+            if question_trace:
+                from .survey_paths import question_routes
+
+                visited = question_routes(survey, load_json_object(routes))
+                return output({"routes": [{"name": name, "visited": path} for name, path in visited.items()]})
             if cases is not None:
                 from .survey_paths import check_question_paths
 
