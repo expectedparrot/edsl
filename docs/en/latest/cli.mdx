@@ -259,6 +259,7 @@ ep inspect survey.ep
 ```bash
 ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
 ep surveys import-qsf study.qsf --output checked.ep --strict
+ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict
 ```
 
 The command accepts a local file or HTTP(S) QSF URL, and saves a Survey plus a
@@ -267,6 +268,13 @@ The receipt exposes `requires_review`; unresolved features produce a warning.
 With `--strict`, findings return exit code 5 and only the report is saved.
 The default report path is `OUTPUT.qsf-report.json`. Existing files are not
 replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
+
+`--allocation-scope` opts into shared-state balanced one-of-N block allocation.
+It requires stable, nonempty text `respondent_id` agent traits and a persistent
+backend. Counts start at zero and advance on allocation at randomizer entry,
+not on completion. Retries reuse the same respondent's allocation. The receipt's
+`allocations` lists the saved state identities, scope, counting basis, and source
+alternatives. Use local execution; preserve the Survey and backend together.
 
 ### Edit a saved survey locally
 

@@ -1,0 +1,213 @@
+from collections import Counter
+import json
+
+from click.testing import CliRunner
+import pytest
+
+from edsl import Agent, AgentList, Model, Survey, Results
+from edsl.__main__ import app
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+
+def balanced_source():
+    data = instrument()
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [randomizer(root["Flow"], SubSet=1, EvenPresentation=True)]
+    return data
+
+
+def run(survey, ids):
+    return (
+        survey.by(AgentList([Agent(traits={"respondent_id": rid}) for rid in ids]))
+        .by(Model("test", canned_response="ok"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=True,
+        )
+    )
+
+
+def test_balanced_import_routes_and_saved_package_resumes(tmp_path):
+    report = import_qsf(balanced_source(), allocation_scope="study")
+    assert report.diagnostics == []
+    audit = report.assignments[0]
+    assert audit["kind"] == "balanced_allocation"
+    assert audit["count_basis"] == "allocation_at_randomizer_entry"
+    path = tmp_path / "balanced.ep"
+    report.survey.save(str(path))
+    survey = Survey.load(str(path))
+    assert survey.to_dict() == report.survey.to_dict()
+    ids = [f"R{i}" for i in range(9)]
+    results = run(survey, ids)
+    assert len(results) == 9
+    assignments = {}
+    for row in results:
+        selected = row.answer[audit["question"]]
+        assignments[row.agent.traits["respondent_id"]] = selected
+        for alternative in audit["alternatives"]:
+            for name in alternative["questions"]:
+                assert row.answer.get(name) == (
+                    "ok" if alternative["alternative"] == selected else None
+                )
+                assert row["randomization"]["exposure_events"][name]["presented"] == (
+                    alternative["alternative"] == selected
+                )
+    assert Counter(assignments.values()) == {"0": 3, "1": 3, "2": 3}
+    rerun = run(Survey.load(str(path)), ids[:3])
+    for row in rerun:
+        assert (
+            row.answer[audit["question"]]
+            == assignments[row.agent.traits["respondent_id"]]
+        )
+    result_path = tmp_path / "results.ep"
+    results.save(str(result_path))
+    restored = Results.load(str(result_path))
+    assert restored.shared_state == results.shared_state
+    from edsl.sharedstate import SQLiteStateBackend, SharedStateMap
+    from pathlib import Path
+    import tempfile
+
+    step = survey._state_before_writes[audit["question"]][0]
+    backend = SQLiteStateBackend(
+        SharedStateMap(step.definition, state_id=step.state_id),
+        Path(tempfile.gettempdir()) / "edsl-shared-state" / f"{step.state_id}.sqlite3",
+    )
+    state = backend.snapshot("study").state[audit["machine"]]
+    assert state["counts"] == {"0": 3, "1": 3, "2": 3}
+    assert state["assignments"] == assignments
+
+
+def test_missing_scope_stays_a_review_finding():
+    report = import_qsf(balanced_source())
+    assert any("allocation_scope" in d.message for d in report.diagnostics)
+    with pytest.raises(ValueError):
+        report.as_survey(strict=True)
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_balanced_subsets_and_full_orders_still_need_review(count):
+    data = balanced_source()
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["SubSet"] = count
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes
+
+
+def test_cli_opt_in_and_explicit_runtime_requirements(tmp_path):
+    source = tmp_path / "source.qsf"
+    source.write_text(json.dumps(balanced_source()))
+    dest = tmp_path / "balanced.ep"
+    result = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source),
+            "--allocation-scope",
+            "study",
+            "--output",
+            str(dest),
+            "--strict",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["allocations"][0]["respondent_id_field"] == "respondent_id"
+    assert receipt["allocations"][0]["initial_counts"] == "zero"
+    assert Survey.load(str(dest))._state_before_writes
+
+
+def test_allocation_can_precede_exposure_and_resume_does_not_recount():
+    report = import_qsf(balanced_source(), allocation_scope="study")
+    audit = report.assignments[0]
+    interrupted = Survey.from_dict(report.survey.to_dict())
+    interrupted.add_stop_rule(audit["question"], "True")
+    first = run(interrupted, ["R0"])
+    chosen = first[0].answer[audit["question"]]
+    assert chosen in {"0", "1", "2"}
+    assert all(
+        first[0].answer.get(q) is None
+        for a in audit["alternatives"]
+        for q in a["questions"]
+    )
+    assert all(
+        not first[0]["randomization"]["exposure_events"][q]["presented"]
+        for a in audit["alternatives"]
+        for q in a["questions"]
+    )
+    resumed = run(report.survey, ["R0"])
+    assert resumed[0].answer[audit["question"]] == chosen
+    writes = [
+        e for e in resumed.shared_state["bindings"][0]["events"] if e["kind"] == "write"
+    ]
+    assert writes and all(e["status"] == "noop" for e in writes)
+    assert sum(writes[-1]["state"][audit["machine"]]["counts"].values()) == 1
+
+
+def test_unreached_randomizer_does_not_allocate():
+    data = instrument([["intro"], ["a"], ["b"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [
+        root["Flow"][0],
+        randomizer(root["Flow"][1:], SubSet=1, EvenPresentation=True),
+    ]
+    report = import_qsf(data, allocation_scope="study")
+    report.survey.add_stop_rule("intro", "True")
+    results = run(report.survey, ["R0"])
+    assert results[0].answer["intro"] == "ok"
+    assert results[0].answer.get(report.assignments[0]["question"]) is None
+    assert all(not b["events"] for b in results.shared_state.get("bindings", []))
+
+
+@pytest.mark.parametrize("traits", [{}, {"respondent_id": ""}, {"respondent_id": None}])
+def test_missing_identity_cannot_enter_an_alternative(traits):
+    report = import_qsf(balanced_source(), allocation_scope="study")
+    results = (
+        report.survey.by(Agent(traits=traits))
+        .by(Model("test", canned_response="ok"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=False,
+        )
+    )
+    assert all(
+        row.answer.get(q) is None
+        for row in results
+        for a in report.assignments[0]["alternatives"]
+        for q in a["questions"]
+    )
+    for binding in (results.shared_state or {}).get("bindings", []):
+        for event in binding["events"]:
+            if event["kind"] == "write":
+                assert event["status"] != "applied"
+
+
+def test_multiple_randomizers_have_separate_ledgers():
+    data = instrument([["a"], ["b"], ["c"], ["d"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [
+        randomizer(root["Flow"][:2], "FL_first", SubSet=1, EvenPresentation=True),
+        randomizer(root["Flow"][2:], "FL_second", SubSet=1, EvenPresentation=True),
+    ]
+    report = import_qsf(data, allocation_scope="study")
+    assert report.diagnostics == []
+    assert len({a["state_id"] for a in report.assignments}) == 2
+    results = run(report.survey, [f"R{i}" for i in range(4)])
+    for audit in report.assignments:
+        assert Counter(row.answer[audit["question"]] for row in results) == {
+            "0": 2,
+            "1": 2,
+        }
+
+
+@pytest.mark.parametrize("scope", ["", " ", 42])
+def test_invalid_scope(scope):
+    with pytest.raises(ValueError, match="allocation_scope"):
+        import_qsf(balanced_source(), allocation_scope=scope)

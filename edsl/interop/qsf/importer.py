@@ -82,15 +82,29 @@ def _load(source, encoding):
     return json.loads(content.decode(encoding).removeprefix("\ufeff"))
 
 
-def import_qsf(source, encoding="utf-8", *, survey_class=Survey) -> QSFImportResult:
-    """Read a path, URL, FileStore or QSF dict and return a reviewable translation."""
+def import_qsf(
+    source, encoding="utf-8", *, survey_class=Survey, allocation_scope=None
+) -> QSFImportResult:
+    """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
+
+    ``allocation_scope`` opts into shared-state balanced one-of-N blocks using
+    stable ``agent.respondent_id`` traits. Counts start at zero and advance on
+    allocation, not confirmed presentation or completion. Reuse the saved
+    survey identity and backend when resuming.
+    """
+    if allocation_scope is not None and (
+        not isinstance(allocation_scope, str) or not allocation_scope.strip()
+    ):
+        raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
     parsed = QSFParser(data).parse()
-    return _Compiler(parsed, data).build(survey_class)
+    return _Compiler(parsed, data, allocation_scope=allocation_scope).build(
+        survey_class
+    )
 
 
 class _Compiler:
-    def __init__(self, parsed, data):
+    def __init__(self, parsed, data, allocation_scope=None):
         self.source = parsed
         self.raw = {
             e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
@@ -100,6 +114,9 @@ class _Compiler:
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
+        self.allocation_scope = allocation_scope
+        self.state_prefixes = {}
+        self.allocation_gates = []
         self.rankings = {}
         self.checkboxes = {}
         self.shuffled_questions = []
@@ -147,13 +164,21 @@ class _Compiler:
         self.visit(root)
         if not self.items:
             self.report(root.id, "Flow", "flow yielded no EDSL questions")
+        sequence = []
+        for item in self.items:
+            sequence.extend(self.state_prefixes.get(item.question_name, []))
+            sequence.append(item)
         survey = survey_class(
-            self.items,
+            sequence,
             name=self.source.name,
             questions_to_randomize=self.shuffled_questions,
         )
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
+        for name, alternatives in self.allocation_gates:
+            survey.add_stop_rule(
+                name, "{{ " + name + ".answer }} not in " + repr(alternatives)
+            )
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
         for block, flow_id, end, rows, eligibility in self.occurrences:
@@ -334,6 +359,23 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
+        if policy.evenly is True and policy.present == 1:
+            if self.allocation_scope is None:
+                self.report(
+                    node.id,
+                    "Randomizer",
+                    "balanced allocation requires allocation_scope (CLI: --allocation-scope), stable agent.respondent_id values, and a persistent shared-state backend",
+                )
+                return False
+            if (
+                not (guard or uncertain or node.raw.get("BranchLogic"))
+                and len(node.children) >= 2
+                and all(
+                    c.type in ("block", "standard") and not c.children
+                    for c in node.children
+                )
+            ):
+                return self.balanced_randomizer(node)
         if (
             len(node.children) >= 2
             and full_block_shuffle(node)
@@ -420,6 +462,66 @@ class _Compiler:
             names[key] = name
         self.assignments.append(
             dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
+        )
+        return True
+
+    def balanced_randomizer(self, node):
+        from ...sharedstate import (
+            SharedState,
+            SharedStateMap,
+            balanced_allocator,
+            current,
+        )
+
+        alternatives = [str(i) for i in range(len(node.children))]
+        name = make_name("qsf_assignment", node.id, self.names)
+        machine_name = make_name("qsf_allocator", node.id, self.names)
+        states = SharedStateMap(
+            SharedState(**{machine_name: balanced_allocator(alternatives)})
+        )
+        handle = getattr(states.by(self.allocation_scope), machine_name)
+        self.state_prefixes[name] = [
+            handle.allocate(respondent_id=current.agent.respondent_id),
+            handle.read(),
+        ]
+        self.items.append(
+            QuestionCompute(
+                question_name=name,
+                question_text="{{ shared_state." + machine_name + ".alternative }}",
+                result_type="text",
+            )
+        )
+        self.allocation_gates.append((name, alternatives))
+        mapping = []
+        for alternative, child in zip(alternatives, node.children):
+            start = len(self.items)
+            self.visit(child, "{{ " + name + ".answer }} != " + repr(alternative))
+            members = [q.question_name for q in self.items[start:]]
+            if not members:
+                self.report(
+                    child.id, "Randomizer", "balanced alternative yielded no questions"
+                )
+            mapping.append(
+                dict(
+                    alternative=alternative,
+                    flow_id=child.id,
+                    block_id=child.block_id,
+                    questions=members,
+                )
+            )
+        self.assignments.append(
+            dict(
+                kind="balanced_allocation",
+                flow_id=node.id,
+                question=name,
+                state_id=states.state_id,
+                machine=machine_name,
+                scope=self.allocation_scope,
+                respondent_id_field="respondent_id",
+                count_basis="allocation_at_randomizer_entry",
+                initial_counts="zero",
+                alternatives=mapping,
+            )
         )
         return True
 

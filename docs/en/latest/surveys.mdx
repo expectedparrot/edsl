@@ -56,12 +56,23 @@ survey.save("study.ep")
 Full flow-block shuffles, including nested static blocks, map to native block
 orders. Advanced question layouts containing one whole-block random pool with
 one question per page map to question shuffling and exact-count sampling.
-The report records these mappings in `assignments`. Balanced allocation, mixed
+The report records these mappings in `assignments`. Unconfigured balanced allocation, mixed
 layouts, multiple independent sampling pools, and unsafe routing remain review
 findings. See the [precise coverage and limitations](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#randomization-support-at-import-time).
 Rehearse native order/sampling policies with local model execution and inspect
 `randomization.*` in Results; these mappings do not imply Humanize or full remote
 job-offload support.
+
+For balanced one-of-N direct blocks, opt into shared-state allocation with
+`ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict`
+or `Survey.from_qsf(source, allocation_scope="study-1", strict=True)`. Supply stable,
+nonempty text `respondent_id` agent traits. The machine reserves a least-assigned
+block at randomizer entry, breaks ties with a saved seed, and reuses each
+respondent's allocation on retry. Counts start at zero and measure assignments,
+not confirmed display or completion. The receipt reports state and identity
+requirements. Reuse the saved Survey and its backend to resume; a new import
+creates a fresh ledger. Balanced subsets and conditional balanced flow still
+require review. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
 
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
 

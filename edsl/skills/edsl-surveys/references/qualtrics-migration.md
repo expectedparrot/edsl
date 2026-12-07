@@ -20,7 +20,17 @@ The importer maps full flow-block shuffles (including nested static blocks) to
 native block orders. Advanced question layouts with a single whole-block random
 pool and one question per page can map to question shuffling and exact-count
 sampling. Inspect `assignments` for the successful mappings and `diagnostics`
-for unsupported settings. Balanced allocation, mixed layouts, multiple sampling
+for unsupported settings. Unconfigured balanced allocation, mixed layouts, multiple sampling
 pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
 `randomization.exposure_order`; do not assume hosted execution supports them.
+
+For an unconditional balanced one-of-N block randomizer, explicitly opt into
+the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply
+stable, nonempty text `respondent_id` agent traits. The machine allocates at entry,
+counts each respondent once, and retains the choice across retries. It starts
+with zero counts and does not import historical Qualtrics counts. Preserve the
+saved Survey and its backend to resume; a fresh import creates a new ledger.
+Inspect the receipt's `allocations`, the report's `assignments`, and
+`ep results state --file results.ep`. Keep assignment, exposure, and completion
+distinct. Balanced subsets and conditional balanced flow remain review findings.

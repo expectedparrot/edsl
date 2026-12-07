@@ -64,7 +64,8 @@ Survey. Local model runs record `randomization.planned_block_order`,
 The native policies currently require local EDSL execution; full remote job
 offload and Humanize reject unsupported policies.
 
-Balanced/even presentation, selecting K of N whole blocks (1 < K < N), mixed
+Balanced allocation outside the opt-in one-of-N case below, selecting K of N
+whole blocks (1 < K < N), mixed
 fixed/random question positions, other randomized page layouts, and multiple
 independent question-sampling pools still require review. Sampling members
 of a moving whole block is also unsupported. Native routing and dependency
@@ -72,6 +73,55 @@ validation may reject an otherwise recognized layout; a rejected mapping does
 not partially change its policy or pages. These findings retain source IDs and
 settings. A draft may include alternatives in source order without allocation;
 use `--strict` to prevent saving it with unresolved findings.
+
+### Balanced one-of-N blocks through shared state
+
+```bash
+ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope bakery-pilot --strict
+ep agents create --from-csv respondents.csv --output respondents.ep
+ep run --survey balanced.ep --agent_list respondents.ep --model test --local --output pilot.ep
+ep results state --file pilot.ep
+```
+
+`respondents.csv` must supply a nonempty, stable text `respondent_id` trait for
+each respondent. The Python equivalent is
+`import_qsf(source, allocation_scope="bakery-pilot")` or
+`Survey.from_qsf(source, allocation_scope="bakery-pilot", strict=True)`.
+Without a scope, balanced flow still produces a review finding.
+
+This maps an unconditional randomizer selecting one of at least two direct
+blocks with `EvenPresentation=true` to `balanced_allocator()`, a serializable
+shared-state Machine. At randomizer entry it atomically chooses a least-assigned
+alternative, uses a saved seed to break ties, and records the respondent's choice.
+It then reads that choice into a compute question and routes to the chosen block.
+Repeated respondent IDs retain their allocation without increasing counts,
+including across models, iterations, and resumed jobs. For equal initial counts,
+allocation totals differ by at most one. Concurrent arrival order can change
+individual assignments while preserving that invariant.
+
+**Counting contract:** these are reservations made on reaching the randomizer,
+not confirmed browser displays or completed responses. A respondent who stops
+after allocation still counts; someone who stops before the randomizer does not.
+Counts start at zero; the importer does not restore Qualtrics' historical counts.
+The scope flag explicitly opts into these semantics. They are an EDSL allocation
+policy, not a claim to reproduce Qualtrics' undocumented failure/retry behavior.
+
+The CLI receipt's `allocations` and report's `assignments` record the state ID,
+scope, respondent trait, allocation question, alternative-to-question mapping,
+and counting basis. The allocation answer records the decision; Results retain
+shared-state events and snapshots separately from question exposure and answers.
+Missing or invalid respondent IDs cannot enter an alternative.
+
+Each imported randomizer receives its own saved state identity. Reuse the same
+Survey package **and its backend** to continue allocation; a fresh import starts
+a new ledger even with the same scope name. Local execution uses the existing
+SQLite backend under the system temporary directory's `edsl-shared-state` folder.
+The Survey package contains the machine definition and identity, not the live
+ledger. Preserve that database or configure a durable backend for long-running
+studies; copying the package alone to another machine does not transfer counts.
+This path has been tested with local model execution, not Humanize or remote
+offload. Conditional/nested balanced randomizers, balanced embedded-data tuples,
+and balanced subsets still need review.
 
 ## Choice sampling and routed question order
 

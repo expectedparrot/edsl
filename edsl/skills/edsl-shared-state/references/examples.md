@@ -1,5 +1,39 @@
 # Shared-state worked examples
 
+## Balanced one-of-N allocation
+
+Use the reusable `balanced_allocator` when only total assignment counts need
+balancing. It produces a serializable Machine; it does not balance covariates.
+
+```python
+from edsl import QuestionCompute, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+
+states = SharedStateMap(SharedState(allocator=balanced_allocator(["A", "B", "C"])))
+allocator = states.by("study-1").allocator
+assigned = QuestionCompute(
+    question_name="assigned",
+    question_text="{{ shared_state.allocator.alternative }}",
+    result_type="text",
+)
+survey = Survey([
+    allocator.allocate(respondent_id=current.agent.respondent_id),
+    allocator.read(),
+    assigned,
+])
+```
+
+Each agent needs a stable, nonempty text `respondent_id` trait. The before-question
+command atomically reserves a least-assigned alternative with seeded random
+ties. Retrying the same respondent ID preserves the choice and counts it once.
+The private view exposes only that respondent's alternative. The generated seed
+is saved in the definition; pass `seed="rehearsal"` for a reproducible fixture.
+Counts measure reservations, not confirmed presentation or completion. With
+zero initial counts, their range stays at most one under concurrent writes.
+Individual choices depend on transaction order. Reuse the saved state identity,
+scope, and backend on resume; the Survey package alone does not carry the live
+allocation ledger. See `ep results state` for events and snapshots.
+
 ## A typed running ledger
 
 This Machine folds a sequence of amounts into a balance and history. The

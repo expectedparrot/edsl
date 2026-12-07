@@ -43,11 +43,17 @@ from edsl.cli_shared import (
     "--encoding", default="utf-8", show_default=True, help="Source QSF text encoding."
 )
 @click.option(
+    "--allocation-scope",
+    help="Opt into shared-state balanced one-of-N block allocation for this study. Requires stable agent.respondent_id traits; counts reservations, starting at zero.",
+)
+@click.option(
     "--strict",
     is_flag=True,
     help="Save the report but refuse a draft with any review findings.",
 )
-def import_qsf_command(source, output_path, report_path, encoding, strict):
+def import_qsf_command(
+    source, output_path, report_path, encoding, strict, allocation_scope
+):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
     No model calls or Expected Parrot uploads are made. Review the companion
@@ -55,6 +61,11 @@ def import_qsf_command(source, output_path, report_path, encoding, strict):
     Existing output files are never replaced.
     """
     from edsl.interop.qsf import import_qsf
+
+    if allocation_scope is not None and not allocation_scope.strip():
+        error(
+            "USAGE_ERROR", "--allocation-scope must not be blank.", exit_code=EXIT_USAGE
+        )
 
     if output_path.suffix not in {".ep", ".json"} and not output_path.name.endswith(
         ".json.gz"
@@ -98,7 +109,9 @@ def import_qsf_command(source, output_path, report_path, encoding, strict):
             exit_code=EXIT_USAGE,
         )
     try:
-        report = import_qsf(source, encoding=encoding)
+        report = import_qsf(
+            source, encoding=encoding, allocation_scope=allocation_scope
+        )
     except FileNotFoundError as exc:
         error("FILE_NOT_FOUND", str(exc), exit_code=EXIT_NOT_FOUND)
     except URLError as exc:
@@ -132,6 +145,9 @@ def import_qsf_command(source, output_path, report_path, encoding, strict):
         "question_count": len(report.survey.questions),
         "diagnostic_count": len(report.diagnostics),
         "requires_review": review_required,
+        "allocations": [
+            a for a in report.assignments if a.get("kind") == "balanced_allocation"
+        ],
         "report": {"path": str(report_path), "format": "json"},
     }
     document = {

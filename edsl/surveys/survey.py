@@ -1791,17 +1791,29 @@ class Survey(Base):
         return survey
 
     @classmethod
-    def from_qsf(cls, source, encoding: str = "utf-8", *, strict: bool = False) -> Survey:
+    def from_qsf(
+        cls,
+        source,
+        encoding: str = "utf-8",
+        *,
+        strict: bool = False,
+        allocation_scope: Optional[str] = None,
+    ) -> Survey:
         """Import a Qualtrics instrument in survey-flow order.
 
         Accepts a path, HTTP(S) URL, FileStore or decoded QSF dictionary.
         Partial translations emit a QSFImportWarning with source locations.
         Set strict=True to raise on reported limitations. For the question
         crosswalk and the complete list of findings use edsl.interop.qsf.import_qsf.
+        Set allocation_scope to opt into shared-state balanced one-of-N blocks.
+        This requires stable agent.respondent_id traits and counts reservations
+        on entry, not completed responses or confirmed browser exposure.
         """
         from ..interop.qsf import import_qsf
 
-        return import_qsf(source, encoding=encoding, survey_class=cls).as_survey(strict=strict)
+        return import_qsf(
+            source, encoding=encoding, survey_class=cls, allocation_scope=allocation_scope
+        ).as_survey(strict=strict)
 
     @classmethod
     def _extract_question_groups(
