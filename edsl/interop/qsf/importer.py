@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import re
 import warnings
@@ -19,6 +20,7 @@ from .questions import convert_item, display, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
+from .randomization import full_block_shuffle, question_draw
 from .skips import install_block_skips, predicate
 from .treatment import (
     exclude_when,
@@ -108,6 +110,8 @@ class _Compiler:
         self.crosswalk = []
         self.diagnostics = []
         self.assignments = []
+        self.order_plans = []
+        self.question_plans = []
         self.fields = {}
         self.writers = writer_counts(parsed.flow)
         self.earlier_answers = {}
@@ -178,6 +182,7 @@ class _Compiler:
             else:
                 group = make_name(block.name, block.id, self.names)
                 survey.question_groups[group] = (page_start, page_end - 1)
+        survey = self.install_randomization(survey)
         return QSFImportResult(
             self.source,
             survey,
@@ -188,6 +193,65 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
         )
+
+    def install_randomization(self, survey):
+        from ...surveys.exceptions import SurveyError
+
+        pools = sum(p["sample_size"] < len(p["questions"]) for p in self.question_plans)
+        for plan in [*self.question_plans, *self.order_plans]:
+            # A failed mapping must leave both the saved policy and pages intact.
+            candidate = copy.deepcopy(survey)
+            try:
+                if plan["kind"] == "question_order":
+                    names = plan["questions"]
+                    if plan["sample_size"] < len(names) and pools > 1:
+                        raise ValueError(
+                            "multiple independent question-sampling pools are not supported"
+                        )
+                    indices = {candidate.question_names.index(n) for n in names}
+                    candidate.question_groups = {
+                        name: window
+                        for name, window in candidate.question_groups.items()
+                        if not indices.intersection(range(window[0], window[1] + 1))
+                    }
+                    candidate.randomize_question_order(plan["name"], names)
+                    if plan["sample_size"] < len(names):
+                        candidate.sample_questions(names, plan["sample_size"])
+                else:
+                    blocks = {}
+                    owned = {
+                        b
+                        for o in candidate.question_order.get("block_order", [])
+                        for b in o["blocks"]
+                    }
+                    for name, members in plan["blocks"].items():
+                        existing = next(
+                            (
+                                b["name"]
+                                for b in candidate.question_order["blocks"]
+                                if b["questions"] == members
+                                and b["method"] == "permute"
+                                and b["name"] not in owned
+                            ),
+                            name,
+                        )
+                        blocks[existing] = members
+                    candidate.randomize_block_order(plan["name"], blocks)
+                    plan = dict(plan, blocks=blocks)
+            except (SurveyError, ValueError) as exc:
+                self.report(
+                    plan["source_id"],
+                    (
+                        "Randomizer"
+                        if plan["kind"] == "block_order"
+                        else "RandomizeQuestions"
+                    ),
+                    str(exc),
+                )
+            else:
+                survey = candidate
+                self.assignments.append(plan)
+        return survey
 
     def condition(self, logic):
         if (
@@ -271,6 +335,35 @@ class _Compiler:
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
         if (
+            len(node.children) >= 2
+            and full_block_shuffle(node)
+            and not (guard or uncertain)
+        ):
+            blocks = {}
+            before = len(self.diagnostics)
+            for child in node.children:
+                start = len(self.items)
+                self.visit(child)
+                name = make_name("qsf_block", child.id, self.names)
+                blocks[name] = [q.question_name for q in self.items[start:]]
+            if len(self.diagnostics) != before or not all(blocks.values()):
+                self.report(
+                    node.id,
+                    "Randomizer",
+                    "shuffled subtree contains unresolved or empty blocks",
+                )
+            else:
+                self.order_plans.append(
+                    dict(
+                        kind="block_order",
+                        source_id=node.id,
+                        flow_id=node.id,
+                        name=make_name("qsf_order", node.id, self.names),
+                        blocks=blocks,
+                    )
+                )
+            return True
+        if (
             policy.evenly is not False
             or policy.present != 1
             or not node.children
@@ -336,15 +429,22 @@ class _Compiler:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
             return
         options = block.raw.get("Options") or {}
+        draw = None
+        try:
+            draw = question_draw(block)
+        except ValueError as exc:
+            self.report(block.id, "RandomizeQuestions", str(exc))
+            uncertain = True
         for key in (
             "Looping",
             "LoopingOptions",
-            "RandomizeQuestions",
             "BlockRandomization",
         ):
             if options.get(key) not in (None, False, "false", "None", {}, []):
                 self.report(block.id, key, "block behavior requires review")
                 uncertain = True
+        block_start = len(self.items)
+        findings_start = len(self.diagnostics)
         page_start = len(self.items)
         rows, eligibility = {}, {}
         for element in block.elements:
@@ -412,6 +512,30 @@ class _Compiler:
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
         self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
+        if draw is not None:
+            if (
+                uncertain
+                or guard
+                or len(self.diagnostics) != findings_start
+                or any(len(items) != 1 for _, items in rows.values())
+                or len(rows) != sum(e.kind == "question" for e in block.elements)
+            ):
+                self.report(
+                    block.id,
+                    "RandomizeQuestions",
+                    "randomized questions must map one-to-one without unresolved eligibility",
+                )
+            else:
+                self.question_plans.append(
+                    dict(
+                        kind="question_order",
+                        source_id=block.id,
+                        flow_id=node.id,
+                        name=make_name("qsf_questions", block.id, self.names),
+                        questions=[q.question_name for q in self.items[block_start:]],
+                        sample_size=draw,
+                    )
+                )
 
     def question(self, q, raw):
         shuffle, sample_size = simple_choice_draw(q, raw)

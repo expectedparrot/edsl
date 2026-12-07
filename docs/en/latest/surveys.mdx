@@ -53,6 +53,16 @@ survey.save("study.ep")
 
 `Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
 
+Full flow-block shuffles, including nested static blocks, map to native block
+orders. Advanced question layouts containing one whole-block random pool with
+one question per page map to question shuffling and exact-count sampling.
+The report records these mappings in `assignments`. Balanced allocation, mixed
+layouts, multiple independent sampling pools, and unsafe routing remain review
+findings. See the [precise coverage and limitations](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#randomization-support-at-import-time).
+Rehearse native order/sampling policies with local model execution and inspect
+`randomization.*` in Results; these mappings do not imply Humanize or full remote
+job-offload support.
+
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
 
 

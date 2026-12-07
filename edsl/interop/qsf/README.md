@@ -43,14 +43,35 @@ disabled becomes a persisted `QuestionRandom` draw and equal-probability routing
 Simple alternatives that assign fixed embedded-data tuples can also be
 translated; their source IDs and assignments are recorded in the report.
 
-Balanced/even presentation, selecting multiple child blocks, shuffled block
-order, and within-block question randomization require review. The importer
-retains these settings in the normalized source and emits diagnostics keyed to
-the affected flow or block. Such a draft can include alternatives in source
-order without allocation; it is not equivalent to the original randomization.
-Use `--strict` to prevent writing a draft with those unresolved findings.
-Native EDSL block-order and question-sampling APIs exist, but these QSF settings
-are not yet automatically mapped to them.
+A flow randomizer that presents **all** child blocks, with even presentation
+disabled, maps to native `randomize_block_order()`. Static groups and nested
+full-shuffle randomizers are supported. Each block travels as a unit; the
+importer does not flatten its questions into a common shuffle.
+
+Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
+the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
+`FixedOrder` must consist solely of the matching random placeholders, and
+`QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
+and, for a smaller subset, `sample_questions()`. Every source question must
+produce exactly one native question. Source page breaks are replaced by the
+explicit one-question-per-page layout. The configuration fields follow the
+[Qualtrics block-options schema](https://developer-docs.qualtrics.com/docs/public-api/surveyDefinitions/schemas/block-options/).
+
+The report's `assignments` records successful mappings with their source IDs,
+native policy names, members, and sample sizes. Policies persist in the saved
+Survey. Local model runs record `randomization.planned_block_order`,
+`randomization.planned_question_order`, and `randomization.exposure_order`.
+The native policies currently require local EDSL execution; full remote job
+offload and Humanize reject unsupported policies.
+
+Balanced/even presentation, selecting K of N whole blocks (1 < K < N), mixed
+fixed/random question positions, other randomized page layouts, and multiple
+independent question-sampling pools still require review. Sampling members
+of a moving whole block is also unsupported. Native routing and dependency
+validation may reject an otherwise recognized layout; a rejected mapping does
+not partially change its policy or pages. These findings retain source IDs and
+settings. A draft may include alternatives in source order without allocation;
+use `--strict` to prevent saving it with unresolved findings.
 
 ## Choice sampling and routed question order
 
@@ -62,7 +83,7 @@ normalized source. The enclosing balanced flow still needs review.
 [Source QSF](https://osf.io/rjefs/) · [Randomization inventory](https://github.com/expectedparrot/edsl/issues/2845)
 
 Native EDSL also supports routing before and after a permuted block of independent
-questions. QSF block-randomization settings still produce an import diagnostic.
+questions. Imported randomization is checked against those routing constraints.
 [PreventCure design and validation cases](https://github.com/expectedparrot/edsl/issues/2823)
 
 ## A limitation resolved in the converter

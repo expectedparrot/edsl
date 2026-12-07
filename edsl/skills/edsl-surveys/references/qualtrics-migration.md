@@ -15,3 +15,12 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
 
 Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.
+
+The importer maps full flow-block shuffles (including nested static blocks) to
+native block orders. Advanced question layouts with a single whole-block random
+pool and one question per page can map to question shuffling and exact-count
+sampling. Inspect `assignments` for the successful mappings and `diagnostics`
+for unsupported settings. Balanced allocation, mixed layouts, multiple sampling
+pools, and unsafe dependencies still require review. Rehearse imported native
+policies locally and inspect `randomization.planned_question_order` and
+`randomization.exposure_order`; do not assume hosted execution supports them.
