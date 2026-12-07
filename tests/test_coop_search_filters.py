@@ -60,20 +60,21 @@ def test_activity_filters_require_exact_server_confirmation(monkeypatch, acknowl
 
 
 @pytest.mark.parametrize("command", [["search"], ["objects", "search"]])
-def test_cli_forwards_activity_flags(monkeypatch, command):
+@pytest.mark.parametrize("obj_type,expected_type", [("survey", "survey"), ("PersonaList", "agent_list"), ("persona", "agent")])
+def test_cli_forwards_activity_flags(monkeypatch, command, obj_type, expected_type):
     import json
     from click.testing import CliRunner
     from edsl.__main__ import app
 
     list_objects = Mock(return_value=[])
     monkeypatch.setattr(Coop, "list", list_objects)
-    result = CliRunner().invoke(app, [*command, "--community", "--type", "survey",
+    result = CliRunner().invoke(app, [*command, "--community", "--type", obj_type,
         "--starred-by-me", "--min-stars", "0", "--min-downloads", "4", "--sort-by", "downloads"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)["data"]
     assert data["min_stars"] == 0 and data["starred_by_me"] is True
     assert list_objects.call_args.kwargs == {
-        "community": True, "object_type": "survey", "starred_by_me": True, "min_stars": 0,
+        "community": True, "object_type": expected_type, "starred_by_me": True, "min_stars": 0,
         "min_downloads": 4, "sort_by": "downloads", "page": 1, "page_size": 10,
     }
 

@@ -94,6 +94,10 @@ def test_streamed_results_preserve_presentation_and_legacy_fallback(
     assert [row.data["question_to_attributes"] for row in restored] == [
         row.data["question_to_attributes"] for row in results
     ]
+    from edsl.cli_commands.results_rate import _recorded_menu
+    assert [_recorded_menu(row, "slot") for row in restored] == (
+        [["A", "B"], ["B"]] if captured else [None, None]
+    )
     if captured:
         # Neither rows nor the source response should share mutable metadata.
         results[1].data["question_to_attributes"]["slot"]["question_options"].append(

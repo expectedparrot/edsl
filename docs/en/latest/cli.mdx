@@ -30,7 +30,7 @@ ep orchestration --help
 ep skills list
 ```
 
-Use the installed CLI's help to check flags before constructing a command. `ep info` reports configuration diagnostics and redacts credentials. See [Installation](/en/latest/installation) for environment setup.
+Use the installed CLI's help to check flags before constructing a command. If a documented command is missing, run `ep info` in the same shell or harness. Check `data.installation.entry_point`, `python_executable`, `python_prefix`, and `package_directory` to see which installation handled the request. With `python -m edsl`, the entry point is the module file. `source_revision` reports the checkout's HEAD or a recorded Git installation commit when available, and is null for a wheel without revision metadata. The commit identifies the base revision and does not describe uncommitted edits. Configuration diagnostics redact credentials. See [Installation](/en/latest/installation) for environment setup.
 
 For shared-state machines, `ep state validate`, `ep state inspect`, and
 `ep state simulate` work with serialized Machine JSON. After a run, use
@@ -128,6 +128,15 @@ ep results select --file test-results.ep --column answer.feedback --limit 5
 ```
 
 To inspect a finished pilot, run `ep inspect test-results.ep --sample 3` for the first three answer rows. For a local Results file with recorded user prompts, the JSON summary also gives a bounded `commands.inspect_recorded_prompts` command. It selects stored wording alongside answers and available scenario fields. A missing prompt is returned as null.
+
+When you unpack a saved Results package with `ep unpack` or `ep unzip`, the JSON
+receipt includes `data.analysis.columns` and `data.analysis.preview_answers`.
+Both commands read the original package. For reports using two Results files,
+`data.analysis.two_file_sql_template` names the SQL tables `first_batch` and
+`second_batch`. Supply the second package, a query file using those tables, and
+a destination CSV. Use the public column names from each file, such as
+`[agent.shopper_id]`, in the query.
+
 
 The selected answer is `A test response.` The completed responses are saved in `test-results.ep`; the `run` command returns execution metadata rather than response rows.
 
@@ -272,6 +281,23 @@ ep surveys rename-question revised.ep mode commute_mode
 ep surveys show revised.ep --markdown --with-question-names
 ```
 
+If two fields were labeled backwards, swap their **identifiers** in one revision.
+For example, the trip to work was called `homeward` and the trip home was called
+`outbound` in an approved survey:
+
+```bash
+ep surveys rename-questions commute.ep --rename homeward outbound --rename outbound homeward -o field.ep
+```
+
+Each pair names an original field and its final name. The questions keep their
+positions, and later questions that read the trip to work now read
+`{{ outbound.answer }}`. Rules, piped wording, memory, and randomization settings
+follow the questions. An existing destination name can be reused if its question
+also moves in the mapping. A duplicate final name is an error.
+In Python the equivalent is `field = survey.rename({"homeward": "outbound", "outbound": "homeward"})`.
+Renaming a survey creates the revised questionnaire for future runs. Historical Results
+retain the field names recorded at the time.
+
 Repeated `--option` flags supply the complete ordered choice list. For typed values or other question fields, pass a JSON object or filename with `--patch`. Renaming updates references inside the survey, including answer piping, memory, and skip rules. Review any separate settings files or scripts that refer to the old name.
 
 For a survey with questions named `channel`, `receipt`, and `notes`, this example shows the receipt page only to in-store respondents. It carries existing browser settings into a new local file.
@@ -349,9 +375,22 @@ ep surveys set-memory tasting.ep --clear-for first_note --forget comparison=pane
 ```
 
 Use `--clear-for` with repeated `--target FOCAL=PRIOR` to replace all memories
-for one question. Edits apply in the order `--full`, `--clear-for`, `--forget`,
+for one question. Start with `--full` or `--lags N` to replace the whole plan. Edits then apply in the order `--clear-for`, `--forget`,
 then `--target`. Question text can still pipe answers explicitly. Use
 `ep surveys preview-prompt` with sample answers to check what the model sees.
+For a radio diary, the following command gives each report the preceding two
+reports. The handover gets only the opening and final radio reports.
+
+```bash
+ep surveys set-memory radio.ep --lags 2 --clear-for handover --target handover=opening --target handover=last_radio -o rehearsal.ep
+```
+
+The window follows the saved question order. If routing skips a question in
+the window, an older answer does not move into its place. Use `--lags 0`
+to clear the plan before adding a few targeted exceptions. When a survey samples
+questions or shuffles a block, the command checks that every required prior
+answer is compatible with that design before saving the edited survey.
+
 The following check fails if the note is missing or the ID appears in either prompt.
 
 ```bash
@@ -404,6 +443,16 @@ ep agents edit-item people.ep --index 0 --patch '{"traits":{"city":"Boston"}}'
 ep scenarios edit-item topics.ep --insert '{"topic":"commuting"}'
 ep models edit-item panel.ep --index 0 --patch '{"parameters":{"temperature":0.2}}' --output panel-v2.ep
 ```
+
+For a matched-persona study, vary one respondent's shift while keeping the signed-off persona and everyone else in the panel:
+
+```bash
+ep agents variants people.ep --name 007 \
+  --variant '{"name":"007-evening","traits":{"shift":"evening"}}' \
+  --variant '{"name":"007-night","traits":{"shift":"night"}}' -o shift-study.ep
+```
+
+Both copies inherit the stored configuration of `007`, including instructions, trait categories, codebook and presentation template. Each JSON object (or path to a JSON object) supplies a new name and the fields to change. The copies appear at the end in the order requested. The command validates the whole batch before saving and reports each new name and position, along with the source and variant values for the fields supplied. Use `--index` when a source has no name or when its printed name is ambiguous.
 
 A replication team may receive several copies of a saved panel or model lineup. Compare the complete definitions with one command:
 
@@ -469,6 +518,31 @@ ep scenarios join visits.ep rates.ep --on site --on period \
 
 The output preserves the order and multiplicity of visits. A missing rate leaves the added fields null. The JSON receipt reports the total matched and unmatched input rows and shows the first ten misses with their input positions, keys and optional IDs. Use `--max-examples` for a longer handoff or `--require-match` when every visit must match a lookup key. To release a table only if every visit has a recorded fee, add `--require-value fee_cents`. Repeat the flag for additional mandatory lookup fields. Missing fields, nulls and whitespace-only strings fail this check. Zero and false are valid. The JSON receipt distinguishes unmatched inputs from matched rows with missing values, and gives field counts and bounded examples. Without the flag, missing values remain permitted and the receipt reports gaps across all lookup fields. Use `--check-only` in place of `--output` for a local audit. The first duplicate lookup key fails with both lookup row positions, a sample of differing scalar values, and a count and sample of the affected input rows. Non-key fields must have distinct names across inputs.
 
+### Reshape repeated measurements
+
+If each participant has a column per visit, create one scenario per participant and visit. Specify the measurement columns in the order you want within each participant.
+
+```bash
+ep scenarios unpivot counts.ep --id participant --id district --value baseline --value followup --name-column visit --value-column score -o visits.ep
+```
+
+For a workbook, pass the Excel file directly and use the worksheet headers printed by `ep inspect`. This skips an intermediate package and preserves text IDs, numeric cells and blank readings.
+
+```bash
+ep scenarios unpivot counts.xlsx --sheet Counts --id participant --value baseline --value followup --name-column visit --value-column score -o visits.ep
+```
+
+Only identifiers and the two named output fields are included. A zero stays zero and an explicit null still gets a row. Choose a new output file for an extract with a fresh history.
+
+To reverse the layout, specify the fields that identify a participant and the field that supplies column names. Groups appear in first-seen order. Every row contains all observed visit columns, with null for an absent visit.
+
+```bash
+ep scenarios pivot visits.ep --id participant --id district --name-column visit --value-column score --check-only
+ep scenarios pivot visits.ep --id participant --id district --name-column visit --value-column score -o scores.ep
+```
+
+If two records would fill one cell, the CLI returns `DUPLICATE_PIVOT_CELL` with both one-based input row numbers, both values, the identifiers, and the output field. Add an identifier if the records describe separate visits, or correct the source before retrying.
+
 ### Export all scenario rows
 
 A website might accept one JSON array while a partner wants one JSON object per
@@ -501,6 +575,25 @@ ep agents create --from-xlsx dispatch.xlsx --sheet Dispatchers --name-field badg
 Inspection lists every worksheet and previews the headers and first three data rows of up to ten sheets. Use `--sheet NAME --sample N` for a particular sheet. Formula cells show their saved values when available.
 
 Both import commands use the stored cell values. Text IDs such as `07` and `007` remain distinct, and a depot code stored as the text `NA` stays `NA`. A blank cell remains missing, and a numeric measurement stays numeric. If Excel only displays the number 7 as `007` through a custom format, its stored value is still 7.
+
+When the respondent identifier is the **printed badge**, request the cell's
+zero padding for the name column. With `--excel-name-padding`, an integer 7
+in a cell formatted `000` creates the agent name `"007"`. The same integer
+formatted `00` creates `"07"`. A text badge is copied literally. An integer
+with the General format becomes its decimal text. Choose a worksheet and give
+the exact source header. Numeric traits such as hours retain their types.
+
+```bash
+ep agents create --from-xlsx staff.xlsx --sheet North --name-field Badge --excel-name-padding --require-unique-names --select district --select hours --output north.ep
+```
+
+A uniqueness check on stored Excel names reports an example when a numeric
+badge displays with extra zeros. With `--excel-name-padding`, the uniqueness
+check uses the resulting text names. If a padded numeric badge
+and a text badge both read `004`, the error reports both worksheet rows.
+Formula badges, fractional numbers and numeric formats other than General or a
+string of zeros require a text identifier column. Use `--check-only` in place
+of `--output` to check a roster before sharing it.
 
 To read a survey in the terminal, print its Markdown questionnaire or save it for review:
 
@@ -699,6 +792,37 @@ and removed from the named copy. Edits to questions and instructions list their
 `added_fields` and `removed_fields` when present. Reversing the inputs reverses
 these directions.
 
+To see what a revision changes for specific respondents, provide named sample answers. They can include answers to questions a respondent skips.
+
+```json
+{"returning": {"visits": 2, "paperwork": "Pending"}, "already_filed": {"visits": 5, "paperwork": "Complete"}}
+```
+
+```bash
+ep surveys check-paths intake.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json
+ep surveys diff approved.ep proposed.ep --routes applicants.json
+ep surveys diff intake.ep --routes applicants.json --route-csv paths.csv --route-headers applicant previous current
+```
+
+The first command returns the visited question names for each respondent. The comparisons return `data.routes` with the route name, ordered `before` and `after` sequences, and whether those sequences changed. For several candidate packages, read each entry in `data.comparisons`. For one pair of revisions, `--route-csv` saves one row per route with space-separated question names. Default headers are `route,before,after`. A path can stay the same when wording changes. The ordinary definition diff still reports that edit.
+
+Answer-only traces follow fixed question order and answer-dependent rules. Supply answers for reached routing inputs. A question exclusive to one revision can appear in the shared answer sheet. Use `--cases` with scenario and agent context to check expected paths for rules that depend on those inputs.
+
+Save a reviewer’s CSV of the directions that changed at each question.
+
+```bash
+ep surveys diff approved.ep revised.ep --instruction-csv changes.csv
+```
+
+The CSV has one row per changed question/reminder pair. `added` and `removed`
+describe where the named reminder applies. `reworded` means it applies in both
+versions and its text or introductory line changed. With multiple candidates,
+`after_path` identifies the source of each row. An identical pair of forms
+produces a header-only file. Use `--instructions` for the same rows in JSON.
+The comparison uses saved question order and instruction definitions. Use
+`ep surveys check-prompts` to verify text rendered for a particular scenario.
+
 For release signoff, `ep surveys diff master.ep candidate.ep --expect-field
 closing question_text` checks that the closing question’s wording changed and
 all other saved fields stayed the same. Repeat `--expect-field QUESTION FIELD`
@@ -790,7 +914,7 @@ ep surveys show survey.ep
 ep validate --file survey.ep
 ```
 Required questions count toward `--sample-size`; questions outside the eligible pool are always asked. Each respondent/scenario/iteration gets one sample shared across model variants. Results expose sampled and omitted questions under `randomization.*`.
-Question-order blocks contain at least two contiguous, independent questions in declared order. Custom branching, internal piping or memory dependencies, and instructions inside a block are not supported. `questions_to_randomize` continues to randomize answer options. Humanize currently reports a capability error for surveys with question-order blocks or question sampling.
+Question-order blocks contain at least two contiguous, independent questions in declared order. Internal piping or memory dependencies and instructions inside a block are not supported. Skip, stop, and jump rules work as long as each means the same thing in every order a respondent can get; see [Rules in randomized surveys](/en/latest/surveys#rules-in-randomized-surveys). `questions_to_randomize` continues to randomize answer options. In Humanize, each response draws its own order and sample when it starts, and keeps them if the respondent leaves and comes back.
 
 If validation fails, correct the reported problem before running the object.
 
@@ -1083,6 +1207,57 @@ has a numeric zero. Repeat `--group-by` to report joint groups.
 ep results rate results.ep --column answer.recommend --value Yes --group-by scenario.region --output recommendation.csv
 ```
 
+For a table covering the entire menu, read the options from the questionnaire
+saved with Results. Each group gets one row per option in questionnaire order,
+including choices nobody selected. Reuse the same command when a later survey
+adds a choice or renames one.
+
+```bash
+ep results rate results.ep --column answer.services --all-options --group-by agent.branch -o services.csv
+```
+
+This report uses the number of non-null answers in the group as its denominator.
+It covers a fixed menu of single-choice or checkbox options. For a menu
+generated from a scenario or a previous answer, pass the resolved labels with
+`--value` or `--value-json`.
+
+To include eligible people who skipped the choice, use `--denominator filtered`.
+Define eligibility and the interview to count in `--filter`. Each retained Results
+row contributes once, so a panel with repeat interviews needs an iteration filter
+to report only first interviews. Without a filter, every saved row counts.
+
+```bash
+ep results rate pilot.ep --column answer.booking --all-options --denominator filtered \
+  --filter "iteration.iteration == 0 and answer.eligible == 'Yes'" --group-by scenario.invitation \
+  --report-column scenario.invitation arm --report-column value option --report-column matched readers \
+  --report-column total eligible --report-column percent percent -o booking.csv
+```
+
+If five eligible readers received a letter, four answered and three chose Morning,
+`--denominator filtered` reports 60% (3/5). The default `--denominator answered`
+reports 75% (3/4). With `--weight`, every retained row needs a finite nonnegative
+weight for the filtered denominator. Use `total_weight` to export its sum. A group
+with eligible rows and no answers has 0% for every choice when its base is positive.
+
+If each respondent saw a different menu, use the recorded offers for each choice:
+
+```bash
+ep results rate clinic.ep --column answer.repairs --all-options --among-offered -o demand.csv \
+  --report-column value Repair --report-column offered "Offered to respondents" \
+  --report-column matched Requested --report-column percent Percent
+```
+
+A respondent qualifies if the display was confirmed, they submitted an answer, and
+Results records their displayed menu. An empty submitted checklist counts toward
+each repair shown. If six visitors qualify, three saw Handle, and two chose it,
+Handle's rate is 2/3. A choice with zero offers has a blank percentage.
+The JSON receipt reports `eligible_rows` and `excluded_rows` after filtering.
+For a saved Results file, `ep inspect` suggests a runnable example when it finds a recorded menu.
+This uses recorded human menus or captured model presentations. A questionnaire
+menu or planned shuffle alone cannot establish that a visitor saw those choices.
+With weights, the denominator is `offered_weight` for each choice. A selected
+answer outside the recorded menu raises a validation error so you can inspect the row.
+
 To deliver selected columns with reader-facing headings, repeat
 `--report-column FIELD HEADING` in the desired CSV order, for example
 `--report-column scenario.region Region --report-column answered Replies --report-column percent "Approval (%)"`.
@@ -1236,6 +1411,14 @@ The command works locally, respects the job's assignment plan and ignores Result
 
 Success returns the planned and recorded counts. Exit code 5 includes counts and examples of missing, duplicate or unexpected assignments, rows with changed component data, and rows whose identities could not be resolved. `--limit` bounds examples per category. Validate answer completion and the survey definition separately.
 
+### Export turns from an interview question
+
+```sh
+ep results interview-turns rides.ep --question exit --id agent.rider_code --id-heading Rider -o quotes.csv
+```
+
+Each respondent turn becomes one CSV row. The JSON receipt reports how many turns and distinct participants contributed. Use `--role interviewer` to select the other speaker. See [participant quotes](/en/latest/results#export-participant-quotes-for-qualitative-coding).
+
 ### Count respondents who logged a browser event
 
 Suppose you want to know how many finished riders opened a route map. Save the Humanize responses as Results and download the full browser logs when fielding has ended. Use `--events` once per JSON Lines file. Downloads may overlap.
@@ -1365,7 +1548,41 @@ GROUP BY choice.value
 ORDER BY ballots DESC
 ```
 
+A matrix answer stores ratings by row label. Suppose respondents selected
+events to attend and then rated some of them. To export every selected event,
+including those without a rating, start with that respondent's selections.
+Match the ratings by event label. This works when an event name contains a comma,
+when respondents rate events in a different order, and when the whole grid is blank.
+
+```sql
+SELECT r.[agent.id] AS ID, event.value AS Event, score.value AS Rating
+FROM self AS r
+JOIN json_each(r.[answer.events]) AS event
+LEFT JOIN json_each(r.[answer.ratings]) AS score ON score.key = event.value
+ORDER BY r.[agent.id], event.key
+```
+
+Save the query as `events.sql` and run
+`ep results sql responses.ep --query-file events.sql --output ratings.csv`.
+To export only the rows that have entries in the matrix, expand the matrix
+itself with `json_each(r.[answer.ratings])` and select its key and value.
+
 Use `ORDER BY` when the report requires a particular order.
+
+For completion reports, a submitted text field can contain only a tab or a
+line break. SQLite's one-argument `trim` removes ordinary spaces. To count
+responses with at least one character outside ASCII whitespace, use:
+
+```sql
+SELECT COUNT(*) AS responses_with_comments
+FROM self
+WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''
+```
+
+The filter excludes SQL NULL, empty strings, spaces, tabs and line breaks.
+A response containing the text `0` counts. If the analyst already has the
+same tables in SQLite, they can also run a saved query directly. For example,
+`sqlite3 -header -csv feedback.db < report.sql > report.csv` writes a fresh CSV.
 
 ## Automation conventions
 

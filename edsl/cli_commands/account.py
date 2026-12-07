@@ -15,6 +15,7 @@ def register(app: click.Group) -> None:
     @app.command()
     def info():
         """Version, config, and diagnostics."""
+        from .install_info import installation_info
         from edsl.__version__ import __version__
         from edsl.config import CONFIG
         from edsl.coop.ep_key_handling import ExpectedParrotKeyHandler
@@ -24,6 +25,7 @@ def register(app: click.Group) -> None:
 
         output({
             "version": __version__,
+            "installation": installation_info(),
             "config": _redact_config(CONFIG.to_dict()),
             "api_key_configured": bool(api_key),
         })

@@ -1,7 +1,7 @@
 """Draw which questions one respondent is asked, and in what order.
 
-The runner and Humanize both use these, so a model run and a human survey
-never draw differently. Sampling comes first; the block orders and the
+The runner and Humanize both call draw_question_plan, so a model run and a human survey
+never draw or seed differently. Sampling comes first; the block orders and the
 shuffles inside blocks then arrange the questions that are left.
 
 Scale directions and answer-choice shuffles aren't drawn here: they change
@@ -62,36 +62,45 @@ def draw_order(plan, names, seed):
     return arrange(plan, names, shuffled, drawn), block_seeds, drawn
 
 
-def _derived(seed, purpose):
-    digest = hashlib.sha256(f"question-plan-v1:{seed}:{purpose}".encode()).digest()
-    return int.from_bytes(digest[:8], "big")
-
-
-def draw_question_plan(survey, seed=None):
+def draw_question_plan(survey, sampling_seed=None, order_seed=None):
     """Everything that decides which questions one respondent gets, and in what order.
 
-    The same seed always gives the same plan. Without a seed, a fresh one is
-    drawn and returned, so the plan can be stored and reproduced.
+    Two independent seeds: one for sampling, and a root seed for the order. The
+    root seed draws every block order and derives the seed of each block shuffled
+    inside (``question_order_seeds``), so it replays the whole order. A seed that
+    isn't given is drawn fresh, the way the runner always has: the sampling seed
+    from the global generator, so ``random.seed()`` makes it repeatable, and the
+    order seed from ``secrets`` when there are block orders, since ``Survey.draw()``
+    can reseed the global generator. A seed is None when its draw isn't made.
     """
-    if seed is None:
-        seed = secrets.randbits(64)
     names = survey.question_names
     sampled, unselected = [], []
-    if survey.question_sampling:
-        sampled, unselected = draw_sample(
-            survey.question_sampling, _derived(seed, "sampling")
-        )
+    policy = survey.question_sampling
+    if policy:
+        if sampling_seed is None:
+            sampling_seed = random.getrandbits(64)
+        sampled, unselected = draw_sample(policy, sampling_seed)
+    else:
+        sampling_seed = None
     left_out = set(unselected)
     asked = [name for name in names if name not in left_out]
+
     plan = survey.question_order
-    drawn = {}
-    order = asked
+    order, block_seeds, drawn = asked, {}, {}
     if plan["blocks"]:
-        order, _, drawn = draw_order(plan, asked, _derived(seed, "order"))
+        if order_seed is None:
+            order_seed = (
+                secrets.randbits(64) if block_orders(plan) else random.getrandbits(64)
+            )
+        order, block_seeds, drawn = draw_order(plan, asked, order_seed)
+    else:
+        order_seed = None
     return {
-        "seed": seed,
         "order": order,
         "sampled": sampled,
         "unselected": unselected,
         "block_order": drawn,
+        "sampling_seed": sampling_seed,
+        "question_order_root_seed": order_seed,
+        "question_order_seeds": block_seeds,
     }

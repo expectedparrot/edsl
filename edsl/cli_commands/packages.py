@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shlex
 
 import click
 
@@ -21,22 +22,36 @@ def register(app: click.Group) -> None:
                 package_suffix=ARCHIVE_PACKAGE_SUFFIX,
             )
             object_type = manifest.get("edsl_class_name") or manifest.get("object_type")
-            commands = {}
-            if object_type == "ScenarioList":
+            receipt = {
+                "package": str(package_path),
+                "path": str(extract_path),
+                "temp": True,
+                "object_type": object_type,
+            }
+            if object_type == "Results":
+                source = str(package_path)
+                receipt["analysis"] = {
+                    "guidance": (
+                        "Use the original Results package to analyze rows. List the public "
+                        "column names, such as agent.*, scenario.* and answer.*, then use "
+                        "those names in selections or SQL. To analyze two files together, "
+                        "replace OTHER_RESULTS.ep, ANALYSIS.sql and REPORT.csv in the template."
+                    ),
+                    "columns": shlex.join(["ep", "results", "columns", "--file", source]),
+                    "preview_answers": shlex.join([
+                        "ep", "results", "head", "--rows", "3", "--column", "answer.*", "--", source,
+                    ]),
+                    "two_file_sql_template": shlex.join([
+                        "ep", "results", "sql", "--as", "first_batch", "--table", "second_batch",
+                        "OTHER_RESULTS.ep", "--query-file", "ANALYSIS.sql", "-o", "REPORT.csv", "--", source,
+                    ]),
+                }
+            elif object_type == "ScenarioList":
                 from .scenario_rows import scenario_export_commands
 
-                commands["commands"] = scenario_export_commands(package_path)
-            output(
-                {
-                    **commands,
-                    "package": str(package_path),
-                    "path": str(extract_path),
-                    "temp": True,
-                    "object_type": object_type,
-                    "manifest": manifest,
-                    "next_step": f"cd {extract_path}",
-                }
-            )
+                receipt["commands"] = scenario_export_commands(package_path)
+            receipt.update(manifest=manifest, next_step=f"cd {extract_path}")
+            output(receipt)
         except SystemExit:
             raise
         except Exception as e:
