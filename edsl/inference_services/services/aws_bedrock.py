@@ -160,6 +160,12 @@ class AwsBedrockService(InferenceServiceABC):
           missing half raises instead of falling back to the process's
           credentials.
         """
+        if key_info is None:
+            # No key_lookup entry for the service (e.g. the token was set on
+            # the model directly): this is not a user-supplied pair, so keep
+            # boto3's default chain as before. A user's key always arrives as
+            # a key_lookup entry, which the checks below handle.
+            return {}
         access_key_id = getattr(key_info, "api_id", None)
         secret_access_key = getattr(key_info, "api_token", None)
         token_source = getattr(key_info, "token_source", None)
@@ -424,6 +430,10 @@ class AwsBedrockService(InferenceServiceABC):
             ) -> dict[str, Any]:
                 """Calls the AWS Bedrock API and returns the API response."""
 
+                # Load the SDK first so a missing boto3 reports the dependency
+                # error before anything else.
+                boto3 = load_sdk("boto3", cls._inference_service_)
+
                 # This model's own key pair: the secret is api_token and the
                 # access key ID is api_id (see key_lookup_builder). Raises if
                 # no key is available, as before.
@@ -441,7 +451,7 @@ class AwsBedrockService(InferenceServiceABC):
                 effective_model_id = cls._resolve_inference_profile(
                     self._model_, region, credentials
                 )
-                client = load_sdk("boto3", cls._inference_service_).client(
+                client = boto3.client(
                     "bedrock-runtime", region_name=region, **credentials
                 )
 
