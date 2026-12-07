@@ -1,0 +1,357 @@
+---
+title: "Randomization, illustrated"
+description: "A visual tutorial on choices, questions, blocks, sampling, and balanced assignment with shared state."
+---
+
+A bakery survey can randomize what appears **inside a question**, which **questions**
+people answer, the order of whole **sections**, or the **condition** assigned to a
+respondent. These are separate decisions. This tutorial builds each design and
+shows the diagram EDSL generates from it.
+
+[Open the offline diagram gallery](/assets/randomization/gallery.html) for all
+14 examples, zoom controls, and downloadable PNGs, Mermaid source, and Python code.
+The gallery also includes consent routing, answer piping, and a shared poll.
+For execution recipes and the Results fields to inspect, see
+[Survey randomization](/en/latest/guides/survey_randomization).
+
+## Choose what should vary
+
+| Design decision | EDSL setting | Does it enforce equal counts? |
+| --- | --- | --- |
+| Choice order; optionally keep a choice in its original slot | `questions_to_randomize`, `options_to_pin` | No |
+| Which choices appear | `option_sample_size` | No |
+| Matrix row order or scale direction | `randomize_items`, `randomize_scale_direction()` | No |
+| Question order inside a block | `randomize_question_order()` | No |
+| Whole-section order, including nested or restricted orders | `randomize_block_order()` | No |
+| Which questions appear from a pool | `sample_questions()` | No |
+| Online assignment to the least-assigned condition | `balanced_allocator()` with persistent shared state | Yes, for reservations within each scope |
+
+A permitted order list limits possible sequences; it does not ensure that each
+sequence appears equally often. Shared-state allocation instead consults earlier
+assignments. Its counts refer to reservations, not completed interviews.
+
+## Set up the examples
+
+These examples construct definitions locally. No model credentials or paid calls
+are needed to draw them. Use an EDSL version containing the block-order and
+shared-state APIs shown here. PNG output additionally requires the Python `pydot`
+package and the Graphviz system executable. Mermaid output has no Graphviz dependency.
+
+```python
+from edsl import (
+    Survey, QuestionFreeText, QuestionMultipleChoice,
+    QuestionLinearScale, QuestionMatrix, QuestionCompute,
+)
+
+def text(name, wording):
+    return QuestionFreeText(question_name=name, question_text=wording)
+
+def choice(name, wording, options):
+    return QuestionMultipleChoice(
+        question_name=name, question_text=wording, question_options=options,
+    )
+
+def rating(name, wording):
+    return QuestionLinearScale(
+        question_name=name, question_text=wording,
+        question_options=[1, 2, 3, 4, 5],
+    )
+```
+
+Each section below creates a new `survey`, using these helpers.
+
+The diagrams show **authored order**, not one respondent's realized path. Green
+regions are page groups, blue regions are order blocks, yellow regions are
+policies or gates, and purple regions represent shared state. Dashed links show
+policy or data dependencies. Rendering never draws assignments or reads live ledgers.
+
+## Begin with a fixed sequence
+
+A short pulse survey asks everyone the same three questions in the same order.
+This provides a baseline for reading the later diagrams.
+
+```python
+survey = Survey([
+    choice("visits", "How often do you visit our bakery?", ["Weekly", "Monthly", "First visit"]),
+    rating("satisfaction", "How satisfied were you today?"),
+    text("improvement", "What one thing should we improve?"),
+])
+```
+
+Save this design diagram (or repeat after any later section):
+
+```python
+survey.show_flow("survey-flow.png", renderer="pydot")
+survey.show_flow("survey-flow.mmd", renderer="mermaid")
+```
+
+![Three questions in a fixed sequence.](/assets/randomization/pulse.png)
+
+## Distinguish page groups from randomization
+
+A page group puts questions together for display. It does not shuffle them or
+make them a randomization unit. Here, background and experience are separate pages.
+
+```python
+survey = Survey([
+    choice("frequency", "How often do you visit?", ["Often", "Sometimes", "Rarely"]),
+    choice("occasion", "What brings you in today?", ["Breakfast", "Lunch", "A treat"]),
+    rating("quality", "Rate the quality of your food."),
+    rating("value", "Rate the value for money."),
+    text("closing", "What should we know?"),
+])
+survey.add_question_group("frequency", "occasion", "background")
+survey.add_question_group("quality", "value", "experience")
+```
+
+![Questions grouped into pages: A background page and an experience page organize a short customer questionnaire.](/assets/randomization/pages.png)
+
+## Randomize the presentation inside a question
+
+These four questions illustrate different presentation policies. The menu samples
+three choices. A separate priority question shuffles its choices while keeping
+“Other” in its original slot. The scale can reverse its endpoints, and the matrix
+can shuffle its rows.
+
+```python
+menu = QuestionMultipleChoice(question_name="menu", question_text="Which item would you add?",
+    question_options=["Soup", "Salad", "Sandwich", "Other"], option_sample_size=3)
+scale = rating("rating", "How likely are you to return?")
+grid = QuestionMatrix(question_name="grid", question_text="Rate each aspect.",
+    question_items=["Taste", "Freshness", "Appearance"], question_options=[1, 2, 3, 4, 5], randomize_items=True)
+pinned = choice("priority", "Which priority matters most?", ["Taste", "Price", "Convenience", "Other"])
+survey = Survey([menu, pinned, scale, grid], questions_to_randomize=["priority"], options_to_pin={"priority": ["Other"]})
+survey.randomize_scale_direction("rating")
+```
+
+![Randomize inside the question: A sampled menu, a separate shuffled choice with a pinned option, a reversible scale, and shuffled matrix rows.](/assets/randomization/options.png)
+
+Sampling options and pinning options on the **same question** are incompatible;
+keep them separate as above. Choice pinning preserves the original slot, so put
+“Other” last when it should stay last. Scale reversal preserves the meaning of the
+answer values: a response of 5 still means 5 whichever end was shown first.
+None of these policies changes the question sequence.
+
+## Shuffle a block, then branch
+
+The bread and coffee ratings can appear in either order. A rule attached to the
+block skips the recommendation question when both ratings are at least 4.
+
+```python
+survey = Survey([
+    text("intro", "Think about your visit today."),
+    rating("bread", "How would you rate the bread?"),
+    rating("coffee", "How would you rate the coffee?"),
+    text("recommend", "What would make you recommend us?"),
+    text("closing", "Any final thoughts?"),
+])
+survey.randomize_question_order("product_ratings", ["bread", "coffee"])
+survey.add_block_exit_rule("product_ratings", "{{ bread.answer }} >= 4 and {{ coffee.answer }} >= 4", "closing")
+```
+
+![Shuffle questions, then branch: Two product ratings can swap order. A block-exit rule decides whether to skip the recommendation question.](/assets/randomization/shuffle-exit.png)
+
+The block-exit arrow originates at the block, because the last *presented* question
+can differ from its last authored question. The opening and closing remain fixed.
+Members must be independent enough to work in every allowed order; one rating
+cannot depend on an answer that might appear later.
+
+## Shuffle whole sections
+
+Sometimes questions should stay together, but the sections should move. Food may
+come before service or service before food; taste still precedes freshness, and
+speed still precedes welcome.
+
+```python
+survey = Survey([
+    text("intro", "Think about your most recent visit."),
+    rating("taste", "Rate the taste."), rating("freshness", "Rate the freshness."),
+    rating("speed", "Rate the speed of service."), rating("welcome", "Rate the welcome."),
+    text("closing", "Any final comments?"),
+])
+blocks = {"food": ["taste", "freshness"], "service": ["speed", "welcome"]}
+
+survey.randomize_block_order("sections", blocks)
+```
+
+![Move whole sections together: The food and service sections can change places while keeping their internal question order.](/assets/randomization/whole-blocks.png)
+
+Putting all four questions in a single question-order block would allow the
+sections to interleave. A block-order policy preserves the section boundaries.
+
+## Combine section order and internal order
+
+Apply a section-order policy and also shuffle the food questions internally.
+The service questions remain fixed relative to each other and share a display page.
+The nested regions make those separate policies visible.
+
+```python
+survey = Survey([
+    text("intro", "Think about your most recent visit."),
+    rating("taste", "Rate the taste."), rating("freshness", "Rate the freshness."),
+    rating("speed", "Rate the speed of service."), rating("welcome", "Rate the welcome."),
+    text("closing", "Any final comments?"),
+])
+blocks = {"food": ["taste", "freshness"], "service": ["speed", "welcome"]}
+
+survey.randomize_question_order("food", ["taste", "freshness"])
+survey.randomize_block_order("sections", blocks)
+survey.add_question_group("speed", "welcome", "service_page")
+```
+
+![Nested randomization: Food and service sections move as units, and the two food questions are also shuffled internally.](/assets/randomization/nested.png)
+
+## Restrict the possible orders
+
+Allow only Food → Service → Value and Value → Service → Food. Service stays in the
+middle, and the other two sections can swap sides.
+
+```python
+survey = Survey([rating("food", "Rate the food."), rating("service", "Rate the service."), rating("value", "Rate the value.")])
+survey.randomize_block_order("sections", {"Food": ["food"], "Service": ["service"], "Value": ["value"]},
+    allowed_orders=[["Food", "Service", "Value"], ["Value", "Service", "Food"]])
+```
+
+![Restrict the allowed section orders: Three one-question sections use two specified orders instead of all six possible permutations.](/assets/randomization/allowed-orders.png)
+
+The diagram reports two allowed orders. This is a restriction on the draw, not an
+exactly balanced assignment schedule. For planned counterbalancing across forms,
+see [the assignment recipes](/en/latest/guides/survey_randomization).
+
+## Sample questions with a required core
+
+Draw two questions from a four-question bank. Overall experience is required and
+counts as one of those two, so just one of food, service, and value is sampled.
+The opening and closing lie outside the pool and are always included.
+
+```python
+survey = Survey([
+    text("intro", "Think about today's visit."),
+    rating("overall", "Rate the overall experience."),
+    rating("food", "Rate the food."), rating("service", "Rate the service."),
+    rating("value", "Rate the value."), text("closing", "Any final thoughts?"),
+])
+survey.sample_questions(["overall", "food", "service", "value"], 2, required_questions=["overall"])
+```
+
+![A question bank with a required core: Ask two of four rating questions. Overall quality is required, leaving one slot for another rating.](/assets/randomization/sample.png)
+
+Sampling is without replacement. Selected questions retain their authored order
+unless a compatible order policy also applies. A planned omission is different
+from an unanswered question; inspect `randomization.unselected_questions` and the
+actual exposure trace when reviewing Results.
+
+## Add shared state for online balance
+
+Independent draws can produce unequal counts, especially early in a study. A
+balanced allocator reserves one of the least-assigned conditions and uses seeded
+tie-breaking. Each new reservation increases one count. Retries with the same
+respondent ID in the same state scope keep the original assignment.
+
+Import the shared-state building blocks before the next examples:
+
+```python
+from edsl.sharedstate import (
+    SharedState, SharedStateMap, balanced_allocator, current,
+)
+```
+
+```python
+machine = balanced_allocator(["Control", "Treatment"], seed="gallery")
+spaces = SharedStateMap(SharedState(allocator=machine))
+target = spaces.by("bakery-study").allocator
+assignment = QuestionCompute(question_name="assignment", question_text="{{ shared_state.allocator.alternative }}", result_type="text")
+survey = Survey([
+    target.allocate(respondent_id=current.agent.respondent_id), target.read(), assignment,
+    text("control", "What do you think of the current menu?"),
+    text("treatment", "What do you think of the proposed menu?"),
+    text("closing", "Any final comments?"),
+])
+survey.add_stop_rule("assignment", "{{ assignment.answer }} not in ['Control', 'Treatment']")
+survey.add_skip_rule("control", "{{ assignment.answer }} != 'Control'")
+survey.add_skip_rule("treatment", "{{ assignment.answer }} != 'Treatment'")
+```
+
+![Balanced allocation: write a reservation, read the assigned condition, then route to its question.](/assets/randomization/balanced.png)
+
+The write runs **before** the computed assignment question. The read exposes the
+respondent's assigned alternative. Skip gates then bypass the other condition.
+The stop rule prevents an unknown allocation from continuing through the survey.
+
+When running this design, each agent needs a stable, nonempty text
+`respondent_id` trait. Preserve the saved Survey/state identity, scope, and backend
+to resume the same allocation ledger. Executing the construction code again creates
+a new state identity. The default local SQLite backend lives in the system temporary
+directory; configure or preserve storage for durable use. A copied survey definition
+alone does not carry the live counts.
+
+These are **reservation counts at entry**, not presentation or completion quotas.
+The examples target EDSL's local shared-state execution; drawing them does not
+establish Humanize or remote-offload support.
+
+## Use an answer as the blocking variable
+
+Ask gender before allocating, then use its typed answer reference as the scope.
+Each answer category has its own counts for Control and Treatment. The machine
+definition is shared, while the scope determines which ledger an interview uses.
+
+```python
+machine = balanced_allocator(["Control", "Treatment"], seed="gallery")
+spaces = SharedStateMap(SharedState(allocator=machine))
+gender = choice("gender", "How do you describe your gender?", ["Woman", "Man", "Nonbinary", "Prefer not to answer"])
+target = spaces.by(gender.answer).allocator
+assignment = QuestionCompute(question_name="assignment", question_text="{{ shared_state.allocator.alternative }}", result_type="text")
+survey = Survey([gender,
+    target.allocate(respondent_id=current.agent.respondent_id), target.read(), assignment,
+    text("control", "What do you think of the current menu?"),
+    text("treatment", "What do you think of the proposed menu?"),
+    text("closing", "Any final comments?"),
+])
+survey.add_stop_rule("assignment", "{{ assignment.answer }} not in ['Control', 'Treatment']")
+survey.add_skip_rule("control", "{{ assignment.answer }} != 'Control'")
+survey.add_skip_rule("treatment", "{{ assignment.answer }} != 'Treatment'")
+```
+
+![Block on an answer in real time: Ask gender first, then use that answer as the allocation scope. Each answer category has its own condition counts.](/assets/randomization/stratified.png)
+
+All listed answers, including “Prefer not to answer,” form their own scopes in
+this example. There is no eligibility exclusion. This balances conditions within
+each answer category, not the number of respondents recruited into categories.
+Changing an answer can enter another scope and reserve another assignment; this
+example does not freeze a global respondent profile.
+
+For an imported QSF with separate conditional randomizers, the source branches
+instead determine which independent allocation machine is reached. Unreached
+branches skip their state operations. See the [QSF importer coverage](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md).
+
+## Inspect the allocator itself
+
+The survey diagram shows **when** the machine is called. A machine diagram shows
+its fields, command requirements and effects, and the view returned to an interview.
+
+![Inside the allocation machine: A companion view of the same balanced allocator: declared fields, command inputs and effects, and the respondent-facing view.](/assets/randomization/machine.png)
+
+```python
+machine.show_diagram("allocator.png", renderer="pydot")
+machine.show_diagram("allocator.mmd", renderer="mermaid")
+```
+
+The field and transition cards describe the saved definition. They are not a
+snapshot of live assignments. See [shared-state machines](/en/latest/shared-state/machines)
+for the runtime, storage, and scope contracts.
+
+## Check the design before running it
+
+A diagram helps review structure; it does not prove that each route or allocation
+works. Before collecting responses:
+
+1. Check dependencies: every piped answer must be available in every permitted order.
+2. Rehearse routes with named cases, including consent refusal and both sides of each cutoff.
+3. Use local scripted responses to inspect planned order, actual exposure, displayed options, and answers.
+4. For shared state, check scope membership, duplicate respondent IDs, and reservation counts after retries.
+
+See [routing checks](/en/latest/guides/survey_logic) and
+[randomization Results fields](/en/latest/guides/survey_randomization).
+
+The [gallery source](https://github.com/expectedparrot/edsl/tree/main/docs/examples/randomization_gallery)
+regenerates all diagrams and the offline HTML directly from EDSL definitions.

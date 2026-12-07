@@ -19,6 +19,8 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 
 The Python recipes below use the local model runner. The worked choice example runs without a provider key. For web respondents, see [assigning versions to human participants](#assign-versions-to-human-participants).
 
+For diagrams of these policies, nested whole-block orders, and answer-based balanced allocation, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
+
 ## Shuffle all choices, or show only a few
 
 A shopper chooses a delivery window. Keep “No preference” last and shuffle the other three. This example uses a scripted model that always picks position zero, so you can check how EDSL decodes that position back to the label the shopper saw.
@@ -181,7 +183,7 @@ To verify the route locally, save `screen` as `screen.ep` and put these expectat
 ep surveys check-paths screen.ep --cases paths.json
 ```
 
-Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, build explicit A-then-B and B-then-A forms. Putting every question from both sections in one shuffle block would allow the two topics to interleave.
+Only the members of the block change positions. An earlier consent rule can stop the interview or bypass the whole section. A jump into a block must enter its first declared slot. Use contiguous, independent questions: piping one filter's answer into the other would break one of the two orders. Keep instructions outside the block. Multiple disjoint blocks can each shuffle their own members. A display group arranges questions on a page. To vary the order of **whole sections** while keeping their internal questions together, use `survey.randomize_block_order()`; see the [whole-section example](/en/latest/guides/randomization_visual_tutorial#shuffle-whole-sections). Putting every question from both sections in one shuffle block would allow the two topics to interleave.
 
 ## Send a respondent down a path by chance
 
