@@ -1393,11 +1393,14 @@ class Survey(Base):
             return []
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
-        """Show the flow of the survey.
+        """Show authored routing, groups, randomization policies, and state steps.
+
+        This is a design diagram, not a sampled interview or live state snapshot.
+        Rendering does not draw assignments or read/write a state backend.
 
         Args:
-            filename: Optional path to save the output.
-            renderer: "mermaid" or "pydot" (default: auto-detect).
+            filename: Optional path to save the output without opening a window.
+            renderer: "mermaid" (default, text) or "pydot" (PNG, requires Graphviz).
         """
         from edsl.surveys.extras.survey_flow_visualization import (
             SurveyFlowVisualization,
