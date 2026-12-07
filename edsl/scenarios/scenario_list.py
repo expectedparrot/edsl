@@ -548,8 +548,9 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
         self,
         id_vars: Optional[List[str]] = None,
         value_vars: Optional[List[str]] = None,
+        *, var_name: str = "variable", value_name: str = "value",
     ) -> ScenarioList:
-        return self._transformer.unpivot(id_vars, value_vars)
+        return self._transformer.unpivot(id_vars, value_vars, var_name=var_name, value_name=value_name)
 
     @_delegate_doc(ScenarioListTransformer.apply)
     def apply(
@@ -783,8 +784,9 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
         id_vars: Optional[List[str]] = None,
         var_name: str = "variable",
         value_name: str = "value",
+        *, strict: bool = False,
     ) -> ScenarioList:
-        return self._transformer.pivot(id_vars, var_name, value_name)
+        return self._transformer.pivot(id_vars, var_name, value_name, strict=strict)
 
     @_delegate_doc(ScenarioListTransformer.group_by)
     def group_by(
@@ -2024,7 +2026,7 @@ class ScenarioList(MarkdownPreviewMixin, MutableSequence, Base, ScenarioListOper
 
         Args:
             source_type_or_data: Either:
-                - A string specifying the source type ('csv', 'excel', 'pdf', etc.)
+                - A string specifying the source type ('csv', 'excel', 'parquet', etc.)
                   when using explicit mode with additional args
                 - The actual data source (file path, URL, dict, DataFrame, etc.)
                   when using auto-detect mode

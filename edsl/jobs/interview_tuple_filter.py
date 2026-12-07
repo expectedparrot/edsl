@@ -86,6 +86,7 @@ class InterviewTupleFilter:
 
         result = self._template.render(
             agent=agent,
+            persona=agent,
             scenario=scenario,
             model=model,
         )

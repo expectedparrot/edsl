@@ -6,16 +6,14 @@ for creating Scenario instances from various sources including files, URLs, PDFs
 images, HTML content, and other data sources.
 
 The ScenarioFactory provides:
-- File-based creation (from_file, from_image, from_pdf, from_docx)
+- File-based creation (from_file, from_image, from_docx)
 - Web-based creation (from_url, from_html)
-- Document processing (from_pdf_to_image)
 - Example generation (example)
 - Helper utilities for HTML processing
 """
 
 from __future__ import annotations
 import os
-import tempfile
 from typing import Optional, TYPE_CHECKING
 from uuid import uuid4
 
@@ -216,55 +214,6 @@ class ScenarioFactory:
         return cls.from_file(image_path, image_name)
 
     @classmethod
-    def from_pdf(cls, pdf_path: str) -> "Scenario":
-        """
-        Creates a Scenario containing text extracted from a PDF file.
-
-        This method extracts text and metadata from a PDF file and creates a Scenario
-        containing this information. It uses the PdfExtractor class which provides
-        access to text content, metadata, and structure from PDF files.
-
-        Args:
-            pdf_path: Path to the PDF file to extract content from.
-
-        Returns:
-            A Scenario containing extracted text and metadata from the PDF.
-
-        Raises:
-            FileNotFoundError: If the specified PDF file does not exist.
-            ImportError: If the required PDF extraction libraries are not installed.
-
-        Examples:
-            >>> import os
-            >>> # Assuming a PDF file exists
-            >>> if os.path.exists("document.pdf"):  # doctest: +SKIP
-            ...     s = ScenarioFactory.from_pdf("document.pdf")  # doctest: +SKIP
-
-        Notes:
-            - The returned Scenario contains various keys with PDF content and metadata
-            - PDF extraction requires the PyMuPDF library
-            - The extraction process parses the PDF to maintain structure where possible
-        """
-        try:
-            from edsl.scenarios.pdf_extractor import PdfExtractor
-
-            extractor = PdfExtractor(pdf_path)
-
-            # Import here to avoid circular imports
-            try:
-                from .scenario import Scenario
-            except ImportError:
-                from edsl.scenarios import Scenario
-
-            return Scenario(extractor.get_pdf_dict())
-        except ImportError as e:
-            raise ImportError(
-                f"Could not extract text from PDF: {str(e)}. "
-                "PDF extraction requires the PyMuPDF library. "
-                "Install it with: pip install pymupdf"
-            )
-
-    @classmethod
     def from_html(cls, url: str, field_name: Optional[str] = None) -> "Scenario":
         """
         Creates a Scenario containing both HTML content and extracted text from a URL.
@@ -393,66 +342,6 @@ class ScenarioFactory:
         except Exception as e:
             print(f"Error extracting text from HTML: {e}")
             return ""
-
-    @classmethod
-    def from_pdf_to_image(cls, pdf_path: str, image_format: str = "jpeg") -> "Scenario":
-        """
-        Converts each page of a PDF into an image and creates a Scenario containing them.
-
-        This method takes a PDF file, converts each page to an image in the specified
-        format, and creates a Scenario containing the original file path and FileStore
-        objects for each page image. This is particularly useful for visualizing PDF
-        content or for image-based processing of PDF documents.
-
-        Args:
-            pdf_path: Path to the PDF file to convert to images.
-            image_format: Format of the output images (default is 'jpeg').
-                         Other formats include 'png', 'tiff', etc.
-
-        Returns:
-            A Scenario containing the original PDF file path and FileStore objects
-            for each page image, with keys like "page_0", "page_1", etc.
-
-        Raises:
-            FileNotFoundError: If the specified PDF file does not exist.
-            ImportError: If pdf2image is not installed.
-
-        Examples:
-            >>> import os
-            >>> # Assuming a PDF file exists
-            >>> if os.path.exists("document.pdf"):  # doctest: +SKIP
-            ...     s = ScenarioFactory.from_pdf_to_image("document.pdf")  # doctest: +SKIP
-            ...     s_png = ScenarioFactory.from_pdf_to_image("document.pdf", "png")  # doctest: +SKIP
-
-        Notes:
-            - Requires the pdf2image library which depends on poppler
-            - Creates a separate image for each page of the PDF
-            - Images are stored in FileStore objects for easy display and handling
-            - Images are created in a temporary directory which is automatically cleaned up
-        """
-        from pdf2image import convert_from_path
-        from edsl.scenarios import FileStore
-
-        with tempfile.TemporaryDirectory() as output_folder:
-            # Convert PDF to images
-            images = convert_from_path(pdf_path)
-
-            scenario_dict = {"filepath": pdf_path}
-
-            # Save each page as an image and create Scenario instances
-            for i, image in enumerate(images):
-                image_path = os.path.join(output_folder, f"page_{i}.{image_format}")
-                image.save(image_path, image_format.upper())
-
-                scenario_dict[f"page_{i}"] = FileStore(image_path)
-
-            # Import here to avoid circular imports
-            try:
-                from .scenario import Scenario
-            except ImportError:
-                from edsl.scenarios import Scenario
-
-            return Scenario(scenario_dict)
 
     @classmethod
     def from_docx(cls, docx_path: str) -> "Scenario":

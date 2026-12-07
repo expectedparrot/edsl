@@ -1058,6 +1058,7 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
             - Column names are automatically disambiguated if needed
             - When column names are ambiguous, specify the full path with data type
             - You can use wildcard patterns with "*" to select multiple related fields
+            - "persona.age" and "persona.*" select stored agent fields using persona-prefixed Dataset labels
             - Selecting with no arguments returns all data
             - Results are restructured in a columnar format in the Dataset
 

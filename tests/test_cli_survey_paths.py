@@ -106,7 +106,7 @@ def test_context_first_skip_and_answers_from_skipped_questions(tmp_path):
     path = tmp_path / "context.ep"
     survey = Survey([question("intro"), question("detail"), question("end")])
     survey.add_skip_rule("intro", "'{{ scenario.region }}' == 'West'")
-    survey.add_stop_rule("detail", "'{{ agent.role }}' == 'manager'")
+    survey.add_stop_rule("detail", "'{{ persona.role }}' == 'manager'")
     survey.git.save(path, sync_coop=False)
     first = {
         **case("west manager", ["detail"]),

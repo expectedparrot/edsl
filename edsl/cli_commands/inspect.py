@@ -14,6 +14,7 @@ import click
 from .jobs import JOB_COMPONENTS
 
 from edsl.cli_shared import (
+    cli_object_type,
     EXIT_ERROR,
     EXIT_USAGE,
     EXIT_VALIDATION,
@@ -41,6 +42,7 @@ def register(app: click.Group) -> None:
     @click.option(
         "--type",
         "object_type",
+        type=cli_object_type, metavar="TEXT",
         default=None,
         help="Expected EDSL object type, e.g. Survey or survey. Checked before saving a local copy.",
     )
@@ -131,7 +133,7 @@ def register(app: click.Group) -> None:
                 )
             if ref is None:
                 obj = load_any_object(
-                    target, expected_object_type=object_type, preview=markdown
+                    target, expected_object_type=object_type, preview=markdown or object_type == "agent"
                 )
             else:
                 source = Path(target)
@@ -221,12 +223,17 @@ def register(app: click.Group) -> None:
                 local_target = f"./{target}" if target.startswith("-") else target
                 revision_args = ["--ref", obj.git.commit] if ref is not None else []
                 review = shlex.join(["ep", "results", "review", local_target, *revision_args])
-                commands = {"review": review}
+                commands = {"review": review, **data.pop("commands", {})}
                 prompts = _recorded_prompts_command(
                     local_target, data["columns"], obj.git.commit if ref is not None else None, sample
                 )
                 if prompts:
                     commands["inspect_recorded_prompts"] = prompts
+                from .results_rate import offered_rate_command
+
+                offer_rates = offered_rate_command(obj, local_target) if ref is None else None
+                if offer_rates:
+                    commands["choice_rates_among_offered"] = offer_rates
                 by_group = f"{review} --column ANSWER_COLUMN --group-by GROUP_COLUMN"
                 data = {
                     "commands": commands,
@@ -247,6 +254,13 @@ def register(app: click.Group) -> None:
                         },
                         **data,
                     }
+            if local_file and data["object_type"] == "Results" and any(
+                q.question_type == "interview" for q in getattr(obj.survey, "questions", ())
+            ):
+                data["commands"]["interview_turns_help"] = "ep results interview-turns --help"
+                data["commands"]["export_interview_quotes_guide"] = (
+                    "ep skills show edsl-results-validation --reference references/interview-quotes.md"
+                )
             from edsl.language_models.output_token_policy import token_limit_warnings
 
             warnings = [
@@ -515,6 +529,9 @@ def _summary(obj, sample: int | None) -> dict:
                 "model_columns": [c for c in columns if c.startswith("model.")],
             }
         )
+    elif class_name == "ResearchAgentSession":
+        data.update(session_id=obj.session_id, title=obj.title, description=obj.description,
+                    captured_at=obj.captured_at, message_count=len(obj.messages), file_count=len(obj.files))
     elif class_name == "FileTree":
         data.update(file_count=len(obj), paths=list(islice(obj, sample)),
                     directory_count=len(obj.directories))

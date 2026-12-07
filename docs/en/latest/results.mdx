@@ -91,6 +91,8 @@ Use `results.columns` to inspect available columns. The part before the dot tell
 
 `agent.*` selects profile information, `prompt.*` selects recorded prompts, and `"answer.*"` selects all answer columns. Keep the fields needed for your comparison beside the answers—for example, the condition when comparing messages and the model when comparing models.
 
+Use `results.select("persona.age")` to read the saved `agent.age` values into a Dataset column labeled `persona.age`. The same prefix works with wildcards such as `persona.*` and with Results saved by earlier EDSL versions. `results.columns` lists the stored `agent.*` names.
+
 For worked examples that pair a survey design with the fields to check after running it, see [Survey randomization](/en/latest/guides/survey_randomization).
 
 When a result records assignment indices, `scenario.scenario_index` gives the scenario position for that interview. For example, `ep results select --file pilot.ep --column scenario.scenario_index --column scenario.record_id` displays the position beside a researcher-supplied identifier. EDSL adds the position to the Results column view. Inspecting columns or saving a copy of Results preserves the original scenario fields. Use a separate source field such as `record_id` for an identifier that needs to survive across jobs.
@@ -216,6 +218,18 @@ results.tally("scenario.condition", "answer.clarity")
 
 `results.rename("clarity", "message_clarity")` returns Results with the answer column renamed. `sample(n=2, seed="review")` and `shuffle(seed="review")` return new Results collections; sampling is without replacement by default. `results.bucket_by("scenario.condition")` returns a dictionary mapping group-key tuples to lists of Result records. `results.sql(query)` runs a query over a table named `self`; `remove_prefix=False` retains qualified column names, which need quoting in SQL.
 
+## Export participant quotes for qualitative coding
+
+To make a coding sheet from one saved QuestionInterview, name the question and the participant identifier in your Results.
+
+```bash
+ep results interview-turns interviews.ep --question debrief --id agent.participant_id --role respondent -o quotes.csv
+```
+
+The CSV contains Participant, Turn, and Quote in the original interview order. Turn is one-based and includes both speakers, so the respondent's first reply may be turn 2. Paragraphs within a reply share one CSV cell. Use `--id-heading Rider` to relabel Participant or `--role interviewer` to export the interviewer's side. Each Results row starts its own turn numbering.
+
+The JSON receipt counts exported turns, distinct contributing identifiers and all distinct identifiers in the Results, including participants whose interview was skipped. For a report with five replies from three of five participants, these counts are 5, 3 and 5 respectively.
+
 ## Inspect individual interviews
 
 Indexing Results or calling `first()` gives a single `Result`:
@@ -243,3 +257,15 @@ interview.q_and_a()
 To use responses as inputs to another study, select the fields first: `results.select("scenario.record_id", "answer.clarity").to_scenario_list()`. Use `to_agent_list()` instead when the selected fields should become respondent traits. See [table exports](/en/latest/dataset#export-and-convert-tables) for files and DataFrames.
 
 Inspect `results.select("cache_used.*")` for reuse indicators and `results.cache` for retained cache entries. `results.relevant_cache(cache)` returns the entries in a supplied Cache referenced by these Results. `results.show_exceptions()` displays recorded interview exceptions, when available; `traceback=True` includes traceback details. A saved Results object may not include all execution history.
+
+
+## Export a CSV with group counts
+
+When a delivery team needs a file and the number of records in each group, count the rows as you export them. For example, these commands give the dispatcher a callback list and the requested time-window totals. Choose the SQL version when a missing window should have a label in the file.
+
+```bash
+ep results export responses.ep --filter "answer.callback == 'Yes'" --field agent.ticket_code ticket --field answer.window window --output calls.csv --count-by window
+ep results sql responses.ep --query "SELECT [agent.ticket_code] AS ticket, COALESCE(NULLIF([answer.window], ''), 'Unspecified') AS window FROM self WHERE [answer.callback] = 'Yes'" --output calls.csv --count-by window
+```
+
+Use the final CSV header for `--count-by`. `data.row_count` gives the number of exported records. `data.count_by.counts` lists the 20 most frequent cell values and their row counts. Ties follow the order in which a value first appears. A null or empty cell counts under the empty string. Text identifiers such as `07` and `007` remain separate. Check `distinct_values` and `truncated` before treating the list as exhaustive. For all groups in a high-cardinality field, use a SQL query with `GROUP BY`.

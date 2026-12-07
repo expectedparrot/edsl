@@ -136,7 +136,7 @@ class Rule:
             )
 
         # make sure all the variables in the expression are known questions
-        context_names = {"agent", "scenario"}
+        context_names = {"agent", "persona", "scenario"}
         invalid_question_names = [
             q
             for q in extracted_question_names
@@ -348,6 +348,7 @@ class Rule:
         ...     assert len(w) == 1  # Verify warning was issued
         ...     assert result == True
         """
+        from ..._persona_aliases import add_persona_alias
         from ...utilities.jinja import safe_template as Template
 
         def jinja_ize_dictionary(dictionary):
@@ -410,6 +411,8 @@ class Rule:
                     if passed_name in self.question_name_to_index:
                         jinja_dict[passed_name][value_type] = formatted_value
 
+            if "persona" not in self.question_name_to_index:
+                add_persona_alias(jinja_dict)
             return jinja_dict
 
         def substitute_in_answers(expression, current_info_env):

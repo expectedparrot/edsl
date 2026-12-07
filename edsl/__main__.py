@@ -101,6 +101,7 @@ def app(ctx):
                 "state",
                 "orchestration",
                 "agents",
+                "personas",
                 "scenarios",
                 "auth",
                 "results",
@@ -210,6 +211,10 @@ def results(ctx):
     lookup to ep results sql as --table NAME FILE. Use --describe to list
     their fields before running a saved query.
 
+    For a CSV with group totals, use results export or results sql with
+    --count-by HEADER. Use SQL aliases and COALESCE for custom headings and
+    missing-value labels. The receipt counts the rows written to the file.
+
     For model agreement or a model switch, results sql --pair answer.FIELD matches answers
     by participant, scenario and iteration. It reports excluded pairs and can
     export disagreements to CSV. Run ep results sql --help for the syntax.
@@ -222,6 +227,9 @@ def results(ctx):
       ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
+      ep results rate results.ep --column answer.services --all-options --group-by agent.branch --output services.csv
+      ep results rate results.ep --column answer.booking --all-options --denominator filtered --filter "iteration.iteration == 0 and answer.eligible == 'Yes'" --group-by scenario.invitation --output booking.csv
+      ep results rate results.ep --column answer.repairs --all-options --among-offered --output demand.csv
       ep results columns --file results.ep
       ep results select --file results.ep --column answer.q0 --column agent.age --limit 10
       ep results select --file results.ep --filter "agent.age > 30" --csv
@@ -235,6 +243,7 @@ def results(ctx):
       ep results event-summary responses.ep --events events.jsonl --question route_choice --event map_open -o opens.csv
       ep results sql responses.ep --table events events.jsonl --query-file analysis.sql -o report.csv
       ep results cost results.ep
+      ep results interview-turns interviews.ep --question debrief --id agent.name -o quotes.csv
       ep results review results.ep --column answer.rating --group-by agent.district --group-by scenario.wave
     """
     if ctx.invoked_subcommand is None:
@@ -271,7 +280,7 @@ def jobs(ctx):
 @app.group(invoke_without_command=True)
 @click.pass_context
 def agents(ctx):
-    """Import or check respondent panels (AgentLists) and their invitation contacts.
+    """Import or check respondent panels (AgentList or PersonaList) and their invitation contacts.
 
     \b
     Examples:
@@ -279,6 +288,7 @@ def agents(ctx):
       ep agents check-quotas panel.ep --quotas recruitment.csv --by district --by shift
       ep agents sample-quotas roster.ep --quotas recruitment.csv --seed pilot -o pilot.ep
       ep agents create --from-csv people.csv --output agents.ep
+      ep personas create --from-csv people.csv --output panel.ep
       ep agents create --from-csv people.csv --name-field name --instructions instructions.txt --output agents.ep
       ep agents create --from-xlsx people.xlsx --sheet Sheet1 --name-field respondent_id --output agents.ep
       ep agents create --from-csv people.csv --codebook '{"age":"Age in years"}' --output agents.json
@@ -292,7 +302,7 @@ def agents(ctx):
     if ctx.invoked_subcommand is None:
         _output({
             "commands": ctx.command.list_commands(ctx),
-            "help": "Use 'ep agents <command> --help' for details.",
+            "help": f"Use 'ep {ctx.info_name} <command> --help' for details.",
         })
 
 
@@ -431,7 +441,7 @@ def humanize(ctx):
                 "preview", "check-contacts",
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
-                "agent-list", "agent-access", "schema", "css", "custom-js-access",
+                "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
                 "assets", "prolific",
             ],
             "help": "Use 'ep humanize <command> --help' for details.",
@@ -441,10 +451,10 @@ def humanize(ctx):
 @app.group("research-agent", invoke_without_command=True)
 @click.pass_context
 def research_agent(ctx):
-    """Inspect and download Research Agent sessions."""
+    """Inspect, download, and capture Research Agent sessions."""
     if ctx.invoked_subcommand is None:
         _output({
-            "commands": ["sessions", "session", "files", "download", "pull"],
+            "commands": ["sessions", "session", "files", "download", "pull", "capture"],
             "help": "Use 'ep research-agent <command> --help' for details.",
         })
 
@@ -454,6 +464,7 @@ def research_agent(ctx):
 app.add_command(compare)
 account_commands.register(app)
 agents_commands.register(agents)
+app.add_command(agents, "personas")
 auth_commands.register(app, auth)
 costs_commands.register(costs)
 docs_commands.register(app)

@@ -31,6 +31,7 @@ from ..caching import CacheEntry
 from ..logger import get_logger
 
 if TYPE_CHECKING:
+    from ..file_trees import FileTree
     from ..agents import AgentList
     from ..dataset import Dataset
     from ..jobs import Jobs
@@ -1654,6 +1655,30 @@ class Coop(CoopFunctionsMixin):
         :param git_repo: True for an ``.ep`` package: Coop then returns its git
             repo's ``git_remote_url``, creating the repo the first time
         """
+        from edsl.file_trees import FileTree
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        if isinstance(value, ResearchAgentSession) and description is None:
+            description = value.search_description
+
+        return self._patch_with_content(
+            url_or_uuid=url_or_uuid,
+            description=description,
+            alias=alias,
+            value=value if value is None or isinstance(value, FileTree) else value.to_dict(),
+            visibility=visibility,
+            git_repo=git_repo,
+        )
+
+    def _patch_with_content(
+        self,
+        url_or_uuid: Union[str, UUID],
+        description: Optional[str],
+        alias: Optional[str],
+        value: Optional[Union[dict, "FileTree"]],
+        visibility: Optional[VisibilityType],
+        git_repo: bool,
+    ) -> dict:
         # Validate alias before attempting to patch
         self._validate_alias(alias)
 
@@ -1702,6 +1727,8 @@ class Coop(CoopFunctionsMixin):
                     obj_uuid, description, alias, value, visibility, git_repo
                 )
 
+        from edsl.file_trees import FileTree
+
         # Handle traditional format objects or metadata-only updates
         if obj_uuid:
             uri = "api/v0/object"
@@ -1719,7 +1746,7 @@ class Coop(CoopFunctionsMixin):
                 "alias": alias,
                 "json_string": (
                     json.dumps(
-                        value.to_dict(),
+                        value.to_dict() if isinstance(value, FileTree) else value,
                         default=self._json_handle_none,
                         allow_nan=False,
                     )
@@ -1738,7 +1765,7 @@ class Coop(CoopFunctionsMixin):
         obj_uuid: UUID,
         description: Optional[str],
         alias: Optional[str],
-        value: EDSLObject,
+        value: Union[dict, "FileTree"],
         visibility: Optional[VisibilityType],
         git_repo: bool = False,
     ) -> dict:
@@ -1780,7 +1807,7 @@ class Coop(CoopFunctionsMixin):
             from edsl.file_trees.asset_transport import publish
             content = publish(value, self, obj_uuid)
         else:
-            content = value.to_dict()
+            content = value
         json_content = json.dumps(
             content,
             default=self._json_handle_none,
@@ -7379,7 +7406,7 @@ class Coop(CoopFunctionsMixin):
         def _collect_filestores(d: dict, path: str = ""):
             if self._scenario_is_file_store(d):
                 b64 = d.get("base64_string", "")
-                if b64 and b64 != "offloaded" and isinstance(b64, str):
+                if isinstance(b64, str) and b64 != "offloaded" and (b64 or not path):
                     pending_uploads.append((d, path))
             else:
                 for key, value in d.items():
@@ -7471,6 +7498,10 @@ class Coop(CoopFunctionsMixin):
         for idx, (d, path) in enumerate(pending_uploads):
             upload_result = results_map.get(idx)
             if upload_result is None:
+                if not path:
+                    raise CoopServerResponseError(
+                        "FileStore upload failed before the object could be published."
+                    )
                 continue
 
             file_uuid = upload_result["file_uuid"]
@@ -7680,6 +7711,8 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
+        if object_type == "research_agent_session" and description is None:
+            description = object.search_description
         object_dict = object_hash = None
         if object_type != "file_tree":
             object_dict = object.to_dict()
@@ -7718,13 +7751,13 @@ class Coop(CoopFunctionsMixin):
                 profile = self.get_profile()
                 username = profile["username"]
 
-                # Construct the alias URL and use patch instead
                 alias_url = f"{self.url}/content/{username}/{alias}"
-                patch_result = self.patch(
+                # Reuse the same payload as a new push, including uploaded file references.
+                patch_result = self._patch_with_content(
                     url_or_uuid=alias_url,
                     description=description,
                     alias=alias,
-                    value=object,
+                    value=object if object_type == "file_tree" else object_dict,
                     visibility=visibility,
                     git_repo=git_repo,
                 )

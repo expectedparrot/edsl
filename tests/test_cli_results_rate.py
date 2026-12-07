@@ -8,7 +8,7 @@ from edsl import Results
 from edsl.__main__ import app
 
 
-def saved(tmp_path, rows, weights=None):
+def results_data(rows, weights=None):
     data = Results.example().to_dict()
     records = []
     for idx, (group, value) in enumerate(rows):
@@ -19,8 +19,12 @@ def saved(tmp_path, rows, weights=None):
         row["answer"] = {"choice": value}
         records.append(row)
     data["data"] = records
+    return data
+
+
+def saved(tmp_path, rows, weights=None):
     path = tmp_path / "study.ep"
-    Results.from_dict(data).git.save(path)
+    Results.from_dict(results_data(rows, weights)).git.save(path)
     return path
 
 
@@ -43,6 +47,8 @@ def test_csv_rates_include_unanswered_and_preserve_codes(tmp_path):
         path, "--value", "Yes", "--group-by", "scenario.site", "--output", out
     )["data"]
     assert receipt["group_count"] == 3
+    assert receipt["columns"] == ["scenario.site", "total", "answered", "matched", "percent"]
+    assert "--report-column scenario.site" in receipt["column_help"]
     with out.open(newline="") as source:
         assert list(csv.reader(source)) == [
             ["scenario.site", "total", "answered", "matched", "percent"],
@@ -263,3 +269,217 @@ def test_repeated_typed_targets_distinguish_boolean_and_number(tmp_path):
     rows = run(path, "--value-json", "1", "--value-json", "true", "--value-json", '"1"')["data"]["rows"]
     assert [(r["value"], r["matched"]) for r in rows] == [(1, 1), (True, 2), ("1", 1)]
     assert run(path, "--value-json", "1", "--value-json", "1.0", success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+def with_survey(tmp_path, question, rows):
+    from edsl import Survey
+
+    data = results_data(rows)
+    data["survey"] = Survey([question]).to_dict()
+    target = tmp_path / "with-survey.json"
+    target.write_text(json.dumps(data))
+    return target
+
+
+def test_all_options_follow_saved_checkbox_even_if_nobody_chose_an_option(tmp_path):
+    from edsl import QuestionCheckBox
+
+    def questionnaire(options):
+        return QuestionCheckBox(question_name="choice", question_text="Pick any.",
+                                question_options=options, min_selections=0)
+
+    out = tmp_path / "report.csv"
+    args = ["--all-options", "--group-by", "scenario.site", "-o", out]
+    records = [("A", ["Books"]), ("A", []), ("A", None), ("B", None)]
+    for options in (["Books", "Print"], ["Books", "Scan", "Study"]):
+        path = with_survey(tmp_path, questionnaire(options), records)
+        receipt = run(path, *args)["data"]
+        assert receipt["values"] == options
+        assert receipt["result_rows"] == 4 and receipt["answered_rows"] == 2
+        with out.open(newline="") as source:
+            rows = list(csv.DictReader(source))
+        assert [r["value"] for r in rows] == options * 2
+        assert [r["percent"] for r in rows] == ["50.0"] + ["0.0"] * (len(options) - 1) + [""] * len(options)
+    assert run(path, *args, "--value", "Books", success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+def test_all_options_reject_dynamic_menu_and_answers_outside_saved_choices(tmp_path):
+    from edsl import QuestionMultipleChoice
+
+    destination = tmp_path / "keep.csv"
+    destination.write_text("previous")
+    for options, message in [
+        ("{{ scenario.menu }}", "no fixed list"),
+        (["{{ scenario.label }}", "Y"], "templated"),
+        (["X", "Y"], "outside the saved options"),
+    ]:
+        question = QuestionMultipleChoice(question_name="choice", question_text="Choose.",
+                                          question_options=options)
+        path = with_survey(tmp_path, question, [("A", "Unexpected")])
+        issue = run(path, "--all-options", "-o", destination, success=False)["error"]
+        assert issue["code"] == "VALIDATION_ERROR" and message in issue["message"]
+        assert destination.read_text() == "previous"
+
+
+def test_all_options_preserves_numeric_scale_values_and_filtered_base(tmp_path):
+    from edsl import QuestionLinearScale
+
+    question = QuestionLinearScale(question_name="choice", question_text="Rate it.",
+                                   question_options=[0, 1, 2])
+    path = with_survey(tmp_path, question, [("A", 0), ("A", 2), ("B", 1)])
+    data = run(path, "--all-options", "--filter", "scenario.site == 'A'")["data"]
+    assert data["values"] == [0, 1, 2]
+    assert [r["percent"] for r in data["rows"]] == [50, 0, 50]
+
+
+def test_among_offered_requires_display_answer_and_menu(tmp_path):
+    from edsl import QuestionCheckBox, Survey
+
+    question = QuestionCheckBox(question_name="choice", question_text="Pick any.",
+                                question_options=["Handle", "Wheel", "Strap"])
+    cases = [
+        (["Handle"], ["Handle", "Wheel"], True, 2),
+        ([], ["Handle"], True, 3),
+        (["Wheel"], ["Wheel"], True, 2),
+        (["Strap"], None, True, None),
+        ([], ["Wheel"], False, None),
+        (None, ["Wheel"], True, None),
+        (["Strap"], ["Strap"], None, None),
+    ]
+    data = results_data([("A", answer) for answer, *_ in cases], weights=[c[3] for c in cases])
+    data["survey"] = Survey([question]).to_dict()
+    for idx, (row, (_, menu, shown, _)) in enumerate(zip(data["data"], cases)):
+        row["raw_model_response"] = {"choice_question_presented": True}
+        row["randomization"] = {"exposure_events": {"choice": {"presented": shown}},
+                                "presented_options": {"choice": menu}}
+        if idx == 1:
+            # Legacy display flag, and per-prompt attributes from the model runner.
+            row["randomization"] = {}
+            row["question_to_attributes"] = {"choice": {
+                "question_options": menu, "presentation": {"version": 1, "source": "prompt"}}}
+    path = tmp_path / "records.json"
+    path.write_text(json.dumps(data))
+    import shlex
+    inspection = CliRunner().invoke(app, ["inspect", str(path)])
+    assert inspection.exit_code == 0, inspection.output
+    command = json.loads(inspection.output)["data"]["commands"]["choice_rates_among_offered"]
+    preview = CliRunner().invoke(app, shlex.split(command)[1:])
+    assert preview.exit_code == 0 and json.loads(preview.output)["data"]["eligible_rows"] == 3
+    args = ["--all-options", "--among-offered", "--weight", "scenario.w", "--group-by", "scenario.site"]
+    receipt = run(path, *args)["data"]
+    assert (receipt["eligible_rows"], receipt["excluded_rows"]) == (3, 4)
+    assert [(r["offered"], r["matched"], r["offered_weight"], r["percent"]) for r in receipt["rows"]] == [
+        (2, 1, 5, 40), (2, 1, 4, 50), (0, 0, 0, None)]
+    out = tmp_path / "demand.csv"
+    receipt = run(path, *args, "-o", out, "--report-column", "offered", "Offered",
+                  "--report-column", "matched", "Chosen")["data"]
+    assert "eligible" not in receipt["columns"]
+    assert receipt["eligible_rows"] == 3 and out.read_text().splitlines() == ["Offered,Chosen", "2,1", "2,1", "0,0"]
+    original = out.read_bytes()
+    data["data"][0]["answer"]["choice"] = ["Strap"]
+    path.write_text(json.dumps(data))
+    assert "outside its recorded menu" in run(path, *args, "-o", out, success=False)["error"]["message"]
+    assert out.read_bytes() == original
+
+
+def test_filtered_denominator_counts_skips_after_filtering(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("A", None), ("B", None), ("excluded", "Yes")])
+    args = ("--value", "Yes", "--value", "No", "--group-by", "scenario.site",
+            "--filter", "scenario.site != 'excluded'")
+    filtered = run(path, *args, "--denominator", "filtered")["data"]
+    assert filtered["denominator"] == "filtered"
+    assert [(r["total"], r["answered"], r["matched"], r["percent"]) for r in filtered["rows"]] == [
+        (2, 1, 1, 50.0), (2, 1, 0, 0.0), (1, 0, 0, 0.0), (1, 0, 0, 0.0)
+    ]
+    default = run(path, *args)["data"]
+    assert run(path, *args, "--denominator", "answered")["data"] == default
+    assert [r["percent"] for r in default["rows"]] == [100.0, 0.0, None, None]
+
+
+def test_filtered_weight_uses_every_retained_row(tmp_path):
+    path = saved(tmp_path, [("A", ["X"]), ("A", []), ("A", None), ("B", None)],
+                 weights=[2, 1, 5, 0])
+    args = ("--weight", "scenario.w", "--denominator", "filtered", "--value", "X",
+            "--group-by", "scenario.site")
+    a, b = run(path, *args)["data"]["rows"]
+    assert (a["total"], a["answered"], a["total_weight"], a["matched_weight"], a["percent"]) == (3, 2, 8, 2, 25)
+    assert b["total_weight"] == 0 and b["percent"] is None
+    out = tmp_path / "table.csv"
+    receipt = run(path, *args, "-o", out, "--report-column", "total_weight", "Base",
+                  "--report-column", "percent", "Share")["data"]
+    assert receipt["denominator"] == "filtered"
+    with out.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [["Base", "Share"], ["8.0", "25.0"], ["0.0", ""]]
+
+
+def test_filtered_weight_validation_and_conflicting_denominators(tmp_path):
+    path = saved(tmp_path, [("A", "Yes"), ("B", None)], weights=[2, None])
+    args = ("--value", "Yes", "--weight", "scenario.w")
+    out = tmp_path / "keep.csv"
+    out.write_text("original")
+    result = run(path, *args, "-o", out, "--denominator", "filtered", success=False)
+    assert result["error"]["code"] == "VALIDATION_ERROR" and "row 2" in result["error"]["message"]
+    assert out.read_text() == "original"
+    assert run(path, *args, "--denominator", "filtered", "--filter", "scenario.site == 'A'")["data"]["rows"][0]["percent"] == 100
+    assert run(path, *args)["data"]["rows"][0]["percent"] == 100
+    for mode in ("filtered", "answered"):
+        assert run(path, *args, "--among-offered", "--denominator", mode, success=False)["error"]["code"] == "USAGE_ERROR"
+
+
+@pytest.mark.parametrize("shown", [None, False, True])
+def test_captured_model_menu_without_display_flags(tmp_path, shown):
+    from edsl import QuestionMultipleChoice, Survey
+
+    question = QuestionMultipleChoice(question_name="choice", question_text="Choose", question_options=["A", "B"])
+    data = results_data([("site", "A")])
+    data["survey"] = Survey([question]).to_dict()
+    row = data["data"][0]
+    row["raw_model_response"] = {} if shown is None else {"choice_question_presented": shown}
+    row["randomization"] = {}
+    row["question_to_attributes"] = {"choice": {"question_options": ["A", "B"],
+        "presentation": {"version": 1, "source": "prompt"}}}
+    path = tmp_path / "downloaded.json"
+    path.write_text(json.dumps(data))
+    report = run(path, "--all-options", "--among-offered")["data"]
+    assert report["eligible_rows"] == (0 if shown is False else 1)
+    assert [r["offered"] for r in report["rows"]] == ([0, 0] if shown is False else [1, 1])
+
+
+@pytest.mark.parametrize("checkbox", [False, True])
+@pytest.mark.parametrize("among_offered", [False, True])
+def test_coded_numeric_choices_use_saved_answer_representation(tmp_path, checkbox, among_offered):
+    from edsl import QuestionCheckBox, QuestionMultipleChoice
+
+    cls = QuestionCheckBox if checkbox else QuestionMultipleChoice
+    question = cls(question_name="choice", question_text="Choose", question_options=[1, 2], use_code=True)
+    answer = question._translate_answer_code_to_answer([0] if checkbox else 0)
+    assert answer == (["1"] if checkbox else "1")
+    path = with_survey(tmp_path, question, [("site", answer)])
+    data = json.loads(path.read_text())
+    data["data"][0]["question_to_attributes"] = {"choice": {
+        "question_options": [1, 2], "presentation": {"version": 1, "source": "prompt"}}}
+    data["data"][0]["raw_model_response"] = {"choice_question_presented": True}
+    path.write_text(json.dumps(data))
+    args = ["--all-options", *(["--among-offered"] if among_offered else [])]
+    report = run(path, *args)["data"]
+    assert report["values"] == [1, 2]
+    assert [row["matched"] for row in report["rows"]] == [1, 0]
+    assert [row["percent"] for row in report["rows"]] == [100, 0]
+
+
+def test_historical_inspection_omits_current_revision_rate_command(tmp_path):
+    from edsl import QuestionMultipleChoice
+
+    question = QuestionMultipleChoice(question_name="choice", question_text="Choose", question_options=["A", "B"])
+    source = with_survey(tmp_path, question, [("site", "A")])
+    data = json.loads(source.read_text())
+    data["data"][0]["raw_model_response"] = {"choice_question_presented": True}
+    data["data"][0]["randomization"] = {"presented_options": {"choice": ["A", "B"]}}
+    path = tmp_path / "history.ep"
+    results = Results.from_dict(data)
+    results.git.save(path, sync_coop=False)
+    results[0].answer["choice"] = "B"
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    result = CliRunner().invoke(app, ["inspect", str(path), "--ref", "HEAD~1"])
+    assert result.exit_code == 0, result.output
+    assert "choice_rates_among_offered" not in json.loads(result.output)["data"]["commands"]

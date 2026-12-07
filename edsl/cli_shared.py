@@ -255,6 +255,20 @@ def read_serialized_object(path: Path) -> dict:
     return read_json_file(str(path))
 
 
+def cli_object_type(value: str) -> str:
+    """Resolve user-facing persona aliases to their stored object type."""
+    return {
+        "agent": "agent",
+        "agentlist": "agent_list",
+        "agent-list": "agent_list",
+        "agent_list": "agent_list",
+        "persona": "agent",
+        "personalist": "agent_list",
+        "persona-list": "agent_list",
+        "persona_list": "agent_list",
+    }.get(value.casefold(), value)
+
+
 GIT_OBJECT_MODULES = {
     "Survey": "edsl.surveys",
     "AgentList": "edsl.agents",
@@ -263,6 +277,7 @@ GIT_OBJECT_MODULES = {
     "Results": "edsl.results",
     "Collection": "edsl.collections",
     "FileTree": "edsl.file_trees",
+    "ResearchAgentSession": "edsl.research_agent_sessions",
     "ScenarioList": "edsl.scenarios",
     "ModelList": "edsl.language_models",
 }
@@ -280,7 +295,7 @@ def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
-        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree. Prompts use JSON files instead.",
+        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
 
@@ -390,6 +405,10 @@ def load_openable_json(path: Path, *, preview: bool = False):
         from edsl.language_models import ModelList
 
         return ModelList.from_dict(data)
+    if class_name == "ResearchAgentSession":
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        return ResearchAgentSession.from_dict(data)
     if class_name == "FileTree":
         from edsl.file_trees import FileTree
 
@@ -422,7 +441,7 @@ def load_openable_json(path: Path, *, preview: bool = False):
     error(
         "UNSUPPORTED_OBJECT",
         f"Unsupported or missing edsl_class_name in JSON: {class_name or 'unknown'}",
-        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, or Prompt.",
+        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession, or Prompt.",
         exit_code=EXIT_USAGE,
     )
 

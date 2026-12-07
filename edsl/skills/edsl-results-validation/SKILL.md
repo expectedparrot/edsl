@@ -41,9 +41,18 @@ aggregate report, add `--preview-rows 5` to the export. Read `data.preview.rows`
 and check `data.preview.truncated` before drawing conclusions about the whole table.
 The CSV contains every row. An ordinary export receipt omits row values.
 
+For a requested CSV and frequency counts, pass `--count-by HEADER` to `ep results export` or `ep results sql` with `--output`. Use the final header or SQL alias. Read the counts from the receipt so the handoff matches the filtered rows. Use a SQL projection with `COALESCE(NULLIF([answer.field], ''), 'Unspecified') AS label` when the output requires a replacement for a missing value.
+
 For reminders or coverage from a saved roster, inspect the fields available for a direct join with `ep results sql receipts.ep --as receipts --table drivers panel.ep --table depots depots.ep --describe`. AgentLists expose `name` and `[traits.FIELD]`. ScenarioLists expose their stored field names. Reuse the same inputs with `--query-file reminders.sql -o reminders.csv`. Anchor the query on the expected roster so a respondent with no receipt can appear in the output. Use `ORDER BY drivers.rowid` when the handoff needs roster order.
 
 For a row with recorded assignment indices, `scenario.scenario_index` reports the scenario position within its job. Join study waves on a stable researcher-supplied identifier such as `scenario.record_id` when their scenario lists may differ.
+
+For a long-format export with one row per checkbox selection, ranked choice
+or matrix entry, see the SQL example in `ep results sql --help`. Arrays use
+zero-based positions as keys. A matrix answer is a JSON object keyed by row
+label. If a respondent selected items before rating them, expand the selections
+and left join the ratings by label within their response. That keeps selected
+items with an omitted rating. Save the query for the next Results file.
 
 For comparing two models, use `ep results sql --pair` on saved Results. Supply the answer field. The CLI reports the two model names in left/right order. Use --levels LEFT RIGHT to set their order, or --across to compare another text field. Repeat `--on` for participant, scenario and iteration, and for any subgroup identifiers needed in the report. Use `SELECT * FROM pairs WHERE left_value <> right_value` for the disagreement list. When filling a supplied CSV layout, project the requested aliases in header order. The pairing summary distinguishes an absent record from a recorded omission. Check duplicate-key errors before reporting model agreement.
 
@@ -65,8 +74,18 @@ When running a supplied SQL file, match its table names with repeated `--table N
 `FROM roster LEFT JOIN self AS s ON roster.site = s."scenario.site"`.
 On a missing-column error, read the suggested field for that input. If the query
 uses an alias such as `s`, check which table the alias names before applying the hint.
+For comment completion, exclude NULL and ASCII whitespace-only replies with
+`WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''`. SQLite's
+one-argument `trim` handles ordinary spaces only. For a portable query handoff,
+include the command the analyst can rerun, such as
+`sqlite3 -header -csv feedback.db < reminders.sql > reminders.csv`,
+using the analyst's database filename.
+
 CSV identifiers stay text. Use a left join from the roster when invited people
 with no responses belong in the denominator.
+
+For a quote sheet from a QuestionInterview, use `ep results interview-turns --help` and the [interview-turn export example](references/interview-quotes.md)
+to keep respondent turns in their original positions and preserve paragraph breaks.
 
 For a CSV handoff with structured answers, `ep results export` writes lists
 and dictionaries as JSON inside individual CSV cells. Select and label
@@ -97,12 +116,35 @@ For unweighted percentages of a categorical answer or checkbox choice, run
 Inspect `total`, `answered`, and `matched` alongside `percent`. Add `--output rates.csv`
 for a handoff, with repeated `--report-column FIELD HEADING` to select and label the CSV columns. Each result row counts once, including separate iterations.
 
+For every choice on a fixed-menu question, use `--all-options` in place of
+`--value`. This reads the options from the questionnaire saved with Results,
+including options nobody selected. For example, `ep results rate results.ep
+--column answer.services --all-options --group-by agent.branch -o services.csv`
+can be reused when next month's service menu changes. An empty checkbox list
+counts as an answer and a null does not.
+
+When the requested percentage is **among all eligible people**, including those who skipped
+the choice, use `--denominator filtered`. Set eligibility and the intended interview with
+`--filter`, for example `--filter "iteration.iteration == 0 and answer.eligible == 'Yes'"`.
+Each retained interview row counts once. Combine with `--all-options` for zero-count cells,
+`--report-column total eligible` for the base, and `--output` to write the table directly.
+For weighted reports, use `total_weight` for this base. The default `answered` denominator
+excludes null answers.
+
+When a researcher asks which choices people selected **when offered**, use
+`ep results rate results.ep --column answer.services --all-options --among-offered -o services.csv`.
+Use `offered` as the CSV base and `matched` as the count selected. The receipt
+reports eligible and excluded respondents. Each eligible respondent has a
+confirmed display, a submitted answer (including an empty checklist), and a
+recorded menu. Local Results inspection can return the runnable
+`data.commands.choice_rates_among_offered` for a saved question. A choice nobody was offered has a blank percent.
+
 For a survey-weighted share, add `--weight agent.survey_weight` (or the qualified
 weight column from the data). Report `answered` for the number of actual replies,
 `answered_weight` for the represented base, and `percent` for the weighted share.
 Repeat `--value` for several choices in the same table, for example `--value Walking --value Cycling`.
 Each group gets one row per requested choice, including choices selected by nobody.
-Use `--report-column value Choice` to label the option in a CSV. Each percentage
+Use `--report-column value Choice` to label the option in a CSV. By default each percentage
 uses the answering people in that group as its base, so checkbox shares can sum to more than 100%.
 The CSV receipt reports output rows, filtered Results rows and answering rows; the latter two count each source row once across choices.
 A recorded reply with weight zero still counts toward the number of replies.
