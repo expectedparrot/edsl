@@ -10,6 +10,12 @@ import time
 from typing import Iterator, NamedTuple, Optional
 from uuid import uuid4
 
+from .remote_job_status import (
+    TERMINAL_STATUSES,
+    recover_runner_results,
+    runner_results_available,
+)
+
 
 class RemoteJobCompletion(NamedTuple):
     """One finished queue job; ``error`` is set when execution or fetch failed."""
@@ -33,7 +39,7 @@ class RemoteJobQueue:
     yielded in the order their worker tasks finish, and one job's exception
     does not stop other jobs. Failed, partially failed, and cancelled remote
     jobs produce an error completion; partial Results are included when the
-    service has saved a Results object for that job.
+    service has published them or made interview rows available on the runner.
 
     ``shutdown(wait=True)`` waits for already submitted remote jobs to finish;
     it does not cancel work running on the remote service.
@@ -106,21 +112,14 @@ class RemoteJobQueue:
         from .remote_inference import JobsRemoteInferenceHandler
 
         job_uuid = results.job_info.job_uuid
-        terminal_statuses = {
-            "completed",
-            "failed",
-            "partial_failed",
-            "partially_failed",
-            "cancelled",
-        }
         while True:
             remote_job = JobsRemoteInferenceHandler.check_status(job_uuid)
-            status = remote_job.get("status")
+            status = str(remote_job.get("status") or "").lower()
             if not status:
                 raise RemoteJobError(
                     f"Remote job {job_uuid} status response did not include a status."
                 )
-            if status in terminal_statuses:
+            if status in TERMINAL_STATUSES:
                 break
             time.sleep(self.polling_interval)
 
@@ -133,25 +132,27 @@ class RemoteJobQueue:
             error = RemoteJobError(message)
 
         results_uuid = remote_job.get("results_uuid")
-        if not results_uuid:
+        if results_uuid:
+            remote_results = Coop().pull(results_uuid, expected_object_type="results")
+        elif runner_results_available(remote_job):
+            remote_results, results_uuid = recover_runner_results(Coop(), job_uuid)
+        else:
             if error is None:
                 error = RemoteJobError(
                     f"Remote job {job_uuid} completed without a results UUID."
                 )
             return RemoteJobCompletion(job_id=job_id, error=error)
 
-        remote_results = Coop().pull(
-            results_uuid, expected_object_type="results"
-        )
         results.data = remote_results.data
         results.survey = remote_results.survey
         results.created_columns = remote_results.created_columns
         results.cache = remote_results.cache
         results.task_history = remote_results.task_history
+        results.shared_state = remote_results.shared_state
         results.completed = True
         results.job_uuid = job_uuid
-        if hasattr(remote_results, "results_uuid"):
-            results.results_uuid = remote_results.results_uuid
+        if results_uuid:
+            results.results_uuid = results_uuid
 
         return RemoteJobCompletion(job_id=job_id, results=results, error=error)
 

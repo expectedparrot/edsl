@@ -1130,8 +1130,8 @@ with RemoteJobQueue(max_workers=2, polling_interval=5.0) as queue:
 ```
 
 The queue explicitly requests remote execution and reports failed, partially
-failed, or cancelled jobs in `error`; partial results are included when the
-remote service saved them. It does not fall back to local provider calls.
+failed, or cancelled jobs in `error`. A partial failure can include answers
+from the runner even before a Results UUID is available. It does not fall back to local provider calls.
 
 Submit Jobs-like objects with `queue.submit(job, job_id="optional-id")` first.
 Queue shutdown waits for submitted jobs by default but does not cancel work

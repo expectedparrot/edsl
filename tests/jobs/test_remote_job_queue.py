@@ -27,6 +27,7 @@ class FakeResults:
 
 class FakeRemoteResults:
     def __init__(self, value="complete"):
+        self.shared_state = None
         self.data = [value]
         self.survey = "survey"
         self.created_columns = ["column"]
@@ -143,10 +144,11 @@ def test_remote_terminal_failure_keeps_results_and_reports_error(monkeypatch, st
     queue.shutdown()
 
 
-def test_cancelled_remote_job_releases_worker_without_waiting_for_results(monkeypatch):
+@pytest.mark.parametrize("status", ["cancelled", "canceled", "CANCELED"])
+def test_cancelled_remote_job_releases_worker_without_waiting_for_results(monkeypatch, status):
     calls = patch_remote(
         monkeypatch,
-        statuses={"remote-job": [{"status": "running"}, {"status": "cancelled"}]},
+        statuses={"remote-job": [{"status": "running"}, {"status": status}, {"status": "failed"}]},
     )
     queue = RemoteJobQueue(max_workers=1, polling_interval=0.001)
     queue.submit(FakeJob(), job_id="cancelled")
@@ -156,7 +158,7 @@ def test_cancelled_remote_job_releases_worker_without_waiting_for_results(monkey
     assert completion.job_id == "cancelled"
     assert completion.results is None
     assert isinstance(completion.error, RemoteJobError)
-    assert "cancelled" in str(completion.error)
+    assert status.lower() in str(completion.error)
     assert calls["remote-job"] == 2
     queue.shutdown()
 
