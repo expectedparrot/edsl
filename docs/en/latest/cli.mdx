@@ -275,6 +275,9 @@ backend. Counts start at zero and advance on allocation at randomizer entry,
 not on completion. Retries reuse the same respondent's allocation. The receipt's
 `allocations` lists the saved state identities, scope, counting basis, and source
 alternatives. Use local execution; preserve the Survey and backend together.
+Supported conditional branches retain their predicates and independent allocation
+ledgers, so an earlier answer can determine which stratum's randomizer is reached.
+The receipt records each randomizer's `eligibility`; false branches do not allocate.
 
 ### Edit a saved survey locally
 

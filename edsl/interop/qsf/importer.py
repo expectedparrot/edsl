@@ -368,14 +368,14 @@ class _Compiler:
                 )
                 return False
             if (
-                not (guard or uncertain or node.raw.get("BranchLogic"))
+                not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
                 and all(
                     c.type in ("block", "standard") and not c.children
                     for c in node.children
                 )
             ):
-                return self.balanced_randomizer(node)
+                return self.balanced_randomizer(node, guard)
         if (
             len(node.children) >= 2
             and full_block_shuffle(node)
@@ -465,7 +465,7 @@ class _Compiler:
         )
         return True
 
-    def balanced_randomizer(self, node):
+    def balanced_randomizer(self, node, guard=None):
         from ...sharedstate import (
             SharedState,
             SharedStateMap,
@@ -492,11 +492,19 @@ class _Compiler:
             )
         )
         self.allocation_gates.append((name, alternatives))
+        if guard:
+            self.rules.append((name, guard))
         mapping = []
         for alternative, child in zip(alternatives, node.children):
             start = len(self.items)
+            rules_start = len(self.rules)
             self.visit(child, "{{ " + name + ".answer }} != " + repr(alternative))
             members = [q.question_name for q in self.items[start:]]
+            if guard:
+                # Evaluate branch eligibility before any rule reading the draw:
+                # a skipped allocation has no answer, and separate Jinja
+                # placeholders do not short-circuit an outer Python expression.
+                self.rules[rules_start:rules_start] = [(q, guard) for q in members]
             if not members:
                 self.report(
                     child.id, "Randomizer", "balanced alternative yielded no questions"
@@ -520,6 +528,7 @@ class _Compiler:
                 respondent_id_field="respondent_id",
                 count_basis="allocation_at_randomizer_entry",
                 initial_counts="zero",
+                eligibility=None if guard is None else f"not ({guard})",
                 alternatives=mapping,
             )
         )

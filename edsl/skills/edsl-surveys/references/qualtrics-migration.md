@@ -25,7 +25,7 @@ pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
 `randomization.exposure_order`; do not assume hosted execution supports them.
 
-For an unconditional balanced one-of-N block randomizer, explicitly opt into
+For a supported balanced one-of-N block randomizer, explicitly opt into
 the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply
 stable, nonempty text `respondent_id` agent traits. The machine allocates at entry,
 counts each respondent once, and retains the choice across retries. It starts
@@ -33,4 +33,10 @@ with zero counts and does not import historical Qualtrics counts. Preserve the
 saved Survey and its backend to resume; a fresh import creates a new ledger.
 Inspect the receipt's `allocations`, the report's `assignments`, and
 `ep results state --file results.ep`. Keep assignment, exposure, and completion
-distinct. Balanced subsets and conditional balanced flow remain review findings.
+distinct. Translated conditional branches, including nested strata, retain
+independent ledgers. Only reached branches allocate; the report records their
+`eligibility`. The source predicates define the strata, and overlapping branches
+may both allocate. Preserve original blocking answers on resume when strata
+must be immutable: retry identity is per randomizer, so changed answers can
+enter a different ledger. Unsupported predicates, balanced subsets, and
+randomizers with branch/randomizer alternatives remain review findings.

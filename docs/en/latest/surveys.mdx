@@ -71,8 +71,14 @@ block at randomizer entry, breaks ties with a saved seed, and reuses each
 respondent's allocation on retry. Counts start at zero and measure assignments,
 not confirmed display or completion. The receipt reports state and identity
 requirements. Reuse the saved Survey and its backend to resume; a new import
-creates a fresh ledger. Balanced subsets and conditional balanced flow still
-require review. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
+creates a fresh ledger. Translated branches, including nested gender × age
+branches, retain separate ledgers for their balanced randomizers. Only respondents
+who enter a branch are allocated there; the report records its `eligibility`.
+The QSF branch structure supplies the strata, with no additional trait list.
+Unmatched answers do not allocate, and overlapping branches remain overlapping.
+Unsupported predicates, balanced subsets, and randomizers with branch/randomizer
+alternatives still require review. Retry identity is per randomizer; changed
+blocking answers can enter a different ledger. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
 
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
 

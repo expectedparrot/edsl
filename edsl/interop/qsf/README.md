@@ -89,8 +89,8 @@ each respondent. The Python equivalent is
 `Survey.from_qsf(source, allocation_scope="bakery-pilot", strict=True)`.
 Without a scope, balanced flow still produces a review finding.
 
-This maps an unconditional randomizer selecting one of at least two direct
-blocks with `EvenPresentation=true` to `balanced_allocator()`, a serializable
+This maps a randomizer selecting one of at least two direct blocks with
+`EvenPresentation=true` to `balanced_allocator()`, a serializable
 shared-state Machine. At randomizer entry it atomically chooses a least-assigned
 alternative, uses a saved seed to break ties, and records the respondent's choice.
 It then reads that choice into a compute question and routes to the chosen block.
@@ -120,8 +120,38 @@ The Survey package contains the machine definition and identity, not the live
 ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
 This path has been tested with local model execution, not Humanize or remote
-offload. Conditional/nested balanced randomizers, balanced embedded-data tuples,
-and balanced subsets still need review.
+offload. Balanced randomizers whose alternatives are themselves branches or
+randomizers, balanced embedded-data tuples, and balanced subsets still need review.
+
+### Answer-based strata in conditional branches
+
+The same `--allocation-scope` option supports balanced randomizers inside
+translated QSF branches. For example, a gender question followed by separate
+Woman, Man, and Nonbinary branches can give each category its own balanced
+Control/Treatment randomizer. A nested age branch can further split each gender
+category. Questions providing the branch inputs must precede allocation.
+
+Each randomizer retains its own ledger. The allocation question and its state
+write/read are skipped when the enclosing branch is false; all treatment
+questions in that branch are skipped too. This remains true when the allocation
+answer is absent. The report's `eligibility` expression records the combined
+branch condition. There is no additional `block_on` setting: the source branch
+structure defines the strata, including which categories exist and how missing
+or declined answers are handled. Unmatched respondents receive no allocation
+unless the author supplied another matching branch. Overlapping branches retain
+their original behavior and may allocate in more than one randomizer.
+
+This uses the importer's existing predicate coverage: simple selected/not-selected
+question-choice tests and supported embedded-field tests, including nested
+branches. Unsupported Boolean expressions or unresolved inputs still generate
+review findings; their randomizers are not installed as unconditional allocators.
+It does not infer a marginal-balancing policy across characteristics.
+
+Retry identity is per randomizer. An unchanged blocking answer reuses the same
+allocation. If a later interview changes an answer and reaches a different
+randomizer, that randomizer has a separate ledger and may allocate the respondent
+there too; this import does not freeze a global respondent profile. Preserve the
+original blocking answers when resuming a study that requires immutable strata.
 
 ## Choice sampling and routed question order
 
