@@ -113,9 +113,34 @@ class AwsBedrockService(InferenceServiceABC):
                 return []
         return result
 
-    # Cache: region -> {bare_model_id: profile_id}. Populated lazily on first
-    # resolve call per region and reused for the rest of the process.
+    # Cache: (region, access_key_id) -> {bare_model_id: profile_id}. Populated
+    # lazily on first resolve call and reused for the rest of the process. Keyed
+    # by account as well as region: different AWS accounts can be granted
+    # different inference profiles, so one account's map must not serve another.
     _profile_cache_by_region: dict = {}
+
+    @staticmethod
+    def _client_credentials(
+        access_key_id: Optional[str], secret_access_key: Optional[str]
+    ) -> dict:
+        """boto3 client kwargs for a model's own AWS key pair.
+
+        A process can run models for many users at once (a remote-inference
+        worker), each carrying its own key pair in its key_lookup, so the pair
+        must be passed to boto3 explicitly; boto3 otherwise uses the process's
+        credentials for everyone. When the pair is missing, or is the process's
+        own ``AWS_ACCESS_KEY_ID``, nothing is passed and boto3's default chain
+        applies as before (which also keeps AWS_SESSION_TOKEN, profiles and
+        instance roles working).
+        """
+        if not access_key_id or not secret_access_key:
+            return {}
+        if access_key_id == os.getenv("AWS_ACCESS_KEY_ID"):
+            return {}
+        return {
+            "aws_access_key_id": access_key_id,
+            "aws_secret_access_key": secret_access_key,
+        }
 
     # Prefixes that mark an ID as already an inference profile (or ARN); these
     # are passed through to the Converse API untouched.
@@ -127,20 +152,25 @@ class AwsBedrockService(InferenceServiceABC):
     _PROFILE_PREFERENCE = ("us.", "global.", "eu.", "apac.")
 
     @classmethod
-    def _load_profile_map(cls, region: str) -> dict:
+    def _load_profile_map(cls, region: str, credentials: Optional[dict] = None) -> dict:
         """Return {bare_model_id: profile_id} for `region`, caching per process.
 
         Builds the map by listing all inference profiles in the region and
         stripping the routing prefix from each profile ID. When several
         profiles map to the same bare ID (e.g. both ``us.X`` and ``global.X``),
-        ``_PROFILE_PREFERENCE`` decides which one wins.
+        ``_PROFILE_PREFERENCE`` decides which one wins. ``credentials`` are the
+        boto3 kwargs from ``_client_credentials``; the map is cached per account.
         """
-        if region in cls._profile_cache_by_region:
-            return cls._profile_cache_by_region[region]
+        credentials = credentials or {}
+        cache_key = (region, credentials.get("aws_access_key_id"))
+        if cache_key in cls._profile_cache_by_region:
+            return cls._profile_cache_by_region[cache_key]
 
         mapping: dict = {}
         try:
-            client = load_sdk("boto3", cls._inference_service_).client("bedrock", region_name=region)
+            client = load_sdk("boto3", cls._inference_service_).client(
+                "bedrock", region_name=region, **credentials
+            )
             profiles = client.list_inference_profiles().get(
                 "inferenceProfileSummaries", []
             )
@@ -164,7 +194,7 @@ class AwsBedrockService(InferenceServiceABC):
             # return the original ID and AWS will produce its native error.
             pass
 
-        cls._profile_cache_by_region[region] = mapping
+        cls._profile_cache_by_region[cache_key] = mapping
         return mapping
 
     @classmethod
@@ -283,7 +313,9 @@ class AwsBedrockService(InferenceServiceABC):
             return client.converse(**params)
 
     @classmethod
-    def _resolve_inference_profile(cls, model_id: str, region: str) -> str:
+    def _resolve_inference_profile(
+        cls, model_id: str, region: str, credentials: Optional[dict] = None
+    ) -> str:
         """Translate a bare Bedrock foundation-model ID into the inference
         profile ID the account can invoke on-demand.
 
@@ -308,7 +340,7 @@ class AwsBedrockService(InferenceServiceABC):
         """
         if not model_id or model_id.startswith(cls._PROFILE_PREFIXES):
             return model_id
-        return cls._load_profile_map(region).get(model_id, model_id)
+        return cls._load_profile_map(region, credentials).get(model_id, model_id)
 
     @classmethod
     def create_model(
@@ -352,8 +384,14 @@ class AwsBedrockService(InferenceServiceABC):
             ) -> dict[str, Any]:
                 """Calls the AWS Bedrock API and returns the API response."""
 
-                # Ensure credentials are available
-                _ = self.api_token  # call to check if env variables are set.
+                # This model's own key pair: the secret is api_token and the
+                # access key ID is api_id (see key_lookup_builder). Raises if
+                # no key is available, as before.
+                _ = self.api_token
+                key_info = self.key_lookup.get(self._inference_service_)
+                credentials = cls._client_credentials(
+                    getattr(key_info, "api_id", None), self.api_token
+                )
 
                 region = os.getenv("AWS_REGION", "us-east-1")
                 # Translate a bare foundation-model ID (e.g.
@@ -362,9 +400,11 @@ class AwsBedrockService(InferenceServiceABC):
                 # "us.meta.llama3-1-70b-instruct-v1:0"). Profile IDs and ARNs
                 # pass through unchanged.
                 effective_model_id = cls._resolve_inference_profile(
-                    self._model_, region
+                    self._model_, region, credentials
                 )
-                client = load_sdk("boto3", cls._inference_service_).client("bedrock-runtime", region_name=region)
+                client = load_sdk("boto3", cls._inference_service_).client(
+                    "bedrock-runtime", region_name=region, **credentials
+                )
 
                 # Build content array for the user message
                 content = []
