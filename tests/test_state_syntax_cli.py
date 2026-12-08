@@ -94,4 +94,4 @@ def test_syntax_discovery_can_be_recorded_inside_local_construction_batch(tmp_pa
     assert result.exit_code == 0, result.output
     envelope = json.loads((receipts / "0001.json").read_text())
     assert envelope["status"] == "ok"
-    assert envelope["data"]["entries"][0]["syntax"] == "get(mapping, key, default)"
+    assert envelope["data"]["entries"][0]["syntax"] == "get(mapping, key, default=null)"
