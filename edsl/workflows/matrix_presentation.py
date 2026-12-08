@@ -6,6 +6,15 @@ import math
 from jinja2 import Environment, meta
 
 
+def _sources(expression):
+    """Native submission lists, optionally concatenated for sequential players."""
+    if expression.op == "step_submissions":
+        return [expression.options["step_name"]]
+    if expression.op == "add":
+        return [name for arg in expression.args for name in _sources(arg)]
+    raise ValueError("Payoff tables require native step submissions")
+
+
 def _binding(experiment, step_name, spec):
     step = experiment.workflow.step(step_name)
     if not isinstance(spec, dict) or set(spec) != {
@@ -26,8 +35,7 @@ def _binding(experiment, step_name, spec):
         expression is None
         or expression.op != "payoff_matrix"
         or len(expression.args) != 1
-        or expression.args[0].op != "step_submissions"
-        or expression.args[0].options.get("step_name") != step_name
+        or step_name not in _sources(expression.args[0])
         or expression.options.get("question_name") != spec["question"]
     ):
         raise ValueError("Payoff table must reference this step’s native payoff_matrix")
@@ -38,19 +46,37 @@ def _binding(experiment, step_name, spec):
         raise ValueError("Payoff tables require a multiple-choice decision")
     choices = question.question_options
     codes = expression.options.get("action_codes")
+    sources = [experiment.workflow.step(name) for name in _sources(expression.args[0])]
     players = sorted(
-        a.name for a in experiment.agents if step.assignee.matches(a.traits)
+        a.name
+        for source in sources
+        for a in experiment.agents
+        if source.assignee.matches(a.traits)
     )
     if (
         len(choices) != 2
         or not all(isinstance(v, str) for v in choices)
         or len(players) != 2
+        or len(set(players)) != 2
         or not isinstance(codes, dict)
         or set(codes) != set(choices)
     ):
         raise ValueError(
             "Payoff tables require two players, two choices and explicit action codes"
         )
+    for source in sources:
+        other_question = next(
+            (q for q in source.survey.questions if q.question_name == spec["question"]),
+            None,
+        )
+        if (
+            other_question is None
+            or other_question.question_type != "multiple_choice"
+            or other_question.question_options != choices
+        ):
+            raise ValueError(
+                "All matrix decision sources must use the same action choices"
+            )
     matrix = expression.options["matrix"]
     for row, col in product(choices, repeat=2):
         pair = matrix.get(codes[row] + codes[col])
@@ -107,14 +133,18 @@ def _feedback_binding(experiment, config, step_name, spec):
     source_name = spec["decision_step"]
     if source_name not in step.after or source_name not in config["steps"]:
         raise ValueError("Matrix feedback requires its completed decision dependency")
-    source = experiment.workflow.step(source_name)
     _, expression, players = _binding(
         experiment, source_name, config["steps"][source_name]
     )
+    source_names = _sources(expression.args[0])
+    if not set(source_names).issubset(step.after):
+        raise ValueError("Matrix feedback requires all completed decision dependencies")
+    sources = [experiment.workflow.step(name) for name in source_names]
     recipients = [a for a in experiment.agents if step.assignee.matches(a.traits)]
     if sorted(a.name for a in recipients) != players or any(
         source.output_visibility is not None
         and not any(s.matches(a.traits) for s in source.output_visibility)
+        for source in sources
         for a in recipients
     ):
         raise ValueError(
@@ -148,29 +178,31 @@ def matrix_presentation(experiment):
         for field, expression in derived.fields.items():
             if expression.op != "payoff_matrix":
                 continue
-            if len(expression.args) != 1 or expression.args[0].op != "step_submissions":
+            if len(expression.args) != 1:
                 continue
-            name = expression.args[0].options["step_name"]
-            if name in steps:
-                raise ValueError("Choose one explicit payoff-table binding per step")
-            step = experiment.workflow.step(name)
-            question = next(
-                q
-                for q in step.survey.questions
-                if q.question_name == expression.options["question_name"]
-            )
-            text = question.question_text
-            title = (
-                text.split("Choose privately.", 1)[0] + "Choose privately."
-                if "Choose privately." in text
-                else "Choose privately."
-            )
-            steps[name] = {
-                "question": question.question_name,
-                "outcome": derived.name,
-                "field": field,
-                "title": title,
-            }
+            for name in _sources(expression.args[0]):
+                if name in steps:
+                    raise ValueError(
+                        "Choose one explicit payoff-table binding per step"
+                    )
+                step = experiment.workflow.step(name)
+                question = next(
+                    q
+                    for q in step.survey.questions
+                    if q.question_name == expression.options["question_name"]
+                )
+                text = question.question_text
+                title = step.metadata.get("matrix_title") or (
+                    text.split("Choose privately.", 1)[0] + "Choose privately."
+                    if "Choose privately." in text
+                    else "Choose privately."
+                )
+                steps[name] = {
+                    "question": question.question_name,
+                    "outcome": derived.name,
+                    "field": field,
+                    "title": title,
+                }
     config = {"version": 1, "renderer": "payoff-matrix", "steps": steps}
     feedback = {
         step.name: step.metadata["matrix_feedback"]
@@ -226,7 +258,8 @@ def attach_tables(runtime, result):
             _, submissions = runtime.store.render_history(runtime.instance_id)
             choices_by_player = {
                 s["participant_id"]: s["answers"][question.question_name]
-                for s in submissions.get(decision_step, [])
+                for source_name in _sources(expression.args[0])
+                for s in submissions.get(source_name, [])
             }
             if set(choices_by_player) != set(players):
                 continue

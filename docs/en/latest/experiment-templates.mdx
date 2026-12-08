@@ -70,7 +70,7 @@ observations from people or AI.
 | --- | --- |
 | Allocation and social preferences | `dictator`, `ultimatum`, `impunity`, `trust`, `gift-exchange`, `third-party-punishment` |
 | Bargaining | `nash-demand`, `alternating-offers` |
-| Matrix games | `prisoners-dilemma`, `stag-hunt`, `chicken`, `battle-of-sexes`, `matching-pennies` |
+| Matrix games | `prisoners-dilemma`, `stag-hunt`, `chicken`, `battle-of-sexes`, `battle-of-sexes-message`, `matching-pennies` |
 | Social dilemmas | `public-goods`, `threshold-public-good`, `volunteers-dilemma`, `public-goods-punishment`, `percentage-punishment`, `common-pool-resource`, `quadratic-resource` |
 | Coordination | `minimum-effort`, `median-effort`, `market-entry`, `beauty-contest`, `travelers-dilemma` |
 | Markets | `cournot`, `bertrand`, `posted-offer`, `call-market`, `continuous-double-auction`, `asset-market`, `continuous-asset-market` |
@@ -883,6 +883,26 @@ not gain access to the opponent's choices. Original question stems are recalled
 once, without recursively copying the history embedded in previous prompts.
 Acknowledgement calls still contain only the current result. The generated
 `participant_history` selections are ordinary serialized workflow data.
+
+For a sequential version, use `battle-of-sexes-message`. Player 1 submits a choice
+and free-text message together; Player 2's task becomes ready only after that
+submission is committed. Its prompt includes the actual choice and message before
+it decides. The choice cannot subsequently be revised. This is an observable-action
+sequential treatment, not nonbinding communication before simultaneous choices.
+
+```bash
+ep orchestration templates build battle-of-sexes-message --parameters '{"rounds":5}' --ai-players 1 --model gpt-4.1-mini --service openai --output message-game.json
+ep orchestration matrix-presentation --file message-game.json --output message-ui.json
+ep orchestration serve --file message-game.json --output message-run --presentation message-ui.json --debug
+```
+
+Full feedback and full history are included, with the same `memory_rounds` setting.
+Messages are recalled as literal participant communication. The template uses
+native dependencies and answer references; its scoring matrix consumes the two
+decision steps' submission lists through the existing `add` expression. The
+matrix renderer supports these separate decision steps and checks visibility of
+both sources before displaying the realized outcome. No game-specific callback is
+required. Rehearsals cover all four outcomes and literal template-like message text.
 
 To apply this presentation to an existing run, stop its host and restart with the
 same experiment file, run directory and port, adding `--resume --presentation
