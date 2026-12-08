@@ -48,7 +48,7 @@ class SQLiteWorkflowStore:
         uri = Path(path).resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             row = db.execute(
-                """SELECT i.status, r.survey, s.answers FROM workflow_items AS i
+                """SELECT i.status, r.survey, s.answers, r.shared_state FROM workflow_items AS i
                    LEFT JOIN workflow_item_renders AS r ON r.work_item_id = i.id
                    LEFT JOIN workflow_submissions AS s ON s.work_item_id = i.id
                    WHERE i.instance_id = ? AND i.step_name = ? AND i.participant_id = ?""",
@@ -97,12 +97,15 @@ class SQLiteWorkflowStore:
                 history = json.loads(recorded[0]) if recorded else []
         if row is None:
             return None
-        status, survey, answers = row
+        status, survey, answers, shared_state = row
         return {
             "status": status,
             "survey": json.loads(survey) if survey is not None else None,
             "answers": json.loads(answers) if answers is not None else None,
             "participant_history": history,
+            "shared_state": (
+                json.loads(shared_state) if shared_state is not None else None
+            ),
             **({"observation": observation} if observation is not None else {}),
             **({"deadline": deadline} if deadline is not None else {}),
             **(

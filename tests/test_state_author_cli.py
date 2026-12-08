@@ -302,6 +302,30 @@ def test_construct_and_replay_typed_ledger(tmp_path):
             "actor=slot",
         )
         author(
+            "state-read",
+            "--step",
+            choose,
+            "--state",
+            "resource",
+            "--machine",
+            "ledger",
+            "--scope",
+            group,
+        )
+        author(
+            "case-view",
+            "--case",
+            "isolation",
+            "--step",
+            choose,
+            "--participant",
+            f"{group}-A",
+            "--machine",
+            "ledger",
+            "--equals",
+            '{"remaining":10,"total":0}',
+        )
+        author(
             "step",
             "--name",
             done,
@@ -325,6 +349,19 @@ def test_construct_and_replay_typed_ledger(tmp_path):
         )
         for slot, amount in zip(["A", "B"], amounts):
             person = f"{group}-{slot}"
+            author(
+                "case-view",
+                "--case",
+                "isolation",
+                "--step",
+                done,
+                "--participant",
+                person,
+                "--machine",
+                "ledger",
+                "--equals",
+                json.dumps({"remaining": stock, "total": 10 - stock}),
+            )
             author(
                 "case-answer",
                 "--case",
@@ -381,6 +418,7 @@ def test_construct_and_replay_typed_ledger(tmp_path):
     receipt = author("rehearse", "--output", tmp_path / "run")
     check = receipt["data"]["rehearsals"][0]
     assert check["completed_items"] == 8 and check["state_checks"] == 2
+    assert check["view_checks"] == 6
     assert check["rejected_responses"] == 1 and check["model_calls"] == 0
 
     # A valid response can request a transition that the machine rejects. That
@@ -430,6 +468,57 @@ def test_construct_and_replay_typed_ledger(tmp_path):
         )
     receipt = author("rehearse", "--output", tmp_path / "business-run")
     assert len(receipt["data"]["rehearsals"]) == 2
+
+    # Validate assignment/read binding before saving, and compare exact saved
+    # views: a correct subset must not conceal an extra exposed field.
+    before = draft.read_bytes()
+    for person, machine, expected in [
+        ("outsider", "ledger", "{}"),
+        ("one-A", "unknown", "{}"),
+        ("one-A", "ledger", "[]"),
+    ]:
+        author(
+            "case-view",
+            "--case",
+            "isolation",
+            "--step",
+            "one-take",
+            "--participant",
+            person,
+            "--machine",
+            machine,
+            "--equals",
+            expected,
+            ok=False,
+        )
+        assert draft.read_bytes() == before
+    for index, expected in enumerate(
+        [
+            {"remaining": 10},
+            {"remaining": 0, "total": 10},
+            {"remaining": 10, "total": 0, "secret": None},
+        ]
+    ):
+        author(
+            "case-view",
+            "--case",
+            "isolation",
+            "--step",
+            "one-take",
+            "--participant",
+            "one-A",
+            "--machine",
+            "ledger",
+            "--equals",
+            json.dumps(expected),
+        )
+        failed = author(
+            "rehearse", "--output", tmp_path / f"bad-view-{index}", ok=False
+        )
+        assert (
+            "Incorrect opened view one-take/one-A.ledger" in failed["error"]["message"]
+        )
+        draft.write_bytes(before)
 
 
 def test_map_and_type_notation_compile_to_native_data():

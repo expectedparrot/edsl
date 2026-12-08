@@ -12,7 +12,7 @@ from edsl.sharedstate import (
     step_to_dict,
 )
 from edsl.sharedstate.refs import AnswerRef, ContextRef
-from .orchestration_author import edit, add, named, rehearsal_case
+from .orchestration_author import edit, add, named, rehearsal_case, check_assigned
 
 
 def state_map(data, name):
@@ -174,4 +174,26 @@ def register_state_commands(author):
             expected[key] = json.loads(raw)
         rehearsal_case(data, case).setdefault("expected_state", []).append(
             {"state_id": state, "scope": scope, "machines": {machine: expected}}
+        )
+
+    @author.command("case-view")
+    @click.option("--case", required=True)
+    @click.option("--step", required=True)
+    @click.option("--participant", required=True)
+    @click.option("--machine", required=True)
+    @click.option(
+        "--equals",
+        required=True,
+        help="Exact JSON object exposed by this machine when the decision opens. Extra fields fail the check.",
+    )
+    @edit
+    def check_view(data, case, step, participant, machine, equals):
+        row = check_assigned(data, step, participant)
+        if not any(read["target"] == machine for read in row.get("reads", [])):
+            raise ValueError("The step must read the selected machine")
+        expected = json.loads(equals)
+        if not isinstance(expected, dict):
+            raise ValueError("The expected view must be a JSON object")
+        rehearsal_case(data, case).setdefault("expected_views", []).append(
+            dict(step=step, participant=participant, machine=machine, equals=expected)
         )

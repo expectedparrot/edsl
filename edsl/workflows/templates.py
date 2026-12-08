@@ -446,6 +446,23 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
                     raise ValueError(
                         f'Incorrect displayed bounds for {check["step"]}.{question_name}'
                     )
+        for check in case.get("expected_views", []):
+            recorded = SQLiteWorkflowStore.read_recorded_item(
+                Path(output_dir) / "workflow.sqlite",
+                run.instance_id,
+                check["step"],
+                check["participant"],
+            )
+            views = (recorded or {}).get("shared_state") or {}
+            if (
+                check["machine"] not in views
+                or views[check["machine"]] != check["equals"]
+            ):
+                raise ValueError(
+                    f"Incorrect opened view {check['step']}/{check['participant']}."
+                    f"{check['machine']}: expected {check['equals']!r}, "
+                    f"got {views.get(check['machine'])!r}"
+                )
         actual_derived = run.coordinator._evaluate_derived(run.instance_id)
         for name, fields in case.get("expected_derived", {}).items():
             for field, expected in fields.items():
@@ -473,6 +490,7 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
             "checks": len(case["checks"]),
             "rejected_responses": len(rejected),
             "state_checks": len(case.get("expected_state", [])),
+            "view_checks": len(case.get("expected_views", [])),
             "model_calls": 0,
         }
         (Path(output_dir) / "rehearsal.json").write_text(

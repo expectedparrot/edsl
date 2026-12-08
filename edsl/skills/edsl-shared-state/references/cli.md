@@ -78,6 +78,22 @@ definitions are captured at binding time. Reads supply
 `{{ shared_state.ledger.remaining }}` to question templates; writes occur after
 the accepted response. Scope strings isolate group state.
 
+Check the **exact view captured when a decision opens**, separately from final
+machine state:
+
+```sh
+ep orchestration author case-view draft.json --case exhausted --step feedback --participant A \
+  --machine ledger --equals '{"remaining":0,"total":10}'
+```
+
+`case-view` compares the whole selected machine view, including extra keys and
+explicit nulls. For an initial belief report, expect `event:null` and
+`payoff:null`; for feedback, expect their revealed values. It reads the saved
+opening view, not the final machine state, and does not cover subsequent live
+observation refreshes. The step must declare a read of that machine. Use it to
+check information boundaries even when exposed fields do not appear in the
+question text. Rehearsal receipts count these assertions as `view_checks`.
+
 Distinguish two checks: `author case-reject` expects an invalid **response** that
 leaves the form available for retry; a valid response may instead cause a
 **rejected state transition**, recorded as a business event while the interview
