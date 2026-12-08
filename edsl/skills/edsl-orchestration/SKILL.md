@@ -6,6 +6,10 @@ tags: [edsl, orchestration, respondent-workflows]
 
 # EDSL respondent orchestration
 
+For CLI construction, read [incremental authoring](references/cli-authoring.md).
+It covers typed template overrides, derived payoff formulas, private decisions,
+participant-relative feedback and no-model-call rehearsals.
+
 For experimental-economics protocols, start with `ep orchestration templates list`
 and `templates show NAME`. `templates build NAME --parameters JSON --output FILE`
 expands a data-only template into a portable WorkflowExperiment. Add

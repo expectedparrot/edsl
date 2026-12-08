@@ -50,8 +50,18 @@ def validate_browser_survey(survey, *, rendered=False):
         raise ValueError(
             "Live browser steps do not yet support question groups or option randomization."
         )
-    if data.get("memory_plan", {}).get("data"):
-        raise ValueError("Live browser steps do not yet support within-survey memory.")
+    # Model memory is prompt context, not browser routing. All questions in this
+    # straight-line form are already visible to the human. Keep backward memory
+    # links for LLM execution; answer piping below still requires separate steps.
+    positions = {name: index for index, name in enumerate(survey.question_names)}
+    for target, memory in data.get("memory_plan", {}).get("data", {}).items():
+        if target not in positions or any(
+            source not in positions or positions[source] >= positions[target]
+            for source in memory.get("prior_questions", [])
+        ):
+            raise ValueError(
+                "Live forms require memory to reference earlier questions."
+            )
     if data.get("state_steps"):
         raise ValueError(
             "Put live state reads and writes on workflow steps, not inside the survey."

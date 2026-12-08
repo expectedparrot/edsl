@@ -68,6 +68,14 @@ def ancestors(data, row):
     return result
 
 
+def derived_values(data):
+    from edsl.workflows.definition import DerivedValue
+
+    return [DerivedValue.from_dict(row) for row in data.get("derived", [])] + [
+        DerivedValue.from_dict(row["derived"]) for row in data["matrices"]
+    ]
+
+
 def compile_draft(data):
     from edsl import Agent, Survey
     from edsl.workflows.definition import (
@@ -75,6 +83,7 @@ def compile_draft(data):
         HumanWorkflow,
         ParticipantSelector,
         ParticipantHistory,
+        ParticipantSubmissionView,
         DerivedValue,
         WorkflowExpression,
     )
@@ -122,11 +131,10 @@ def compile_draft(data):
                         f"Question references a step outside its dependencies: {ref[2]}"
                     )
                 if ref[1] == "derived":
-                    matrix = named(data["matrices"], ref[2])
-                    if not {
-                        matrix["round"]["commit"],
-                        matrix["round"]["reply"],
-                    }.issubset(prior):
+                    matches = [d for d in derived_values(data) if d.name == ref[2]]
+                    if len(matches) != 1:
+                        raise ValueError(f"Unknown derived value: {ref[2]}")
+                    if not matches[0].dependencies.issubset(prior):
                         raise ValueError(
                             "Derived outcome is not yet available to this step"
                         )
@@ -137,15 +145,20 @@ def compile_draft(data):
                 assignee=ParticipantSelector(row["assignee"]),
                 after=tuple(row["after"]),
                 output_visibility=(
-                    ParticipantSelector({"group": row["visible_group"]}),
+                    ()
+                    if row.get("private")
+                    else (ParticipantSelector({"group": row["visible_group"]}),)
                 ),
                 metadata=row["metadata"],
                 participant_history=tuple(
                     ParticipantHistory.from_dict(h) for h in row["history"]
                 ),
+                participant_submission_views=tuple(
+                    ParticipantSubmissionView.from_dict(v) for v in row.get("views", [])
+                ),
             )
         )
-    derived = [DerivedValue.from_dict(m["derived"]) for m in data["matrices"]]
+    derived = derived_values(data)
     metadata = {}
     if data["matrices"]:
         metadata["matrix_experience"] = {
@@ -159,7 +172,11 @@ def compile_draft(data):
         plan,
         metadata=metadata,
     )
-    if data["matrices"]:
+    if any(
+        expression.op == "payoff_matrix"
+        for value in derived
+        for expression in value.fields.values()
+    ):
         matrix_presentation(exp)  # Validate presentation, sources and visibility too.
     return exp
 
@@ -185,6 +202,7 @@ def register_author_commands(parent):
                         participants=[],
                         steps=[],
                         matrices=[],
+                        derived=[],
                         guide=[],
                         cases=[],
                     ),
@@ -232,9 +250,29 @@ def register_author_commands(parent):
         help="Earlier own step:question; repeat for more fields.",
     )
     @click.option("--title")
+    @click.option(
+        "--private",
+        is_flag=True,
+        help="Keep submitted answers private; explicitly projected own payoffs remain available.",
+    )
+    @click.option(
+        "--view",
+        multiple=True,
+        help="NAME=SOURCE_STEP exposes a participant-relative view of completed, visible submissions.",
+    )
     @edit
     def step(
-        data, name, survey, participant, group, after, optional_text, history, title
+        data,
+        name,
+        survey,
+        participant,
+        group,
+        after,
+        optional_text,
+        history,
+        title,
+        private,
+        view,
     ):
         from .surveys import _load_survey
 
@@ -269,6 +307,12 @@ def register_author_commands(parent):
         metadata = {"optional_text_questions": list(optional_text)}
         if title:
             metadata["matrix_title"] = title
+        views = []
+        for binding in view:
+            key, separator, source = binding.partition("=")
+            if not separator or not key or source not in after:
+                raise ValueError("Use --view NAME=SOURCE with a direct dependency")
+            add(views, {"name": key, "source_step": source})
         add(
             data["steps"],
             dict(
@@ -281,8 +325,54 @@ def register_author_commands(parent):
                 history=[
                     {"source_step": s, "questions": qs} for s, qs in memories.items()
                 ],
+                private=private,
+                views=views,
             ),
         )
+
+    @author.command("derive")
+    @click.option("--name", required=True)
+    @click.option(
+        "--field",
+        multiple=True,
+        required=True,
+        help='FIELD=EXPRESSION, e.g. retained=10-answer("allocate","transfer").',
+    )
+    @edit
+    def derive(data, name, field):
+        from edsl.workflows.definition import DerivedValue, WorkflowExpression
+        from edsl.workflows.expression_syntax import parse_expression
+
+        if any(d.name == name for d in derived_values(data)):
+            raise ValueError(f"Name already exists: {name}")
+        fields = {}
+
+        def check(expression):
+            if expression.op in {"step_answer", "step_outputs", "step_submissions"}:
+                row = named(data["steps"], expression.options["step_name"])
+                question = expression.options.get("question_name")
+                if question and question not in [
+                    q["question_name"] for q in row["survey"]["questions"]
+                ]:
+                    raise ValueError(f"Unknown source question: {question}")
+            if expression.op == "map_submissions":
+                row = named(data["steps"], expression.args[0].options["step_name"])
+                if expression.options["question_name"] not in [
+                    q["question_name"] for q in row["survey"]["questions"]
+                ]:
+                    raise ValueError("Unknown mapped question")
+            for argument in expression.args:
+                if isinstance(argument, WorkflowExpression):
+                    check(argument)
+
+        for item in field:
+            key, separator, formula = item.partition("=")
+            if not separator or not key or key in fields:
+                raise ValueError("Supply unique FIELD=EXPRESSION assignments")
+            expression = parse_expression(formula)
+            check(expression)
+            fields[key] = expression
+        data.setdefault("derived", []).append(DerivedValue(name, fields).to_dict())
 
     @author.command("bind-answer")
     @click.option("--step", required=True)
@@ -340,6 +430,9 @@ def register_author_commands(parent):
     @edit
     def matrix_round(data, name, commit, reply, feedback, action, message, label, cell):
         from edsl.workflows.definition import WorkflowExpression as E, DerivedValue
+
+        if any(d.name == name for d in derived_values(data)):
+            raise ValueError(f"Name already exists: {name}")
 
         first, second, result = [
             named(data["steps"], s) for s in (commit, reply, feedback)
@@ -414,6 +507,88 @@ def register_author_commands(parent):
             "explanations": explanations,
         }
 
+    @author.command("matrix")
+    @click.option("--name", required=True, help="Derived payoff outcome name.")
+    @click.option(
+        "--decision",
+        required=True,
+        help="One simultaneous decision step assigned to exactly two players.",
+    )
+    @click.option("--feedback", required=True)
+    @click.option("--action", default="action")
+    @click.option("--cell", type=(str, str, float, float), multiple=True, required=True)
+    @click.option(
+        "--reveal-outcome",
+        is_flag=True,
+        help="Explicitly reveal both actions and payoffs in browser feedback.",
+    )
+    @edit
+    def matrix(data, name, decision, feedback, action, cell, reveal_outcome):
+        from edsl.workflows.definition import WorkflowExpression as E, DerivedValue
+
+        if any(d.name == name for d in derived_values(data)):
+            raise ValueError(f"Name already exists: {name}")
+        source, result = named(data["steps"], decision), named(data["steps"], feedback)
+        if decision not in result["after"]:
+            raise ValueError("Feedback must depend on the simultaneous decision step")
+        players = sorted(
+            p["name"]
+            for p in data["participants"]
+            if all(
+                {"role": p["name"], "group": p["group"]}.get(k) == v
+                for k, v in source["assignee"].items()
+            )
+        )
+        if len(players) != 2:
+            raise ValueError(
+                "A matrix decision must be assigned to exactly two players"
+            )
+        question = next(
+            (q for q in source["survey"]["questions"] if q["question_name"] == action),
+            {},
+        )
+        choices = question.get("question_options", [])
+        if (
+            question.get("question_type") != "multiple_choice"
+            or len(choices) != 2
+            or not all(isinstance(c, str) for c in choices)
+        ):
+            raise ValueError("A matrix requires two string actions")
+        codes = dict(zip(choices, "AB"))
+        cells, explanations = {}, {}
+        for first, second, x, y in cell:
+            if (
+                first not in codes
+                or second not in codes
+                or not all(math.isfinite(v) for v in (x, y))
+            ):
+                raise ValueError("Cells require declared actions and finite payoffs")
+            key = codes[first] + codes[second]
+            if key in cells:
+                raise ValueError("Duplicate matrix cell")
+            cells[key] = [x, y]
+            explanations[key] = {
+                "title": f"{first} / {second}",
+                "text": f"{players[0]} chose {first} and earns {x:g} points. {players[1]} chose {second} and earns {y:g} points.",
+            }
+        if set(cells) != {"AA", "AB", "BA", "BB"}:
+            raise ValueError("Supply all four matrix cells")
+        expression = E(
+            "payoff_matrix",
+            (E("step_submissions", options={"step_name": decision}),),
+            {"question_name": action, "action_codes": codes, "matrix": cells},
+        )
+        data.setdefault("derived", []).append(
+            DerivedValue(name, {"payoffs": expression}).to_dict()
+        )
+        if reveal_outcome:
+            result["metadata"]["matrix_feedback"] = {
+                "decision_step": decision,
+                "question": "acknowledge",
+                "title": "Round result",
+                "explanations": explanations,
+            }
+
     @author.command("guide")
     @click.option("--paragraph", multiple=True, required=True)
     @edit
@@ -426,8 +601,16 @@ def register_author_commands(parent):
     @click.option("--case", required=True)
     @click.option("--step", required=True)
     @click.option("--participant", required=True)
+    @click.option("--answer", multiple=True, help="question=value (literal text).")
     @click.option(
-        "--answer", multiple=True, required=True, help="question=value (literal text)."
+        "--answer-json",
+        multiple=True,
+        help="question=JSON for numbers, lists, matrices or allocations.",
+    )
+    @click.option(
+        "--expect-derived",
+        multiple=True,
+        help="outcome.field=JSON expected value (exact comparison).",
     )
     @click.option("--expect-text", multiple=True)
     @click.option(
@@ -437,7 +620,17 @@ def register_author_commands(parent):
         help="Outcome name and this participant’s expected points.",
     )
     @edit
-    def case_answer(data, case, step, participant, answer, expect_text, expect_payoff):
+    def case_answer(
+        data,
+        case,
+        step,
+        participant,
+        answer,
+        answer_json,
+        expect_text,
+        expect_payoff,
+        expect_derived,
+    ):
         from edsl import Survey
 
         row = named(data["steps"], step)
@@ -448,6 +641,11 @@ def register_author_commands(parent):
             if key in values:
                 raise ValueError("Duplicate answer")
             values[key] = value
+        for pair in answer_json:
+            key, value = pair.split("=", 1)
+            if key in values:
+                raise ValueError("Duplicate answer")
+            values[key] = json.loads(value)
         survey = Survey.from_dict(row["survey"])
         if set(values) != set(survey.question_names):
             raise ValueError("Supply exactly the survey question names")
@@ -468,12 +666,28 @@ def register_author_commands(parent):
             dict(step=step, participant=participant, contains=list(expect_text))
         )
         for outcome, value in expect_payoff:
-            named(data["matrices"], outcome)
+            if not any(
+                d.name == outcome and "payoffs" in d.fields
+                for d in derived_values(data)
+            ):
+                raise ValueError("Unknown payoff outcome")
             if not math.isfinite(value):
                 raise ValueError("Expected payoff must be finite")
             c["expected_derived"].setdefault(outcome, {"payoffs": {}})["payoffs"][
                 participant
             ] = value
+        for expectation in expect_derived:
+            key, value = expectation.split("=", 1)
+            outcome, field = key.split(".", 1)
+            if not any(
+                d.name == outcome and field in d.fields for d in derived_values(data)
+            ):
+                raise ValueError(f"Unknown derived field: {key}")
+            expected = c["expected_derived"].setdefault(outcome, {})
+            parsed = json.loads(value)
+            if field in expected and expected[field] != parsed:
+                raise ValueError(f"Conflicting expectation: {key}")
+            expected[field] = parsed
 
     @author.command("build")
     @click.argument("draft", type=click.Path(exists=True, path_type=Path))

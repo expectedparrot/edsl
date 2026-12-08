@@ -6,6 +6,32 @@ import click
 from edsl.cli_shared import EXIT_VALIDATION, error, output
 
 
+def parameter_overrides(spec, parameters, assignments):
+    """Parse CLI values using the declared types, without evaluating code."""
+    values = json.loads(parameters)
+    if not isinstance(values, dict):
+        raise ValueError("Parameter overrides must be a JSON object")
+    schemas = spec.definition["parameters"]
+    for assignment in assignments:
+        name, separator, value = assignment.partition("=")
+        if not separator or name not in schemas:
+            raise ValueError(f"Use --set NAME=VALUE with a declared parameter: {name}")
+        if name in values:
+            raise ValueError(f"Parameter supplied more than once: {name}")
+        if schemas[name]["type"] == "string":
+            values[name] = value
+        else:
+            try:
+                values[name] = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"Invalid {schemas[name]['type']} value for {name}"
+                ) from exc
+    # Apply type/bounds checks before any output file is written.
+    spec.parameters(values)
+    return values
+
+
 def register_template_commands(group):
     @group.group("templates")
     def templates():
@@ -38,10 +64,49 @@ def register_template_commands(group):
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
         output(result)
 
+    @templates.command("describe")
+    @click.argument("template")
+    def describe_template(template):
+        """Show parameters, information policy and rehearsal cases without the definition dump."""
+        from edsl.workflows.templates import load_template
+
+        try:
+            definition = load_template(template).definition
+            result = {
+                key: definition.get(key)
+                for key in (
+                    "name",
+                    "description",
+                    "family",
+                    "parameters",
+                    "information_policy",
+                    "limitations",
+                    "sources",
+                    "constraints",
+                )
+            }
+            result["rehearsals"] = [
+                {
+                    key: case[key]
+                    for key in ("name", "description", "parameters")
+                    if key in case
+                }
+                for case in definition["rehearsals"]
+            ]
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        output(result)
+
     @templates.command("build")
     @click.argument("template")
     @click.option(
         "--parameters", default="{}", help="Parameter overrides as a JSON object."
+    )
+    @click.option(
+        "--set",
+        "assignments",
+        multiple=True,
+        help="Parameter NAME=VALUE; repeat. Strings are literal; other types use JSON values.",
     )
     @click.option(
         "--output", "output_path", required=True, type=click.Path(path_type=Path)
@@ -56,14 +121,22 @@ def register_template_commands(group):
     @click.option("--service")
     @click.option("--model-parameters", default="{}")
     def build(
-        template, parameters, output_path, ai_players, model, service, model_parameters
+        template,
+        parameters,
+        assignments,
+        output_path,
+        ai_players,
+        model,
+        service,
+        model_parameters,
     ):
         from edsl.workflows.templates import load_template, route_ai_players
 
         try:
             if output_path.exists():
                 raise ValueError("Choose a new experiment file")
-            experiment = load_template(template).expand(json.loads(parameters))
+            spec = load_template(template)
+            experiment = spec.expand(parameter_overrides(spec, parameters, assignments))
             model_options = json.loads(model_parameters)
             if not isinstance(model_options, dict):
                 raise ValueError("Model parameters must be a JSON object")

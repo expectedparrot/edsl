@@ -1,0 +1,409 @@
+import json
+import click
+import pytest
+from click.testing import CliRunner
+from edsl.cli_commands.orchestration_author import register_author_commands
+from edsl.cli_commands.orchestration_templates import register_template_commands
+from edsl.workflows.expression_syntax import parse_expression
+from edsl import QuestionNumerical, QuestionMultipleChoice, Survey
+
+
+@pytest.fixture
+def cli():
+    group = click.Group()
+    register_author_commands(group)
+    register_template_commands(group)
+
+    def invoke(*args, ok=True):
+        result = CliRunner().invoke(group, list(map(str, args)))
+        data = json.loads(result.output)
+        assert (result.exit_code == 0) == ok, result.output
+        assert data["status"] == ("ok" if ok else "error")
+        return data
+
+    return invoke
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '__import__("os").system("true")',
+        "answer.__class__",
+        "[x for x in []]",
+        "(lambda: 3)()",
+        "value + 1",
+        "sum(values=[])",
+        'answer("x")',
+        "1e999",
+    ],
+)
+def test_expression_rejects_code_and_invalid_values(expression):
+    with pytest.raises((ValueError, TypeError)):
+        parse_expression(expression)
+
+
+def test_expression_preserves_dependencies_and_roundtrip():
+    from edsl.workflows.definition import WorkflowExpression
+
+    value = parse_expression(
+        'map_answers("choose", "contribution", 10-value + 2*sum(answers("choose", "contribution"))/4)'
+    )
+    assert value.dependencies == {"choose"}
+    assert WorkflowExpression.from_dict(value.to_dict()) == value
+    from edsl.workflows.expression_syntax import format_expression
+
+    assert parse_expression(format_expression(value)) == value
+
+
+def test_typed_parameters_fail_before_output(cli, tmp_path):
+    path = tmp_path / "experiment.json"
+    for assignments in [
+        ("players=true",),
+        ("rounds=0",),
+        ("rounds=2", "rounds=3"),
+        ("unknown=3",),
+    ]:
+        args = [part for value in assignments for part in ("--set", value)]
+        cli("templates", "build", "public-goods", *args, "--output", path, ok=False)
+        assert not path.exists()
+    cli(
+        "templates",
+        "build",
+        "public-goods",
+        "--set",
+        "rounds=1",
+        "--set",
+        "players=3",
+        "--output",
+        path,
+    )
+    from edsl.workflows.experiment import WorkflowExperiment
+
+    exp = WorkflowExperiment.load(path)
+    assert len(exp.agents) == 3
+    assert exp.metadata["template"]["parameters"]["rounds"] == 1
+    description = cli("templates", "describe", "public-goods")["data"]
+    assert "experiment" not in description
+    assert description["parameters"]["players"]["minimum"] == 2
+
+
+def test_private_public_goods_payoffs_and_typed_rehearsal(cli, tmp_path):
+    draft = tmp_path / "draft.json"
+    cli("author", "init", "--name", "Public goods", "--output", draft)
+    for person in ["A", "B", "C"]:
+        cli(
+            "author",
+            "participant",
+            draft,
+            "--name",
+            person,
+            "--instruction",
+            "Maximize points.",
+        )
+    decision = tmp_path / "decision.json"
+    decision.write_text(
+        json.dumps(
+            Survey(
+                [
+                    QuestionNumerical(
+                        question_name="contribution",
+                        question_text="Contribute 0 to 10.",
+                        min_value=0,
+                        max_value=10,
+                    )
+                ]
+            ).to_dict()
+        )
+    )
+    feedback = tmp_path / "feedback.json"
+    feedback.write_text(
+        json.dumps(
+            Survey(
+                [
+                    QuestionMultipleChoice(
+                        question_name="acknowledge",
+                        question_text="Own payoff {{ workflow.derived['outcome']['payoffs'][participant.name] }}",
+                        question_options=["Continue"],
+                    )
+                ]
+            ).to_dict()
+        )
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "choose",
+        "--group",
+        "group-1",
+        "--survey",
+        decision,
+        "--private",
+    )
+    before = draft.read_bytes()
+    cli(
+        "author",
+        "derive",
+        draft,
+        "--name",
+        "bad",
+        "--field",
+        'x=answer("choose","missing")',
+        ok=False,
+    )
+    assert draft.read_bytes() == before
+    cli(
+        "author",
+        "derive",
+        draft,
+        "--name",
+        "outcome",
+        "--field",
+        'payoffs=map_answers("choose", "contribution", 10-value+2*sum(answers("choose", "contribution"))/3)',
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "feedback",
+        "--group",
+        "group-1",
+        "--survey",
+        feedback,
+        "--after",
+        "choose",
+    )
+    for person, contribution, payoff in [("A", 0, 20), ("B", 5, 15), ("C", 10, 10)]:
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "mixed",
+            "--step",
+            "choose",
+            "--participant",
+            person,
+            "--answer-json",
+            f"contribution={contribution}",
+        )
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "mixed",
+            "--step",
+            "feedback",
+            "--participant",
+            person,
+            "--answer",
+            "acknowledge=Continue",
+            "--expect-text",
+            f"Own payoff {payoff}",
+            "--expect-payoff",
+            "outcome",
+            payoff,
+        )
+    run = tmp_path / "rehearsal"
+    result = cli("author", "rehearse", draft, "--output", run)
+    assert result["data"]["rehearsals"][0]["completed_items"] == 6
+    assert result["data"]["rehearsals"][0]["model_calls"] == 0
+    from edsl.workflows.experiment import WorkflowExperiment
+    from edsl.workflows.visibility import visible_derived
+
+    exp = WorkflowExperiment.load(run / "mixed" / "experiment.json")
+    assert exp.workflow.step("choose").output_visibility == ()
+    own = visible_derived(
+        exp.workflow,
+        exp.workflow.step("feedback"),
+        {"name": "A", "role": "A", "group": "group-1"},
+        {"outcome": {"payoffs": {"A": 20, "B": 15, "C": 10}}},
+    )
+    assert own == {"outcome": {"payoffs": {"A": 20}}}
+
+
+@pytest.mark.parametrize("reveal", [False, True])
+def test_simultaneous_matrix_reveals_outcome_after_both_choices(cli, tmp_path, reveal):
+    draft = tmp_path / "draft.json"
+    cli("author", "init", "--name", "Coordination", "--output", draft)
+    for person in ["A", "B"]:
+        cli(
+            "author",
+            "participant",
+            draft,
+            "--name",
+            person,
+            "--instruction",
+            "Choose privately.",
+        )
+    choice = tmp_path / "choice.json"
+    choice.write_text(
+        json.dumps(
+            Survey(
+                [
+                    QuestionMultipleChoice(
+                        question_name="action",
+                        question_text="Choose privately.",
+                        question_options=["Opera", "Football"],
+                    )
+                ]
+            ).to_dict()
+        )
+    )
+    feedback = tmp_path / "feedback.json"
+    feedback.write_text(
+        json.dumps(
+            Survey(
+                [
+                    QuestionMultipleChoice(
+                        question_name="acknowledge",
+                        question_text="Peer chose {{ workflow.participant_views.round.peer_responses[0].answers.action }}. Earned {{ workflow.derived['outcome']['payoffs'][participant.name] }}",
+                        question_options=["Continue"],
+                    )
+                ]
+            ).to_dict()
+        )
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "choose",
+        "--group",
+        "group-1",
+        "--survey",
+        choice,
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "feedback",
+        "--group",
+        "group-1",
+        "--survey",
+        feedback,
+        "--after",
+        "choose",
+        "--view",
+        "round=choose",
+    )
+    cells = [
+        ("Opera", "Opera", 3, 2),
+        ("Opera", "Football", 0, 0),
+        ("Football", "Opera", 0, 0),
+        ("Football", "Football", 2, 3),
+    ]
+    flags = [part for cell in cells for part in ("--cell", *cell)]
+    before = draft.read_bytes()
+    cli(
+        "author",
+        "matrix",
+        draft,
+        "--name",
+        "outcome",
+        "--decision",
+        "choose",
+        "--feedback",
+        "feedback",
+        *flags[:-5],
+        ok=False,
+    )
+    assert draft.read_bytes() == before
+    cli(
+        "author",
+        "matrix",
+        draft,
+        "--name",
+        "outcome",
+        "--decision",
+        "choose",
+        "--feedback",
+        "feedback",
+        *flags,
+        *(["--reveal-outcome"] if reveal else []),
+    )
+    for i, (first, second, x, y) in enumerate(cells):
+        for person, action, peer, payoff in [
+            ("A", first, second, x),
+            ("B", second, first, y),
+        ]:
+            cli(
+                "author",
+                "case-answer",
+                draft,
+                "--case",
+                f"cell-{i}",
+                "--step",
+                "choose",
+                "--participant",
+                person,
+                "--answer",
+                f"action={action}",
+            )
+            cli(
+                "author",
+                "case-answer",
+                draft,
+                "--case",
+                f"cell-{i}",
+                "--step",
+                "feedback",
+                "--participant",
+                person,
+                "--answer",
+                "acknowledge=Continue",
+                "--expect-text",
+                f"Peer chose {peer}",
+                "--expect-payoff",
+                "outcome",
+                payoff,
+            )
+    receipt = cli("author", "rehearse", draft, "--output", tmp_path / "run")
+    assert len(receipt["data"]["rehearsals"]) == 4
+    from edsl.cli_commands.orchestration_author import compile_draft, load_draft
+    from edsl.workflows.live import LiveWorkflow
+
+    exp = compile_draft(load_draft(draft))
+    from edsl.workflows.matrix_presentation import matrix_presentation
+
+    assert bool(matrix_presentation(exp).get("feedback")) == reveal
+    with_run = LiveWorkflow(exp, tmp_path / "live")
+    try:
+        items = with_run.store.items(with_run.instance_id)
+        first = next(
+            i
+            for i in items
+            if i["step_name"] == "choose" and i["participant_id"] == "A"
+        )
+        with_run.submit("A", first["id"], {"action": "Opera"})
+        assert all(
+            i["status"] == "blocked"
+            for i in with_run.store.items(with_run.instance_id)
+            if i["step_name"] == "feedback"
+        )
+        second = next(
+            i
+            for i in with_run.store.items(with_run.instance_id)
+            if i["step_name"] == "choose" and i["participant_id"] == "B"
+        )
+        from edsl.workflows.store import SQLiteWorkflowStore
+
+        recorded = SQLiteWorkflowStore.read_recorded_item(
+            tmp_path / "live" / "workflow.sqlite", with_run.instance_id, "choose", "B"
+        )
+        assert (
+            recorded["survey"]["questions"][0]["question_text"] == "Choose privately."
+        )
+        with_run.submit("B", second["id"], {"action": "Football"})
+        for person in ["A", "B"]:
+            assert [i["step"] for i in with_run.snapshot(person)["items"]] == [
+                "feedback"
+            ]
+    finally:
+        with_run.close()

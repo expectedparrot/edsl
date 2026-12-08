@@ -616,12 +616,30 @@ def render_html(experiment):
             "<p>No workflow derived values are declared. State-machine commands or other declared mechanisms may still determine outcomes.</p>"
         )
     for d in experiment.workflow.derived_values:
+        from .expression_syntax import format_expression
+
+        formula_rows = "".join(
+            "<tr><th>"
+            + text(name)
+            + "</th><td><code>"
+            + text(format_expression(expression))
+            + "</code></td></tr>"
+            for name, expression in d.fields.items()
+            if expression.op != "payoff_matrix"
+        )
         parts.append(
             '<article class="card"><h3>'
             + text(d.name)
             + "</h3><p>Depends on: "
             + text(", ".join(sorted(d.dependencies)) or "No step dependencies")
             + "</p>"
+            + (
+                "<table><thead><tr><th>Field</th><th>Formula</th></tr></thead><tbody>"
+                + formula_rows
+                + "</tbody></table>"
+                if formula_rows
+                else ""
+            )
             + detail("Expression definitions", d.to_dict()["fields"])
             + "</article>"
         )
