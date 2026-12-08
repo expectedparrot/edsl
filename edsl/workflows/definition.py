@@ -1043,6 +1043,12 @@ class HumanWorkflow:
                 from .deadlines import deadline_config
 
                 deadline = deadline_config(step)
+                if deadline["on_expiry"] == "answer":
+                    from .structured import validate_text_requirements
+
+                    validate_text_requirements(
+                        step.survey, deadline["answers"], optional
+                    )
                 if (
                     deadline.get("anchor_step") is not None
                     and deadline["anchor_step"] not in ancestors[step.name]

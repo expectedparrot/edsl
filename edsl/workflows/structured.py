@@ -9,6 +9,25 @@ from typing import Any, Mapping, Sequence
 from edsl import QuestionBudget, QuestionMatrix, Survey
 
 
+def validate_text_requirements(survey, answers, optional_text_questions=()):
+    """Apply the workflow's serialized text policy before accepting an answer.
+
+    Free-text fields are required unless named in optional_text_questions, just
+    as in the browser. Do not strip whitespace or rewrite participant messages.
+    Question type/shape validation remains the delivery adapter's responsibility.
+    """
+    optional = set(optional_text_questions)
+    for question in survey.questions:
+        if (
+            question.question_type == "free_text"
+            and question.question_name not in optional
+            and answers.get(question.question_name) == ""
+        ):
+            raise ValueError(
+                f"{question.question_name}: enter text or declare the field optional."
+            )
+
+
 @dataclass(frozen=True)
 class AnswerKey:
     """Data-only practice checks, enforced before any answer/effect intent."""

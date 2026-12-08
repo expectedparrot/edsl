@@ -623,6 +623,15 @@ class LiveWorkflow:
                     return True
                 validating_answers = True
                 answers = validate_answers(survey, answers)
+                from .structured import validate_text_requirements
+
+                validate_text_requirements(
+                    survey,
+                    answers,
+                    self.experiment.workflow.step(item["step_name"]).metadata.get(
+                        "optional_text_questions", ()
+                    ),
+                )
                 validating_answers = False
                 self.coordinator.submit(
                     item["id"],

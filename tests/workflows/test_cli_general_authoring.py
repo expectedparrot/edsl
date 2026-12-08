@@ -1201,3 +1201,86 @@ def test_group_trait_assignment_filters_rehearsals_and_matrix_players(cli, tmp_p
         )
     result = cli("author", "rehearse", draft, "--output", tmp_path / "run")
     assert result["data"]["rehearsals"][0]["completed_items"] == 4
+
+
+def test_case_answer_rejects_empty_required_text_atomically(cli, tmp_path):
+    from edsl import QuestionFreeText
+
+    draft = tmp_path / "draft.json"
+    survey = tmp_path / "message.json"
+    QuestionFreeText(
+        question_name="message", question_text="Message."
+    ).to_survey().save(survey)
+    cli("author", "init", "--name", "Text", "--output", draft)
+    cli("author", "participant", draft, "--name", "P", "--instruction", "Reply.")
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "required",
+        "--participant",
+        "P",
+        "--survey",
+        survey,
+    )
+    before = draft.read_bytes()
+    result = cli(
+        "author",
+        "case-answer",
+        draft,
+        "--case",
+        "blank",
+        "--step",
+        "required",
+        "--participant",
+        "P",
+        "--answer",
+        "message=",
+        ok=False,
+    )
+    assert "enter text" in result["error"]["message"]
+    assert draft.read_bytes() == before
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "optional",
+        "--participant",
+        "P",
+        "--survey",
+        survey,
+        "--optional-text",
+        "message",
+        "--after",
+        "required",
+    )
+    cli(
+        "author",
+        "case-answer",
+        draft,
+        "--case",
+        "blank",
+        "--step",
+        "required",
+        "--participant",
+        "P",
+        "--answer",
+        "message=Hello",
+    )
+    cli(
+        "author",
+        "case-answer",
+        draft,
+        "--case",
+        "blank",
+        "--step",
+        "optional",
+        "--participant",
+        "P",
+        "--answer",
+        "message=",
+    )
+    result = cli("author", "rehearse", draft, "--output", tmp_path / "run")
+    assert result["data"]["rehearsals"][0]["completed_items"] == 2

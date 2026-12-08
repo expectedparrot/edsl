@@ -1045,6 +1045,11 @@ class WorkflowCoordinator:
             raise ValueError(
                 "workflow is paused; explicitly resume before submitting work"
             )
+        from .structured import validate_text_requirements
+
+        validate_text_requirements(
+            step.survey, answers, step.metadata.get("optional_text_questions", ())
+        )
         for contract in contracts:
             contract.validate(answers)
         for question_name, (minimum, maximum) in step.answer_bounds.items():

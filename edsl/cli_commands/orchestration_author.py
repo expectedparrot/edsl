@@ -808,6 +808,11 @@ def register_author_commands(parent):
         from edsl.workflows.structured import structured_contract_from_dict
 
         values = validate_answers(survey, values)
+        from edsl.workflows.structured import validate_text_requirements
+
+        validate_text_requirements(
+            survey, values, row["metadata"].get("optional_text_questions", ())
+        )
         for raw_contract in row["metadata"].get("response_contracts", []):
             contract = structured_contract_from_dict(raw_contract)
             if hasattr(contract, "normalize"):
