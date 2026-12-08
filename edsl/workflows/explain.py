@@ -2,6 +2,8 @@
 
 from html import escape
 import json
+import textwrap
+from os.path import commonprefix
 
 from edsl._data_contracts import definition_fingerprint
 from .visibility import template_references, OWN, DYNAMIC
@@ -79,7 +81,8 @@ def explain_data(experiment):
     steps = []
     for step in workflow.steps:
         survey = step.survey.to_dict()
-        refs = sorted({reference(r) for r in template_references(survey)})
+        paths = list(template_references(survey))
+        refs = sorted({reference(r) for r in paths})
         steps.append(
             {
                 "name": step.name,
@@ -102,6 +105,24 @@ def explain_data(experiment):
                 ),
                 "questions": survey["questions"],
                 "references": refs,
+                "answer_inputs": sorted(
+                    {
+                        (r[2], r[3])
+                        for r in paths
+                        if len(r) >= 4
+                        and r[:2] == ("workflow", "answers")
+                        and all(isinstance(v, str) for v in r[2:4])
+                    }
+                ),
+                "value_inputs": sorted(
+                    {
+                        str(r[2]) + "." + str(r[3])
+                        for r in paths
+                        if len(r) >= 4
+                        and r[:2] == ("workflow", "derived")
+                        and all(isinstance(v, str) for v in r[2:4])
+                    }
+                ),
                 "history": [h.to_dict() for h in step.participant_history],
                 "reads": step.to_dict()["reads"],
                 "writes": step.to_dict()["writes"],
@@ -122,49 +143,212 @@ def explain_data(experiment):
     }
 
 
+def compact(value):
+    """Lossless, deterministic notation; unknown expressions remain literal."""
+    if isinstance(value, dict):
+        op, args, kw = value.get("op"), value.get("args", []), value.get("kwargs", {})
+        if (
+            op == "ref"
+            and not args
+            and set(kw) == {"namespace", "name"}
+            and set(value) <= {"op", "args", "kwargs"}
+        ):
+            return str(kw["namespace"]) + "." + str(kw["name"])
+        if op and set(value) <= {"op", "args", "kwargs"}:
+            return (
+                str(op)
+                + "("
+                + ", ".join(
+                    [compact(a) for a in args]
+                    + [str(k) + "=" + compact(v) for k, v in kw.items()]
+                )
+                + ")"
+            )
+    return json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
+
+
+def condition_text(condition, indices):
+    if condition is None:
+        return "—"
+    if condition.get("type") == "answer_equals":
+        source = condition.get("step_name", "?")
+        source = str(indices[source] + 1).zfill(2) if source in indices else source
+        return (
+            source
+            + "."
+            + str(condition.get("question_name", "?"))
+            + " = "
+            + compact(condition.get("equals"))
+        )
+    return compact(condition)
+
+
+def question_summary(step):
+    summaries = []
+    for q in step["questions"]:
+        name = q["question_name"]
+        if "question_options" in q:
+            options = q["question_options"]
+            answer = (
+                " / ".join(map(str, options))
+                if isinstance(options, list)
+                else str(options)
+            )
+        elif q["question_type"] == "numerical":
+            lo, hi = q.get("min_value"), q.get("max_value")
+            answer = (
+                str(lo if lo is not None else "−∞")
+                + "…"
+                + str(hi if hi is not None else "∞")
+            )
+        else:
+            answer = q["question_type"].replace("_", " ")
+        if name in step["metadata"].get("optional_text_questions", []):
+            answer += " (optional)"
+        summaries.append(name + ": " + answer)
+    return "; ".join(summaries) or "No questions"
+
+
 def graph(steps):
+    """A dependency diagram registered to a compact decision/state ledger.
+
+    Rows follow definition order, not elapsed time. Lanes represent exact
+    assignment sets; arrows alone encode dependencies (including fan-in).
+    """
     if not steps:
         return "<p>No steps are declared.</p>"
-    # Longest dependency depth preserves branching and fan-in. All nodes use
-    # generated IDs; experiment names are text, never DOM identifiers or code.
-    depth, layers, coords = {}, {}, {}
     index = {s["name"]: i for i, s in enumerate(steps)}
-    for step in steps:
-        level = max(
-            (depth[p] + 1 for p in step["after"] + step["settled_after"]), default=0
+    lanes = list(dict.fromkeys(tuple(s["assigned"]) for s in steps))
+    lane_width = 150 if len(lanes) <= 3 else 112
+    flow_width = 40 + max(2, len(lanes)) * lane_width
+    columns = [(flow_width + 12, 200), (flow_width + 222, 210), (flow_width + 442, 250)]
+    width = flow_width + 704
+    coords, rows = {}, []
+    lane_names = []
+    for lane in lanes:
+        prefix = commonprefix(lane) if len(lane) > 1 else ""
+        display = (
+            (prefix + "{" + ", ".join(n[len(prefix) :] for n in lane) + "}")
+            if prefix
+            else (", ".join(lane) or "Unassigned")
         )
-        depth[step["name"]] = level
-        layers.setdefault(level, []).append(step)
-    width = max(760, max(len(layer) for layer in layers.values()) * 280 + 40)
-    height = len(layers) * 100 + 40
-    for level, layer in layers.items():
-        for column, s in enumerate(layer):
-            coords[s["name"]] = (
-                (width - len(layer) * 280) / 2 + column * 280 + 10,
-                20 + level * 100,
-            )
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" role="img" aria-label="Workflow dependency diagram">',
-        '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#69848b"/></marker></defs>',
-    ]
-    for s in steps:
-        x, y = coords[s["name"]]
-        for kind in ("after", "settled_after"):
-            for parent in s[kind]:
-                px, py = coords[parent]
-                dash = ' stroke-dasharray="6 4"' if kind == "settled_after" else ""
-                parts.append(
-                    f'<path d="M {px+130} {py+64} C {px+130} {py+82}, {x+130} {y-18}, {x+130} {y}" fill="none" stroke="#69848b" stroke-width="2"{dash} marker-end="url(#arrow)"/>'
+        lines = textwrap.wrap(display, width=int((lane_width - 10) / 6))
+        lane_names.append(lines[:2] + (["… (select step)"] if len(lines) > 2 else []))
+    header_height = max(52, max(map(len, lane_names)) * 15 + 20)
+    y = header_height
+    for i, step in enumerate(steps):
+        state = (
+            "; ".join(
+                dict.fromkeys(
+                    (
+                        ("read " + str(o.get("target", "?")))
+                        if o.get("kind") == "read"
+                        else str(o.get("target", "?"))
+                        + "."
+                        + str(o.get("command", "?"))
+                        + "()"
+                    )
+                    for o in step["reads"] + step["writes"]
                 )
-    for s in steps:
-        x, y = coords[s["name"]]
-        i = index[s["name"]]
-        caption = ", ".join(s["assigned"]) or "No assigned participants"
-        title = s["name"]
-        short = title if len(title) <= 30 else title[:27] + "…"
-        caption = caption if len(caption) <= 36 else caption[:33] + "…"
+            )
+            or "—"
+        )
+        inputs = []
+        if step["condition"] is not None:
+            inputs.append("if " + condition_text(step["condition"], index))
+        if step["answer_inputs"]:
+            inputs.append(
+                "← "
+                + ", ".join(
+                    (f"{index[source]+1:02}" if source in index else source)
+                    + "."
+                    + question
+                    for source, question in step["answer_inputs"]
+                )
+            )
+        if step["history"]:
+            inputs.append(f"recall {len(step['history'])} own step(s)")
+        values = ", ".join(step["value_inputs"])
+        if values:
+            state = ((state + "; ") if state != "—" else "") + "use " + values
+        cells = [question_summary(step), "; ".join(inputs) or "—", state]
+        wrapped = [
+            textwrap.wrap(c, width=max(12, int(w / 6.3)))
+            for c, (_, w) in zip(cells, columns)
+        ]
+        node_lines = textwrap.wrap(step["name"], width=int((lane_width - 20) / 6.3))
+        # Full content is available in the linked inspector, including very long
+        # conditions/options. The overview explicitly marks abridged cells.
+        wrapped = [
+            lines[:2] + (["… (select step)"] if len(lines) > 2 else [])
+            for lines in wrapped
+        ]
+        node_lines = node_lines[:2] + (["…"] if len(node_lines) > 2 else [])
+        height = max(34, max(len(lines) for lines in wrapped + [node_lines]) * 15 + 12)
+        x = 40 + lanes.index(tuple(step["assigned"])) * lane_width
+        coords[step["name"]] = (x, y, height)
+        rows.append((step, wrapped, node_lines, y, height))
+        y += height + 8
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{y+4}" viewBox="0 0 {width} {y+4}" role="img" aria-label="Workflow dependency diagram: assignment lanes, choices, conditions and state operations">',
+        '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10" fill="#52616b"/></marker></defs>',
+    ]
+
+    def label(x, y, lines, cls="diagram-text"):
+        return (
+            f'<text x="{x}" y="{y}" class="{cls}">'
+            + "".join(
+                f'<tspan x="{x}" dy="{0 if n == 0 else 15}">{text(line)}</tspan>'
+                for n, line in enumerate(lines)
+            )
+            + "</text>"
+        )
+
+    for n, lane in enumerate(lanes):
+        x = 40 + n * lane_width
+        full = ", ".join(lane) or "Unassigned"
         parts.append(
-            f'<a href="#step-{i}" class="flow-link" data-step="step-{i}"><title>{text(title)}: {text(", ".join(s["assigned"]))}</title><rect x="{x}" y="{y}" width="260" height="64" rx="9" fill="{ "#fff4df" if s["condition"] else "#e9f4f1"}" stroke="#82aaa5"/><text x="{x+12}" y="{y+25}" font-size="14" font-weight="650">{text(short)}</text><text x="{x+12}" y="{y+46}" font-size="12">{text(caption)}</text></a>'
+            f"<g><title>{text(full)}</title>"
+            + label(x + 5, 18, lane_names[n], "lane-label")
+            + "</g>"
+        )
+        parts.append(
+            f'<line class="lane-rule" x1="{x+lane_width/2}" y1="{header_height-5}" x2="{x+lane_width/2}" y2="{y}"/>'
+        )
+    for (x, _), title in zip(
+        columns, ["RESPONSE", "CONDITION / INPUTS", "STATE / CALCULATIONS"]
+    ):
+        parts.append(label(x, 18, [title], "column-label"))
+    for i, (step, cells, node_lines, row_y, height) in enumerate(rows):
+        parts.append(
+            f'<line class="row-rule" x1="0" y1="{row_y+height+5}" x2="{width}" y2="{row_y+height+5}"/>'
+        )
+        parts.append(label(2, row_y + 22, [f"{i+1:02}"], "row-number"))
+        for (x, _), lines in zip(columns, cells):
+            parts.append(label(x, row_y + 20, lines))
+    # Edges precede nodes so arrow crossings never obscure a step label.
+    for step in steps:
+        x, top, height = coords[step["name"]]
+        for kind in ("after", "settled_after"):
+            for parent in step[kind]:
+                px, py, ph = coords[parent]
+                start, end = px + lane_width / 2, x + lane_width / 2
+                if index[step["name"]] - index[parent] > 1:
+                    # Route long links in the lane margin, clear of intervening nodes.
+                    side = px + 3
+                    d = f"M {start} {py+ph-5} L {start} {py+ph+2} L {side} {py+ph+2} L {side} {top-5} L {end} {top-5} L {end} {top+5}"
+                else:
+                    mid = (py + ph - 5 + top + 5) / 2
+                    d = f"M {start} {py+ph-5} C {start} {mid}, {end} {mid}, {end} {top+5}"
+                parts.append(
+                    f'<path class="dependency {kind}" data-from="step-{index[parent]}" data-to="step-{index[step["name"]]}" d="{d}" marker-end="url(#arrow)"><title>{text(parent)} → {text(step["name"])} ({kind})</title></path>'
+                )
+    for i, (step, cells, node_lines, row_y, height) in enumerate(rows):
+        x, _, _ = coords[step["name"]]
+        parts.append(
+            f'<a href="#step-{i}" class="flow-link" data-step="step-{i}" aria-label="Inspect step {i+1}: {text(step["name"])}"><title>{text(step["name"])}</title><rect class="node" x="{x+8}" y="{row_y+5}" width="{lane_width-16}" height="{height-10}"/>'
+            + label(x + 14, row_y + 20, node_lines, "node-label")
+            + "</a>"
         )
     return "".join(parts) + "</svg>"
 
@@ -223,51 +407,43 @@ def render_html(experiment):
     data = explain_data(experiment)
     parts = [
         HEAD,
-        '<header><p class="eyebrow">EDSL · Experiment walkthrough</p><h1>'
+        "<header><h1>"
         + text(data["name"])
-        + "</h1>",
-        '<p class="lead">Who acts, what they see, what changes, and what happens next.</p>',
-        "<p>This report describes the saved definition. It does not execute the experiment, predict participant choices, or show completed run data.</p></header>",
-        '<nav><a href="#participants">Participants</a><a href="#flow">Flow</a><a href="#steps">Steps</a><a href="#outcomes">Derived values</a><a href="#state">Shared state</a></nav>',
-        '<section class="metrics">',
+        + '</h1><p class="document-meta">Experiment definition · '
+        + str(len(data["participants"]))
+        + " participants · "
+        + str(len(data["steps"]))
+        + " steps · "
+        + str(len(data["derived"]))
+        + " derived values · "
+        + str(len(data["states"]))
+        + " state maps"
+        + '</p></header><nav><a href="#flow">Workflow map</a><a href="#steps">Step details</a><a href="#participants">Participants</a><a href="#outcomes">Scoring</a><a href="#state">State rules</a></nav>',
     ]
-    for n, label in [
-        (len(data["participants"]), "participants"),
-        (len(data["steps"]), "defined steps"),
-        (len(data["derived"]), "derived values"),
-        (len(data["states"]), "state maps"),
-    ]:
-        parts.append(f"<div><strong>{n}</strong><span>{label}</span></div>")
+    constants = []
+    for state in data["states"]:
+        for name, machine in state.get("definition", {}).get("machines", {}).items():
+            values = machine.get("constants", {})
+            if values:
+                constants.append(
+                    "<span><b>"
+                    + text(name)
+                    + "</b> "
+                    + " · ".join(
+                        text(k) + " = <code>" + text(compact(v)) + "</code>"
+                        for k, v in values.items()
+                    )
+                    + "</span>"
+                )
+    if constants:
+        parts.append('<div class="constants">' + "<br>".join(constants) + "</div>")
     parts.append(
-        '</section><h2 id="participants">Participants and execution</h2><div class="cards">'
-    )
-    for p in data["participants"]:
-        executor = p["executor"]
-        options = executor["options"]
-        kind = executor["kind"]
-        label = kind
-        if kind == "llm":
-            label += (
-                " · "
-                + str(options.get("service", "unspecified service"))
-                + " / "
-                + str(options.get("model", "unspecified model"))
-            )
-        parts.append(
-            '<article class="card"><h3>'
-            + text(p["name"])
-            + "</h3><p>"
-            + text(label)
-            + "</p>"
-            + detail("Traits", p["traits"])
-            + '<details><summary>Participant instruction</summary><p class="verbatim">'
-            + text(p["instruction"])
-            + "</p></details></article>"
-        )
-    parts.append(
-        '</div><h2 id="flow">Workflow map</h2><p>Click a step to open its details. Solid arrows wait for successful completion; dashed arrows wait for settlement (including a skipped branch). Amber nodes have conditions. The map shows declared dependencies, not an observed execution path.</p><div class="flow">'
+        '<section id="flow"><h2>Workflow map</h2><p class="legend"><span>→ completed</span> <span>⇢ settled, including skipped</span> <span>Columns group identical assignments. Select a node to inspect.</span></p>'
+        + '<div class="flow">'
         + graph(data["steps"])
         + "</div>"
+        + '<p class="map-note">Arrows are prerequisites, not observed choices. Rows follow definition order; unconnected steps may run concurrently. A false condition skips a step; skipped prerequisites can propagate skips to later steps.</p></section>'
+        + '<aside id="inspector" hidden role="dialog" aria-modal="false" aria-labelledby="inspect-title"><div class="inspector-heading"><h2 id="inspect-title"></h2><button id="close-inspector" aria-label="Close step inspector">×</button></div><div id="inspect-body"></div></aside>'
     )
     if data["repeats"] or data["pause_rules"]:
         parts.append(
@@ -275,7 +451,7 @@ def render_html(experiment):
             + detail("Workflow pause rules", data["pause_rules"])
         )
     parts.append(
-        '<h2 id="steps">Step walkthrough</h2><div class="controls"><label>Find a step <input id="search" type="search" placeholder="Name, participant, question…"></label><button id="expand" type="button">Expand all steps</button><button id="collapse" type="button">Collapse all steps</button></div><p id="match-count" role="status"></p>'
+        '<h2 id="steps">Step walkthrough</h2><p class="muted">Questions below are templates; values and survey routing resolve at runtime. Output access describes permissions, not what has been shown.</p><div class="controls"><label>Find a step <input id="search" type="search" placeholder="Name, participant, question…"></label><button id="expand" type="button">Expand all steps</button><button id="collapse" type="button">Collapse all steps</button></div><p id="match-count" role="status"></p>'
     )
     for i, s in enumerate(data["steps"]):
         parts.append(
@@ -290,6 +466,8 @@ def render_html(experiment):
             ("After completion", "after"),
             ("After settlement", "settled_after"),
         ]:
+            if not s[key]:
+                continue
             parts.append(
                 "<dt>"
                 + label
@@ -300,9 +478,9 @@ def render_html(experiment):
         completion = s["completion"]
         desc = (
             (
-                "The assigned participant must complete this step."
+                "Assigned participant completes."
                 if len(s["assigned"]) == 1
-                else f"All {len(s['assigned'])} assigned participants must complete this step."
+                else f"All {len(s['assigned'])} assigned participants complete."
             )
             if completion["type"] == "all_assigned"
             else "Completion policy: " + completion["type"] + " (definition below)."
@@ -312,7 +490,14 @@ def render_html(experiment):
             parts.append(detail("Completion policy", completion))
         if s["condition"]:
             parts.append(
-                "<p>Availability is conditional; satisfying dependencies alone is not sufficient.</p>"
+                "<p><b>Only if:</b> <code>"
+                + text(
+                    condition_text(
+                        s["condition"],
+                        {v["name"]: n for n, v in enumerate(data["steps"])},
+                    )
+                )
+                + "</code></p>"
                 + detail("Condition", s["condition"])
             )
         for key, label in [
@@ -322,9 +507,7 @@ def render_html(experiment):
         ]:
             if key in s["metadata"]:
                 parts.append(detail(label, s["metadata"][key]))
-        parts.append(
-            '<h3>Questions and choices</h3><p class="muted">Question templates are filled at runtime. Survey routing can skip questions; this list is not a prediction of answers or a rendered model prompt.</p>'
-        )
+        parts.append("<h3>Questions and choices</h3>")
         optional = s["metadata"].get("optional_text_questions", [])
         for q in s["questions"]:
             label = (
@@ -347,9 +530,7 @@ def render_html(experiment):
                     + "</p>"
                 )
             parts.append(detail("Complete question definition", q) + "</article>")
-        parts.append(
-            "<h3>Information available to this step</h3><p><b>Statically identifiable references:</b></p>"
-        )
+        parts.append("<h3>Inputs referenced in question templates</h3>")
         parts.append(
             "<ul>"
             + "".join("<li>" + text(r) + "</li>" for r in s["references"])
@@ -358,10 +539,7 @@ def render_html(experiment):
             else "<p>No template references were detected.</p>"
         )
         parts.append(
-            '<p class="muted">Dynamic references are marked rather than guessed. Permissions do not imply that an output has already been produced or displayed.</p>'
-        )
-        parts.append(
-            "<p><b>Who may access this step’s outputs:</b> "
+            "<p><b>Output access:</b> "
             + text(", ".join(s["output_access"]) or "No participants selected")
             + "</p>"
         )
@@ -377,9 +555,7 @@ def render_html(experiment):
                 + "</ul>"
             )
         else:
-            parts.append(
-                "<p>No explicit participant-history selections for this step. Other input references above can still supply earlier information.</p>"
-            )
+            parts.append("<p><b>Explicit own-history selections:</b> none.</p>")
         parts.append("<h3>State reads and writes</h3>")
         if s["reads"] or s["writes"]:
             parts.append(
@@ -395,9 +571,7 @@ def render_html(experiment):
                 + detail("Write declarations", s["writes"])
             )
         else:
-            parts.append(
-                "<p>No shared-state reads or writes declared on this step.</p>"
-            )
+            parts.append("<p>No shared-state operations.</p>")
         parts.append(
             detail("Presentation and other step metadata", s["metadata"])
             + detail(
@@ -407,8 +581,35 @@ def render_html(experiment):
             + "</div></details>"
         )
     parts.append(
-        '<h2 id="outcomes">Derived values and scoring</h2><p>These expressions calculate values from workflow evidence. They are separate from participant answers. Recognized two-player payoff matrices appear as tables; all other expressions retain their complete definitions below.</p>'
-        + payoff_tables(experiment)
+        '<h2 id="participants">Participants and execution</h2><table class="roster"><thead><tr><th>Participant</th><th>Executor</th><th>Traits / instruction</th></tr></thead><tbody>'
+    )
+    for p in data["participants"]:
+        executor = p["executor"]
+        options = executor["options"]
+        label = executor["kind"]
+        if label == "llm":
+            label += (
+                " · "
+                + str(options.get("service", "unspecified service"))
+                + " / "
+                + str(options.get("model", "unspecified model"))
+            )
+        parts.append(
+            "<tr><th>"
+            + text(p["name"])
+            + "</th><td>"
+            + text(label)
+            + "</td><td>"
+            + text(", ".join(str(k) + "=" + str(v) for k, v in p["traits"].items()))
+            + "<details><summary>Instruction and executor settings</summary><p>"
+            + text(p["instruction"])
+            + "</p>"
+            + literal(executor)
+            + "</details></td></tr>"
+        )
+    parts.append("</tbody></table>")
+    parts.append(
+        '<h2 id="outcomes">Derived values and scoring</h2>' + payoff_tables(experiment)
     )
     if not data["derived"]:
         parts.append(
@@ -453,6 +654,30 @@ def render_html(experiment):
                 + text(", ".join(machine.get("commands", {})) or "None")
                 + "</p>"
             )
+            parts.append(
+                '<details class="machine-rules"><summary>Command rules and effects</summary>'
+            )
+            for command, spec in machine.get("commands", {}).items():
+                parts.append(
+                    "<h4>"
+                    + text(name + "." + command)
+                    + "</h4><table><thead><tr><th>Operation</th><th>Target</th><th>Expression</th><th>When</th></tr></thead><tbody>"
+                )
+                for effect in spec.get("effects", []):
+                    parts.append(
+                        "<tr><td>"
+                        + text(effect.get("op", "?"))
+                        + "</td><td>"
+                        + text(effect.get("target", ""))
+                        + "</td><td><code>"
+                        + text(", ".join(compact(a) for a in effect.get("args", [])))
+                        + "</code></td><td><code>"
+                        + text(compact(effect.get("options", {}).get("when", True)))
+                        + "</code></td></tr>"
+                    )
+                parts.append("</tbody></table>")
+                parts.append(detail("Complete command: " + command, spec))
+            parts.append("</details>")
         parts.append("</article>")
         parts.append(
             detail("State map: " + str(state.get("state_id", "unnamed")), state)
@@ -465,7 +690,7 @@ def render_html(experiment):
         )
     )
     parts.append(
-        "<footer><p>Generated deterministically from a validated WorkflowExperiment. No model calls or participant submissions were made. This is an experimenter view of the full definition, not a participant-specific view.</p><p>Definition fingerprint: <code>"
+        "<footer><p>Saved definition · No model calls or participant submissions · Full experimenter view. This report shows declared structure, not run results.</p><p>Definition fingerprint: <code>"
         + text(data["fingerprint"])
         + "</code></p></footer>"
         + SCRIPT
@@ -474,8 +699,8 @@ def render_html(experiment):
     return "".join(parts)
 
 
-HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EDSL experiment walkthrough</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f5f7f6;color:#18313d;font:16px/1.6 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:48px 24px}h1{font-size:clamp(30px,5vw,48px);line-height:1.15;letter-spacing:-.03em}h2{font-size:27px;margin:38px 0 16px}h3{font-size:19px}h4{font-size:16px;margin:8px 0}.eyebrow{font-size:12px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#11686b}.lead{font-size:22px}header{max-width:880px}a{color:#0d6466}nav{display:flex;gap:18px;flex-wrap:wrap;margin:24px 0}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metrics div,.card{background:white;border:1px solid #d2e0df;border-radius:10px;padding:18px}.metrics strong{font-size:30px;display:block}.metrics span,.muted{color:#567078}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.card{margin-bottom:14px;min-width:0}.card h3{margin-top:0}details{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:650;padding:10px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f5;padding:14px;border-radius:6px;font:13px/1.5 ui-monospace,monospace;max-height:420px;overflow:auto}.source{font-size:14px}.flow{max-height:440px;overflow:auto;border:1px solid #cddcda;border-radius:10px;background:white;padding:8px}.flow svg{display:block;font-family:system-ui,sans-serif}.flow a:hover rect,.flow a:focus rect{stroke:#093f44;stroke-width:3}.step{margin:12px 0;border:1px solid #cbdcda;border-radius:10px;background:white}.step>summary{padding:16px}.step[open]>summary{background:#eaf3f1}.step-body{padding:0 22px 20px}.number{display:inline-block;color:#11686b;font-weight:750;min-width:28px}.step summary .muted{font-size:13px;font-weight:400;margin-left:10px}dl{display:grid;grid-template-columns:180px 1fr;gap:8px}dt{font-weight:650}dd{margin:0}.question{border-left:3px solid #8db7ad;padding:8px 16px;margin:16px 0;background:#f7faf9}.verbatim{white-space:pre-wrap;overflow-wrap:anywhere}.controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap}input,button{font:inherit;padding:9px 12px;border:1px solid #9eb8b8;border-radius:6px;background:white;color:#18313d}label input{display:block}button{cursor:pointer}button:hover{background:#eaf3f1}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #d2e0df;padding:12px;text-align:center;overflow-wrap:anywhere}footer{border-top:1px solid #cbdcda;margin-top:40px;padding-top:20px;font-size:13px;color:#567078}code{overflow-wrap:anywhere}[hidden]{display:none!important}@media(max-width:600px){main{padding:24px 14px}.metrics{grid-template-columns:1fr 1fr}.cards{grid-template-columns:1fr}dl{grid-template-columns:1fr}.step-body{padding:0 14px 16px}dd{margin-bottom:8px}.controls>*{max-width:100%}input{max-width:100%}}@media print{.controls{display:none}.flow,pre{max-height:none}body{background:white}}
+HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Experiment definition</title><style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#242b30;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1600px;margin:auto;padding:22px 28px}h1{font-size:23px;line-height:1.25;font-weight:600;letter-spacing:-.025em;margin:0 0 5px}h2{font-size:16px;font-weight:650;margin:24px 0 8px}h3{font-size:14px;margin:15px 0 5px}h4{font-size:13px;margin:6px 0}p{margin:6px 0}a{color:#225f7b;text-underline-offset:3px}.document-meta,.muted,.map-note{color:#657078}.document-meta{font-size:12px}nav{display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:8px 0;border-bottom:1px solid #bfc6ca}nav a{text-decoration:none}.constants{font-size:12px;padding:9px 0;border-bottom:1px solid #e3e6e8}.constants b{margin-right:12px}#flow h2{margin-top:14px}.legend{display:flex;gap:20px;flex-wrap:wrap;font-size:11px;color:#59636a;margin-bottom:10px}.map-note{font-size:11px;max-width:1100px;margin-top:8px}.flow{overflow:auto;width:100%;border-bottom:1px solid #bfc6ca}.flow svg{display:block;max-width:100%;height:auto;min-width:1000px;font-family:inherit}.lane-rule{stroke:#e1e5e8;stroke-dasharray:2 4}.row-rule{stroke:#edf0f1}.dependency{fill:none;stroke:#52616b;stroke-width:1.3}.dependency.settled_after{stroke-dasharray:4 3}.dependency.active{stroke:#006b91;stroke-width:2.5}.node{fill:#fff;stroke:#8b969d;stroke-width:1}.flow-link:hover .node,.flow-link:focus .node,.flow-link.selected .node{fill:#eef6f8;stroke:#006b91;stroke-width:2}.diagram-text{font-size:12px;fill:#364149}.node-label{font-size:11px;fill:#213d4b;font-weight:550}.row-number{font-size:11px;fill:#7e898f;font-variant-numeric:tabular-nums}.lane-label{font-size:11px;fill:#242b30;font-weight:600}.column-label{font-size:10px;letter-spacing:.6px;fill:#657078}.step{border-top:1px solid #d9dfe2;scroll-margin-top:20px}.step:last-of-type{border-bottom:1px solid #d9dfe2}.step>summary{padding:8px 4px}.step[open]>summary{background:#f3f6f7}.step-body{padding:4px 14px 16px;max-width:1100px}.number{font-variant-numeric:tabular-nums;display:inline-block;color:#657078;min-width:24px}.step summary .muted{font-size:12px;font-weight:400;margin-left:14px}details{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:550;padding:5px 0}.source{font-size:12px;color:#52616b}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f7f8;padding:10px;font:11px/1.5 ui-monospace,monospace;max-height:360px;overflow:auto}.card{border-top:1px solid #d9dfe2;padding:8px 0;min-width:0;margin:8px 0}.card h3{margin-top:0}dl{display:grid;grid-template-columns:150px 1fr;gap:4px}dt{font-weight:550}dd{margin:0}.question{border-left:2px solid #b2c3ca;padding:2px 12px;margin:10px 0}.verbatim{white-space:pre-wrap;overflow-wrap:anywhere}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}input,button{font:inherit;padding:5px 9px;border:1px solid #bcc6cb;border-radius:2px;background:white;color:#263e49}button{cursor:pointer}button:hover{background:#eef3f5}#match-count{font-size:11px;color:#657078}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border-bottom:1px solid #d9dfe2;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{font-weight:600}thead{background:#f6f7f8}.roster th:first-child{width:24%}.roster th:nth-child(2){width:25%}footer{border-top:1px solid #bfc6ca;margin-top:24px;padding-top:10px;font-size:11px;color:#657078}code{font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}#inspector{position:fixed;right:18px;top:18px;bottom:18px;width:min(510px,calc(100vw - 24px));overflow:auto;background:white;border:1px solid #8b969d;box-shadow:0 5px 25px #0002;z-index:10;padding:0 18px 18px}.inspector-heading{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:8px;background:white;border-bottom:1px solid #bfc6ca;padding:10px 0}.inspector-heading h2{margin:0;font-size:15px}#close-inspector{font-size:20px;border:0;line-height:1}#inspect-body .step-body{padding:0}#inspect-body dl{grid-template-columns:120px 1fr}[hidden]{display:none!important}@media(max-width:600px){main{padding:16px 12px}h1{font-size:21px}.legend{gap:5px 12px}.flow svg{max-width:none}dl{grid-template-columns:1fr}dd{margin-bottom:4px}.controls>*{max-width:100%}input{max-width:100%}.step summary .muted{display:block;margin-left:24px}nav{gap:12px}.roster{table-layout:auto}.roster th:first-child,.roster th:nth-child(2){width:auto}}@media print{.controls,#inspector{display:none}.flow,pre{max-height:none;overflow:visible}.flow svg{min-width:0}main{padding:0}details.step{break-inside:avoid}}
 </style></head><body><main>"""
 
 SCRIPT = """<script>
@@ -484,5 +709,16 @@ function filter(){const term=search.value.toLowerCase();let n=0;for(const step o
 search.addEventListener('input',filter);filter();
 document.querySelector('#expand').onclick=()=>steps.filter(s=>!s.hidden).forEach(s=>s.open=true);
 document.querySelector('#collapse').onclick=()=>steps.forEach(s=>s.open=false);
-for(const link of document.querySelectorAll('.flow-link'))link.addEventListener('click',()=>{search.value='';filter();const step=document.getElementById(link.dataset.step);step.open=true;requestAnimationFrame(()=>step.scrollIntoView({block:'start',behavior:'smooth'}));});
+const inspector=document.querySelector('#inspector');let lastLink;
+function closeInspector(){inspector.hidden=true;if(lastLink)lastLink.focus();}
+document.querySelector('#close-inspector').onclick=closeInspector;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!inspector.hidden)closeInspector();});
+for(const link of document.querySelectorAll('.flow-link'))link.addEventListener('click',e=>{
+ e.preventDefault();search.value='';filter();const step=document.getElementById(link.dataset.step);step.open=true;
+ document.querySelectorAll('.flow-link').forEach(a=>a.classList.toggle('selected',a===link));
+ document.querySelectorAll('.dependency').forEach(p=>p.classList.toggle('active',p.dataset.from===link.dataset.step||p.dataset.to===link.dataset.step));
+ document.querySelector('#inspect-title').textContent=step.querySelector('summary').textContent;
+ document.querySelector('#inspect-body').replaceChildren(step.querySelector('.step-body').cloneNode(true));
+ inspector.hidden=false;lastLink=link;document.querySelector('#close-inspector').focus();
+});
 </script>"""

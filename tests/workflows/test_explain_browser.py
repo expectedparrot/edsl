@@ -40,8 +40,24 @@ def test_offline_report_navigation(tmp_path, kind, width):
         )
         page.goto(path.as_uri())
         assert page.locator(".step").count() == len(exp.workflow.steps)
+        # The mechanism is visible on the opening screen, before any detail.
+        assert page.locator(".flow").bounding_box()["y"] < 320
+        assert page.locator(".flow-link").count() == len(exp.workflow.steps)
+        assert page.locator(".dependency").count() == sum(
+            len(s.after) + len(s.settled_after) for s in exp.workflow.steps
+        )
+        if kind == "branching":
+            assert '02.decision = "Reject"' in page.locator(".flow").inner_text()
+            assert page.locator(".dependency.settled_after").count() == 2
+        page.screenshot(path=str(tmp_path / "overview.png"))
         page.locator(".flow-link").first.click()
         assert page.locator("#step-0").evaluate("e=>e.open")
+        pw.expect(page.locator("#inspector")).to_be_visible()
+        assert page.locator("#inspect-body .question").count() > 0
+        assert page.locator(".dependency.active").count() > 0
+        page.screenshot(path=str(tmp_path / "inspector.png"))
+        page.keyboard.press("Escape")
+        pw.expect(page.locator("#inspector")).to_be_hidden()
         page.locator("#search").fill("no-such-step-123456")
         pw.expect(page.locator("#match-count")).to_have_text(
             f"0 of {len(exp.workflow.steps)} steps"

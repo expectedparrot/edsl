@@ -1011,9 +1011,14 @@ ep orchestration explain --file experiment.json --output walkthrough.html --open
 
 This general command reads any validated `WorkflowExperiment`, regardless of its
 template or authoring method. It writes a self-contained HTML report with a
-clickable dependency diagram, participant/executor assignments, searchable and
-expandable steps, question templates, information references, output permissions,
-history selections, conditions, deadlines, shared-state operations, and derived
+dependency diagram with lanes for each distinct participant assignment. Aligned
+columns show responses, conditional gates, answer inputs, and state operations;
+solid and dashed arrows distinguish completion from settlement dependencies.
+Selecting a node highlights its immediate links and opens a detail inspector
+without leaving the diagram. The report also includes participant/executor
+assignments, searchable and expandable steps, question templates, information
+references, output permissions, history selections, conditions, deadlines,
+shared-state operations, and derived
 values. Known two-player matrices additionally render as payoff tables.
 
 The report is generated deterministically without launching a run or making model
