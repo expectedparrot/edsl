@@ -1,0 +1,532 @@
+"""Incremental, data-only authoring of portable workflow experiments."""
+
+from functools import wraps
+import json
+import math
+from pathlib import Path
+import re
+
+import click
+from filelock import FileLock
+from edsl.cli_shared import error, output, EXIT_VALIDATION, read_json_file
+
+
+def load_draft(path):
+    data = read_json_file(str(path))
+    if data.get("type") != "workflow_experiment_draft" or data.get("version") != 1:
+        raise ValueError(
+            "Expected an authoring draft created with ep orchestration author init"
+        )
+    return data
+
+
+def save(data, path):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def named(rows, name):
+    matches = [r for r in rows if r["name"] == name]
+    if len(matches) != 1:
+        raise ValueError(f"Unknown or ambiguous name: {name}")
+    return matches[0]
+
+
+def add(rows, record):
+    if any(r["name"] == record["name"] for r in rows):
+        raise ValueError(f"Name already exists: {record['name']}")
+    rows.append(record)
+
+
+def edit(fn):
+    @wraps(fn)
+    def invoke(draft, **kwargs):
+        try:
+            with FileLock(str(draft) + ".lock", timeout=30):
+                data = load_draft(draft)
+                fn(data, **kwargs)
+                save(data, draft)
+            output(
+                {
+                    "path": str(draft),
+                    "operation": fn.__name__,
+                    "runnable": False,
+                    "next_command": f"ep orchestration author build {draft} --output experiment.json",
+                }
+            )
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+
+    return click.argument("draft", type=click.Path(exists=True, path_type=Path))(invoke)
+
+
+def ancestors(data, row):
+    result = set(row["after"])
+    for source in row["after"]:
+        result.update(ancestors(data, named(data["steps"], source)))
+    return result
+
+
+def compile_draft(data):
+    from edsl import Agent, Survey
+    from edsl.workflows.definition import (
+        HumanStep,
+        HumanWorkflow,
+        ParticipantSelector,
+        ParticipantHistory,
+        DerivedValue,
+        WorkflowExpression,
+    )
+    from edsl.workflows.execution import ExecutionPlan, ExecutorSpec
+    from edsl.workflows.experiment import WorkflowExperiment
+    from edsl.workflows.matrix_presentation import matrix_presentation
+
+    agents, plan = [], ExecutionPlan()
+    for p in data["participants"]:
+        traits = {"role": p["name"], "group": p["group"]}
+        agents.append(
+            Agent(name=p["name"], traits=traits, instruction=p["instruction"])
+        )
+        plan = plan.bind(
+            ParticipantSelector({"role": p["name"]}),
+            ExecutorSpec(p["executor"]["kind"], p["executor"]["options"]),
+        )
+    if not agents or not data["steps"]:
+        raise ValueError("Add participants and steps before building")
+    steps = []
+    for row in data["steps"]:
+        from jinja2 import Environment, meta
+        from edsl.workflows.visibility import template_references
+
+        allowed = {"workflow", "participant", "shared_state"} | {
+            q["question_name"] for q in row["survey"]["questions"]
+        }
+        for q in row["survey"]["questions"]:
+            unknown = (
+                meta.find_undeclared_variables(Environment().parse(q["question_text"]))
+                - allowed
+            )
+            if unknown:
+                raise ValueError(
+                    f"Unbound question placeholders in {row['name']}: {sorted(unknown)}"
+                )
+        prior = ancestors(data, row)
+        for ref in template_references(row["survey"]):
+            if len(ref) >= 3 and ref[0] == "workflow":
+                if (
+                    ref[1] in {"answers", "outputs", "submissions"}
+                    and ref[2] not in prior
+                ):
+                    raise ValueError(
+                        f"Question references a step outside its dependencies: {ref[2]}"
+                    )
+                if ref[1] == "derived":
+                    matrix = named(data["matrices"], ref[2])
+                    if not {
+                        matrix["round"]["commit"],
+                        matrix["round"]["reply"],
+                    }.issubset(prior):
+                        raise ValueError(
+                            "Derived outcome is not yet available to this step"
+                        )
+        steps.append(
+            HumanStep(
+                name=row["name"],
+                survey=Survey.from_dict(row["survey"]),
+                assignee=ParticipantSelector(row["assignee"]),
+                after=tuple(row["after"]),
+                output_visibility=(
+                    ParticipantSelector({"group": row["visible_group"]}),
+                ),
+                metadata=row["metadata"],
+                participant_history=tuple(
+                    ParticipantHistory.from_dict(h) for h in row["history"]
+                ),
+            )
+        )
+    derived = [DerivedValue.from_dict(m["derived"]) for m in data["matrices"]]
+    metadata = {}
+    if data["matrices"]:
+        metadata["matrix_experience"] = {
+            "introduction": data["guide"],
+            "rounds": [m["round"] for m in data["matrices"]],
+        }
+    exp = WorkflowExperiment(
+        HumanWorkflow(data["name"], steps, derived_values=derived),
+        [],
+        agents,
+        plan,
+        metadata=metadata,
+    )
+    if data["matrices"]:
+        matrix_presentation(exp)  # Validate presentation, sources and visibility too.
+    return exp
+
+
+def register_author_commands(parent):
+    @parent.group("author")
+    def author():
+        """Build experiments incrementally; compile validated drafts before running."""
+
+    @author.command("init")
+    @click.option("--name", required=True)
+    @click.option("--output", "path", required=True, type=click.Path(path_type=Path))
+    def init(name, path):
+        try:
+            with FileLock(str(path) + ".lock", timeout=30):
+                if path.exists():
+                    raise ValueError("Choose a new draft path")
+                save(
+                    dict(
+                        type="workflow_experiment_draft",
+                        version=1,
+                        name=name,
+                        participants=[],
+                        steps=[],
+                        matrices=[],
+                        guide=[],
+                        cases=[],
+                    ),
+                    path,
+                )
+            output({"path": str(path), "runnable": False})
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+
+    @author.command("participant")
+    @click.option("--name", required=True)
+    @click.option("--group", default="group-1", show_default=True)
+    @click.option("--instruction", required=True)
+    @click.option("--model")
+    @click.option("--service")
+    @edit
+    def participant(data, name, group, instruction, model, service):
+        if not name.strip() or not group.strip() or bool(model) != bool(service):
+            raise ValueError(
+                "Use nonempty names/groups; supply both model and service for AI"
+            )
+        add(
+            data["participants"],
+            dict(
+                name=name,
+                group=group,
+                instruction=instruction,
+                executor={
+                    "kind": "llm" if model else "human",
+                    "options": {"model": model, "service": service} if model else {},
+                },
+            ),
+        )
+
+    @author.command("step")
+    @click.option("--name", required=True)
+    @click.option("--survey", required=True, type=click.Path(exists=True))
+    @click.option("--participant")
+    @click.option("--group")
+    @click.option("--after", multiple=True)
+    @click.option("--optional-text", multiple=True)
+    @click.option(
+        "--history",
+        multiple=True,
+        help="Earlier own step:question; repeat for more fields.",
+    )
+    @click.option("--title")
+    @edit
+    def step(
+        data, name, survey, participant, group, after, optional_text, history, title
+    ):
+        from .surveys import _load_survey
+
+        if bool(participant) == bool(group):
+            raise ValueError("Choose exactly one of --participant or --group")
+        if participant:
+            person = named(data["participants"], participant)
+            group = person["group"]
+            assignee = {"role": participant, "group": group}
+        else:
+            if not any(p["group"] == group for p in data["participants"]):
+                raise ValueError("Unknown group")
+            assignee = {"group": group}
+        for source in after:
+            named(data["steps"], source)
+        obj = _load_survey(survey)
+        for question in optional_text:
+            if not any(
+                q.question_name == question and q.question_type == "free_text"
+                for q in obj.questions
+            ):
+                raise ValueError("Optional fields must name free-text questions")
+        memories = {}
+        for item in history:
+            source, question = item.split(":", 1)
+            earlier = named(data["steps"], source)
+            if question not in [
+                q["question_name"] for q in earlier["survey"]["questions"]
+            ]:
+                raise ValueError("Unknown history question")
+            memories.setdefault(source, []).append(question)
+        metadata = {"optional_text_questions": list(optional_text)}
+        if title:
+            metadata["matrix_title"] = title
+        add(
+            data["steps"],
+            dict(
+                name=name,
+                survey=obj.to_dict(),
+                assignee=assignee,
+                visible_group=group,
+                after=list(after),
+                metadata=metadata,
+                history=[
+                    {"source_step": s, "questions": qs} for s, qs in memories.items()
+                ],
+            ),
+        )
+
+    @author.command("bind-answer")
+    @click.option("--step", required=True)
+    @click.option("--question", required=True)
+    @click.option(
+        "--placeholder",
+        required=True,
+        help="Bare name used as {{ name }} in the question.",
+    )
+    @click.option("--source", required=True)
+    @click.option("--source-question", required=True)
+    @click.option("--empty-text")
+    @edit
+    def bind_answer(
+        data, step, question, placeholder, source, source_question, empty_text
+    ):
+        from edsl import Survey
+
+        target = named(data["steps"], step)
+        earlier = named(data["steps"], source)
+        if source not in ancestors(data, target):
+            raise ValueError("Answer binding must reference a declared dependency")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", placeholder):
+            raise ValueError("Use a simple placeholder name")
+        if source_question not in [
+            q["question_name"] for q in earlier["survey"]["questions"]
+        ]:
+            raise ValueError("Unknown source question")
+        obj = Survey.from_dict(target["survey"])
+        q = next((q for q in obj.questions if q.question_name == question), None)
+        marker = "{{ " + placeholder + " }}"
+        if q is None or marker not in q.question_text:
+            raise ValueError(f"Question must contain {marker}")
+        expr = f"workflow.answers[{source!r}][{source_question!r}]"
+        if empty_text is not None:
+            expr += f" or {empty_text!r}"
+        q.question_text = q.question_text.replace(marker, "{{ " + expr + " }}")
+        target["survey"] = obj.to_dict()
+
+    @author.command("matrix-round")
+    @click.option("--name", required=True, help="Derived outcome name.")
+    @click.option("--commit", required=True)
+    @click.option("--reply", required=True)
+    @click.option("--feedback", required=True)
+    @click.option("--action", default="action")
+    @click.option("--message", default="message")
+    @click.option("--label", required=True)
+    @click.option(
+        "--cell",
+        type=(str, str, float, float),
+        multiple=True,
+        required=True,
+        help="First action, second action, first payoff, second payoff; repeat for all four cells.",
+    )
+    @edit
+    def matrix_round(data, name, commit, reply, feedback, action, message, label, cell):
+        from edsl.workflows.definition import WorkflowExpression as E, DerivedValue
+
+        first, second, result = [
+            named(data["steps"], s) for s in (commit, reply, feedback)
+        ]
+        if commit not in second["after"] or not {commit, reply}.issubset(
+            result["after"]
+        ):
+            raise ValueError("Declare commit → reply → feedback dependencies first")
+        first_role, second_role = first["assignee"].get("role"), second["assignee"].get(
+            "role"
+        )
+        if not first_role or not second_role or first_role >= second_role:
+            raise ValueError(
+                "Matrix player names must sort in commit, reply order (e.g. Player1, Player2)"
+            )
+        q = next(
+            (q for q in first["survey"]["questions"] if q["question_name"] == action),
+            {},
+        )
+        choices = q.get("question_options", [])
+        if len(choices) != 2 or not all(isinstance(v, str) for v in choices):
+            raise ValueError("Matrix rounds require two string actions")
+        codes = dict(zip(choices, "AB"))
+        matrix, explanations = {}, {}
+        for a, b, x, y in cell:
+            if (
+                a not in codes
+                or b not in codes
+                or not all(math.isfinite(v) for v in (x, y))
+            ):
+                raise ValueError("Cells require declared actions and finite payoffs")
+            key = codes[a] + codes[b]
+            if key in matrix:
+                raise ValueError("Duplicate matrix cell")
+            matrix[key] = [x, y]
+            explanations[key] = {
+                "title": f"{a} / {b}",
+                "text": f"Player 1 chose {a} and earns {x:g} points. Player 2 chose {b} and earns {y:g} points.",
+            }
+        if set(matrix) != {"AA", "AB", "BA", "BB"}:
+            raise ValueError("Supply all four matrix cells")
+        expr = E(
+            "payoff_matrix",
+            (
+                E(
+                    "add",
+                    (
+                        E("step_submissions", options={"step_name": commit}),
+                        E("step_submissions", options={"step_name": reply}),
+                    ),
+                ),
+            ),
+            {"question_name": action, "action_codes": codes, "matrix": matrix},
+        )
+        add(
+            data["matrices"],
+            dict(
+                name=name,
+                derived=DerivedValue(name, {"payoffs": expr}).to_dict(),
+                round={
+                    "commit": commit,
+                    "reply": reply,
+                    "feedback": feedback,
+                    "message": message,
+                },
+            ),
+        )
+        result["metadata"]["matrix_feedback"] = {
+            "decision_step": reply,
+            "question": "acknowledge",
+            "title": label,
+            "explanations": explanations,
+        }
+
+    @author.command("guide")
+    @click.option("--paragraph", multiple=True, required=True)
+    @edit
+    def guide(data, paragraph):
+        if any(not p.strip() for p in paragraph):
+            raise ValueError("Guide paragraphs cannot be blank")
+        data["guide"] = list(paragraph)
+
+    @author.command("case-answer")
+    @click.option("--case", required=True)
+    @click.option("--step", required=True)
+    @click.option("--participant", required=True)
+    @click.option(
+        "--answer", multiple=True, required=True, help="question=value (literal text)."
+    )
+    @click.option("--expect-text", multiple=True)
+    @click.option(
+        "--expect-payoff",
+        type=(str, float),
+        multiple=True,
+        help="Outcome name and this participant’s expected points.",
+    )
+    @edit
+    def case_answer(data, case, step, participant, answer, expect_text, expect_payoff):
+        from edsl import Survey
+
+        row = named(data["steps"], step)
+        named(data["participants"], participant)
+        values = {}
+        for pair in answer:
+            key, value = pair.split("=", 1)
+            if key in values:
+                raise ValueError("Duplicate answer")
+            values[key] = value
+        survey = Survey.from_dict(row["survey"])
+        if set(values) != set(survey.question_names):
+            raise ValueError("Supply exactly the survey question names")
+        for q in survey.questions:
+            q.response_model.model_validate({"answer": values[q.question_name]})
+        if not any(c["name"] == case for c in data["cases"]):
+            data["cases"].append(
+                dict(name=case, responses=[], checks=[], expected_derived={})
+            )
+        c = named(data["cases"], case)
+        if any(
+            r["step"] == step and r["participant"] == participant
+            for r in c["responses"]
+        ):
+            raise ValueError("Duplicate case response")
+        c["responses"].append(dict(step=step, participant=participant, answers=values))
+        c["checks"].append(
+            dict(step=step, participant=participant, contains=list(expect_text))
+        )
+        for outcome, value in expect_payoff:
+            named(data["matrices"], outcome)
+            if not math.isfinite(value):
+                raise ValueError("Expected payoff must be finite")
+            c["expected_derived"].setdefault(outcome, {"payoffs": {}})["payoffs"][
+                participant
+            ] = value
+
+    @author.command("build")
+    @click.argument("draft", type=click.Path(exists=True, path_type=Path))
+    @click.option("--output", "path", required=True, type=click.Path(path_type=Path))
+    def build(draft, path):
+        try:
+            if path.exists():
+                raise ValueError("Choose a new output path")
+            exp = compile_draft(load_draft(draft))
+            exp.save(path)
+            output(
+                {
+                    "path": str(path),
+                    "steps": len(exp.workflow.steps),
+                    "participants": len(exp.agents),
+                    "valid": True,
+                }
+            )
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+
+    @author.command("rehearse")
+    @click.argument("draft", type=click.Path(exists=True, path_type=Path))
+    @click.option("--output", "path", required=True, type=click.Path(path_type=Path))
+    def rehearse(draft, path):
+        try:
+            from edsl.workflows.templates import ExperimentTemplate, rehearse_template
+
+            data = load_draft(draft)
+            if path.exists() or not data["cases"]:
+                raise ValueError("Declare cases and choose a new output directory")
+            if any(
+                not re.fullmatch(r"[A-Za-z0-9_-]+", c["name"]) for c in data["cases"]
+            ):
+                raise ValueError(
+                    "Case names must contain only letters, digits, underscores or hyphens"
+                )
+            template = ExperimentTemplate(
+                dict(
+                    type="workflow_experiment_template",
+                    version=1,
+                    name=data["name"],
+                    description="CLI-authored experiment",
+                    family="Authored",
+                    parameters={},
+                    experiment=compile_draft(data).to_dict(),
+                    rehearsals=data["cases"],
+                )
+            )
+            receipts = [
+                rehearse_template(template, c["name"], path / c["name"])
+                for c in data["cases"]
+            ]
+            output({"rehearsals": receipts, "output_dir": str(path)})
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)

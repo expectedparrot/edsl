@@ -970,3 +970,35 @@ that the local browser may leave blank. It is validated against the step's surve
 other inputs remain required. Blank fields are submitted as empty strings, not
 omitted answers. The message-game template uses this declaration and displays
 “No message sent” when no message accompanies the committed choice.
+
+### Incremental CLI authoring
+
+`ep orchestration author` assembles a workflow draft without hand-writing its
+serialized surveys or expression trees. Use `init`, `participant`, and `step` to
+import saved Surveys and declare roles/dependencies. `bind-answer` replaces a
+named question placeholder with a reference to an earlier answer; `--empty-text`
+sets the display for an empty string. `step --history SOURCE:QUESTION` selects
+prior own work; repeat it to retain additional questions and rounds.
+
+`matrix-round` accepts four repeated `--cell ACTION1 ACTION2 PAYOFF1 PAYOFF2`
+options and commit/reply/feedback bindings. It creates a native payoff expression
+and data-only result/phase presentation. `guide --paragraph TEXT` supplies the
+introduction. `case-answer` records literal text replies and optional expected
+prompt text/payoffs. `build` validates the whole draft and writes a portable
+experiment; `rehearse` executes saved cases without model calls.
+
+Draft edits use a lock and atomic replacement, reject duplicate named records,
+and return JSON receipts with `runnable: false`. Drafts may temporarily have
+unbound placeholders or not-yet-declared derived outcomes. Build rejects those
+unresolved references, inaccessible outputs, and invalid presentation bindings.
+The existing validate, matrix-presentation, serve, and resume commands operate on
+the compiled experiment. Neither build nor rehearsal requires an LLM call.
+
+This initial authoring slice supports explicit participant roles/groups,
+all-assigned dependencies, text and choice rehearsal answers, and sequential
+two-player matrix presentation with an `acknowledge`/Continue feedback question.
+Player identifiers must sort in commit/reply order for the native matrix's
+payoff ordering (for example, Player1 and Player2). Repeat CLI steps in a shell
+loop for multiple rounds; this does not introduce another runtime loop language.
+Shared-state Machine authoring, general expression editing, and in-place replacement
+of named draft records are not exposed by these commands yet.
