@@ -472,6 +472,73 @@ def payoff_tables(experiment):
     return "".join(tables)
 
 
+def constants_summary(states):
+    """Show common settings once without hiding per-instance differences."""
+    groups = {}
+    for state in states:
+        for name, machine in state.get("definition", {}).get("machines", {}).items():
+            groups.setdefault(name, []).append(
+                (state.get("state_id", "unnamed"), machine.get("constants", {}))
+            )
+    sections = []
+    for name, instances in groups.items():
+        if not any(values for _, values in instances):
+            continue
+        first = instances[0][1]
+        shared = {
+            key: value
+            for key, value in first.items()
+            if all(
+                key in values
+                and json.dumps(values[key], sort_keys=True)
+                == json.dumps(value, sort_keys=True)
+                for _, values in instances
+            )
+        }
+        varying = list(
+            dict.fromkeys(
+                key for _, values in instances for key in values if key not in shared
+            )
+        )
+        summary = "<div><b>" + text(name) + "</b> "
+        if len(instances) > 1:
+            summary += str(len(instances)) + " instances · "
+        summary += (
+            " · ".join(
+                text(key) + " = <code>" + text(compact(value)) + "</code>"
+                for key, value in shared.items()
+            )
+            or "No common constants"
+        )
+        if varying:
+            summary += (
+                '<details class="constant-variants"><summary>Values varying by instance: '
+                + text(", ".join(varying))
+                + "</summary><table>"
+                '<thead><tr><th scope="col">State map</th><th scope="col">Values</th></tr></thead><tbody>'
+                + "".join(
+                    '<tr><th scope="row">'
+                    + text(state_id)
+                    + "</th><td>"
+                    + " · ".join(
+                        text(key)
+                        + " = "
+                        + (
+                            "<code>" + text(compact(values[key])) + "</code>"
+                            if key in values
+                            else '<span class="muted">Not declared</span>'
+                        )
+                        for key in varying
+                    )
+                    + "</td></tr>"
+                    for state_id, values in instances
+                )
+                + "</tbody></table></details>"
+            )
+        sections.append(summary + "</div>")
+    return '<div class="constants">' + "".join(sections) + "</div>" if sections else ""
+
+
 def render_html(experiment):
     data = explain_data(experiment)
     parts = [
@@ -489,23 +556,7 @@ def render_html(experiment):
         + " state maps"
         + '</p></header><nav><a href="#flow">Workflow map</a><a href="#steps">Step details</a><a href="#participants">Participants</a><a href="#outcomes">Scoring</a><a href="#state">State rules</a></nav>',
     ]
-    constants = []
-    for state in data["states"]:
-        for name, machine in state.get("definition", {}).get("machines", {}).items():
-            values = machine.get("constants", {})
-            if values:
-                constants.append(
-                    "<span><b>"
-                    + text(name)
-                    + "</b> "
-                    + " · ".join(
-                        text(k) + " = <code>" + text(compact(v)) + "</code>"
-                        for k, v in values.items()
-                    )
-                    + "</span>"
-                )
-    if constants:
-        parts.append('<div class="constants">' + "<br>".join(constants) + "</div>")
+    parts.append(constants_summary(data["states"]))
     parts.append(
         '<section id="flow"><h2>Workflow map</h2><p class="legend"><span>→ completed</span> <span>⇢ settled, including skipped</span> <span>Columns group identical assignments. Select a node to inspect.</span></p>'
         + '<div class="flow">'

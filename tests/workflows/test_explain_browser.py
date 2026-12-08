@@ -12,7 +12,16 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize(
-    "kind", ["matrix", "stateful", "branching", "bounds", "choice-table", "wide-table"]
+    "kind",
+    [
+        "matrix",
+        "stateful",
+        "branching",
+        "bounds",
+        "choice-table",
+        "wide-table",
+        "repeated-state",
+    ],
 )
 @pytest.mark.parametrize("width", [1280, 390])
 def test_offline_report_navigation(tmp_path, kind, width):
@@ -27,8 +36,9 @@ def test_offline_report_navigation(tmp_path, kind, width):
                 "bounds": "trust",
                 "choice-table": "risk-mpl",
                 "wide-table": "multi-unit-auction",
+                "repeated-state": "belief-elicitation",
             }[kind]
-        ).expand()
+        ).expand({"groups": 2, "rounds": 3} if kind == "repeated-state" else {})
     )
     path = tmp_path / "report.html"
     path.write_text(render_html(exp))
@@ -65,6 +75,18 @@ def test_offline_report_navigation(tmp_path, kind, width):
             pw.expect(page.locator("#inspect-body")).to_contain_text("Runtime bounds:")
             page.screenshot(path=str(tmp_path / "bounds-inspector.png"))
             page.keyboard.press("Escape")
+        if kind == "repeated-state":
+            variants = page.locator(".constant-variants")
+            pw.expect(variants).to_have_count(1)
+            assert not variants.evaluate("node=>node.open")
+            assert (
+                page.locator(".constants").inner_text().count("information-demo") == 1
+            )
+            variants.locator("summary").click()
+            pw.expect(variants.locator("tbody tr")).to_have_count(6)
+            pw.expect(variants).to_contain_text("group-2/round-3")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            variants.locator("summary").click()
         page.screenshot(path=str(tmp_path / "overview.png"))
         page.locator(".flow-link").first.click()
         assert page.locator("#step-0").evaluate("e=>e.open")

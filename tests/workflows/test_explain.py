@@ -132,3 +132,36 @@ def test_choice_table_shows_rows_and_escapes_labels():
     assert label not in report
     assert "&lt;img" in report
     assert '<th scope="row">Second row</th>' in report
+
+
+def test_repeated_machine_settings_keep_differences_and_missing_values_visible():
+    from edsl.workflows.explain import constants_summary
+
+    exp = load_template("belief-elicitation").expand({"groups": 2, "rounds": 2})
+    summary = constants_summary(explain_data(exp)["states"])
+    assert summary.count("information-demo") == 1
+    assert "4 instances" in summary
+    assert 'class="constant-variants"' in summary
+    assert "<details open" not in summary
+    for group in (1, 2):
+        for round in (1, 2):
+            assert f"group-{group}/round-{round}" in summary
+            assert f"belief-g{group}-r{round}" in summary
+    # Missing is distinct from null, and bool is distinct from numeric 1.
+    states = [
+        {
+            "state_id": "<script>one</script>",
+            "definition": {
+                "machines": {"ledger": {"constants": {"x": 1, "optional": None}}}
+            },
+        },
+        {
+            "state_id": "two",
+            "definition": {"machines": {"ledger": {"constants": {"x": True}}}},
+        },
+    ]
+    summary = constants_summary(states)
+    assert "No common constants" in summary
+    assert "Values varying by instance: x, optional" in summary
+    assert "Not declared" in summary and "null" in summary
+    assert "<script>" not in summary and "&lt;script&gt;one" in summary
