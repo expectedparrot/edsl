@@ -131,3 +131,19 @@ and rejects attempts to replace an accepted submission. Retries add response-for
 guidance to a copied agent, archived in Results. Single-option acknowledgements use
 neutral execution instructions so a role persona cannot turn Continue into a new
 decision. Neither behavior changes the pinned agent definition or market rules.
+
+## Replay order and early completion
+
+For `ep orchestration run --responses`, the response array defines submission order
+among currently ready assignments. All assignments in the batch are opened before
+submission, preserving their initial private views. First-match and quorum
+completion can supersede peers in that batch; those assignments need no replay
+answer and are not started or submitted afterward.
+
+Without replay, local scripted execution uses ready-item order. LLM batches retain
+all returned model responses in `model-calls.jsonl`; a result superseded before
+submission is labeled `disposition: "superseded"`, with an abandoned attempt and
+no accepted answer or state write. Batch receipts count `superseded_results`.
+Returned result order determines submission order in this batch path, **not model
+response latency**. Use the live host when real arrival timing is part of the
+experiment. Neither mode interprets discarded model output as an accepted choice.

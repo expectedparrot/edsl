@@ -477,6 +477,23 @@ def graph(steps):
             lines[:2] + (["… (select step)"] if len(lines) > 2 else [])
             for lines in wrapped
         ]
+        policy = step["completion"]
+        completion = ""
+        if policy["type"] == "first_matching_answer":
+            completion = (
+                "finish: first "
+                + policy["question_name"]
+                + "="
+                + compact(policy["equals"])
+                + ", else all"
+            )
+        elif policy["type"] == "quorum":
+            completion = f"finish: {policy['count']} responses"
+        if completion:
+            lines = textwrap.wrap(completion, width=int(columns[0][1] / 6.3))
+            wrapped[0].extend(
+                lines[:2] + (["… (select step)"] if len(lines) > 2 else [])
+            )
         node_lines = node_lines[:2] + (["…"] if len(node_lines) > 2 else [])
         height = max(34, max(len(lines) for lines in wrapped + [node_lines]) * 15 + 12)
         x = 40 + lanes.index(tuple(step["assigned"])) * lane_width

@@ -264,6 +264,8 @@ def test_timing_and_state_gates_have_readable_summaries_without_embedded_definit
     assert "Server time determines expiry" in html
     assert "0s–5s after 01 settled" in html
     assert "remaining uncommitted" in html.lower()
+    diagram = html.split("<svg", 1)[1].split("</svg>", 1)[0]
+    assert "finish: first decision=&quot;Buy&quot;" in diagram
     assert (
         exp.to_dict()
         == load_template("dutch-auction")
