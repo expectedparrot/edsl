@@ -68,3 +68,12 @@ def test_reject_message_field_that_is_not_free_text():
     exp.metadata["matrix_experience"]["rounds"][0]["message"] = "action"
     with pytest.raises(ValueError, match="free-text"):
         matrix_presentation(exp)
+
+@pytest.mark.parametrize('names', [['action'], ['missing'], ['message', 'message'], 'message'])
+def test_optional_text_declaration_rejects_invalid_names(names):
+    from edsl.workflows.definition import HumanWorkflow
+    exp = load_template('battle-of-sexes-message').expand()
+    data = exp.workflow.to_dict()
+    data['steps'][0]['metadata']['optional_text_questions'] = names
+    with pytest.raises(ValueError, match='optional_text_questions'):
+        HumanWorkflow.from_dict(data)

@@ -11,7 +11,10 @@ def experiment():
     return load_template("battle-of-sexes-message").expand({"rounds": 2})
 
 
-def test_message_is_in_actual_model_prompt_and_survives_resume(tmp_path):
+@pytest.mark.parametrize(
+    "message", ["", "Please join me. Literal {{ 7 * 7 }} and <b>hello</b>."]
+)
+def test_message_is_in_actual_model_prompt_and_survives_resume(tmp_path, message):
     exp = route_ai_players(
         experiment(),
         count=1,
@@ -22,7 +25,6 @@ def test_message_is_in_actual_model_prompt_and_survives_resume(tmp_path):
     ui = matrix_presentation(exp)
     human, ai = "group-1-player-1", "group-1-player-2"
     run = LiveWorkflow(exp, tmp_path, presentation=ui, debug=True)
-    message = "Please join me. Literal {{ 7 * 7 }} and <b>hello</b>."
     try:
         assert run.snapshot(ai)["items"] == []
         assert not run.advance_automatic()
@@ -38,7 +40,7 @@ def test_message_is_in_actual_model_prompt_and_survives_resume(tmp_path):
             run.submit(human, item["id"], {"action": "Opera", "message": message})
         frozen = run.snapshot(ai)["items"][0]["questions"][0]["question_text"]
         assert "Player 1 has already committed to Football" in frozen
-        assert message in frozen
+        assert (message or "No message sent") in frozen
         token = run.tokens[human]
     finally:
         run.close()

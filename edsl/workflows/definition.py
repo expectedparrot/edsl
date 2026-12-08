@@ -999,6 +999,21 @@ class HumanWorkflow:
         known: set[str] = set()
         ancestors: dict[str, set[str]] = {}
         for step in self.steps:
+            optional = step.metadata.get("optional_text_questions", [])
+            text_names = {
+                q.question_name
+                for q in step.survey.questions
+                if q.question_type == "free_text"
+            }
+            if (
+                not isinstance(optional, list)
+                or any(not isinstance(n, str) for n in optional)
+                or len(set(optional)) != len(optional)
+                or set(optional) - text_names
+            ):
+                raise ValueError(
+                    "optional_text_questions must list distinct free-text question names"
+                )
             for data in step.metadata.get("response_contracts", ()):
                 from .structured import structured_contract_from_dict
 

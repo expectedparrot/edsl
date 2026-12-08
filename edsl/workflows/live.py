@@ -390,6 +390,11 @@ class LiveWorkflow:
                             "step": item["step_name"],
                             "questions": saved["survey"]["questions"],
                         }
+                        optional = self.experiment.workflow.step(
+                            item["step_name"]
+                        ).metadata.get("optional_text_questions", [])
+                        if optional:
+                            visible["optional_text_questions"] = list(optional)
                         card = self.experiment.workflow.step(
                             item["step_name"]
                         ).metadata.get("practice_card")

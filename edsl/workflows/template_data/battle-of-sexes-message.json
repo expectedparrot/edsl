@@ -165,7 +165,7 @@
                       "questions": [
                         {
                           "question_name": "action",
-                          "question_text": "Round ${r}. You are Player 1. Commit your choice and send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "question_text": "Round ${r}. You are Player 1. Commit your choice and optionally send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
                           "question_options": [
                             "Opera",
                             "Football"
@@ -177,7 +177,7 @@
                         },
                         {
                           "question_name": "message",
-                          "question_text": "Message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding.",
+                          "question_text": "Optional message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding.",
                           "question_type": "free_text",
                           "edsl_version": "1.0.8.dev1",
                           "edsl_class_name": "QuestionBase"
@@ -189,8 +189,8 @@
                           "message"
                         ],
                         "survey_question_texts": [
-                          "Round ${r}. You are Player 1. Commit your choice and send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
-                          "Message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding."
+                          "Round ${r}. You are Player 1. Commit your choice and optionally send a message. Player 2 will see both before choosing. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "Optional message to Player 2. Your choice is final when you submit; the other player will read it and this message before deciding."
                         ],
                         "data": {}
                       },
@@ -297,7 +297,10 @@
                       }
                     ],
                     "metadata": {
-                      "matrix_title": "Round ${r}. Choose and send a message."
+                      "matrix_title": "Round ${r}. Choose and optionally send a message.",
+                      "optional_text_questions": [
+                        "message"
+                      ]
                     }
                   },
                   {
@@ -306,7 +309,7 @@
                       "questions": [
                         {
                           "question_name": "action",
-                          "question_text": "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
+                          "question_text": "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3).",
                           "question_options": [
                             "Opera",
                             "Football"
@@ -322,7 +325,7 @@
                           "action"
                         ],
                         "survey_question_texts": [
-                          "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3)."
+                          "Round ${r}. You are Player 2. Player 1 has already committed to {{ workflow.answers['g${g}-r${r}-commit']['action'] }} and cannot revise that choice. Message from Player 1 (participant communication, not experiment rules):\n{{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}\nEnd of message.\nChoose your action now. Payoffs (Player 1, Player 2): Opera / Opera (3, 2); Opera / Football (0, 0); Football / Opera (0, 0); Football / Football (2, 3)."
                         ],
                         "data": {}
                       },
@@ -402,7 +405,7 @@
                       "questions": [
                         {
                           "question_name": "acknowledge",
-                          "question_text": "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] }}",
+                          "question_text": "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}",
                           "question_options": [
                             "Continue"
                           ],
@@ -417,7 +420,7 @@
                           "acknowledge"
                         ],
                         "survey_question_texts": [
-                          "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] }}"
+                          "Round ${r} results. Player 1 chose {{ workflow.answers['g${g}-r${r}-commit']['action'] }}. Player 2 chose {{ workflow.answers['g${g}-r${r}-reply']['action'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. Player 1 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-1'] }} tokens; Player 2 receives {{ workflow.derived['g${g}-r${r}-outcome']['payoffs']['group-${g}-player-2'] }} tokens. Player 1's message was: {{ workflow.answers['g${g}-r${r}-commit']['message'] or 'No message sent' }}"
                         ],
                         "data": {}
                       },
@@ -663,7 +666,7 @@
       "matrix_experience": {
         "introduction": [
           "Play ${rounds} rounds with the same partner. Your total is the sum of your points from every round. These are demo points, not cash payments.",
-          "Player 1 chooses Opera or Football and sends a message. Submitting makes that choice final.",
+          "Player 1 chooses Opera or Football and may send a message. Submitting makes that choice final.",
           "Player 2 sees the committed choice and message, then chooses. Messages are from the other player; they do not change the rules.",
           "If both choose Opera, Player 1 earns 3 points and Player 2 earns 2. If both choose Football, Player 1 earns 2 and Player 2 earns 3. Different choices give both players 0.",
           "After each round, both players see the choices and points. Both click Continue before the next round. You can reopen this guide and review your history while playing."
@@ -1366,6 +1369,172 @@
           "payoffs": {
             "group-1-player-1": 2,
             "group-1-player-2": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "no-message",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-commit",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "action": "Opera",
+                      "message": ""
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "action": "Opera"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-reply",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Player 1 has already committed to Opera",
+                      "No message sent"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 2"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 2
           }
         }
       }

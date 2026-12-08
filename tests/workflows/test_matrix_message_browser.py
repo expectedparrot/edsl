@@ -132,11 +132,15 @@ def test_choice_and_message_form_releases_receiver_and_scores(tmp_path, width):
             playwright.expect(page.locator("#turn-status")).to_contain_text(
                 "Round 2 of 2"
             )
+            assert not page.get_by_role("textbox").evaluate("e=>e.required")
+            assert page.get_by_role("radio", name="Football", exact=True).evaluate(
+                "e=>e.required"
+            )
             page.get_by_role("radio", name="Football", exact=True).check()
-            page.get_by_role("textbox").fill("Football this time.")
+            page.get_by_role("textbox").fill("")
             page.get_by_role("button", name="Submit", exact=True).click()
             playwright.expect(peer_page.locator(".commitment blockquote")).to_have_text(
-                "Football this time."
+                "No message sent"
             )
             peer_page.get_by_role("radio", name="Football", exact=True).check()
             peer_page.get_by_role("button", name="Submit", exact=True).click()

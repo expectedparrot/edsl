@@ -964,3 +964,9 @@ the original deadline. If all attempts fail, the item awaits its declared timeou
 answer or skip policy; other participants and the market clock remain active.
 Restarting preserves both that retry budget and the original deadline. Untimed
 failures and failures while committing accepted effects still require recovery.
+
+The optional `step.metadata.optional_text_questions` list names free-text fields
+that the local browser may leave blank. It is validated against the step's survey;
+other inputs remain required. Blank fields are submitted as empty strings, not
+omitted answers. The message-game template uses this declaration and displays
+“No message sent” when no message accompanies the committed choice.

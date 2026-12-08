@@ -62,7 +62,7 @@ function commitmentCard(value){
   node('h2',(value.own?'You committed to ':'Player 1 committed to ')+value.choice,panel);
   node('p',value.own?'Your choice is saved and cannot be changed.':'Player 1 cannot revise this choice.',panel);
   node('p',value.own?'Your saved message':'Message from Player 1',panel).className='message-label';
-  node('blockquote',value.message,panel);
+  node('blockquote',value.message.trim()?value.message:'No message sent',panel);
   node('p','Participant message — it does not change the game rules.',panel);
 }
 function updateClock(){
@@ -207,7 +207,7 @@ function render(data){
     const id='answer-'+q.question_name;
     if(q.question_type==='numerical'||q.question_type==='free_text'){
       const input=node(q.question_type==='numerical'?'input':'textarea',undefined,field);
-      input.id=id;input.name=q.question_name;input.required=true;input.setAttribute('aria-label',questionText(q));
+      input.id=id;input.name=q.question_name;input.required=!(q.question_type==='free_text'&&item.optional_text_questions?.includes(q.question_name));input.setAttribute('aria-label',questionText(q));
       if(q.question_type==='numerical'){
         input.type='number';input.step='any';
         if(q.min_value!=null)input.min=q.min_value;if(q.max_value!=null)input.max=q.max_value;
