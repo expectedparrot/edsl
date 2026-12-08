@@ -74,7 +74,8 @@ def _binding(experiment, step_name, spec):
 def validate_presentation(experiment, config):
     if (
         not isinstance(config, dict)
-        or set(config) != {"version", "renderer", "steps"}
+        or set(config) - {"version", "renderer", "steps", "feedback"}
+        or not {"version", "renderer", "steps"}.issubset(config)
         or type(config["version"]) is not int
         or config["version"] != 1
         or config["renderer"] != "payoff-matrix"
@@ -84,6 +85,61 @@ def validate_presentation(experiment, config):
         raise ValueError("Invalid payoff-matrix presentation version 1")
     for step_name, spec in config["steps"].items():
         _binding(experiment, step_name, spec)
+    if not isinstance(config.get("feedback", {}), dict):
+        raise ValueError("Matrix feedback must be a mapping")
+    for step_name, spec in config.get("feedback", {}).items():
+        _feedback_binding(experiment, config, step_name, spec)
+
+
+def _feedback_binding(experiment, config, step_name, spec):
+    step = experiment.workflow.step(step_name)
+    if not isinstance(spec, dict) or set(spec) != {
+        "decision_step",
+        "question",
+        "title",
+        "explanations",
+    }:
+        raise ValueError("Invalid matrix feedback binding")
+    if spec != step.metadata.get("matrix_feedback"):
+        raise ValueError(
+            "Matrix feedback must be declared in the experiment definition"
+        )
+    source_name = spec["decision_step"]
+    if source_name not in step.after or source_name not in config["steps"]:
+        raise ValueError("Matrix feedback requires its completed decision dependency")
+    source = experiment.workflow.step(source_name)
+    _, expression, players = _binding(
+        experiment, source_name, config["steps"][source_name]
+    )
+    recipients = [a for a in experiment.agents if step.assignee.matches(a.traits)]
+    if sorted(a.name for a in recipients) != players or any(
+        source.output_visibility is not None
+        and not any(s.matches(a.traits) for s in source.output_visibility)
+        for a in recipients
+    ):
+        raise ValueError(
+            "Matrix feedback requires explicit visibility of both choices for its players"
+        )
+    if (
+        len(step.survey.questions) != 1
+        or step.survey.questions[0].question_name != spec["question"]
+        or step.survey.questions[0].question_options != ["Continue"]
+    ):
+        raise ValueError("Matrix feedback requires a single Continue acknowledgement")
+    explanations = spec["explanations"]
+    if not isinstance(explanations, dict) or set(explanations) != set(
+        expression.options["matrix"]
+    ):
+        raise ValueError("Declare feedback for every matrix outcome")
+    for explanation in explanations.values():
+        if (
+            not isinstance(explanation, dict)
+            or set(explanation) != {"title", "text"}
+            or not all(isinstance(v, str) and v.strip() for v in explanation.values())
+        ):
+            raise ValueError("Outcome feedback requires a title and explanatory text")
+    if not isinstance(spec["title"], str) or not spec["title"].strip():
+        raise ValueError("Matrix feedback requires a title")
 
 
 def matrix_presentation(experiment):
@@ -116,6 +172,13 @@ def matrix_presentation(experiment):
                 "title": title,
             }
     config = {"version": 1, "renderer": "payoff-matrix", "steps": steps}
+    feedback = {
+        step.name: step.metadata["matrix_feedback"]
+        for step in experiment.workflow.steps
+        if "matrix_feedback" in step.metadata
+    }
+    if feedback:
+        config["feedback"] = feedback
     validate_presentation(experiment, config)
     return config
 
@@ -124,10 +187,14 @@ def attach_tables(runtime, result):
     from .rendering import WorkflowTemplateRenderer
 
     for item in result["items"]:
-        spec = runtime.presentation["steps"].get(item["step"])
+        feedback = runtime.presentation.get("feedback", {}).get(item["step"])
+        decision_step = feedback["decision_step"] if feedback else item["step"]
+        spec = runtime.presentation["steps"].get(decision_step)
         if spec is None:
             continue
-        question, expression, players = _binding(runtime.experiment, item["step"], spec)
+        question, expression, players = _binding(
+            runtime.experiment, decision_step, spec
+        )
         index = players.index(result["participant"])
         choices = question.question_options
         matrix, codes = expression.options["matrix"], expression.options["action_codes"]
@@ -150,6 +217,40 @@ def attach_tables(runtime, result):
         title = WorkflowTemplateRenderer().render_string(
             spec["title"], {"participant": {**agent.traits, "name": agent.name}}
         )
+        if feedback:
+            _feedback_binding(
+                runtime.experiment, runtime.presentation, item["step"], feedback
+            )
+            # render_history returns only settled steps; apply the same native
+            # output-visibility authorization checked above before using them.
+            _, submissions = runtime.store.render_history(runtime.instance_id)
+            choices_by_player = {
+                s["participant_id"]: s["answers"][question.question_name]
+                for s in submissions.get(decision_step, [])
+            }
+            if set(choices_by_player) != set(players):
+                continue
+            own_choice, peer_choice = (
+                choices_by_player[agent.name],
+                choices_by_player[peer.name],
+            )
+            key = "".join(codes[choices_by_player[p]] for p in players)
+            pair = expression.options["matrix"][key]
+            item["matrix_feedback"] = {
+                "round_label": feedback["title"],
+                **feedback["explanations"][key],
+                "own_choice": own_choice,
+                "peer_choice": peer_choice,
+                "own_payoff": pair[index],
+                "peer_payoff": pair[1 - index],
+                "peer_label": peer_label,
+                "rows": list(choices),
+                "columns": list(choices),
+                "cells": cells,
+                "selected_row": choices.index(own_choice),
+                "selected_column": choices.index(peer_choice),
+            }
+            continue
         for displayed in item["questions"]:
             if displayed["question_name"] == spec["question"]:
                 displayed["payoff_table"] = {
@@ -160,4 +261,8 @@ def attach_tables(runtime, result):
                     "row_label": f"You (Player {index+1})",
                     "column_label": f"{peer_label} (Player {2-index})",
                     "caption": "Payoffs: (you, other player)",
+                    "feedback_disclosure": any(
+                        f["decision_step"] == decision_step
+                        for f in runtime.presentation.get("feedback", {}).values()
+                    ),
                 }

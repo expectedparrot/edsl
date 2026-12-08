@@ -9,20 +9,24 @@ import pytest
 from edsl.workflows.live import LiveWorkflow, create_live_app
 from edsl.workflows.matrix_presentation import matrix_presentation
 from test_matrix_presentation import experiment
+from edsl.workflows.templates import load_template
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("EDSL_LIVE_BROWSER_TEST") != "1", reason="opt-in browser test"
 )
 
 
+@pytest.mark.parametrize("full_feedback", [False, True])
 @pytest.mark.parametrize("width", [1240, 390])
 @pytest.mark.parametrize("other_action,payoff", [("Opera", "3"), ("Football", "0")])
 def test_payoffs_render_in_table_and_choices_still_settle(
-    tmp_path, width, other_action, payoff
+    tmp_path, width, other_action, payoff, full_feedback
 ):
     playwright = pytest.importorskip("playwright.sync_api")
     uvicorn = pytest.importorskip("uvicorn")
-    exp = experiment()
+    exp = load_template("battle-of-sexes").expand(
+        {"rounds": 2, "full_feedback": full_feedback}
+    )
     run = LiveWorkflow(exp, tmp_path / "run", presentation=matrix_presentation(exp))
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -53,12 +57,29 @@ def test_payoffs_render_in_table_and_choices_still_settle(
             page.get_by_role("button", name="Submit").click()
             other = run.snapshot("group-1-player-2")["items"][0]
             run.submit("group-1-player-2", other["id"], {"action": other_action})
-            playwright.expect(
-                page.get_by_role("heading", name="Round 1 complete", exact=True)
-            ).to_be_visible()
-            playwright.expect(page.locator(".payoff-amount strong")).to_have_text(
-                payoff
-            )
+            if full_feedback:
+                playwright.expect(page.locator(".outcome")).to_be_visible()
+                playwright.expect(page.locator(".outcome-player h3")).to_have_text(
+                    ["Opera", other_action]
+                )
+                playwright.expect(page.locator(".earned strong")).to_have_text(
+                    [payoff, "2" if other_action == "Opera" else "0"]
+                )
+                playwright.expect(
+                    page.locator(".outcome-matrix .realized")
+                ).to_have_count(1)
+                playwright.expect(page.locator(".outcome-explanation")).to_contain_text(
+                    "both chose Opera"
+                    if other_action == "Opera"
+                    else "different events"
+                )
+            else:
+                playwright.expect(
+                    page.get_by_role("heading", name="Round 1 complete", exact=True)
+                ).to_be_visible()
+                playwright.expect(page.locator(".payoff-amount strong")).to_have_text(
+                    payoff
+                )
             playwright.expect(page.get_by_role("radio")).to_have_count(0)
             playwright.expect(
                 page.get_by_role("button", name="Submit", exact=True)
@@ -71,7 +92,7 @@ def test_payoffs_render_in_table_and_choices_still_settle(
             # Refresh must not silently acknowledge feedback.
             page.reload()
             playwright.expect(
-                page.get_by_role("heading", name="Round 1 complete")
+                page.locator(".outcome" if full_feedback else ".round-result")
             ).to_be_visible()
             own = run.snapshot("group-1-player-1")["items"][0]
             assert own["step"] == "g1-r1-feedback"

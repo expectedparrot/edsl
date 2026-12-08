@@ -98,3 +98,72 @@ def test_cli_builds_payoff_matrix_sidecar(tmp_path):
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["status"] == "ok"
     assert json.loads((tmp_path / "ui.json").read_text()) == matrix_presentation(exp)
+
+
+@pytest.mark.parametrize(
+    "a,b,payoffs",
+    [
+        ("Opera", "Opera", [3, 2]),
+        ("Opera", "Football", [0, 0]),
+        ("Football", "Opera", [0, 0]),
+        ("Football", "Football", [2, 3]),
+    ],
+)
+def test_full_feedback_is_sealed_until_settlement_and_survives_resume(
+    tmp_path, a, b, payoffs
+):
+    exp = load_template("battle-of-sexes").expand({"rounds": 2, "full_feedback": True})
+    config = matrix_presentation(exp)
+    p1, p2 = "group-1-player-1", "group-1-player-2"
+    run = LiveWorkflow(exp, tmp_path, presentation=config)
+    try:
+        first = run.snapshot(p1)["items"][0]
+        second = run.snapshot(p2)["items"][0]
+        assert "matrix_feedback" not in first
+        run.submit(p2, second["id"], {"action": b})
+        assert "matrix_feedback" not in run.snapshot(p1)["items"][0]
+        run.submit(p1, first["id"], {"action": a})
+        cards = []
+        for who, own, peer, pay, otherpay in [
+            (p1, a, b, payoffs[0], payoffs[1]),
+            (p2, b, a, payoffs[1], payoffs[0]),
+        ]:
+            item = run.snapshot(who)["items"][0]
+            card = item["matrix_feedback"]
+            assert (card["own_choice"], card["peer_choice"]) == (own, peer)
+            assert (card["own_payoff"], card["peer_payoff"]) == (pay, otherpay)
+            assert card["cells"][card["selected_row"]][card["selected_column"]] == [
+                pay,
+                otherpay,
+            ]
+            text = item["questions"][0]["question_text"]
+            assert f"You chose {own}." in text
+            assert f"The other player chose {peer}." in text
+            assert f"Your payoff is {pay} tokens." in text
+            cards.append(card)
+    finally:
+        run.close()
+    run = LiveWorkflow(exp, tmp_path, resume=True, presentation=config)
+    try:
+        assert [
+            run.snapshot(p)["items"][0]["matrix_feedback"] for p in (p1, p2)
+        ] == cards
+    finally:
+        run.close()
+
+
+def test_sidecar_cannot_enable_feedback_for_private_treatment(tmp_path):
+    private = experiment()
+    public = load_template("battle-of-sexes").expand(
+        {"rounds": 2, "full_feedback": True}
+    )
+    config = matrix_presentation(public)
+    with pytest.raises(ValueError, match="declared in the experiment"):
+        LiveWorkflow(private, tmp_path, presentation=config)
+    # Adding presentation metadata cannot broaden a private scoring treatment.
+    for step in private.workflow.steps:
+        step.metadata.update(public.workflow.step(step.name).metadata)
+    from edsl.workflows.matrix_presentation import validate_presentation
+
+    with pytest.raises(ValueError, match="visibility"):
+        validate_presentation(private, config)

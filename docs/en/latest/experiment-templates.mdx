@@ -832,6 +832,21 @@ Continue button. Standard round-payoff feedback is displayed as a results card
 using its already-rendered text. Clicking still records the ordinary survey
 answer; opening or refreshing the page never acknowledges it automatically.
 
+For Battle of the Sexes, enable full round feedback in the experiment data:
+
+```bash
+ep orchestration templates build battle-of-sexes --parameters '{"rounds":5,"full_feedback":true}' --output game.json
+ep orchestration matrix-presentation --file game.json --output game-ui.json
+```
+
+After both players decide, the results show their choices and payoffs side by
+side, an explanation, and the realized cell highlighted in the payoff matrix.
+The ordinary feedback question contains the same information for LLM players.
+The template declares output visibility and `metadata.matrix_feedback` as data;
+the sidecar cannot disclose choices that the experiment keeps private. The
+default remains own-payoff feedback. Changing this information treatment requires
+a new experiment run; it cannot be applied by replacing a live run's sidecar.
+
 To apply this presentation to an existing run, stop its host and restart with the
 same experiment file, run directory and port, adding `--resume --presentation
 game-ui.json`. Participant links and recorded progress are preserved. Supply the

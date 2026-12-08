@@ -15,6 +15,7 @@ button{background:#125b60;color:white;border:0;border-radius:6px;padding:12px 24
 button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap}#connection{color:#5e6c73;font-size:14px}
 .hint{font-size:14px;color:#596d78}#identity{color:#596d78}
 .round-result{padding:4px 0 24px}.round-result h2{font-size:24px;margin:0 0 20px}.payoff-summary{border-left:4px solid #125b60;background:#edf5f3;border-radius:0 10px 10px 0;padding:20px 24px}.payoff-label{margin:0;color:#486d73;font-size:15px}.payoff-amount{margin:4px 0;line-height:1.2;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.payoff-amount strong{font-size:52px;letter-spacing:-.03em}.payoff-amount span{font-size:20px;color:#486d73}.result-note{font-size:14px;color:#596d78;margin:12px 0 0}.acknowledgement{margin:0 0 24px;white-space:pre-wrap}form.ack-form{margin:0}form.ack-form button{min-width:160px}
+.outcome{padding-bottom:20px}.outcome .round-label{display:inline-block;background:#edf5f3;color:#125b60;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}.outcome h2{font-size:30px;line-height:1.2;margin:14px 0 22px;letter-spacing:-.025em}.outcome-players{display:grid;grid-template-columns:1fr 1fr;gap:14px}.outcome-player{border:1px solid #d3dfe1;border-radius:10px;padding:18px;background:#f7f9fa}.outcome-player:first-child{background:#edf5f3;border-color:#b6d2cd}.outcome-player .player-label{margin:0;color:#596d78;font-size:13px}.outcome-player h3{font-size:25px;margin:4px 0 16px;line-height:1.3;overflow-wrap:anywhere}.earned{border-top:1px solid #cddcdd;padding-top:12px;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.earned strong{font-size:27px;line-height:1.2}.earned span{font-size:14px;color:#596d78}.outcome-explanation{font-size:16px;margin:20px 0 22px}.outcome-matrix{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:14px}.outcome-matrix caption{text-align:left;font-weight:650;margin-bottom:10px}.outcome-matrix th,.outcome-matrix td{text-align:center;padding:12px 8px;border-bottom:1px solid #d7e0e4}.outcome-matrix th{font-size:12px;color:#596d78;font-weight:600}.outcome-matrix th[scope=row]{text-align:left}.outcome-matrix td{color:#839197}.outcome-matrix .realized{background:#125b60;color:white;border-radius:8px;border-color:#125b60;font-weight:700}.realized span{display:block;font-size:10px;letter-spacing:.03em;font-weight:500;text-transform:uppercase}.outcome-key{font-size:12px;color:#596d78;margin:8px 0 0}@media(max-width:520px){.outcome h2{font-size:25px}.outcome-players{gap:10px}.outcome-player{padding:14px 12px}.outcome-player h3{font-size:22px}.outcome-matrix th,.outcome-matrix td{padding:10px 5px}}
 #observation{border-bottom:1px solid #d7e0e4;margin-bottom:20px;padding-bottom:16px}
 #observation-text{white-space:pre-wrap}#observation h2{font-size:20px;margin-top:0}
 .matrix-wrap{overflow-x:auto}.matrix{width:100%;border-collapse:collapse;font-size:14px}
@@ -51,6 +52,24 @@ function acknowledgement(q,form){
   node('strong',match[2],amount);node('span',Number(match[2])===1?'token':'tokens',amount);
   node('p','Recorded for this round.',summary).className='result-note';
 }
+function outcomeFeedback(p,form){
+  const section=node('section',undefined,form);section.className='outcome';section.setAttribute('aria-label',p.round_label);
+  node('div',p.round_label,section).className='round-label';
+  node('h2',p.title,section);
+  const players=node('div',undefined,section);players.className='outcome-players';
+  for(const [label,choice,payoff] of [['You chose',p.own_choice,p.own_payoff],[p.peer_label+' chose',p.peer_choice,p.peer_payoff]]){
+    const card=node('div',undefined,players);card.className='outcome-player';
+    node('p',label,card).className='player-label';node('h3',choice,card);
+    const earned=node('div',undefined,card);earned.className='earned';node('strong',String(payoff),earned);node('span',Number(payoff)===1?'token earned':'tokens earned',earned);
+  }
+  node('p',p.text,section).className='outcome-explanation';
+  const table=node('table',undefined,section);table.className='outcome-matrix';node('caption','Where this round landed',table);
+  const head=node('tr',undefined,node('thead',undefined,table));node('th','You ↓ / '+p.peer_label+' →',head).scope='col';
+  for(const choice of p.columns)node('th',choice,head).scope='col';
+  const body=node('tbody',undefined,table);
+  p.rows.forEach((choice,r)=>{const row=node('tr',undefined,body);node('th',choice,row).scope='row';p.cells[r].forEach((pair,c)=>{const cell=node('td',pair[0]+' / '+pair[1],row);if(r===p.selected_row&&c===p.selected_column){cell.className='realized';cell.setAttribute('aria-label','This round: you '+pair[0]+', '+p.peer_label+' '+pair[1]);node('span','This round',cell)}})});
+  node('p','Each cell: your tokens / '+p.peer_label+' tokens. Highlight = actual outcome.',section).className='outcome-key';
+}
 function payoffTable(q,field){
   const p=q.payoff_table;node('legend',p.title,field);
   node('p','Rows are your choice. Columns are '+p.column_label.toLowerCase()+"’s choice.",field).className='payoff-help';
@@ -64,6 +83,7 @@ function payoffTable(q,field){
   const body=node('tbody',undefined,table);
   p.rows.forEach((label,r)=>{const row=node('tr',undefined,body);node('th',label,row).scope='row';p.cells[r].forEach(pair=>{const cell=node('td',undefined,row);cell.append('(');node('span',String(pair[0]),cell).className='your-payoff';cell.append(', '+pair[1]+')')})});
   node('p','Each cell shows (your points, their points). Choose your action below.',field).className='payoff-help';
+  if(p.feedback_disclosure)node('p','After both players choose, you’ll see both choices and both payoffs.',field).className='payoff-help';
   const details=node('details',undefined,field);details.className='original-question';node('summary','Full instructions and previous feedback',details);node('p',q.question_text,details);
 }
 async function api(path,options={}){
@@ -116,7 +136,7 @@ function render(data){
     node('p',item.deadline.on_expiry==='skip'?'Unsubmitted answers are skipped when time expires.':'The experiment’s stated default action applies when time expires.',form).className='hint';
   }
   for(const q of item.questions){
-    if(ack){acknowledgement(q,form);readers[q.question_name]=()=>q.question_options[0];continue;}
+    if(ack){if(item.matrix_feedback)outcomeFeedback(item.matrix_feedback,form);else acknowledgement(q,form);readers[q.question_name]=()=>q.question_options[0];continue;}
     const field=node('fieldset',undefined,form);if(q.payoff_table)payoffTable(q,field);else node('legend',q.question_text,field);
     const id='answer-'+q.question_name;
     if(q.question_type==='numerical'||q.question_type==='free_text'){

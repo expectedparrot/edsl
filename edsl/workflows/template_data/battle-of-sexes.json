@@ -22,12 +22,17 @@
       "default": 2,
       "minimum": 2,
       "maximum": 2
+    },
+    "full_feedback": {
+      "type": "boolean",
+      "default": false,
+      "description": "Reveal both choices and payoffs after both players have decided."
     }
   },
   "sources": [
     "https://www.web.stanford.edu/~alroth/handbook.html"
   ],
-  "information_policy": "Choices are sealed until the group has finished. Each player sees their own payoff and remembers their own previous decisions and feedback. No peer choices are released.",
+  "information_policy": "Choices are sealed until both players finish. By default only own payoff is disclosed. With full_feedback=true, both choices and both payoffs are revealed after each round. Players remember their own previous decisions and feedback.",
   "limitations": [
     "Fixed groups and roles; no actual money disbursement."
   ],
@@ -87,7 +92,13 @@
                       "questions": [
                         {
                           "question_name": "action",
-                          "question_text": "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3).",
+                          "question_text": {
+                            "$if": {
+                              "$param": "full_feedback"
+                            },
+                            "then": "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3). After both players choose, both choices and both payoffs will be revealed.",
+                            "else": "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3)."
+                          },
                           "question_options": [
                             "Opera",
                             "Football"
@@ -103,7 +114,13 @@
                           "action"
                         ],
                         "survey_question_texts": [
-                          "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3)."
+                          {
+                            "$if": {
+                              "$param": "full_feedback"
+                            },
+                            "then": "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3). After both players choose, both choices and both payoffs will be revealed.",
+                            "else": "Round ${r}. You are player {{ participant.position }}. Choose privately. Payoffs are listed as (player 1, player 2): Opera / Opera: (3, 2); Opera / Football: (0, 0); Football / Opera: (0, 0); Football / Football: (2, 3)."
+                          }
                         ],
                         "data": {}
                       },
@@ -156,7 +173,19 @@
                       ],
                       "else": []
                     },
-                    "output_visibility": [],
+                    "output_visibility": {
+                      "$if": {
+                        "$param": "full_feedback"
+                      },
+                      "then": [
+                        {
+                          "traits": {
+                            "group": "group-${g}"
+                          }
+                        }
+                      ],
+                      "else": []
+                    },
                     "participant_history": {
                       "$if": {
                         "$eval": {
@@ -198,7 +227,13 @@
                       "questions": [
                         {
                           "question_name": "acknowledge",
-                          "question_text": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens.",
+                          "question_text": {
+                            "$if": {
+                              "$param": "full_feedback"
+                            },
+                            "then": "Round ${r} results. You chose {{ workflow.participant_views.round.self_response.answers.action }}. The other player chose {{ workflow.participant_views.round.peer_responses[0].answers.action }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. The other player's payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][workflow.participant_views.round.peer_responses[0].participant_id] }} tokens. {% if workflow.participant_views.round.self_response.answers.action == workflow.participant_views.round.peer_responses[0].answers.action %}You coordinated on the same event.{% else %}You chose different events, so both players receive zero tokens.{% endif %}",
+                            "else": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens."
+                          },
                           "question_options": [
                             "Continue"
                           ],
@@ -213,7 +248,13 @@
                           "acknowledge"
                         ],
                         "survey_question_texts": [
-                          "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens."
+                          {
+                            "$if": {
+                              "$param": "full_feedback"
+                            },
+                            "then": "Round ${r} results. You chose {{ workflow.participant_views.round.self_response.answers.action }}. The other player chose {{ workflow.participant_views.round.peer_responses[0].answers.action }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens. The other player's payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][workflow.participant_views.round.peer_responses[0].participant_id] }} tokens. {% if workflow.participant_views.round.self_response.answers.action == workflow.participant_views.round.peer_responses[0].answers.action %}You coordinated on the same event.{% else %}You chose different events, so both players receive zero tokens.{% endif %}",
+                            "else": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens."
+                          }
                         ],
                         "data": {}
                       },
@@ -252,7 +293,50 @@
                           "group": "group-${g}"
                         }
                       }
-                    ]
+                    ],
+                    "participant_submission_views": {
+                      "$if": {
+                        "$param": "full_feedback"
+                      },
+                      "then": [
+                        {
+                          "name": "round",
+                          "source_step": "g${g}-r${r}-choose"
+                        }
+                      ],
+                      "else": []
+                    },
+                    "metadata": {
+                      "$if": {
+                        "$param": "full_feedback"
+                      },
+                      "then": {
+                        "matrix_feedback": {
+                          "decision_step": "g${g}-r${r}-choose",
+                          "question": "acknowledge",
+                          "title": "Round ${r} result",
+                          "explanations": {
+                            "AA": {
+                              "title": "Together at Opera",
+                              "text": "You both chose Opera. This outcome pays Player 1 three tokens and Player 2 two tokens."
+                            },
+                            "AB": {
+                              "title": "Different events. No payoff.",
+                              "text": "You chose different events, so neither player earns tokens this round."
+                            },
+                            "BA": {
+                              "title": "Different events. No payoff.",
+                              "text": "You chose different events, so neither player earns tokens this round."
+                            },
+                            "BB": {
+                              "title": "Together at Football",
+                              "text": "You both chose Football. This outcome pays Player 1 two tokens and Player 2 three tokens."
+                            }
+                          }
+                        }
+                      },
+                      "else": {}
+                    }
                   }
                 ]
               }
