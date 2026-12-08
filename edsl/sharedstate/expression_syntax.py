@@ -5,67 +5,71 @@ import math
 from . import dsl
 
 
+CONSTRUCTORS = {
+    name: getattr(dsl, name)
+    for name in (
+        "field",
+        "arg",
+        "constant",
+        "current",
+        "local",
+        "record",
+        "map_of",
+        "choose",
+        "reduce",
+        "map_items",
+        "filter_items",
+        "map_sequence",
+        "let",
+        "fold",
+        "iterate",
+        "take",
+        "seeded_integer",
+        "seeded_order",
+        "decimal_units",
+        "round_ratio",
+        "exp",
+        "logsumexp",
+        "decode_matrix",
+    )
+}
+TYPES = {
+    name: getattr(dsl.StateType, name)
+    for name in (
+        "any",
+        "boolean",
+        "text",
+        "integer",
+        "number",
+        "choice",
+        "rank",
+        "optional",
+        "sequence",
+        "record",
+        "map",
+    )
+}
+OPERATORS = {
+    "get",
+    "at",
+    "values",
+    "length",
+    "contains",
+    "first",
+    "drop_first",
+    "append_value",
+    "remove_value",
+    "put_value",
+    "strip",
+    "casefold",
+    "minimum",
+    "concat",
+}
+
+AGGREGATES = {"sum": "sum", "mean": "mean", "maximum": "max"}
+
+
 def parse_expression(source, *, type_only=False):
-    constructors = {
-        name: getattr(dsl, name)
-        for name in (
-            "field",
-            "arg",
-            "constant",
-            "current",
-            "local",
-            "record",
-            "map_of",
-            "choose",
-            "reduce",
-            "map_items",
-            "filter_items",
-            "map_sequence",
-            "let",
-            "fold",
-            "iterate",
-            "take",
-            "seeded_integer",
-            "seeded_order",
-            "decimal_units",
-            "round_ratio",
-            "exp",
-            "logsumexp",
-            "decode_matrix",
-        )
-    }
-    types = {
-        name: getattr(dsl.StateType, name)
-        for name in (
-            "any",
-            "boolean",
-            "text",
-            "integer",
-            "number",
-            "choice",
-            "rank",
-            "optional",
-            "sequence",
-            "record",
-            "map",
-        )
-    }
-    operators = {
-        "get",
-        "at",
-        "values",
-        "length",
-        "contains",
-        "first",
-        "drop_first",
-        "append_value",
-        "remove_value",
-        "put_value",
-        "strip",
-        "casefold",
-        "minimum",
-        "concat",
-    }
     binary = {
         ast.Add: "add",
         ast.Sub: "subtract",
@@ -102,7 +106,7 @@ def parse_expression(source, *, type_only=False):
                 "integer",
                 "number",
             }:
-                return types[node.id]()
+                return TYPES[node.id]()
         if isinstance(node, (ast.List, ast.Tuple)):
             return [convert(v, type_context) for v in node.elts]
         if isinstance(node, ast.Dict):
@@ -150,19 +154,19 @@ def parse_expression(source, *, type_only=False):
             args = [convert(v, type_context) for v in node.args]
             kwargs = {k.arg: convert(k.value, type_context) for k in node.keywords}
             allowed = (
-                {**types, "constant": dsl.constant} if type_context else constructors
+                {**TYPES, "constant": dsl.constant} if type_context else CONSTRUCTORS
             )
             if name in allowed:
                 return allowed[name](*args, **kwargs)
-            if not type_context and name in operators and not kwargs:
+            if not type_context and name in OPERATORS and not kwargs:
                 return dsl.expr(name, *args)
             if (
                 not type_context
-                and name in {"sum", "mean", "maximum"}
+                and name in AGGREGATES
                 and len(args) == 1
                 and not kwargs
             ):
-                return dsl.reduce({"maximum": "max"}.get(name, name), args[0])
+                return dsl.reduce(AGGREGATES[name], args[0])
         raise ValueError(
             f"Unsupported state expression syntax: {ast.dump(node, include_attributes=False)}"
         )

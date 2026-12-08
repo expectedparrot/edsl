@@ -172,3 +172,29 @@ Results object.
 returns all bindings by default; `--binding` selects one zero-based binding
 index. It does not filter by scope or snapshot type yet. CLI stdout uses the
 standard JSON status envelope.
+
+## Discover expression syntax before writing a mechanism
+
+```sh
+ep state syntax
+ep state syntax --kind reducer
+ep state syntax --name get
+ep state syntax --name map_items
+ep state syntax --name sort_records
+```
+
+The catalog derives constructor signatures and supported names from the installed
+parser and runtime capabilities. It lists selected executable examples; reducer
+entries without an example list availability, not a full keyword schema. Types
+and expressions can share names; use `--kind type` to disambiguate `record`.
+
+`get(mapping,key,default)` looks up map entries. For lists, use `at(sequence,index)`
+with a zero-based index or `first(sequence,default)`. Guard `at` on an empty list
+with `choose`; only the selected branch executes. Use `map_items` to construct a
+map from another map, and `map_sequence` to construct a sequence.
+
+For auctions, `reduce("sort_records",rows,fields=["bid","slot"],descending=[true,false])`
+orders bids high-to-low, then breaks ties by ascending slot. `let` can name pending
+bids or a ranked list within one expression, avoiding repeated serialized trees.
+The catalog applies to native state expressions; workflow scoring uses a separate
+expression vocabulary.

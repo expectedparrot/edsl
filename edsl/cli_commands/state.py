@@ -41,6 +41,9 @@ def register(app: click.Group, results: click.Group) -> None:
     from .state_author import register as register_author
 
     register_author(state_group)
+    from .state_syntax import register as register_syntax
+
+    register_syntax(state_group)
 
     @state_group.command("validate")
     @click.option(
