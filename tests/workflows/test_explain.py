@@ -102,6 +102,35 @@ def test_history_counts_respect_assignment_and_are_upper_bounds():
     assert "skipped work contributes no history" in html
 
 
+def test_expression_branch_labels_keep_the_deciding_answer_visible():
+    from edsl.workflows.definition import (
+        ExpressionCondition,
+        AllCondition,
+        StepCompletedCondition,
+    )
+    from edsl.workflows.expression_syntax import parse_expression
+    from edsl.workflows.explain import condition_text
+
+    for syntax in [
+        'answer("long-protocol-turn-2", "decision")=="Reject"',
+        '"Reject"==answer("long-protocol-turn-2", "decision")',
+    ]:
+        condition = AllCondition(
+            (
+                StepCompletedCondition("long-protocol-turn-2"),
+                ExpressionCondition(parse_expression(syntax)),
+            )
+        )
+        assert (
+            condition_text(condition.to_dict(), {"long-protocol-turn-2": 1})
+            == '(completed(02) and 02.decision = "Reject")'
+        )
+    expression = ExpressionCondition(parse_expression('answer("source","amount")+1==3'))
+    assert 'answer("source", "amount")' in condition_text(
+        expression.to_dict(), {"source": 0}
+    )
+
+
 def test_one_sided_dynamic_bound_is_visible():
     from dataclasses import replace
 

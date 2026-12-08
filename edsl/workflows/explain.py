@@ -186,6 +186,34 @@ def condition_text(condition, indices):
     if condition is None:
         return "—"
     if condition.get("type") == "expression":
+        from .definition import WorkflowExpression
+
+        expression = WorkflowExpression.from_dict(condition["expression"])
+        # Use the diagram's numbered source for a simple answer comparison.
+        # Retain the ordinary formatter for any more complex expression.
+        if (
+            expression.op == "equals"
+            and not expression.options
+            and len(expression.args) == 2
+        ):
+            for answer, value in (expression.args, tuple(reversed(expression.args))):
+                if (
+                    isinstance(answer, WorkflowExpression)
+                    and answer.op == "step_answer"
+                    and not answer.args
+                    and set(answer.options) == {"step_name", "question_name"}
+                    and isinstance(value, WorkflowExpression)
+                    and value.op == "literal"
+                    and not value.options
+                ):
+                    return condition_text(
+                        {
+                            "type": "answer_equals",
+                            **answer.options,
+                            "equals": value.args[0],
+                        },
+                        indices,
+                    )
         return expression_text(condition["expression"])
     if condition.get("type") in {"all", "any"}:
         children = condition.get("conditions", [])
