@@ -1,0 +1,1739 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "bdm",
+  "description": "BDM random-price buying mechanism",
+  "family": "Individual choice",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "seed": {
+      "type": "string",
+      "default": "bdm-demo",
+      "description": "Public replay seed; replace with a private study seed before fieldwork."
+    },
+    "cash": {
+      "type": "integer",
+      "default": 150,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "induced_value": {
+      "type": "integer",
+      "default": 100,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "mode": {
+      "type": "string",
+      "default": "induced_value",
+      "enum": [
+        "induced_value",
+        "goods"
+      ]
+    },
+    "item_description": {
+      "type": "string",
+      "default": "one experimental item"
+    }
+  },
+  "sources": [
+    "https://myscp.onlinelibrary.wiley.com/doi/full/10.1002/arcp.1103"
+  ],
+  "information_policy": "One independent participant per group. Draws and settlement are unavailable until the complete decision is submitted. Repeated rounds recall only own prior choices and feedback.",
+  "limitations": [
+    "Deterministic seeded pseudorandom replay, not a physical or cryptographically committed lottery. Public demo seeds must be replaced with private study seeds. The full experiment definition is investigator-only, not a participant handout. Tokens are recorded, not disbursed.",
+    "Buying version only. Integer random prices and a cash-constrained bid range yield intervals of equivalent bids, not strict truthful revelation. The induced-value mode adds redemption to remaining cash. In goods mode the player field records cash only; item_units is a separate allocation, not utility. No real goods are delivered."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "BDM random-price buying mechanism",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "bid",
+                          "question_text": "Round ${r}. You start with ${cash} tokens. Enter your maximum buying price between zero and ${cash}. After submission, an independent uniform integer price from 0 through ${cash}, inclusive, is drawn. If your bid is at least the price, you buy one item and pay that price; otherwise you buy nothing and keep all your cash. Equality buys, including a price and bid of zero. Every round is settled separately in tokens; no money is disbursed. {% if \"${mode}\" == \"induced_value\" %}The item redeems for ${induced_value} tokens. Your payoff is remaining cash plus the redemption value of the purchased item.{% else %}Item description: {{ workflow.derived[\"item\"][\"description\"] }}. Remaining cash and item allocation are recorded separately; no subjective item value is assigned. This template does not deliver items.{% endif %}",
+                          "min_value": 0,
+                          "max_value": {
+                            "$param": "cash"
+                          },
+                          "include_comment": false,
+                          "question_type": "numerical",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "bid"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r}. You start with ${cash} tokens. Enter your maximum buying price between zero and ${cash}. After submission, an independent uniform integer price from 0 through ${cash}, inclusive, is drawn. If your bid is at least the price, you buy one item and pay that price; otherwise you buy nothing and keep all your cash. Equality buys, including a price and bid of zero. Every round is settled separately in tokens; no money is disbursed. {% if \"${mode}\" == \"induced_value\" %}The item redeems for ${induced_value} tokens. Your payoff is remaining cash plus the redemption value of the purchased item.{% else %}Item description: {{ workflow.derived[\"item\"][\"description\"] }}. Remaining cash and item allocation are recorded separately; no subjective item value is assigned. This template does not deliver items.{% endif %}"
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "bid": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "bid"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Random price: {{ workflow.derived['g${g}-r${r}-outcome']['price'] }}. Items allocated: {{ workflow.derived['g${g}-r${r}-outcome']['item_units'] }}. Remaining cash: {{ workflow.derived['g${g}-r${r}-outcome']['remaining_cash'] }} tokens. {% if \"${mode}\" == \"induced_value\" %}Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens.{% else %}The allocated item is {{ workflow.derived[\"item\"][\"description\"] }}. No money or item has been delivered.{% endif %} Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Random price: {{ workflow.derived['g${g}-r${r}-outcome']['price'] }}. Items allocated: {{ workflow.derived['g${g}-r${r}-outcome']['item_units'] }}. Remaining cash: {{ workflow.derived['g${g}-r${r}-outcome']['remaining_cash'] }} tokens. {% if \"${mode}\" == \"induced_value\" %}Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens.{% else %}The allocated item is {{ workflow.derived[\"item\"][\"description\"] }}. No money or item has been delivered.{% endif %} Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "name": "item",
+          "fields": {
+            "description": {
+              "type": "workflow_expression",
+              "op": "literal",
+              "args": [
+                {
+                  "$param": "item_description"
+                }
+              ],
+              "options": {}
+            }
+          }
+        },
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "price": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          0,
+                          {
+                            "$param": "cash"
+                          }
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-price-draw",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "bought": {
+                        "type": "workflow_expression",
+                        "op": "at_least",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "bid"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "seeded_integer",
+                            "args": [
+                              0,
+                              {
+                                "$param": "cash"
+                              }
+                            ],
+                            "options": {
+                              "key": "g${g}-r${r}-price-draw",
+                              "dependencies": [
+                                "g${g}-r${r}-choose"
+                              ]
+                            }
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "item_units": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "at_least",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_answer",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-choose",
+                                  "question_name": "bid"
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "seeded_integer",
+                                "args": [
+                                  0,
+                                  {
+                                    "$param": "cash"
+                                  }
+                                ],
+                                "options": {
+                                  "key": "g${g}-r${r}-price-draw",
+                                  "dependencies": [
+                                    "g${g}-r${r}-choose"
+                                  ]
+                                }
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              1
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              0
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "remaining_cash": {
+                        "type": "workflow_expression",
+                        "op": "subtract",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "cash"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "at_least",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "bid"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      0,
+                                      {
+                                        "$param": "cash"
+                                      }
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-price-draw",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "seeded_integer",
+                                "args": [
+                                  0,
+                                  {
+                                    "$param": "cash"
+                                  }
+                                ],
+                                "options": {
+                                  "key": "g${g}-r${r}-price-draw",
+                                  "dependencies": [
+                                    "g${g}-r${r}-choose"
+                                  ]
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  0
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "player": {
+                        "type": "workflow_expression",
+                        "op": "add",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "cash"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "at_least",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_answer",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "bid"
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "seeded_integer",
+                                        "args": [
+                                          0,
+                                          {
+                                            "$param": "cash"
+                                          }
+                                        ],
+                                        "options": {
+                                          "key": "g${g}-r${r}-price-draw",
+                                          "dependencies": [
+                                            "g${g}-r${r}-choose"
+                                          ]
+                                        }
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      0,
+                                      {
+                                        "$param": "cash"
+                                      }
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-price-draw",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      0
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      {
+                                        "$param": "mode"
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      "induced_value"
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "multiply",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "at_least",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_answer",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "bid"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              0,
+                                              {
+                                                "$param": "cash"
+                                              }
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-price-draw",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          1
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          0
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      {
+                                        "$param": "induced_value"
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  0
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "player"
+            },
+            "name": "group-${g}-player",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": {
+        "$param": "seed"
+      },
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "above-price",
+      "parameters": {
+        "seed": "above-price-case-419"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 1.",
+            "Remaining cash: 90 tokens.",
+            "Your payoff is 190 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 90,
+          "player": 190
+        }
+      }
+    },
+    {
+      "name": "below-price",
+      "parameters": {
+        "seed": "below-price-case-83"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 59
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 150 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        }
+      }
+    },
+    {
+      "name": "equal-price",
+      "parameters": {
+        "seed": "equal-price-case-95"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 60
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 1.",
+            "Remaining cash: 90 tokens.",
+            "Your payoff is 190 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 90,
+          "player": 190
+        }
+      }
+    },
+    {
+      "name": "fractional-bid",
+      "parameters": {
+        "seed": "fractional-bid-case-73"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 59.5
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 150 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        }
+      }
+    },
+    {
+      "name": "free-item",
+      "parameters": {
+        "seed": "free-item-case-98"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 0
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 0.",
+            "Items allocated: 1.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 250 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 0,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 150,
+          "player": 250
+        }
+      }
+    },
+    {
+      "name": "overvalue-loss",
+      "parameters": {
+        "seed": "overvalue-loss-case-188"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 150
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 150.",
+            "Items allocated: 1.",
+            "Remaining cash: 0 tokens.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 150,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 0,
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "cash-constrained-value",
+      "parameters": {
+        "seed": "cash-constrained-value-case-71",
+        "induced_value": 200
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 150
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 150.",
+            "Items allocated: 1.",
+            "Remaining cash: 0 tokens.",
+            "Your payoff is 200 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 150,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 0,
+          "player": 200
+        }
+      }
+    },
+    {
+      "name": "goods-purchase",
+      "parameters": {
+        "seed": "goods-purchase-case-13",
+        "mode": "goods",
+        "item_description": "one reusable cup"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 1.",
+            "Remaining cash: 90 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one reusable cup"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 90,
+          "player": 90
+        }
+      }
+    },
+    {
+      "name": "goods-no-purchase",
+      "parameters": {
+        "seed": "goods-no-purchase-case-100",
+        "mode": "goods"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 0
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 60.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 60,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        }
+      }
+    },
+    {
+      "name": "zero-cash",
+      "parameters": {
+        "cash": 0
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 0
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 0.",
+            "Items allocated: 1.",
+            "Remaining cash: 0 tokens.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 0,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 0,
+          "player": 100
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": -1
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 1
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 0,
+            "extra": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "independent-rounds",
+      "parameters": {
+        "groups": 2,
+        "rounds": 3
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "bid": 100
+          }
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 66.",
+            "Items allocated: 1.",
+            "Remaining cash: 84 tokens.",
+            "Your payoff is 184 tokens."
+          ]
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 122.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 150 tokens."
+          ]
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 3."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 105.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 150 tokens."
+          ]
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Random price: 116.",
+            "Items allocated: 0.",
+            "Remaining cash: 150 tokens.",
+            "Your payoff is 150 tokens."
+          ]
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Random price: 94.",
+            "Items allocated: 1.",
+            "Remaining cash: 56 tokens.",
+            "Your payoff is 156 tokens."
+          ]
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 3."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Random price: 63.",
+            "Items allocated: 1.",
+            "Remaining cash: 87 tokens.",
+            "Your payoff is 187 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "one experimental item"
+        },
+        "g1-r1-outcome": {
+          "price": 66,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 84,
+          "player": 184
+        },
+        "g1-r2-outcome": {
+          "price": 122,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        },
+        "g1-r3-outcome": {
+          "price": 105,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        },
+        "g2-r1-outcome": {
+          "price": 116,
+          "bought": false,
+          "item_units": 0,
+          "remaining_cash": 150,
+          "player": 150
+        },
+        "g2-r2-outcome": {
+          "price": 94,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 56,
+          "player": 156
+        },
+        "g2-r3-outcome": {
+          "price": 63,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 87,
+          "player": 187
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": -1
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 151
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {}
+        }
+      ]
+    },
+    {
+      "name": "literal-item",
+      "parameters": {
+        "mode": "goods",
+        "item_description": "{{ 7 * 7 }} <b>literal item</b>"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "bid": 150
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1.",
+            "{{ 7 * 7 }} <b>literal item</b>"
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Random price: 66.",
+            "Items allocated: 1.",
+            "Remaining cash: 84 tokens.",
+            "{{ 7 * 7 }} <b>literal item</b>"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "item": {
+          "description": "{{ 7 * 7 }} <b>literal item</b>"
+        },
+        "g1-r1-outcome": {
+          "price": 66,
+          "bought": true,
+          "item_units": 1,
+          "remaining_cash": 84,
+          "player": 84
+        }
+      }
+    }
+  ]
+}

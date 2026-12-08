@@ -1,0 +1,2190 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "ellsberg",
+  "description": "Ellsberg three-color ambiguity choices",
+  "family": "Individual choice",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "seed": {
+      "type": "string",
+      "default": "ellsberg-demo",
+      "description": "Public replay seed; replace with a private study seed before fieldwork."
+    },
+    "black_count": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 0,
+      "maximum": 60,
+      "description": "Investigator-only count of Black among the 60 non-Red balls; never included in participant views."
+    },
+    "prize": {
+      "type": "integer",
+      "default": 100,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://en.wikipedia.org/wiki/Ellsberg_paradox"
+  ],
+  "information_policy": "One independent participant per group. Draws and settlement are unavailable until the complete decision is submitted. Repeated rounds recall only own prior choices and feedback. The fixed Black/Yellow composition and numbered ticket are never displayed, even in feedback. Past colors can inform beliefs in repeated rounds.",
+  "limitations": [
+    "Deterministic seeded pseudorandom replay, not a physical or cryptographically committed lottery. Public demo seeds must be replaced with private study seeds. The full experiment definition is investigator-only, not a participant handout. Tokens are recorded, not disbursed.",
+    "One-urn ambiguity treatment with an investigator-fixed hidden composition, not a disclosed prior or a 50/50 gamble over colors. Repeated rounds permit learning about that composition. Random-question payment is an added compound lottery; no ambiguity-aversion parameter is estimated."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Ellsberg three-color ambiguity choices",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "first",
+                          "question_text": "Round ${r}. An urn has 90 balls: 30 Red and 60 that are Black or Yellow in an undisclosed mixture. Its composition is fixed across rounds, with no probability distribution supplied for the unknown mixture. Draws are uniform from the balls and with replacement. Red pays ${prize} on Red only; Black pays ${prize} on Black only; otherwise zero. Submit both choices together. After submission, one of the two questions is selected with equal probability for payment, independently of the outcome draw. Only that question pays. Every round is settled separately in tokens; no money is disbursed. Only the drawn color and payment are revealed, never the mixture. Choose Red or Black.",
+                          "question_options": [
+                            "Red",
+                            "Black"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        },
+                        {
+                          "question_name": "second",
+                          "question_text": "Round ${r}. Using the same urn, Red or Yellow pays ${prize} on either Red or Yellow. Black or Yellow pays ${prize} on either Black or Yellow. Otherwise the payoff is zero. Choose a color pair.",
+                          "question_options": [
+                            "Red or Yellow",
+                            "Black or Yellow"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "first",
+                          "second"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r}. An urn has 90 balls: 30 Red and 60 that are Black or Yellow in an undisclosed mixture. Its composition is fixed across rounds, with no probability distribution supplied for the unknown mixture. Draws are uniform from the balls and with replacement. Red pays ${prize} on Red only; Black pays ${prize} on Black only; otherwise zero. Submit both choices together. After submission, one of the two questions is selected with equal probability for payment, independently of the outcome draw. Only that question pays. Every round is settled separately in tokens; no money is disbursed. Only the drawn color and payment are revealed, never the mixture. Choose Red or Black.",
+                          "Round ${r}. Using the same urn, Red or Yellow pays ${prize} on either Red or Yellow. Black or Yellow pays ${prize} on either Black or Yellow. Otherwise the payoff is zero. Choose a color pair."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "first": 0,
+                          "second": 1
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          },
+                          {
+                            "current_q": 1,
+                            "expression": "True",
+                            "next_q": 2,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 2
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "first",
+                            "second"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Selected question: {{ workflow.derived['g${g}-r${r}-outcome']['selected_question'] }}. Selected choice: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Drawn color: {{ workflow.derived['g${g}-r${r}-outcome']['color'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Selected question: {{ workflow.derived['g${g}-r${r}-outcome']['selected_question'] }}. Selected choice: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Drawn color: {{ workflow.derived['g${g}-r${r}-outcome']['color'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "selected_question": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          2
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-payment-question",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "selected_choice": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "seeded_integer",
+                                "args": [
+                                  1,
+                                  2
+                                ],
+                                "options": {
+                                  "key": "g${g}-r${r}-payment-question",
+                                  "dependencies": [
+                                    "g${g}-r${r}-choose"
+                                  ]
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  1
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "first"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "second"
+                            }
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "color": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "at_most",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "seeded_integer",
+                                "args": [
+                                  1,
+                                  90
+                                ],
+                                "options": {
+                                  "key": "g${g}-r${r}-outcome-draw",
+                                  "dependencies": [
+                                    "g${g}-r${r}-choose"
+                                  ]
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  30
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              "Red"
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "at_most",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      90
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-outcome-draw",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "add",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          30
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "black_count"
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "Black"
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "Yellow"
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "player": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              2
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-payment-question",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              1
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_answer",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "first"
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_answer",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "second"
+                                        }
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      "Red"
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "at_most",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              90
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-outcome-draw",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              30
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          "Red"
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "if_else",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "at_most",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "seeded_integer",
+                                                "args": [
+                                                  1,
+                                                  90
+                                                ],
+                                                "options": {
+                                                  "key": "g${g}-r${r}-outcome-draw",
+                                                  "dependencies": [
+                                                    "g${g}-r${r}-choose"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "add",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "literal",
+                                                    "args": [
+                                                      30
+                                                    ],
+                                                    "options": {}
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "literal",
+                                                    "args": [
+                                                      {
+                                                        "$param": "black_count"
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  }
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              "Black"
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              "Yellow"
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      "Red"
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "if_else",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "equals",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "seeded_integer",
+                                                "args": [
+                                                  1,
+                                                  2
+                                                ],
+                                                "options": {
+                                                  "key": "g${g}-r${r}-payment-question",
+                                                  "dependencies": [
+                                                    "g${g}-r${r}-choose"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  1
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_answer",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "first"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_answer",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "second"
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          "Black"
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "if_else",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "at_most",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "seeded_integer",
+                                                "args": [
+                                                  1,
+                                                  90
+                                                ],
+                                                "options": {
+                                                  "key": "g${g}-r${r}-outcome-draw",
+                                                  "dependencies": [
+                                                    "g${g}-r${r}-choose"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  30
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              "Red"
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "if_else",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "at_most",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "seeded_integer",
+                                                    "args": [
+                                                      1,
+                                                      90
+                                                    ],
+                                                    "options": {
+                                                      "key": "g${g}-r${r}-outcome-draw",
+                                                      "dependencies": [
+                                                        "g${g}-r${r}-choose"
+                                                      ]
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "add",
+                                                    "args": [
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          30
+                                                        ],
+                                                        "options": {}
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          {
+                                                            "$param": "black_count"
+                                                          }
+                                                        ],
+                                                        "options": {}
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  }
+                                                ],
+                                                "options": {}
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  "Black"
+                                                ],
+                                                "options": {}
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  "Yellow"
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          "Black"
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "if_else",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "equals",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "seeded_integer",
+                                                    "args": [
+                                                      1,
+                                                      2
+                                                    ],
+                                                    "options": {
+                                                      "key": "g${g}-r${r}-payment-question",
+                                                      "dependencies": [
+                                                        "g${g}-r${r}-choose"
+                                                      ]
+                                                    }
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "literal",
+                                                    "args": [
+                                                      1
+                                                    ],
+                                                    "options": {}
+                                                  }
+                                                ],
+                                                "options": {}
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "step_answer",
+                                                "args": [],
+                                                "options": {
+                                                  "step_name": "g${g}-r${r}-choose",
+                                                  "question_name": "first"
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "step_answer",
+                                                "args": [],
+                                                "options": {
+                                                  "step_name": "g${g}-r${r}-choose",
+                                                  "question_name": "second"
+                                                }
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              "Red or Yellow"
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "equals",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "if_else",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "at_most",
+                                                    "args": [
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "seeded_integer",
+                                                        "args": [
+                                                          1,
+                                                          90
+                                                        ],
+                                                        "options": {
+                                                          "key": "g${g}-r${r}-outcome-draw",
+                                                          "dependencies": [
+                                                            "g${g}-r${r}-choose"
+                                                          ]
+                                                        }
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          30
+                                                        ],
+                                                        "options": {}
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "literal",
+                                                    "args": [
+                                                      "Red"
+                                                    ],
+                                                    "options": {}
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "if_else",
+                                                    "args": [
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "at_most",
+                                                        "args": [
+                                                          {
+                                                            "type": "workflow_expression",
+                                                            "op": "seeded_integer",
+                                                            "args": [
+                                                              1,
+                                                              90
+                                                            ],
+                                                            "options": {
+                                                              "key": "g${g}-r${r}-outcome-draw",
+                                                              "dependencies": [
+                                                                "g${g}-r${r}-choose"
+                                                              ]
+                                                            }
+                                                          },
+                                                          {
+                                                            "type": "workflow_expression",
+                                                            "op": "add",
+                                                            "args": [
+                                                              {
+                                                                "type": "workflow_expression",
+                                                                "op": "literal",
+                                                                "args": [
+                                                                  30
+                                                                ],
+                                                                "options": {}
+                                                              },
+                                                              {
+                                                                "type": "workflow_expression",
+                                                                "op": "literal",
+                                                                "args": [
+                                                                  {
+                                                                    "$param": "black_count"
+                                                                  }
+                                                                ],
+                                                                "options": {}
+                                                              }
+                                                            ],
+                                                            "options": {}
+                                                          }
+                                                        ],
+                                                        "options": {}
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          "Black"
+                                                        ],
+                                                        "options": {}
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          "Yellow"
+                                                        ],
+                                                        "options": {}
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  }
+                                                ],
+                                                "options": {}
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  "Black"
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              false
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "equals",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "if_else",
+                                                "args": [
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "at_most",
+                                                    "args": [
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "seeded_integer",
+                                                        "args": [
+                                                          1,
+                                                          90
+                                                        ],
+                                                        "options": {
+                                                          "key": "g${g}-r${r}-outcome-draw",
+                                                          "dependencies": [
+                                                            "g${g}-r${r}-choose"
+                                                          ]
+                                                        }
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          30
+                                                        ],
+                                                        "options": {}
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "literal",
+                                                    "args": [
+                                                      "Red"
+                                                    ],
+                                                    "options": {}
+                                                  },
+                                                  {
+                                                    "type": "workflow_expression",
+                                                    "op": "if_else",
+                                                    "args": [
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "at_most",
+                                                        "args": [
+                                                          {
+                                                            "type": "workflow_expression",
+                                                            "op": "seeded_integer",
+                                                            "args": [
+                                                              1,
+                                                              90
+                                                            ],
+                                                            "options": {
+                                                              "key": "g${g}-r${r}-outcome-draw",
+                                                              "dependencies": [
+                                                                "g${g}-r${r}-choose"
+                                                              ]
+                                                            }
+                                                          },
+                                                          {
+                                                            "type": "workflow_expression",
+                                                            "op": "add",
+                                                            "args": [
+                                                              {
+                                                                "type": "workflow_expression",
+                                                                "op": "literal",
+                                                                "args": [
+                                                                  30
+                                                                ],
+                                                                "options": {}
+                                                              },
+                                                              {
+                                                                "type": "workflow_expression",
+                                                                "op": "literal",
+                                                                "args": [
+                                                                  {
+                                                                    "$param": "black_count"
+                                                                  }
+                                                                ],
+                                                                "options": {}
+                                                              }
+                                                            ],
+                                                            "options": {}
+                                                          }
+                                                        ],
+                                                        "options": {}
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          "Black"
+                                                        ],
+                                                        "options": {}
+                                                      },
+                                                      {
+                                                        "type": "workflow_expression",
+                                                        "op": "literal",
+                                                        "args": [
+                                                          "Yellow"
+                                                        ],
+                                                        "options": {}
+                                                      }
+                                                    ],
+                                                    "options": {}
+                                                  }
+                                                ],
+                                                "options": {}
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  "Red"
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              false
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "prize"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              0
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "player"
+            },
+            "name": "group-${g}-player",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": {
+        "$param": "seed"
+      },
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "red-red",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Red",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Red or Yellow",
+          "color": "Yellow",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "red-black",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Black or Yellow",
+          "color": "Yellow",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "black-red",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Red or Yellow",
+          "color": "Yellow",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "black-black",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Black or Yellow",
+          "color": "Yellow",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "red-boundary",
+      "parameters": {
+        "seed": "red-boundary-case-50",
+        "black_count": 30
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Red.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Red or Yellow",
+          "color": "Red",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "black-boundary",
+      "parameters": {
+        "seed": "black-boundary-case-67",
+        "black_count": 30
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Black.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Black",
+          "color": "Black",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "yellow-boundary",
+      "parameters": {
+        "seed": "yellow-boundary-case-27",
+        "black_count": 30
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Red or Yellow",
+          "color": "Yellow",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "no-black",
+      "parameters": {
+        "seed": "no-black-case-226",
+        "black_count": 0
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Yellow.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Black",
+          "color": "Yellow",
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "all-black",
+      "parameters": {
+        "seed": "all-black-case-12",
+        "black_count": 60
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Black.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Black",
+          "color": "Black",
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "independent-rounds",
+      "parameters": {
+        "groups": 2,
+        "rounds": 3,
+        "black_count": 17
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "first": "Red",
+            "second": "Black or Yellow"
+          }
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 100 tokens."
+          ]
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 3."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Yellow.",
+            "Your payoff is 0 tokens."
+          ]
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Yellow.",
+            "Your payoff is 0 tokens."
+          ]
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Red.",
+            "Your payoff is 100 tokens."
+          ]
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 3."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected question: 1.",
+            "Drawn color: Black.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Black or Yellow",
+          "color": "Yellow",
+          "player": 100
+        },
+        "g1-r2-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Black or Yellow",
+          "color": "Yellow",
+          "player": 100
+        },
+        "g1-r3-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Red",
+          "color": "Yellow",
+          "player": 0
+        },
+        "g2-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Red",
+          "color": "Yellow",
+          "player": 0
+        },
+        "g2-r2-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Red",
+          "color": "Red",
+          "player": 100
+        },
+        "g2-r3-outcome": {
+          "selected_question": 1,
+          "selected_choice": "Red",
+          "color": "Black",
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "zero-prize",
+      "parameters": {
+        "prize": 0
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Drawn color: Yellow.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "Red or Yellow",
+          "color": "Yellow",
+          "player": 0
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Yellow",
+            "second": "Red or Yellow"
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "Black"
+          }
+        }
+      ]
+    }
+  ]
+}

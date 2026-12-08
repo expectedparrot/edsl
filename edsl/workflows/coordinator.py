@@ -55,6 +55,13 @@ class WorkflowCoordinator:
         state_backends: Mapping[str, StateBackend] | None = None,
     ):
         self.workflow = HumanWorkflow.from_dict(workflow.to_dict())
+        self.has_deadlines = any(
+            "deadline" in step.metadata for step in self.workflow.steps
+        )
+        self.has_releases = any(
+            "not_before" in step.metadata for step in self.workflow.steps
+        )
+        self.has_timers = self.has_deadlines or self.has_releases
         self.store = store
         self.state_backends = dict(state_backends or {})
         for step in self.workflow.steps:
@@ -95,11 +102,9 @@ class WorkflowCoordinator:
 
     def _validate_machine_condition(self, condition: StateCondition) -> None:
         backend = self._backend(condition.state_id)
-        if (
-            backend.state_map.state_id != condition.state_id
-            or definition_fingerprint(backend.state_map.definition.to_dict())
-            != definition_fingerprint(condition.definition.to_dict())
-        ):
+        if backend.state_map.state_id != condition.state_id or definition_fingerprint(
+            backend.state_map.definition.to_dict()
+        ) != definition_fingerprint(condition.definition.to_dict()):
             raise ValueError(
                 "repeat condition and state backend use different definitions"
             )
@@ -245,6 +250,11 @@ class WorkflowCoordinator:
         if self._pause_at_boundary(instance_id):
             return
         items = [dict(item) for item in self.store.items(instance_id)]
+        # Creation timestamps can be identical (including under a test clock).
+        # Propagate terminal/skipped dependencies in validated graph order,
+        # never in the incidental UUID order used to break timestamp ties.
+        positions = {step.name: index for index, step in enumerate(self.workflow.steps)}
+        items.sort(key=lambda item: positions[item["step_name"]])
         by_step = defaultdict(list)
         for item in items:
             by_step[item["step_name"]].append(item)
@@ -269,7 +279,14 @@ class WorkflowCoordinator:
                 if self.store.skip(item["id"], reason="dependency skipped"):
                     item["status"] = "skipped"
             elif self._enabled(instance_id, step.enabled_when):
-                if self.store.make_ready(item["id"]):
+                from .deadlines import deadline_config, release_config
+
+                release = release_config(step)
+                if release is not None and not self.store.release_ready(
+                    item["id"], release
+                ):
+                    continue
+                if self.store.make_ready(item["id"], deadline=deadline_config(step)):
                     item["status"] = "ready"
             else:
                 repeat = step.metadata.get("repeat")
@@ -284,14 +301,19 @@ class WorkflowCoordinator:
         self.store.finish_instance_if_complete(instance_id)
 
     def _settle_quorums(self, instance_id: str) -> None:
-        from .definition import Quorum
+        from .definition import Quorum, FirstMatchingAnswer
 
         for step in self.workflow.steps:
-            if not isinstance(step.completion, Quorum):
+            if not isinstance(step.completion, (Quorum, FirstMatchingAnswer)):
                 continue
             items = self.store.items(instance_id, step_name=step.name)
             completed = sum(item["status"] == "completed" for item in items)
-            if completed >= step.completion.count:
+            reached = (
+                completed >= step.completion.count
+                if isinstance(step.completion, Quorum)
+                else self._has_matching_answer(step.completion, items)
+            )
+            if reached:
                 for item in items:
                     if item["status"] not in (
                         "completed",
@@ -300,8 +322,26 @@ class WorkflowCoordinator:
                         "committing",
                     ):
                         self.store.skip(
-                            item["id"], reason="quorum reached", superseded=True
+                            item["id"],
+                            reason=(
+                                "quorum reached"
+                                if isinstance(step.completion, Quorum)
+                                else "matching answer completed"
+                            ),
+                            superseded=True,
                         )
+
+    def _has_matching_answer(self, policy, items) -> bool:
+        for item in items:
+            if item["status"] != "completed":
+                continue
+            answers = self.store.item_answers(item["id"])
+            if (
+                policy.question_name in answers
+                and answers[policy.question_name] == policy.equals
+            ):
+                return True
+        return False
 
     def _step_succeeded(self, instance_id: str, step_name: str) -> bool:
         return self._items_succeeded(
@@ -309,11 +349,15 @@ class WorkflowCoordinator:
         )
 
     def _items_succeeded(self, step_name: str, items) -> bool:
-        from .definition import Quorum
+        from .definition import Quorum, FirstMatchingAnswer
 
         policy = self.workflow.step(step_name).completion
         if isinstance(policy, Quorum):
             return sum(item["status"] == "completed" for item in items) >= policy.count
+        if isinstance(policy, FirstMatchingAnswer) and self._has_matching_answer(
+            policy, items
+        ):
+            return True
         return bool(items) and all(item["status"] == "completed" for item in items)
 
     def _step_complete(self, instance_id: str, step_name: str) -> bool:
@@ -432,12 +476,10 @@ class WorkflowCoordinator:
             )
 
         op = expression.op
-        if op == "submission_value":
-            if bindings is None or "submission_value" not in bindings:
-                raise ValueError(
-                    "submission_value is only valid inside a submission map"
-                )
-            return bindings["submission_value"]
+        if op in {"submission_value", "submission_participant"}:
+            if bindings is None or op not in bindings:
+                raise ValueError(f"{op} is only valid inside a submission map")
+            return bindings[op]
         if op == "joined_value":
             if bindings is None or "joined_values" not in bindings:
                 raise ValueError(
@@ -461,7 +503,10 @@ class WorkflowCoordinator:
                     instance_id,
                     expression.args[1],
                     derived,
-                    {"submission_value": own_value},
+                    {
+                        "submission_value": own_value,
+                        "submission_participant": submission["participant_id"],
+                    },
                 )
             if not mapped:
                 raise LookupError("submission-map inputs are not available")
@@ -475,7 +520,10 @@ class WorkflowCoordinator:
                     instance_id,
                     expression.args[1],
                     derived,
-                    {"joined_values": row["sources"]},
+                    {
+                        "joined_values": row["sources"],
+                        "submission_participant": row["participant_id"],
+                    },
                 )
                 for row in rows
             }
@@ -485,6 +533,8 @@ class WorkflowCoordinator:
         args = [evaluate(item) for item in expression.args]
         if op == "literal":
             return args[0]
+        if op == "length":
+            return len(args[0])
         if op == "parameter":
             try:
                 return self.workflow.metadata["parameters"][expression.options["name"]][
@@ -602,6 +652,7 @@ class WorkflowCoordinator:
                 )
             return sorted(values, reverse=reverse)[rank - 1]
         binary = {
+            "contains": lambda left, right: right in left,
             "add": lambda left, right: left + right,
             "subtract": lambda left, right: left - right,
             "multiply": lambda left, right: left * right,
@@ -798,10 +849,95 @@ class WorkflowCoordinator:
             },
         }
         survey_data = step.survey.to_dict()
+        from .rendering import WorkflowTemplateRenderer
+
+        renderer = WorkflowTemplateRenderer()
         questions = {
-            q.question_name: q.render(replacements).to_dict()
+            q.question_name: q.render(
+                replacements, template_renderer=renderer
+            ).to_dict()
             for q in step.survey.questions
         }
+        # A contingent action's available range is part of the frozen question,
+        # not merely an error discovered after the participant submits it.
+        for name, (minimum, maximum) in step.answer_bounds.items():
+            question = questions[name]
+            if question["question_type"] != "numerical":
+                raise ValueError("Dynamic answer bounds require numerical questions")
+            for key, expression, combine in (
+                ("min_value", minimum, max),
+                ("max_value", maximum, min),
+            ):
+                if expression is None:
+                    continue
+                value = self._evaluate_expression(item["instance_id"], expression)
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError(
+                        f"Dynamic bound {name}.{key} must be a finite number"
+                    )
+                existing = question.get(key)
+                question[key] = (
+                    combine(existing, value) if existing is not None else value
+                )
+            if (
+                question.get("min_value") is not None
+                and question.get("max_value") is not None
+                and question["min_value"] > question["max_value"]
+            ):
+                raise ValueError(
+                    f"Dynamic bounds for {name} have an empty feasible range"
+                )
+        # Save each question's own rendered stem before adding recalled context.
+        # Otherwise explicit multi-turn recall recursively duplicates old history.
+        question_stems = {name: q["question_text"] for name, q in questions.items()}
+        participant_history = self.store.participant_history(
+            item["instance_id"], item["participant_id"], step.participant_history
+        )
+        if participant_history:
+            # Add literal history AFTER Jinja rendering: prior answers are data,
+            # including any template syntax a participant happened to enter.
+            import json
+
+            lines = ["Your previous experience:"]
+            for entry in participant_history:
+                lines.extend(
+                    [
+                        "Earlier question:",
+                        entry["question_text"],
+                        *(
+                            [
+                                "Displayed options: "
+                                + json.dumps(
+                                    entry["question_options"], ensure_ascii=False
+                                )
+                            ]
+                            if "question_options" in entry
+                            else []
+                        ),
+                        (
+                            "Automatic timeout answer: "
+                            if entry.get("response_source") == "timeout"
+                            else "Your answer: "
+                        )
+                        + json.dumps(entry["answer"], ensure_ascii=False),
+                    ]
+                )
+            context_text = "\n".join(lines) + "\n\nCurrent question:\n"
+            for question in questions.values():
+                question["question_text"] = context_text + question["question_text"]
+        # All frozen stems can contain participant-supplied text, including
+        # messages delivered through shared state without a history selection.
+        # The later model prompt pass must not reinterpret that text as Jinja.
+        import re
+        from edsl.questions import QuestionBase
+
+        for question in questions.values():
+            presentation = str(QuestionBase.from_dict(question).question_presentation)
+            question["question_presentation"] = re.sub(
+                r"{{\s*question_text\s*}}",
+                "{{ question_text | verbatim }}",
+                presentation,
+            )
         survey_data["questions"] = [
             questions.get(q.get("question_name"), q) for q in survey_data["questions"]
         ]
@@ -814,6 +950,8 @@ class WorkflowCoordinator:
             survey=rendered.to_dict(),
             shared_state=views,
             state_versions=versions,
+            participant_history=participant_history,
+            question_stems=question_stems,
         )
         self.store.mark_opened(item_id)
         return self._opened(item, saved)
@@ -830,6 +968,35 @@ class WorkflowCoordinator:
             state_versions=saved["state_versions"],
         )
 
+    def observe(self, item_id: str):
+        """Read declared views and save an immutable participant-facing display."""
+        from .rendering import WorkflowTemplateRenderer
+
+        item = self.store.item(item_id)
+        step = self.workflow.step(item["step_name"])
+        config = step.metadata.get("live_observation")
+        if config is None:
+            return None
+        self.open(item_id)  # Enforce readiness, pause and definition identity.
+        agent = self.store.participant(item["instance_id"], item["participant_id"])
+        traits = {**agent.get("traits", {}), "name": item["participant_id"]}
+        context = StepContext({}, item_id, agent_traits=traits)
+        views, versions = {}, {}
+        for read in step.reads:
+            if read.target not in config["targets"]:
+                continue
+            value = self._backend(read.state_id).read(resolve_read(read, context))
+            views[read.target], versions[read.target] = value.value, value.version
+        text = WorkflowTemplateRenderer().render_string(
+            config["text"], {"shared_state": views, "participant": traits}
+        )
+        return self.store.record_observation(
+            item_id,
+            display={"title": config["title"], "text": text},
+            shared_state=views,
+            state_versions=versions,
+        )
+
     def submit(
         self,
         item_id: str,
@@ -837,15 +1004,39 @@ class WorkflowCoordinator:
         *,
         idempotency_key: str,
         attempt_id: str | None = None,
+        observation_id: str | None = None,
+        _deadline_expired: bool = False,
     ) -> None:
         item = self.store.item(item_id)
         self.store.assert_definition(item["instance_id"], self.workflow.to_dict())
+        step = self.workflow.step(item["step_name"])
+        if "live_observation" in step.metadata:
+            if not isinstance(observation_id, str) or not observation_id:
+                raise ValueError("This decision requires its displayed observation_id")
+            self.store.observation(item_id, observation_id)
+        elif observation_id is not None:
+            raise ValueError("This step does not accept live observations")
+        from .structured import structured_contract_from_dict
+
+        contracts = [
+            structured_contract_from_dict(data)
+            for data in step.metadata.get("response_contracts", ())
+        ]
+        for contract in contracts:
+            if hasattr(contract, "normalize"):
+                answers = contract.normalize(answers)
         validate_data(dict(answers), path="workflow answers")
         if self.store.submission_intent(item_id) is not None:
             # Retry validation is against the accepted response, not live bounds
             # or a newly resolved set of effects.
             self.store.prepare_submission(
-                item_id, answers, idempotency_key, attempt_id=attempt_id, operations=()
+                item_id,
+                answers,
+                idempotency_key,
+                attempt_id=attempt_id,
+                operations=(),
+                observation_id=observation_id,
+                deadline_expired=_deadline_expired,
             )
             self._commit_submission(item_id)
             self.reevaluate(item["instance_id"])
@@ -854,11 +1045,8 @@ class WorkflowCoordinator:
             raise ValueError(
                 "workflow is paused; explicitly resume before submitting work"
             )
-        step = self.workflow.step(item["step_name"])
-        from .structured import structured_contract_from_dict
-
-        for contract_data in step.metadata.get("response_contracts", ()):
-            structured_contract_from_dict(contract_data).validate(answers)
+        for contract in contracts:
+            contract.validate(answers)
         for question_name, (minimum, maximum) in step.answer_bounds.items():
             if question_name not in answers:
                 continue
@@ -897,9 +1085,71 @@ class WorkflowCoordinator:
             idempotency_key,
             attempt_id=attempt_id,
             operations=operations,
+            observation_id=observation_id,
+            deadline_expired=_deadline_expired,
         )
         self._commit_submission(item_id)
         self.reevaluate(item["instance_id"])
+
+    def advance_time(self, instance_id: str) -> bool:
+        """Apply due expiry policies; a real-time host calls this periodically.
+
+        The acceptance transaction enforces the deadline independently, so a
+        delayed host tick cannot admit a late response. Accepted effects retain
+        ownership and finish normally. Expiry answers are separately attributed.
+        """
+        if not self.has_timers or self.store.instance_status(instance_id) != "running":
+            return False
+        changed = False
+        if self.has_releases and self.store.waiting_releases(instance_id, due=True):
+            self.reevaluate(instance_id)
+            changed = True
+        while self.store.instance_status(instance_id) == "running":
+            due = self.store.due_items(instance_id)
+            if not due:
+                break
+            progressed = False
+            for item in due:
+                config = self.store.deadline(item["id"])
+                if config["on_expiry"] == "skip":
+                    applied = self.store.skip(
+                        item["id"], reason="deadline expired", deadline_expired=True
+                    )
+                    if applied:
+                        self.reevaluate(instance_id)
+                else:
+                    from .live import validate_answers
+
+                    try:
+                        opened = self.open(item["id"])
+                        answers = validate_answers(opened.survey, config["answers"])
+                        observation = self.observe(item["id"])
+                        self.submit(
+                            item["id"],
+                            answers,
+                            idempotency_key=f"deadline:{item['id']}",
+                            _deadline_expired=True,
+                            observation_id=(
+                                observation["id"] if observation is not None else None
+                            ),
+                        )
+                        applied = True
+                    except ValueError:
+                        # Another accepted response may have won the race after
+                        # the due-items snapshot. Never replace its effects.
+                        if self.store.item(item["id"])["status"] not in {
+                            "committing",
+                            "completed",
+                            "skipped",
+                            "superseded",
+                        }:
+                            raise
+                        applied = False
+                progressed |= applied
+                changed |= applied
+            if not progressed:
+                break
+        return changed
 
     def _commit_submission(self, item_id: str) -> None:
         intent = self.store.submission_intent(item_id)
@@ -921,6 +1171,9 @@ class WorkflowCoordinator:
         for item in self.store.items(instance_id):
             if item["status"] == "committing":
                 self._commit_submission(item["id"])
+        if self.has_timers:
+            self.reevaluate(instance_id)
+            self.advance_time(instance_id)
         self.store.recover_items(instance_id, max_attempts=max_attempts)
         self.reevaluate(instance_id)
 

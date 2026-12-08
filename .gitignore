@@ -55,6 +55,8 @@ probable_junk/
 # exceptions
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
+!edsl/workflows/template_data/*.json
+!edsl/workflows/tutorial_data/*.json
 !.vscode/settings.json
 !tests/serialization/data/*.json
 !performance.yml
@@ -84,3 +86,6 @@ artifacts/handbook_games_catalog.html
 artifacts/workflow_gallery_artifacts/
 artifacts/workflow_stress_gallery.html
 artifacts/workflow_human_runs/
+
+# Local participant credentials, model outputs, and experiment databases.
+/local_runs/

@@ -43,6 +43,15 @@ allocations, and either equality with or an upper bound on the budget. All
 three contract definitions have `to_dict()` and `from_dict()` representations;
 compiled workflows retain the dictionaries under `response_contracts`.
 
+Use `whole_numbers=True` (JSON `"whole_numbers": true`) for indivisible tokens or
+tickets. The default remains divisible numeric allocations. The coordinator
+rejects fractions before journaling a submission and converts exactly integral
+budget replies, such as `5.0`, to integers before preparing state commands.
+`AllocationVector.survey()` includes the whole-number instruction. The local live
+API exposes only the declared question constraint under `response_constraints`;
+its browser uses input step 1 and a whole-number hint. Client constraints supplement
+the same authoritative coordinator validation used for model responses.
+
 A table answer is an ordinary mapping-valued workflow expression. Dynamic row
 selection therefore uses the general `get_item` operator:
 
@@ -59,9 +68,10 @@ event = seeded_uniform(key="forecast-event").compare_at_most(0.6)
 paid_row = seeded_integer(1, 10, key="paid-choice-row")
 ```
 
-The coordinator hashes the workflow instance ID and explicit key. Consequently,
-retries and resumed execution see the same draw, while another instance receives
-a different draw. The expression is fully serialized; the value is not sampled
+The coordinator hashes the stored instance seed and explicit key. The seed defaults
+to the instance ID unless supplied by the experiment. Consequently, retries and
+resumed execution see the same draw; instances using the same explicit seed and
+key intentionally replay it. The expression is fully serialized; the value is not sampled
 while the workflow is authored. Use distinct semantic keys for independent draws.
 `seeded_integer()` samples both endpoints inclusively and is useful for selecting
 rows, rounds, and treatment cells.

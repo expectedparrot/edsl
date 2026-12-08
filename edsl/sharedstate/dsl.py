@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field as dc_field, fields
+from dataclasses import dataclass, field as dc_field, fields
 import json
 from typing import Any
 
@@ -17,6 +17,11 @@ def encode(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [encode(item) for item in value]
     return value
+
+
+def _encode_fields(value: Any) -> dict[str, Any]:
+    """Serialize directly, avoiding asdict's redundant recursive deep copy."""
+    return {item.name: encode(getattr(value, item.name)) for item in fields(value)}
 
 
 @dataclass(frozen=True)
@@ -330,7 +335,7 @@ class StateField:
     initial: Any
 
     def to_dict(self) -> dict[str, Any]:
-        return encode(asdict(self))
+        return _encode_fields(self)
 
 
 def state_field(type_: Expr, initial: Any) -> StateField:
@@ -345,7 +350,7 @@ class Effect:
     options: dict[str, Any] = dc_field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return encode(asdict(self))
+        return _encode_fields(self)
 
 
 def require(condition: Any, *, code: str) -> Effect:
@@ -394,7 +399,7 @@ class Command:
     timing: str = "after_answer"
 
     def to_dict(self) -> dict[str, Any]:
-        return encode(asdict(self))
+        return _encode_fields(self)
 
 
 @dataclass(frozen=True)
@@ -428,9 +433,9 @@ class Machine:
         """
         from .visualization import machine_graph
 
-        return machine_graph(
-            self, renderer=renderer, dpi=dpi, detail=detail
-        ).show(filename=filename)
+        return machine_graph(self, renderer=renderer, dpi=dpi, detail=detail).show(
+            filename=filename
+        )
 
     def required_capabilities(self) -> dict[str, Any]:
         """Return derived requirements without altering the serialized definition."""
@@ -445,7 +450,7 @@ class Machine:
         check_capabilities(self, manifest)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": 1, **encode(asdict(self))}
+        return {"version": 1, **_encode_fields(self)}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True)
@@ -797,7 +802,9 @@ def _validate_type_expression(type_expr: Expr) -> None:
         "choice",
         "any",
     }:
-        raise ValueError("maps require string map keys for JSON storage; use StateType.text()")
+        raise ValueError(
+            "maps require string map keys for JSON storage; use StateType.text()"
+        )
 
 
 def walk(value: Any):

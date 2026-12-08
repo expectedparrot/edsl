@@ -42,6 +42,10 @@ class WorkflowExperiment:
 
     def validate(self):
         validate_data(self.to_dict(), path="workflow experiment")
+        if "guided_practice" in self.metadata:
+            from .practice import validate_practice
+
+            validate_practice(self)
         maps = {s.state_id: s for s in self.states}
         if len(maps) != len(self.states):
             raise ValueError("experiment state IDs must be unique")
@@ -135,12 +139,23 @@ class WorkflowExperiment:
         Live LLM work in each ready batch is executed as one EDSL Jobs object,
         preserving each interview's own rendered survey, agent, and model.
         """
+        if any(
+            ("deadline" in step.metadata or "not_before" in step.metadata)
+            for step in self.workflow.steps
+        ):
+            raise ValueError(
+                "Wall-clock deadlines require LiveWorkflow; batch execution cannot enforce them"
+            )
+        if any("live_observation" in step.metadata for step in self.workflow.steps):
+            raise ValueError(
+                "Live observations require LiveWorkflow; batch execution cannot refresh them"
+            )
         output = Path(output)
         pinned = output / "experiment.json"
         if pinned.exists():
             if not resume:
                 raise FileExistsError("saved experiment exists; use resume=True")
-            if json.loads(pinned.read_text()) != self.to_dict():
+            if WorkflowExperiment.load(pinned).to_dict() != self.to_dict():
                 raise ValueError("saved experiment specification changed")
         elif resume:
             raise FileNotFoundError("no experiment to resume")
@@ -261,12 +276,24 @@ class WorkflowExperiment:
     @staticmethod
     def _batch_survey(item):
         """Parameterize text only; differing response schemas get separate jobs."""
+        import re
+
         data = item.survey.to_dict()
         for question in data["questions"]:
             if "question_name" in question:
                 name = question["question_name"]
-                question["question_text"] = (
-                    "{{ workflow_question_texts[" + repr(name) + "] }}"
+                frozen_text = (
+                    "{{ workflow_question_texts[" + repr(name) + "] | verbatim }}"
+                )
+                question["question_text"] = frozen_text
+                # Resolve the per-interview lookup before quoting its value.
+                # Quoting question_text here would quote the lookup itself.
+                question["question_presentation"] = re.sub(
+                    r"{{\s*question_text\s*\|\s*verbatim\s*}}",
+                    lambda match: frozen_text,
+                    question.get(
+                        "question_presentation", "{{ question_text | verbatim }}"
+                    ),
                 )
         data["memory_plan"]["survey_question_texts"] = [
             q["question_text"] for q in data["questions"] if "question_name" in q

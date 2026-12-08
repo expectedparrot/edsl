@@ -1,0 +1,1733 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "risk-mpl",
+  "description": "Risk multiple-price list",
+  "family": "Individual choice",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "seed": {
+      "type": "string",
+      "default": "risk-mpl-demo",
+      "description": "Replay seed. Use a fresh private seed for fieldwork; the demo seed is public."
+    },
+    "require_monotone": {
+      "type": "boolean",
+      "default": false,
+      "description": "If true, allow A then B only; default preserves multiple switching as observed data."
+    },
+    "a_high": {
+      "type": "integer",
+      "default": 200,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "a_low": {
+      "type": "integer",
+      "default": 160,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "b_high": {
+      "type": "integer",
+      "default": 385,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "b_low": {
+      "type": "integer",
+      "default": 10,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://lorko.sk/wp-content/uploads/2023/10/HoltLaury2002.pdf"
+  ],
+  "information_policy": "Each group contains one independent decision maker. The full choice table is displayed together. Selected row and outcome are revealed only after submission. Only own prior choices and feedback are recalled in repeated rounds.",
+  "limitations": [
+    "Seeded pseudorandom replay, not a physical or cryptographically committed lottery; public demo seeds must be replaced with private study seeds for fieldwork. Tokens are not money disbursements. One independently selected row is settled per round. No estimated preference parameter is inferred automatically.",
+    "Default lottery amounts are 100 times the Holt-Laury low-payoff dollar amounts, expressed as tokens. Repeated rounds are a configurable extension, not a replication of the original sequence."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Risk multiple-price list",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "choices",
+                          "question_text": "Choose A or B in every row. Lottery A pays ${a_high} tokens for a high outcome and ${a_low} for a low outcome. Lottery B pays ${b_high} for high and ${b_low} for low. Each row gives the probabilities of these outcomes for either lottery. After you submit all choices, one of the ten rows is selected uniformly for this round. An independent uniform integer from 1 to 10 determines its outcome: high if the draw is at most the selected row number, low otherwise. Only that row earns tokens. Every round is settled separately; tokens are recorded, not disbursed as money. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}",
+                          "question_items": [
+                            {
+                              "$for": {
+                                "var": "i",
+                                "range": [
+                                  1,
+                                  10
+                                ]
+                              },
+                              "body": {
+                                "$let": {
+                                  "low_count": {
+                                    "$eval": {
+                                      "op": "subtract",
+                                      "args": [
+                                        10,
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "input",
+                                            "name": "i"
+                                          }
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    }
+                                  }
+                                },
+                                "body": [
+                                  "Row ${i}: high outcome ${i}/10; low outcome ${low_count}/10"
+                                ]
+                              }
+                            }
+                          ],
+                          "question_options": [
+                            "A",
+                            "B"
+                          ],
+                          "option_labels": {},
+                          "include_comment": false,
+                          "question_type": "matrix",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "choices"
+                        ],
+                        "survey_question_texts": [
+                          "Choose A or B in every row. Lottery A pays ${a_high} tokens for a high outcome and ${a_low} for a low outcome. Lottery B pays ${b_high} for high and ${b_low} for low. Each row gives the probabilities of these outcomes for either lottery. After you submit all choices, one of the ten rows is selected uniformly for this round. An independent uniform integer from 1 to 10 determines its outcome: high if the draw is at most the selected row number, low otherwise. Only that row earns tokens. Every round is settled separately; tokens are recorded, not disbursed as money. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}"
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "choices": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "choices"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    },
+                    "metadata": {
+                      "response_contracts": [
+                        {
+                          "type": "choice_table",
+                          "question_name": "choices",
+                          "question_text": "Choose A or B in every row. Lottery A pays ${a_high} tokens for a high outcome and ${a_low} for a low outcome. Lottery B pays ${b_high} for high and ${b_low} for low. Each row gives the probabilities of these outcomes for either lottery. After you submit all choices, one of the ten rows is selected uniformly for this round. An independent uniform integer from 1 to 10 determines its outcome: high if the draw is at most the selected row number, low otherwise. Only that row earns tokens. Every round is settled separately; tokens are recorded, not disbursed as money. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}",
+                          "rows": [
+                            {
+                              "$for": {
+                                "var": "i",
+                                "range": [
+                                  1,
+                                  10
+                                ]
+                              },
+                              "body": {
+                                "$let": {
+                                  "low_count": {
+                                    "$eval": {
+                                      "op": "subtract",
+                                      "args": [
+                                        10,
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "input",
+                                            "name": "i"
+                                          }
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    }
+                                  }
+                                },
+                                "body": [
+                                  "Row ${i}: high outcome ${i}/10; low outcome ${low_count}/10"
+                                ]
+                              }
+                            }
+                          ],
+                          "options": [
+                            "A",
+                            "B"
+                          ],
+                          "require_monotone": {
+                            "$param": "require_monotone"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Selected row: {{ workflow.derived['g${g}-r${r}-outcome']['selected_row'] }}. Your selection: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Lottery draw: {{ workflow.derived['g${g}-r${r}-outcome']['draw'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Selected row: {{ workflow.derived['g${g}-r${r}-outcome']['selected_row'] }}. Your selection: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Lottery draw: {{ workflow.derived['g${g}-r${r}-outcome']['draw'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "selected_row": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          10
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-payment-row",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "selected_choice": {
+                        "type": "workflow_expression",
+                        "op": "get_item",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "choices"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "get_item",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  [
+                                    {
+                                      "$for": {
+                                        "var": "i",
+                                        "range": [
+                                          1,
+                                          10
+                                        ]
+                                      },
+                                      "body": {
+                                        "$let": {
+                                          "low_count": {
+                                            "$eval": {
+                                              "op": "subtract",
+                                              "args": [
+                                                10,
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "input",
+                                                    "name": "i"
+                                                  }
+                                                }
+                                              ],
+                                              "kwargs": {}
+                                            }
+                                          }
+                                        },
+                                        "body": [
+                                          "Row ${i}: high outcome ${i}/10; low outcome ${low_count}/10"
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      10
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-payment-row",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      1
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "draw": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          10
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-lottery-draw",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "high_outcome": {
+                        "type": "workflow_expression",
+                        "op": "at_most",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "seeded_integer",
+                            "args": [
+                              1,
+                              10
+                            ],
+                            "options": {
+                              "key": "g${g}-r${r}-lottery-draw",
+                              "dependencies": [
+                                "g${g}-r${r}-choose"
+                              ]
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "seeded_integer",
+                            "args": [
+                              1,
+                              10
+                            ],
+                            "options": {
+                              "key": "g${g}-r${r}-payment-row",
+                              "dependencies": [
+                                "g${g}-r${r}-choose"
+                              ]
+                            }
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "player": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "get_item",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "choices"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "get_item",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          [
+                                            {
+                                              "$for": {
+                                                "var": "i",
+                                                "range": [
+                                                  1,
+                                                  10
+                                                ]
+                                              },
+                                              "body": {
+                                                "$let": {
+                                                  "low_count": {
+                                                    "$eval": {
+                                                      "op": "subtract",
+                                                      "args": [
+                                                        10,
+                                                        {
+                                                          "op": "ref",
+                                                          "args": [],
+                                                          "kwargs": {
+                                                            "namespace": "input",
+                                                            "name": "i"
+                                                          }
+                                                        }
+                                                      ],
+                                                      "kwargs": {}
+                                                    }
+                                                  }
+                                                },
+                                                "body": [
+                                                  "Row ${i}: high outcome ${i}/10; low outcome ${low_count}/10"
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              10
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-payment-row",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              1
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "A"
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "at_most",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      10
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-lottery-draw",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      10
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-payment-row",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "a_high"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "a_low"
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "at_most",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      10
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-lottery-draw",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      10
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-payment-row",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "b_high"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "b_low"
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "player"
+            },
+            "name": "group-${g}-player",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": {
+        "$param": "seed"
+      },
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "all-safe",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "A",
+              "Row 8: high outcome 8/10; low outcome 2/10": "A",
+              "Row 9: high outcome 9/10; low outcome 1/10": "A",
+              "Row 10: high outcome 10/10; low outcome 0/10": "A"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: A.",
+            "Your payoff is 200 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "A",
+          "draw": 8,
+          "high_outcome": true,
+          "player": 200
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "A",
+              "Row 8: high outcome 8/10; low outcome 2/10": "A",
+              "Row 9: high outcome 9/10; low outcome 1/10": "A",
+              "Row 10: high outcome 10/10; low outcome 0/10": "A",
+              "extra": "A"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "all-risky",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "B",
+              "Row 2: high outcome 2/10; low outcome 8/10": "B",
+              "Row 3: high outcome 3/10; low outcome 7/10": "B",
+              "Row 4: high outcome 4/10; low outcome 6/10": "B",
+              "Row 5: high outcome 5/10; low outcome 5/10": "B",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 385 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 8,
+          "high_outcome": true,
+          "player": 385
+        }
+      }
+    },
+    {
+      "name": "single-switch",
+      "parameters": {
+        "require_monotone": true
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "B",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 385 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 8,
+          "high_outcome": true,
+          "player": 385
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "B",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "B",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "multiple-switches",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "B",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "B",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "A",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "A",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 385 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 8,
+          "high_outcome": true,
+          "player": 385
+        }
+      }
+    },
+    {
+      "name": "scaled-repeated-groups",
+      "parameters": {
+        "groups": 2,
+        "rounds": 3,
+        "a_high": 400,
+        "a_low": 320,
+        "b_high": 770,
+        "b_low": 20
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 770 tokens"
+          ]
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 770 tokens"
+          ]
+        },
+        {
+          "step": "g1-r3-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r3-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 8.",
+            "Your selection: B.",
+            "Your payoff is 770 tokens"
+          ]
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected row: 3.",
+            "Your selection: A.",
+            "Your payoff is 400 tokens"
+          ]
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 770 tokens"
+          ]
+        },
+        {
+          "step": "g2-r3-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r3-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected row: 8.",
+            "Your selection: B.",
+            "Your payoff is 770 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 8,
+          "high_outcome": true,
+          "player": 770
+        },
+        "g1-r2-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 10,
+          "high_outcome": true,
+          "player": 770
+        },
+        "g1-r3-outcome": {
+          "selected_row": 8,
+          "selected_choice": "B",
+          "draw": 6,
+          "high_outcome": true,
+          "player": 770
+        },
+        "g2-r1-outcome": {
+          "selected_row": 3,
+          "selected_choice": "A",
+          "draw": 3,
+          "high_outcome": true,
+          "player": 400
+        },
+        "g2-r2-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 6,
+          "high_outcome": true,
+          "player": 770
+        },
+        "g2-r3-outcome": {
+          "selected_row": 8,
+          "selected_choice": "B",
+          "draw": 4,
+          "high_outcome": true,
+          "player": 770
+        }
+      }
+    },
+    {
+      "name": "certain-final-row",
+      "parameters": {
+        "seed": "risk-rehearsal-8"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "B",
+              "Row 2: high outcome 2/10; low outcome 8/10": "B",
+              "Row 3: high outcome 3/10; low outcome 7/10": "B",
+              "Row 4: high outcome 4/10; low outcome 6/10": "B",
+              "Row 5: high outcome 5/10; low outcome 5/10": "B",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 385 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "draw": 7,
+          "high_outcome": true,
+          "player": 385
+        }
+      }
+    },
+    {
+      "name": "draw-boundary",
+      "parameters": {
+        "seed": "risk-rehearsal-9"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "A",
+              "Row 2: high outcome 2/10; low outcome 8/10": "A",
+              "Row 3: high outcome 3/10; low outcome 7/10": "A",
+              "Row 4: high outcome 4/10; low outcome 6/10": "A",
+              "Row 5: high outcome 5/10; low outcome 5/10": "A",
+              "Row 6: high outcome 6/10; low outcome 4/10": "A",
+              "Row 7: high outcome 7/10; low outcome 3/10": "A",
+              "Row 8: high outcome 8/10; low outcome 2/10": "A",
+              "Row 9: high outcome 9/10; low outcome 1/10": "A",
+              "Row 10: high outcome 10/10; low outcome 0/10": "A"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 6.",
+            "Your selection: A.",
+            "Your payoff is 200 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 6,
+          "selected_choice": "A",
+          "draw": 6,
+          "high_outcome": true,
+          "player": 200
+        }
+      }
+    },
+    {
+      "name": "low-outcome",
+      "parameters": {
+        "seed": "risk-rehearsal-0"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: high outcome 1/10; low outcome 9/10": "B",
+              "Row 2: high outcome 2/10; low outcome 8/10": "B",
+              "Row 3: high outcome 3/10; low outcome 7/10": "B",
+              "Row 4: high outcome 4/10; low outcome 6/10": "B",
+              "Row 5: high outcome 5/10; low outcome 5/10": "B",
+              "Row 6: high outcome 6/10; low outcome 4/10": "B",
+              "Row 7: high outcome 7/10; low outcome 3/10": "B",
+              "Row 8: high outcome 8/10; low outcome 2/10": "B",
+              "Row 9: high outcome 9/10; low outcome 1/10": "B",
+              "Row 10: high outcome 10/10; low outcome 0/10": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 1.",
+            "Your selection: B.",
+            "Your payoff is 10 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 1,
+          "selected_choice": "B",
+          "draw": 6,
+          "high_outcome": false,
+          "player": 10
+        }
+      }
+    }
+  ],
+  "constraints": [
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_least",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "a_high"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "a_low"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "A high outcome must be at least A low outcome."
+    },
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_least",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "b_high"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "b_low"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "B high outcome must be at least B low outcome."
+    }
+  ]
+}

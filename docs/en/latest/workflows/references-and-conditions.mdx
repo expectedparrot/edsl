@@ -140,3 +140,110 @@ the number of matching participants is rejected during launch.
 
 Quorum does not presently express weighted votes, role-specific quotas, or
 deadline-based partial completion.
+
+For a first affirmative response, use the serializable completion policy:
+
+```json
+{"type": "first_matching_answer", "question_name": "decision", "equals": "Buy"}
+```
+
+The authoring equivalent is `first_matching_answer("decision", "Buy")`. A
+completed matching response supersedes outstanding unaccepted work. A different
+answer leaves peers active; if everyone completes without a match, the step also
+completes normally. Already accepted submissions finish their effects before
+successors become ready, including after restart. The named question must exist
+in the step's survey.
+
+This policy controls workflow completion. Exclusive allocation still belongs in
+an atomic shared-state command. The Dutch auction template combines a guarded
+purchase command with this policy so only one bidder can acquire the item.
+
+## Durable wall-clock deadlines
+
+A step can declare a deadline entirely in its serialized metadata:
+
+```json
+{
+  "metadata": {
+    "deadline": {
+      "version": 1,
+      "seconds": 60,
+      "anchor_step": "ready",
+      "on_expiry": "skip"
+    }
+  }
+}
+```
+
+`seconds` is positive and at most 86,400. An optional `anchor_step` must be an
+ancestor: its last terminal item sets the start time. A common Ready barrier can
+therefore give independent participant task chains one shared time budget.
+Without an anchor, the clock starts when the step first becomes ready, shared by
+all of that step's assignees. SQLite persists the absolute UTC deadline; opening,
+refreshing, retrying, pausing or restarting does not grant additional time.
+
+`skip` records no answer or response effect. Use `settled_after` where successors
+must continue despite missing responses; ordinary `after` retains its existing
+success requirements. Alternatively, declare a complete default response:
+
+```json
+{
+  "version": 1,
+  "seconds": 5,
+  "on_expiry": "answer",
+  "answers": {"decision": "Pass"}
+}
+```
+
+An `answer` default passes the question and structured-response contracts and
+runs the normal durable effects. It is recorded with `response_source: "timeout"`
+in item inspection and participant history, which labels it “Automatic timeout
+answer.” It is a mechanism default, not a participant response; analyses should
+exclude or classify these records explicitly. Defaults cannot use dynamic answer
+bounds. Deadline actions emit `work_item.deadline_expired` events.
+
+The acceptance transaction rejects new answers at or after the deadline even if
+the host has not yet applied expiry. An answer accepted before expiry retains
+ownership of its effects and can recover afterward. Late AI results cannot
+replace the timeout outcome. The clock continues while a model request is pending.
+
+`LiveWorkflow` enforces deadlines, exposes a server-synchronized browser countdown,
+and advances waiting participants automatically. A custom host must call
+`coordinator.advance_time(instance_id)` periodically. Batch execution, the virtual
+simulator, and Humanize delivery currently reject timed steps. An automatic
+default on a `live_observation` step captures a fresh server observation and
+attributes the response to the timeout; this does not imply a participant saw or
+acted on that observation. This is a persisted server clock, not a guarantee of
+browser delivery at an exact instant: network latency, host scheduling, downtime
+and the participant's access time still matter.
+
+### Scheduled release times
+
+Use `metadata.not_before` to keep a task closed until an offset from an ancestor's
+settlement. This holds early finishers at a clock boundary:
+
+```json
+{
+  "metadata": {
+    "not_before": {"version": 1, "anchor_step": "ready", "seconds": 5},
+    "deadline": {
+      "version": 1,
+      "anchor_step": "ready",
+      "seconds": 10,
+      "on_expiry": "answer",
+      "answers": {"decision": "Pass"}
+    }
+  }
+}
+```
+
+The task opens at Ready + 5 seconds and expires at Ready + 10 seconds. Early
+completion of its ordinary dependencies does not open it sooner. Both timestamps
+are persisted and survive restart; the host catches up elapsed periods without
+resetting the clock. A false enabling condition can still skip the task immediately.
+`not_before` requires an ancestor anchor and a finite offset from zero through
+86,400 seconds. When release and expiry share an anchor, expiry must be later.
+
+The live browser shows a waiting countdown without exposing the unreleased
+questionnaire. The store records `work_item.release_scheduled` events. The same
+host requirements as deadlines apply, including for a release without expiry.

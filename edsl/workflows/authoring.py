@@ -26,8 +26,10 @@ from .definition import (
     OutputRangeCondition,
     ParticipantSelector,
     ParticipantSubmissionView,
+    ParticipantHistory,
     CompletionPolicy,
     Quorum,
+    FirstMatchingAnswer,
     RepeatBlock,
     RepeatIteration,
     StepCompletedCondition,
@@ -42,6 +44,10 @@ def role(name: str) -> ParticipantSelector:
 
 def quorum(count: int) -> Quorum:
     return Quorum(count)
+
+
+def first_matching_answer(question_name: str, equals: Any) -> FirstMatchingAnswer:
+    return FirstMatchingAnswer(question_name, equals)
 
 
 def all_assigned() -> AllAssigned:
@@ -449,6 +455,11 @@ class SubmissionEachRef:
     def value(self) -> WorkflowExpression:
         return WorkflowExpression("submission_value")
 
+    @property
+    def participant(self) -> WorkflowExpression:
+        """Stable recipient identity inside this participant-keyed map."""
+        return WorkflowExpression("submission_participant")
+
     def map(self, expression: Any) -> WorkflowExpression:
         return WorkflowExpression(
             "map_submissions",
@@ -738,6 +749,7 @@ class Workflow:
         completion: CompletionPolicy | None = None,
         visible_to: ParticipantSelector | Sequence[ParticipantSelector] | None = None,
         participant_views: Iterable[ParticipantSubmissionViewRef] = (),
+        participant_history: Iterable[ParticipantHistory] = (),
         reads: Iterable[StateRead] = (),
         writes: Iterable[StateWrite] = (),
         metadata: Mapping[str, Any] | None = None,
@@ -778,6 +790,7 @@ class Workflow:
             completion=completion or AllAssigned(),
             output_visibility=self._visibility(visible_to),
             participant_submission_views=tuple(view.definition for view in views),
+            participant_history=tuple(participant_history),
             reads=tuple(reads),
             writes=tuple(writes),
             metadata=dict(metadata or {}),

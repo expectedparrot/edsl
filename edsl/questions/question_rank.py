@@ -477,6 +477,13 @@ class QuestionRank(QuestionBase):
         self.use_code = use_code
         self.include_comment = include_comment
 
+    @property
+    def data(self) -> dict:
+        # QuestionBase omits use_code=False for question types whose default is
+        # False. Rank defaults to True, so omission changes the answer vocabulary
+        # when a Survey or workflow is reopened. Keep both explicit values.
+        return {**super().data, "use_code": self.use_code}
+
     def create_response_model(self):
         """
         Returns the pydantic model for validating responses to this question.

@@ -153,7 +153,32 @@ class Runtime:
         context = {"constant": spec.constants, "state": {}, "input": {}, "current": {}}
         result: dict[str, Any] = {}
         context["state"] = result
-        for name, definition in spec.fields.items():
+        # JSON object order is not semantic and persistence may sort its keys.
+        # Resolve initial field references before evaluation, including forward
+        # references, rather than relying on the author's dictionary order.
+        from graphlib import CycleError, TopologicalSorter
+        from .validation import walk_paths
+
+        dependencies = {
+            name: sorted(
+                {
+                    node.kwargs["name"].split(".", 1)[0]
+                    for _, node in walk_paths(definition.initial)
+                    if isinstance(node, Expr)
+                    and node.op == "ref"
+                    and node.kwargs.get("namespace") == "state"
+                }
+            )
+            for name, definition in sorted(spec.fields.items())
+        }
+        try:
+            order = tuple(TopologicalSorter(dependencies).static_order())
+        except CycleError as exc:
+            raise DSLValidationError(
+                f"Cyclic initial field dependencies: {' -> '.join(exc.args[1])}"
+            ) from exc
+        for name in order:
+            definition = spec.fields[name]
             result[name] = deepcopy(self.evaluate(definition.initial, context))
             _active_budget.get().tree(result)
         validate_data(result, path="initial state")

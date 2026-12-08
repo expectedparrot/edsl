@@ -1,0 +1,166 @@
+"""Small, dependency-free browser renderer for live workflow work items."""
+
+PARTICIPANT_HTML = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EDSL experiment</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#192b38;background:#f3f6f7;line-height:1.6}
+body{max-width:720px;margin:48px auto;padding:0 22px}header{border-bottom:1px solid #d7e0e4;padding-bottom:20px}
+.eyebrow{color:#486d73;font-size:13px;letter-spacing:.1em;text-transform:uppercase}h1{font-size:30px;line-height:1.2}
+main{background:white;border:1px solid #d7e0e4;border-radius:12px;padding:28px;margin-top:24px}
+fieldset{border:0;padding:0;margin:24px 0}legend{font-weight:600;white-space:pre-wrap;margin-bottom:12px}
+input[type=number],textarea,select{box-sizing:border-box;width:100%;padding:12px;border:1px solid #80949e;border-radius:6px;font:inherit}
+textarea{min-height:110px}.option{display:block;padding:8px 0}input[type=radio],input[type=checkbox]{margin-right:10px}
+button{background:#125b60;color:white;border:0;border-radius:6px;padding:12px 24px;font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap}#connection{color:#5e6c73;font-size:14px}
+.hint{font-size:14px;color:#596d78}#identity{color:#596d78}
+#observation{border-bottom:1px solid #d7e0e4;margin-bottom:20px;padding-bottom:16px}
+#observation-text{white-space:pre-wrap}#observation h2{font-size:20px;margin-top:0}
+.matrix-wrap{overflow-x:auto}.matrix{width:100%;border-collapse:collapse;font-size:14px}
+.matrix th,.matrix td{border-bottom:1px solid #d7e0e4;padding:10px;text-align:center}
+.matrix th:first-child{text-align:left;font-weight:400}.matrix thead th{background:#f3f6f7}
+.matrix label{display:block;padding:8px;cursor:pointer}.matrix input{margin:0}
+</style></head><body>
+<header><div class="eyebrow">Research session</div><h1 id="title">Your experiment</h1><div id="identity"></div></header>
+<main><div id="content" aria-live="polite">Connecting…</div><p id="error" role="alert"></p></main>
+<p id="connection" role="status"></p>
+<script>
+const content=document.querySelector('#content'),error=document.querySelector('#error');
+let displayed=null,busy=false,observationId=null,generation=0,dueAt=null,serverOffset=0,releasing=false;
+function updateClock(){
+  const clock=document.querySelector('#deadline');
+  if(!clock||dueAt===null)return;
+  const remaining=Math.max(0,dueAt-(Date.now()+serverOffset));
+  clock.textContent=remaining>0?(releasing?'Next task in: ':'Time remaining: ')+Math.ceil(remaining/1000)+' seconds.':(releasing?'Opening the next task…':'Time is up. Waiting for the next task…');
+  const button=content.querySelector('button[type=submit]');
+  if(button)button.disabled=busy||remaining===0;
+}
+function node(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n;}
+async function api(path,options={}){
+  const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-EDSL-Submit':'1'}});
+  const data=await response.json();
+  if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Could not save your response.');
+  return data;
+}
+function render(data){
+  document.querySelector('#title').textContent=data.title;
+  document.querySelector('#identity').textContent='Participant: '+data.participant;
+  const item=data.items[0];
+  if(data.server_time)serverOffset=Date.parse(data.server_time)-Date.now();
+  releasing=!item&&data.status==='running'&&!!data.next_release_at;
+  dueAt=item?.deadline?Date.parse(item.deadline.due_at):releasing?Date.parse(data.next_release_at):null;
+  const key=item?item.id:data.status+':waiting:'+(releasing?data.next_release_at:'');
+  if(displayed===key){
+    // Refresh only the information panel; inputs and focus remain untouched.
+    if(item?.observation&&observationId!==item.observation.id){
+      document.querySelector('#observation-text').textContent=item.observation.text;
+      observationId=item.observation.id;
+    }
+    updateClock();return;
+  }
+  displayed=key;content.replaceChildren();error.textContent='';
+  observationId=null;
+  if(!item){
+    if(releasing){
+      node('h2','Waiting for the next period',content);
+      const clock=node('p','',content);clock.id='deadline';clock.setAttribute('role','timer');
+      node('p','This page will update when the scheduled period begins.',content);updateClock();return;
+    }
+    const messages={completed:['Thank you','Your participation is complete.'],paused:['Session paused','Please wait for the experimenter.'],attention:['Session needs attention','Your recorded responses are safe. Please wait for the experimenter.']};
+    const message=messages[data.status]||['Waiting for other participants','Your response has been recorded if you submitted one. This page will update automatically when your next task is ready.'];
+    node('h2',message[0],content);node('p',message[1],content);return;
+  }
+  if(item.observation){
+    const panel=node('section',undefined,content);panel.id='observation';
+    node('h2',item.observation.title,panel);
+    node('div',item.observation.text,panel).id='observation-text';
+    observationId=item.observation.id;
+  }
+  const form=node('form',undefined,content),readers={};
+  if(item.deadline){
+    const clock=node('p','',form);clock.id='deadline';clock.setAttribute('role','timer');
+    node('p',item.deadline.on_expiry==='skip'?'Unsubmitted answers are skipped when time expires.':'The experiment’s stated default action applies when time expires.',form).className='hint';
+  }
+  for(const q of item.questions){
+    const field=node('fieldset',undefined,form);node('legend',q.question_text,field);
+    const id='answer-'+q.question_name;
+    if(q.question_type==='numerical'||q.question_type==='free_text'){
+      const input=node(q.question_type==='numerical'?'input':'textarea',undefined,field);
+      input.id=id;input.name=q.question_name;input.required=true;input.setAttribute('aria-label',q.question_text);
+      if(q.question_type==='numerical'){
+        input.type='number';input.step='any';
+        if(q.min_value!=null)input.min=q.min_value;if(q.max_value!=null)input.max=q.max_value;
+        if(q.min_value!=null&&q.max_value!=null)node('p','Enter a number from '+q.min_value+' to '+q.max_value+'.',field).className='hint';
+      }
+      readers[q.question_name]=()=>q.question_type==='numerical'?Number(input.value):input.value;
+    }else if(q.question_type==='rank'){
+      const inputs=[];
+      for(let rank=0;rank<q.num_selections;rank++){
+        const label=node('label','Rank '+(rank+1),field);label.className='option';
+        const select=node('select',undefined,label);select.required=true;select.name=q.question_name+'-'+rank;
+        const placeholder=node('option','Choose an option',select);placeholder.value='';placeholder.disabled=true;placeholder.selected=true;
+        for(const [i,value] of q.question_options.entries())node('option',String(value),select).value=i;
+        inputs.push(select);
+      }
+      function validateRanks(){
+        for(const input of inputs)input.setCustomValidity(input.value!==''&&inputs.filter(other=>other.value===input.value).length>1?'Rank each option at most once.':'');
+      }
+      for(const input of inputs)input.onchange=validateRanks;
+      node('p','Rank 1 is your first choice. Use each option at most once.',field).className='hint';
+      readers[q.question_name]=()=>inputs.map(input=>q.question_options[Number(input.value)]);
+    }else if(q.question_type==='matrix'){
+      const wrap=node('div',undefined,field);wrap.className='matrix-wrap';
+      const table=node('table',undefined,wrap);table.className='matrix';
+      const head=node('tr',undefined,node('thead',undefined,table));node('th','Decision',head).scope='col';
+      for(const value of q.question_options){
+        const label=q.option_labels?.[value];node('th',String(value)+(label?' — '+label:''),head).scope='col';
+      }
+      const body=node('tbody',undefined,table),rows=[];
+      for(const [r,item] of q.question_items.entries()){
+        const row=node('tr',undefined,body);node('th',String(item),row).scope='row';const inputs=[];
+        for(const [i,value] of q.question_options.entries()){
+          const label=node('label',undefined,node('td',undefined,row));
+          const input=node('input',undefined,label);input.type='radio';input.name=q.question_name+'-'+r;input.value=i;input.required=true;
+          input.setAttribute('aria-label',String(item)+' — '+String(value));inputs.push(input);
+        }
+        rows.push(inputs);
+      }
+      readers[q.question_name]=()=>Object.fromEntries(q.question_items.map((item,r)=>[item,q.question_options[Number(rows[r].find(i=>i.checked).value)]]));
+    }else if(q.question_type==='budget'){
+      const inputs=[];
+      const wholeNumbers=item.response_constraints?.[q.question_name]?.whole_numbers===true;
+      for(const [i,target] of q.question_options.entries()){
+        const label=node('label',String(target),field);label.className='option';
+        const input=node('input',undefined,label);input.type='number';input.min=0;input.max=q.budget_sum;input.step=wholeNumbers?'1':'any';input.required=true;
+        input.name=q.question_name+'-'+i;input.value=0;inputs.push(input);
+      }
+      const hint=node('p','',field);hint.className='hint';
+      function updateBudget(){const total=inputs.reduce((s,i)=>s+Number(i.value),0);hint.textContent='Allocated '+total+' of '+q.budget_sum+'. '+(q.permissive?'Unused points are allowed.':'Allocate the full budget.')+(wholeNumbers?' Use whole numbers.':'');}
+      for(const input of inputs)input.oninput=updateBudget;updateBudget();
+      readers[q.question_name]=()=>Object.fromEntries(q.question_options.map((target,i)=>[target,Number(inputs[i].value)]));
+    }else{
+      const multiple=q.question_type==='checkbox',inputs=[];
+      for(const [i,value] of q.question_options.entries()){
+        const label=node('label',undefined,field);label.className='option';
+        const input=node('input',undefined,label);input.type=multiple?'checkbox':'radio';input.name=q.question_name;input.value=i;input.required=!multiple;
+        const optionLabel=q.option_labels?.[value];node('span',String(value)+(optionLabel?' — '+optionLabel:''),label);inputs.push(input);
+      }
+      readers[q.question_name]=()=>multiple?inputs.filter(i=>i.checked).map(i=>q.question_options[Number(i.value)]):q.question_options[Number(inputs.find(i=>i.checked).value)];
+    }
+  }
+  const button=node('button','Submit',form);button.type='submit';
+  form.onsubmit=async event=>{
+    event.preventDefault();if(busy||dueAt!==null&&Date.now()+serverOffset>=dueAt)return;busy=true;generation++;button.disabled=true;error.textContent='';
+    try{const answers=Object.fromEntries(Object.entries(readers).map(([key,read])=>[key,read()]));
+      render(await api('/api/items/'+encodeURIComponent(item.id)+'/submit',{method:'POST',body:JSON.stringify({answers,...(observationId?{observation_id:observationId}:{})})}));
+    }catch(e){error.textContent=e.message;}finally{busy=false;button.disabled=false;updateClock();}
+  };
+  updateClock();
+}
+async function poll(){
+  if(!busy){try{const started=generation,data=await api('/api/state');if(!busy&&started===generation)render(data);document.querySelector('#connection').textContent='';}
+    catch(e){document.querySelector('#connection').textContent=e.message==='Invalid participant link.'?'Open the private participant link provided by the experimenter.':'Connection interrupted. Reconnecting…';}}
+  setTimeout(poll,750);
+}
+setInterval(updateClock,250);poll();
+</script></body></html>"""

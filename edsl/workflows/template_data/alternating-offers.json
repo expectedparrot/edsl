@@ -1,0 +1,4326 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "alternating-offers",
+  "description": "Finite alternating offers with discounting",
+  "family": "Bargaining",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "endowment": {
+      "type": "number",
+      "default": 100,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "turns": {
+      "type": "integer",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 8
+    },
+    "discount_a": {
+      "type": "number",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1
+    },
+    "discount_b": {
+      "type": "number",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1
+    },
+    "disagreement_a": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "disagreement_b": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://simonrquinn.com/GameTheoryForDevelopment.pdf"
+  ],
+  "information_policy": "Two fixed players per group. Each proposal is observed by its responder. Both know the payoff and discount rules. Only own payoff appears in final feedback. Each turn recalls own previous actions in this negotiation and own previous-negotiation feedback.",
+  "limitations": [
+    "Finite horizon; A always proposes first. Independent repeated negotiations, each with fresh state. Per-player geometric discounting; final disagreement values are discounted at the final turn. Experimental tokens only."
+  ],
+  "experiment": {
+    "$let": {
+      "bargaining_definition": {
+        "type": "shared_state_definition",
+        "version": 1,
+        "machines": {
+          "bargain": {
+            "version": 1,
+            "name": "Alternating offers ledger",
+            "constants": {
+              "endowment": {
+                "$param": "endowment"
+              },
+              "turns": {
+                "$param": "turns"
+              },
+              "discount_a": {
+                "$param": "discount_a"
+              },
+              "discount_b": {
+                "$param": "discount_b"
+              },
+              "disagreement_a": {
+                "$param": "disagreement_a"
+              },
+              "disagreement_b": {
+                "$param": "disagreement_b"
+              }
+            },
+            "fields": {
+              "turn": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "integer"
+                  ],
+                  "kwargs": {
+                    "minimum": 1,
+                    "maximum": null
+                  }
+                },
+                "initial": 1
+              },
+              "proposer": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "choice"
+                  ],
+                  "kwargs": {
+                    "options": [
+                      "A",
+                      "B"
+                    ]
+                  }
+                },
+                "initial": "A"
+              },
+              "offer": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "number"
+                  ],
+                  "kwargs": {
+                    "minimum": 0,
+                    "maximum": null
+                  }
+                },
+                "initial": 0
+              },
+              "last_offer": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "optional"
+                  ],
+                  "kwargs": {
+                    "item": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": 0,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": null
+              },
+              "last_response": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "text"
+                  ],
+                  "kwargs": {}
+                },
+                "initial": "No earlier proposal"
+              },
+              "factor_a": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "number"
+                  ],
+                  "kwargs": {
+                    "minimum": 0,
+                    "maximum": null
+                  }
+                },
+                "initial": 1
+              },
+              "factor_b": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "number"
+                  ],
+                  "kwargs": {
+                    "minimum": 0,
+                    "maximum": null
+                  }
+                },
+                "initial": 1
+              },
+              "awaiting": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "boolean"
+                  ],
+                  "kwargs": {}
+                },
+                "initial": false
+              },
+              "closed": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "boolean"
+                  ],
+                  "kwargs": {}
+                },
+                "initial": false
+              },
+              "agreement": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "boolean"
+                  ],
+                  "kwargs": {}
+                },
+                "initial": false
+              },
+              "payoffs": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": 0,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              }
+            },
+            "commands": {
+              "offer": {
+                "inputs": {
+                  "actor": {
+                    "op": "type",
+                    "args": [
+                      "text"
+                    ],
+                    "kwargs": {}
+                  },
+                  "turn": {
+                    "op": "type",
+                    "args": [
+                      "integer"
+                    ],
+                    "kwargs": {
+                      "minimum": null,
+                      "maximum": null
+                    }
+                  },
+                  "amount": {
+                    "op": "type",
+                    "args": [
+                      "number"
+                    ],
+                    "kwargs": {
+                      "minimum": 0,
+                      "maximum": null
+                    }
+                  }
+                },
+                "effects": [
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "closed"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "negotiation_closed"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "awaiting"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "response_required"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "turn"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "turn"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_turn"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "proposer"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_proposer"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "at_most",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "amount"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "endowment"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "offer_exceeds_pie"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "offer",
+                    "args": [
+                      {
+                        "op": "ref",
+                        "args": [],
+                        "kwargs": {
+                          "namespace": "input",
+                          "name": "amount"
+                        }
+                      }
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "awaiting",
+                    "args": [
+                      true
+                    ],
+                    "options": {}
+                  }
+                ],
+                "require": null,
+                "timing": "after_answer"
+              },
+              "respond": {
+                "inputs": {
+                  "actor": {
+                    "op": "type",
+                    "args": [
+                      "text"
+                    ],
+                    "kwargs": {}
+                  },
+                  "turn": {
+                    "op": "type",
+                    "args": [
+                      "integer"
+                    ],
+                    "kwargs": {
+                      "minimum": null,
+                      "maximum": null
+                    }
+                  },
+                  "decision": {
+                    "op": "type",
+                    "args": [
+                      "choice"
+                    ],
+                    "kwargs": {
+                      "options": [
+                        "Accept",
+                        "Reject"
+                      ]
+                    }
+                  }
+                },
+                "effects": [
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "closed"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "negotiation_closed"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "ref",
+                        "args": [],
+                        "kwargs": {
+                          "namespace": "state",
+                          "name": "awaiting"
+                        }
+                      }
+                    ],
+                    "options": {
+                      "code": "offer_required"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "turn"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "turn"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_turn"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          },
+                          {
+                            "op": "if",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "proposer"
+                                    }
+                                  },
+                                  "A"
+                                ],
+                                "kwargs": {}
+                              },
+                              "B",
+                              "A"
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_responder"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "last_offer",
+                    "args": [
+                      {
+                        "op": "ref",
+                        "args": [],
+                        "kwargs": {
+                          "namespace": "state",
+                          "name": "offer"
+                        }
+                      }
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "last_response",
+                    "args": [
+                      {
+                        "op": "ref",
+                        "args": [],
+                        "kwargs": {
+                          "namespace": "input",
+                          "name": "decision"
+                        }
+                      }
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "awaiting",
+                    "args": [
+                      false
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "agreement",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "decision"
+                            }
+                          },
+                          "Accept"
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "closed",
+                    "args": [
+                      true
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "or",
+                        "args": [
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "decision"
+                                }
+                              },
+                              "Accept"
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "turn"
+                                }
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "turns"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "payoffs",
+                    "args": [
+                      {
+                        "op": "if",
+                        "args": [
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "decision"
+                                }
+                              },
+                              "Accept"
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "map_of",
+                            "args": [
+                              [
+                                "A",
+                                {
+                                  "op": "multiply",
+                                  "args": [
+                                    {
+                                      "op": "if",
+                                      "args": [
+                                        {
+                                          "op": "equals",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "state",
+                                                "name": "proposer"
+                                              }
+                                            },
+                                            "A"
+                                          ],
+                                          "kwargs": {}
+                                        },
+                                        {
+                                          "op": "subtract",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "constant",
+                                                "name": "endowment"
+                                              }
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "state",
+                                                "name": "offer"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        },
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "state",
+                                            "name": "offer"
+                                          }
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "factor_a"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ],
+                              [
+                                "B",
+                                {
+                                  "op": "multiply",
+                                  "args": [
+                                    {
+                                      "op": "subtract",
+                                      "args": [
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "constant",
+                                            "name": "endowment"
+                                          }
+                                        },
+                                        {
+                                          "op": "if",
+                                          "args": [
+                                            {
+                                              "op": "equals",
+                                              "args": [
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "state",
+                                                    "name": "proposer"
+                                                  }
+                                                },
+                                                "A"
+                                              ],
+                                              "kwargs": {}
+                                            },
+                                            {
+                                              "op": "subtract",
+                                              "args": [
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "constant",
+                                                    "name": "endowment"
+                                                  }
+                                                },
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "state",
+                                                    "name": "offer"
+                                                  }
+                                                }
+                                              ],
+                                              "kwargs": {}
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "state",
+                                                "name": "offer"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "factor_b"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ]
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "map_of",
+                            "args": [
+                              [
+                                "A",
+                                {
+                                  "op": "multiply",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "constant",
+                                        "name": "disagreement_a"
+                                      }
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "factor_a"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ],
+                              [
+                                "B",
+                                {
+                                  "op": "multiply",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "constant",
+                                        "name": "disagreement_b"
+                                      }
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "factor_b"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ]
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "or",
+                        "args": [
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "decision"
+                                }
+                              },
+                              "Accept"
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "turn"
+                                }
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "turns"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "turn",
+                    "args": [
+                      {
+                        "op": "add",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "turn"
+                            }
+                          },
+                          1
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "decision"
+                                    }
+                                  },
+                                  "Accept"
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "turn"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "turns"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "proposer",
+                    "args": [
+                      {
+                        "op": "if",
+                        "args": [
+                          {
+                            "op": "equals",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "proposer"
+                                }
+                              },
+                              "A"
+                            ],
+                            "kwargs": {}
+                          },
+                          "B",
+                          "A"
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "decision"
+                                    }
+                                  },
+                                  "Accept"
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "turn"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "turns"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "factor_a",
+                    "args": [
+                      {
+                        "op": "multiply",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "factor_a"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "discount_a"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "decision"
+                                    }
+                                  },
+                                  "Accept"
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "turn"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "turns"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "factor_b",
+                    "args": [
+                      {
+                        "op": "multiply",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "factor_b"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "discount_b"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "decision"
+                                    }
+                                  },
+                                  "Accept"
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "not",
+                            "args": [
+                              {
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "turn"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "turns"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  }
+                ],
+                "require": null,
+                "timing": "after_answer"
+              }
+            },
+            "view": {
+              "turn": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "turn"
+                }
+              },
+              "proposer": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "proposer"
+                }
+              },
+              "offer": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "offer"
+                }
+              },
+              "last_offer": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "last_offer"
+                }
+              },
+              "last_response": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "last_response"
+                }
+              },
+              "factor_a": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "factor_a"
+                }
+              },
+              "factor_b": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "factor_b"
+                }
+              },
+              "closed": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "closed"
+                }
+              },
+              "agreement": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "agreement"
+                }
+              },
+              "payoffs": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "payoffs"
+                }
+              },
+              "offer_payoffs": {
+                "op": "if",
+                "args": [
+                  {
+                    "op": "ref",
+                    "args": [],
+                    "kwargs": {
+                      "namespace": "state",
+                      "name": "awaiting"
+                    }
+                  },
+                  {
+                    "op": "map_of",
+                    "args": [
+                      [
+                        "A",
+                        {
+                          "op": "multiply",
+                          "args": [
+                            {
+                              "op": "if",
+                              "args": [
+                                {
+                                  "op": "equals",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "proposer"
+                                      }
+                                    },
+                                    "A"
+                                  ],
+                                  "kwargs": {}
+                                },
+                                {
+                                  "op": "subtract",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "constant",
+                                        "name": "endowment"
+                                      }
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "offer"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                },
+                                {
+                                  "op": "ref",
+                                  "args": [],
+                                  "kwargs": {
+                                    "namespace": "state",
+                                    "name": "offer"
+                                  }
+                                }
+                              ],
+                              "kwargs": {}
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "state",
+                                "name": "factor_a"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      ],
+                      [
+                        "B",
+                        {
+                          "op": "multiply",
+                          "args": [
+                            {
+                              "op": "subtract",
+                              "args": [
+                                {
+                                  "op": "ref",
+                                  "args": [],
+                                  "kwargs": {
+                                    "namespace": "constant",
+                                    "name": "endowment"
+                                  }
+                                },
+                                {
+                                  "op": "if",
+                                  "args": [
+                                    {
+                                      "op": "equals",
+                                      "args": [
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "state",
+                                            "name": "proposer"
+                                          }
+                                        },
+                                        "A"
+                                      ],
+                                      "kwargs": {}
+                                    },
+                                    {
+                                      "op": "subtract",
+                                      "args": [
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "constant",
+                                            "name": "endowment"
+                                          }
+                                        },
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "state",
+                                            "name": "offer"
+                                          }
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    },
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "state",
+                                        "name": "offer"
+                                      }
+                                    }
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ],
+                              "kwargs": {}
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "state",
+                                "name": "factor_b"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      ]
+                    ],
+                    "kwargs": {}
+                  },
+                  {}
+                ],
+                "kwargs": {}
+              }
+            },
+            "complete_when": {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "state",
+                "name": "closed"
+              }
+            },
+            "close_effects": [],
+            "algorithms": []
+          }
+        }
+      }
+    },
+    "body": {
+      "type": "workflow_experiment",
+      "version": 1,
+      "workflow": {
+        "type": "human_workflow",
+        "version": 4,
+        "name": "Finite alternating offers with discounting",
+        "steps": [
+          {
+            "$for": {
+              "var": "g",
+              "range": [
+                1,
+                {
+                  "$param": "groups"
+                }
+              ]
+            },
+            "body": [
+              {
+                "$for": {
+                  "var": "r",
+                  "range": [
+                    1,
+                    {
+                      "$param": "rounds"
+                    }
+                  ]
+                },
+                "body": {
+                  "$let": {
+                    "previous": {
+                      "$eval": {
+                        "op": "subtract",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "r"
+                            }
+                          },
+                          1
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  "body": [
+                    {
+                      "$for": {
+                        "var": "t",
+                        "range": [
+                          1,
+                          {
+                            "$param": "turns"
+                          }
+                        ]
+                      },
+                      "body": {
+                        "$let": {
+                          "previous_turn": {
+                            "$eval": {
+                              "op": "subtract",
+                              "args": [
+                                {
+                                  "op": "ref",
+                                  "args": [],
+                                  "kwargs": {
+                                    "namespace": "input",
+                                    "name": "t"
+                                  }
+                                },
+                                1
+                              ],
+                              "kwargs": {}
+                            }
+                          },
+                          "proposer": {
+                            "$eval": {
+                              "op": "at",
+                              "args": [
+                                [
+                                  "A",
+                                  "B",
+                                  "A",
+                                  "B",
+                                  "A",
+                                  "B",
+                                  "A",
+                                  "B"
+                                ],
+                                {
+                                  "op": "subtract",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "input",
+                                        "name": "t"
+                                      }
+                                    },
+                                    1
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ],
+                              "kwargs": {}
+                            }
+                          },
+                          "responder": {
+                            "$eval": {
+                              "op": "at",
+                              "args": [
+                                [
+                                  "B",
+                                  "A",
+                                  "B",
+                                  "A",
+                                  "B",
+                                  "A",
+                                  "B",
+                                  "A"
+                                ],
+                                {
+                                  "op": "subtract",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "input",
+                                        "name": "t"
+                                      }
+                                    },
+                                    1
+                                  ],
+                                  "kwargs": {}
+                                }
+                              ],
+                              "kwargs": {}
+                            }
+                          }
+                        },
+                        "body": [
+                          {
+                            "name": "g${g}-r${r}-offer-${t}",
+                            "survey": {
+                              "questions": [
+                                {
+                                  "question_name": "offer",
+                                  "question_text": "Negotiation ${r}, turn ${t} of ${turns}. You are ${proposer}. Divide a raw pie of ${endowment} tokens: enter the amount offered to ${responder}; you keep the remainder if accepted. Payoffs for A are multiplied by {{ shared_state.bargain.factor_a }}, and for B by {{ shared_state.bargain.factor_b }}, on this turn. After rejection, proposer and responder swap, and multipliers are multiplied by ${discount_a} for A and ${discount_b} for B. If all ${turns} offers are rejected, A receives ${disagreement_a} and B ${disagreement_b}, each times their final-turn multiplier. Last offer to its responder: {{ shared_state.bargain.last_offer }}. Last response: {{ shared_state.bargain.last_response }}.",
+                                  "min_value": 0,
+                                  "max_value": {
+                                    "$param": "endowment"
+                                  },
+                                  "include_comment": false,
+                                  "question_type": "numerical",
+                                  "edsl_version": "1.0.8.dev1",
+                                  "edsl_class_name": "QuestionBase"
+                                }
+                              ],
+                              "memory_plan": {
+                                "survey_question_names": [
+                                  "offer"
+                                ],
+                                "survey_question_texts": [
+                                  "Negotiation ${r}, turn ${t} of ${turns}. You are ${proposer}. Divide a raw pie of ${endowment} tokens: enter the amount offered to ${responder}; you keep the remainder if accepted. Payoffs for A are multiplied by {{ shared_state.bargain.factor_a }}, and for B by {{ shared_state.bargain.factor_b }}, on this turn. After rejection, proposer and responder swap, and multipliers are multiplied by ${discount_a} for A and ${discount_b} for B. If all ${turns} offers are rejected, A receives ${disagreement_a} and B ${disagreement_b}, each times their final-turn multiplier. Last offer to its responder: {{ shared_state.bargain.last_offer }}. Last response: {{ shared_state.bargain.last_response }}."
+                                ],
+                                "data": {}
+                              },
+                              "rule_collection": {
+                                "question_name_to_index": {
+                                  "offer": 0
+                                },
+                                "rules": [
+                                  {
+                                    "current_q": 0,
+                                    "expression": "True",
+                                    "next_q": 1,
+                                    "priority": -1,
+                                    "before_rule": false,
+                                    "question_name_to_index": {}
+                                  }
+                                ],
+                                "num_questions": 1
+                              },
+                              "question_groups": {},
+                              "edsl_version": "1.0.8.dev1",
+                              "edsl_class_name": "Survey"
+                            },
+                            "assignee": {
+                              "traits": {
+                                "group": "group-${g}",
+                                "role": "${proposer}"
+                              }
+                            },
+                            "after": {
+                              "$if": {
+                                "$eval": {
+                                  "op": "greater_than",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "input",
+                                        "name": "t"
+                                      }
+                                    },
+                                    1
+                                  ],
+                                  "kwargs": {}
+                                }
+                              },
+                              "then": [
+                                "g${g}-r${r}-respond-${previous_turn}"
+                              ],
+                              "else": {
+                                "$if": {
+                                  "$eval": {
+                                    "op": "greater_than",
+                                    "args": [
+                                      {
+                                        "op": "ref",
+                                        "args": [],
+                                        "kwargs": {
+                                          "namespace": "input",
+                                          "name": "r"
+                                        }
+                                      },
+                                      1
+                                    ],
+                                    "kwargs": {}
+                                  }
+                                },
+                                "then": [
+                                  "g${g}-r${previous}-feedback"
+                                ],
+                                "else": []
+                              }
+                            },
+                            "output_visibility": [
+                              {
+                                "traits": {
+                                  "group": "group-${g}"
+                                }
+                              }
+                            ],
+                            "enabled_when": {
+                              "$if": {
+                                "$eval": {
+                                  "op": "greater_than",
+                                  "args": [
+                                    {
+                                      "op": "ref",
+                                      "args": [],
+                                      "kwargs": {
+                                        "namespace": "input",
+                                        "name": "t"
+                                      }
+                                    },
+                                    1
+                                  ],
+                                  "kwargs": {}
+                                }
+                              },
+                              "then": {
+                                "type": "answer_equals",
+                                "step_name": "g${g}-r${r}-respond-${previous_turn}",
+                                "question_name": "decision",
+                                "equals": "Reject"
+                              },
+                              "else": null
+                            },
+                            "reads": [
+                              {
+                                "kind": "read",
+                                "state_id": "bargaining-ledger",
+                                "definition": {
+                                  "$param": "bargaining_definition"
+                                },
+                                "scope": "group-${g}/round-${r}",
+                                "target": "bargain",
+                                "step_id": "g${g}-r${r}-read-${t}"
+                              }
+                            ],
+                            "writes": [
+                              {
+                                "kind": "write",
+                                "state_id": "bargaining-ledger",
+                                "definition": {
+                                  "$param": "bargaining_definition"
+                                },
+                                "scope": "group-${g}/round-${r}",
+                                "target": "bargain",
+                                "step_id": "g${g}-r${r}-offer-${t}",
+                                "command": "offer",
+                                "inputs": {
+                                  "actor": {
+                                    "$current": [
+                                      "agent",
+                                      "role"
+                                    ]
+                                  },
+                                  "turn": {
+                                    "$param": "t"
+                                  },
+                                  "amount": {
+                                    "$answer": "offer"
+                                  }
+                                }
+                              }
+                            ],
+                            "participant_history": [
+                              {
+                                "$for": {
+                                  "var": "history_once",
+                                  "range": [
+                                    1,
+                                    {
+                                      "$if": {
+                                        "$eval": {
+                                          "op": "greater_than",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "r"
+                                              }
+                                            },
+                                            1
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      },
+                                      "then": 1,
+                                      "else": 0
+                                    }
+                                  ]
+                                },
+                                "body": [
+                                  {
+                                    "source_step": "g${g}-r${previous}-feedback",
+                                    "questions": [
+                                      "acknowledge"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "$for": {
+                                  "var": "h",
+                                  "range": [
+                                    1,
+                                    {
+                                      "$eval": {
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "op": "ref",
+                                            "args": [],
+                                            "kwargs": {
+                                              "namespace": "input",
+                                              "name": "t"
+                                            }
+                                          },
+                                          1
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    }
+                                  ]
+                                },
+                                "body": [
+                                  {
+                                    "source_step": "g${g}-r${r}-offer-${h}",
+                                    "questions": [
+                                      "offer"
+                                    ]
+                                  },
+                                  {
+                                    "source_step": "g${g}-r${r}-respond-${h}",
+                                    "questions": [
+                                      "decision"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "name": "g${g}-r${r}-respond-${t}",
+                            "survey": {
+                              "questions": [
+                                {
+                                  "question_name": "decision",
+                                  "question_text": "Negotiation ${r}, turn ${t} of ${turns}. ${proposer} offers you (player ${responder}) {{ shared_state.bargain.offer }} of ${endowment} raw tokens. Accepting pays you {{ shared_state.bargain.offer_payoffs[participant.role] }} tokens after discounting. A's current multiplier is {{ shared_state.bargain.factor_a }}, B's is {{ shared_state.bargain.factor_b }}. Rejection swaps proposer and responder and applies discount factors ${discount_a} for A and ${discount_b} for B. If this is the last turn, rejection instead pays A ${disagreement_a} and B ${disagreement_b}, each times their current multiplier.",
+                                  "question_options": [
+                                    "Accept",
+                                    "Reject"
+                                  ],
+                                  "include_comment": false,
+                                  "question_type": "multiple_choice",
+                                  "edsl_version": "1.0.8.dev1",
+                                  "edsl_class_name": "QuestionBase"
+                                }
+                              ],
+                              "memory_plan": {
+                                "survey_question_names": [
+                                  "decision"
+                                ],
+                                "survey_question_texts": [
+                                  "Negotiation ${r}, turn ${t} of ${turns}. ${proposer} offers you (player ${responder}) {{ shared_state.bargain.offer }} of ${endowment} raw tokens. Accepting pays you {{ shared_state.bargain.offer_payoffs[participant.role] }} tokens after discounting. A's current multiplier is {{ shared_state.bargain.factor_a }}, B's is {{ shared_state.bargain.factor_b }}. Rejection swaps proposer and responder and applies discount factors ${discount_a} for A and ${discount_b} for B. If this is the last turn, rejection instead pays A ${disagreement_a} and B ${disagreement_b}, each times their current multiplier."
+                                ],
+                                "data": {}
+                              },
+                              "rule_collection": {
+                                "question_name_to_index": {
+                                  "decision": 0
+                                },
+                                "rules": [
+                                  {
+                                    "current_q": 0,
+                                    "expression": "True",
+                                    "next_q": 1,
+                                    "priority": -1,
+                                    "before_rule": false,
+                                    "question_name_to_index": {}
+                                  }
+                                ],
+                                "num_questions": 1
+                              },
+                              "question_groups": {},
+                              "edsl_version": "1.0.8.dev1",
+                              "edsl_class_name": "Survey"
+                            },
+                            "assignee": {
+                              "traits": {
+                                "group": "group-${g}",
+                                "role": "${responder}"
+                              }
+                            },
+                            "after": [
+                              "g${g}-r${r}-offer-${t}"
+                            ],
+                            "output_visibility": [
+                              {
+                                "traits": {
+                                  "group": "group-${g}"
+                                }
+                              }
+                            ],
+                            "reads": [
+                              {
+                                "kind": "read",
+                                "state_id": "bargaining-ledger",
+                                "definition": {
+                                  "$param": "bargaining_definition"
+                                },
+                                "scope": "group-${g}/round-${r}",
+                                "target": "bargain",
+                                "step_id": "g${g}-r${r}-read-${t}"
+                              }
+                            ],
+                            "writes": [
+                              {
+                                "kind": "write",
+                                "state_id": "bargaining-ledger",
+                                "definition": {
+                                  "$param": "bargaining_definition"
+                                },
+                                "scope": "group-${g}/round-${r}",
+                                "target": "bargain",
+                                "step_id": "g${g}-r${r}-respond-${t}",
+                                "command": "respond",
+                                "inputs": {
+                                  "actor": {
+                                    "$current": [
+                                      "agent",
+                                      "role"
+                                    ]
+                                  },
+                                  "turn": {
+                                    "$param": "t"
+                                  },
+                                  "decision": {
+                                    "$answer": "decision"
+                                  }
+                                }
+                              }
+                            ],
+                            "participant_history": [
+                              {
+                                "$for": {
+                                  "var": "history_once",
+                                  "range": [
+                                    1,
+                                    {
+                                      "$if": {
+                                        "$eval": {
+                                          "op": "greater_than",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "r"
+                                              }
+                                            },
+                                            1
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      },
+                                      "then": 1,
+                                      "else": 0
+                                    }
+                                  ]
+                                },
+                                "body": [
+                                  {
+                                    "source_step": "g${g}-r${previous}-feedback",
+                                    "questions": [
+                                      "acknowledge"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "$for": {
+                                  "var": "h",
+                                  "range": [
+                                    1,
+                                    {
+                                      "$eval": {
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "op": "ref",
+                                            "args": [],
+                                            "kwargs": {
+                                              "namespace": "input",
+                                              "name": "t"
+                                            }
+                                          },
+                                          1
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    }
+                                  ]
+                                },
+                                "body": [
+                                  {
+                                    "source_step": "g${g}-r${r}-offer-${h}",
+                                    "questions": [
+                                      "offer"
+                                    ]
+                                  },
+                                  {
+                                    "source_step": "g${g}-r${r}-respond-${h}",
+                                    "questions": [
+                                      "decision"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "g${g}-r${r}-feedback",
+                      "survey": {
+                        "questions": [
+                          {
+                            "question_name": "acknowledge",
+                            "question_text": "Negotiation ${r} ended on turn {{ shared_state.bargain.turn }}. {% if shared_state.bargain.agreement %}Agreement reached.{% else %}Deadline reached without agreement.{% endif %} Your payoff is {{ shared_state.bargain.payoffs[participant.role] }} tokens.",
+                            "question_options": [
+                              "Continue"
+                            ],
+                            "include_comment": false,
+                            "question_type": "multiple_choice",
+                            "edsl_version": "1.0.8.dev1",
+                            "edsl_class_name": "QuestionBase"
+                          }
+                        ],
+                        "memory_plan": {
+                          "survey_question_names": [
+                            "acknowledge"
+                          ],
+                          "survey_question_texts": [
+                            "Negotiation ${r} ended on turn {{ shared_state.bargain.turn }}. {% if shared_state.bargain.agreement %}Agreement reached.{% else %}Deadline reached without agreement.{% endif %} Your payoff is {{ shared_state.bargain.payoffs[participant.role] }} tokens."
+                          ],
+                          "data": {}
+                        },
+                        "rule_collection": {
+                          "question_name_to_index": {
+                            "acknowledge": 0
+                          },
+                          "rules": [
+                            {
+                              "current_q": 0,
+                              "expression": "True",
+                              "next_q": 1,
+                              "priority": -1,
+                              "before_rule": false,
+                              "question_name_to_index": {}
+                            }
+                          ],
+                          "num_questions": 1
+                        },
+                        "question_groups": {},
+                        "edsl_version": "1.0.8.dev1",
+                        "edsl_class_name": "Survey"
+                      },
+                      "assignee": {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      },
+                      "after": [],
+                      "output_visibility": [
+                        {
+                          "traits": {
+                            "group": "group-${g}"
+                          }
+                        }
+                      ],
+                      "settled_after": [
+                        "g${g}-r${r}-respond-${turns}"
+                      ],
+                      "reads": [
+                        {
+                          "kind": "read",
+                          "state_id": "bargaining-ledger",
+                          "definition": {
+                            "$param": "bargaining_definition"
+                          },
+                          "scope": "group-${g}/round-${r}",
+                          "target": "bargain",
+                          "step_id": "g${g}-r${r}-feedback-read"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "derived_values": []
+      },
+      "states": [
+        {
+          "type": "shared_state_map",
+          "version": 1,
+          "state_id": "bargaining-ledger",
+          "definition": {
+            "$param": "bargaining_definition"
+          }
+        }
+      ],
+      "agents": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "traits": {
+                "group": "group-${g}",
+                "role": "A"
+              },
+              "name": "group-${g}-A",
+              "instruction": "Participate in the experiment using only the information provided.",
+              "edsl_version": "1.0.8.dev1",
+              "edsl_class_name": "Agent"
+            },
+            {
+              "traits": {
+                "group": "group-${g}",
+                "role": "B"
+              },
+              "name": "group-${g}-B",
+              "instruction": "Participate in the experiment using only the information provided.",
+              "edsl_version": "1.0.8.dev1",
+              "edsl_class_name": "Agent"
+            }
+          ]
+        }
+      ],
+      "execution_plan": {
+        "type": "workflow_execution_plan",
+        "version": 1,
+        "bindings": [
+          {
+            "selector": {
+              "traits": {}
+            },
+            "executor": {
+              "kind": "human",
+              "options": {}
+            }
+          }
+        ]
+      },
+      "metadata": {
+        "seed": "template-rehearsal",
+        "payoff_unit": "tokens"
+      }
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "accept-first",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 60",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 40",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "status": "skipped"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 1,
+                        "payoffs": {
+                          "A": 60,
+                          "B": 40
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "reject": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 101
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "accept-second",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 30
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 15",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 35",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "status": "skipped"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 2,
+                        "payoffs": {
+                          "A": 15,
+                          "B": 35
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "accept-final",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 30
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 20
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 20",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 5",
+                      "Agreement reached."
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 3,
+                        "payoffs": {
+                          "A": 20,
+                          "B": 5
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "deadline",
+      "parameters": {
+        "disagreement_a": 8,
+        "disagreement_b": 12
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 30
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 20
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 2",
+                      "Deadline reached without agreement."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 3",
+                      "Deadline reached without agreement."
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": false,
+                        "turn": 3,
+                        "payoffs": {
+                          "A": 2,
+                          "B": 3
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asymmetric-discount",
+      "parameters": {
+        "discount_b": 0.25,
+        "groups": 2
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 30
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 15",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 17.5",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "status": "skipped"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 2,
+                        "payoffs": {
+                          "A": 15,
+                          "B": 17.5
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one-turn-deadline",
+      "parameters": {
+        "turns": 1,
+        "disagreement_a": 8,
+        "disagreement_b": 12
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 8",
+                      "Deadline reached without agreement."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 12",
+                      "Deadline reached without agreement."
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": false,
+                        "turn": 1,
+                        "payoffs": {
+                          "A": 8,
+                          "B": 12
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zero-discount",
+      "parameters": {
+        "discount_a": 0,
+        "discount_b": 0
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 30
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 0",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 0",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "status": "skipped"
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "status": "skipped"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 2,
+                        "payoffs": {
+                          "A": 0,
+                          "B": 0
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "eight-turns",
+      "parameters": {
+        "turns": 8
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-offer-1",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-1",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-2",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-2",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-3",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-3",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-4",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-4",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-5",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-5",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-6",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-6",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-7",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "offer": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-7",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "decision": "Reject"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-offer-8",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "offer": 64
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-respond-8",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "decision": "Accept"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-A",
+                    "contains": [
+                      "Your payoff is 0.5",
+                      "Agreement reached."
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-B",
+                    "contains": [
+                      "Your payoff is 0.28125",
+                      "Agreement reached."
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "state_id": "bargaining-ledger",
+                    "scope": "group-${g}/round-${r}",
+                    "machines": {
+                      "bargain": {
+                        "closed": true,
+                        "agreement": true,
+                        "turn": 8,
+                        "payoffs": {
+                          "A": 0.5,
+                          "B": 0.28125
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
