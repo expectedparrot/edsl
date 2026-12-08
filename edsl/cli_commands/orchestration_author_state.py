@@ -92,8 +92,13 @@ def register_state_commands(author):
     @click.option("--state", required=True)
     @click.option("--machine", required=True)
     @click.option("--scope", required=True, help="Literal scope, e.g. group-1.")
+    @click.option(
+        "--parameter",
+        multiple=True,
+        help='NAME=JSON literal available as current("view_parameters.NAME") in the machine view.',
+    )
     @edit
-    def read(data, step, state, machine, scope):
+    def read(data, step, state, machine, scope, parameter):
         row = named(data["steps"], step)
         value = state_map(data, state)
         if machine not in value.definition.machines or not scope:
@@ -104,8 +109,21 @@ def register_state_commands(author):
             for op in reads
         ):
             raise ValueError("Duplicate state read")
+        parameters = {}
+        for binding in parameter:
+            key, separator, raw = binding.partition("=")
+            if not separator or not key or "." in key or key in parameters:
+                raise ValueError(
+                    "Use unique nonempty NAME=JSON view parameters without dots"
+                )
+            parameters[key] = json.loads(raw)
         op = StateRead(
-            state, value.definition, scope, machine, f"{step}-read-{len(reads)}"
+            state,
+            value.definition,
+            scope,
+            machine,
+            f"{step}-read-{len(reads)}",
+            view_parameters=parameters,
         )
         reads.append(step_to_dict(op))
 

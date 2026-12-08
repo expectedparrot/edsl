@@ -36,7 +36,17 @@ def state_operation(op):
         + str(op.get("target", "?"))
     )
     if op.get("kind") == "read":
-        return "Read the declared view of " + location + "."
+        parameters = op.get("view_parameters", {})
+        return (
+            "Read the declared view of "
+            + location
+            + "."
+            + (
+                " View parameters: " + json.dumps(parameters, ensure_ascii=False)
+                if parameters
+                else ""
+            )
+        )
     return (
         "Apply command "
         + str(op.get("command", "?"))
@@ -417,7 +427,16 @@ def graph(steps):
             "; ".join(
                 dict.fromkeys(
                     (
-                        ("read " + str(o.get("target", "?")))
+                        (
+                            "read "
+                            + str(o.get("target", "?"))
+                            + (
+                                " "
+                                + json.dumps(o["view_parameters"], ensure_ascii=False)
+                                if o.get("view_parameters")
+                                else ""
+                            )
+                        )
                         if o.get("kind") == "read"
                         else str(o.get("target", "?"))
                         + "."

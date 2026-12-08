@@ -114,6 +114,14 @@ def parse_expression(source, *, type_only=False):
             if any(not isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
                 raise ValueError("Objects require unique string keys")
             return dict(zip(keys, [convert(v, type_context) for v in node.values]))
+        if (
+            isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, ast.USub)
+            and isinstance(node.operand, ast.Constant)
+            and type(node.operand.value) in (int, float)
+        ):
+            # Negative bounds and choice values are literals in the type grammar.
+            return -convert(node.operand, type_context)
         if not type_context:
             if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
                 value = convert(node.operand)
@@ -159,6 +167,8 @@ def parse_expression(source, *, type_only=False):
             if name in allowed:
                 return allowed[name](*args, **kwargs)
             if not type_context and name in OPERATORS and not kwargs:
+                if name == "get" and len(args) == 2:
+                    args.append(None)
                 return dsl.expr(name, *args)
             if (
                 not type_context

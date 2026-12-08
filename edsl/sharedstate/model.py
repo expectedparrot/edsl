@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -144,7 +145,15 @@ class StateWrite(StateStep):
 
 @dataclass(frozen=True)
 class StateRead(StateStep):
-    pass
+    view_parameters: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not isinstance(self.view_parameters, Mapping):
+            raise SharedStateAuthoringError("View parameters must be a JSON map")
+        # Literal author data, never answer references or participant overrides.
+        object.__setattr__(
+            self, "view_parameters", json.loads(canonical_data(self.view_parameters))
+        )
 
 
 @dataclass(frozen=True)
@@ -250,13 +259,19 @@ class MachineHandle:
             inputs=inputs,
         )
 
-    def read(self, *, step_id: str | None = None) -> StateRead:
+    def read(
+        self,
+        *,
+        step_id: str | None = None,
+        view_parameters: Mapping[str, Any] | None = None,
+    ) -> StateRead:
         return StateRead(
             state_id=self.owner.state_id,
             definition=self.owner.definition,
             scope=self.owner.scope,
             target=self.name,
             step_id=step_id or str(uuid4()),
+            view_parameters={} if view_parameters is None else view_parameters,
         )
 
     def is_complete(self) -> StateCondition:
@@ -391,7 +406,10 @@ def resolve_read(step: StateRead, context) -> ReadOperation:
         target=step.target,
         step_id=step.step_id,
         execution_id=context.interview_id,
-        runtime_context=_runtime_context(context),
+        runtime_context={
+            **_runtime_context(context),
+            "view_parameters": json.loads(canonical_data(step.view_parameters)),
+        },
     )
 
 
@@ -421,6 +439,8 @@ def step_to_dict(step: StateStep) -> dict[str, Any]:
     }
     if isinstance(step, StateWrite):
         result |= {"command": step.command, "inputs": _encode_ref(step.inputs)}
+    elif step.view_parameters:
+        result["view_parameters"] = json.loads(canonical_data(step.view_parameters))
     return result
 
 
@@ -445,7 +465,7 @@ def step_from_dict(data: Mapping[str, Any]) -> StateStep:
         step_id=data["step_id"],
     )
     if data["kind"] == "read":
-        return StateRead(**common)
+        return StateRead(**common, view_parameters=data.get("view_parameters", {}))
     if data["kind"] == "write":
         return StateWrite(
             **common,

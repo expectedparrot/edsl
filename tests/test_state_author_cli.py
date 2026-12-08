@@ -657,3 +657,34 @@ def test_map_and_type_notation_compile_to_native_data():
     ]:
         value = parse_expression(source, type_only=type_only)
         assert encode(decode(encode(value))) == encode(value)
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ("number(minimum=-1,maximum=495)", {"minimum": -1, "maximum": 495}),
+        ("integer(minimum=-3,maximum=-1)", {"minimum": -3, "maximum": -1}),
+        ("number(minimum=-0.25,maximum=1)", {"minimum": -0.25, "maximum": 1}),
+        ("choice([-1,0,1])", {"options": [-1, 0, 1]}),
+    ],
+)
+def test_negative_literal_type_parameters(source, expected):
+    value = parse_expression(source, type_only=True)
+    assert value.kwargs == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["number(minimum=-1e999)", "number(minimum=-true)", 'number(minimum=-field("x"))'],
+)
+def test_negative_type_literals_do_not_admit_nonfinite_or_runtime_expressions(source):
+    with pytest.raises(ValueError):
+        parse_expression(source, type_only=True)
+
+
+def test_map_lookup_omitted_default_serializes_native_null():
+    actual = parse_expression('get({"A":12},"B")')
+    explicit = parse_expression('get({"A":12},"B",null)')
+    assert actual.to_dict() == explicit.to_dict()
+    assert Runtime().evaluate(actual, {}) is None
+    assert Runtime().evaluate(parse_expression('get({"A":12},"A")'), {}) == 12

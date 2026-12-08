@@ -228,3 +228,36 @@ arbitrary Python, imports and attribute execution are unavailable. The command
 also works inside `orchestration author batch`, with the normal numbered receipt.
 A calculation can deliberately select private investigator data, so its receipt
 is not a participant view. Only declared machine views belong in participant data.
+
+## Limit a read to the current task
+
+A machine view may use author-controlled read parameters to select the data a
+particular step needs. For example, define its `problem` field with
+`get(field("book"),current("view_parameters.block"),[])`, then bind the read:
+
+```sh
+ep orchestration author state-read draft.json --step block-1-task \
+  --state task-bank --machine ledger --scope group-1 \
+  --parameter 'block="1"'
+```
+
+Repeat `--parameter NAME=JSON` for multiple literal values. Parameters are saved in
+the read declaration, included in the workflow fingerprint, and shown in the
+walkthrough. They are available only under `current("view_parameters.NAME")`.
+They do not replace participant identity, become command inputs, or mutate state.
+Participant traits and run context cannot override this reserved read namespace;
+a read without parameters supplies an empty map. JSON objects resembling answer
+references remain literal data. In the Python API, use
+`state.by(scope).ledger.read(view_parameters={"block": "1"})`.
+
+A parameter does not filter a view automatically: the machine's declared view
+must use it to omit unrelated data. Test the exact saved view, not just visible
+question text. An unselected future problem should be absent before the view is
+persisted or sent to an interview. The experimenter controls parameters; never
+accept them from participant input as an authorization mechanism.
+
+Type bounds and numeric choices accept negative literals, for example
+`number(minimum=-1,maximum=495)` and `choice([-1,0,1])`. Nonfinite numbers and
+runtime expressions remain invalid type bounds. `get(mapping,key)` is shorthand
+for `get(mapping,key,null)`; both serialize to the same native three-argument
+expression. Use an explicit default when a missing key should have another value.

@@ -13,7 +13,10 @@ from edsl.sharedstate.capabilities import REDUCERS
 
 # These positional operators are interpreted directly, without Python constructors.
 POSITIONAL = {
-    "get": ("get(mapping, key, default)", "Map lookup; use at for sequence indexing."),
+    "get": (
+        "get(mapping, key, default=null)",
+        "Map lookup; use at for sequence indexing.",
+    ),
     "at": (
         "at(sequence, index)",
         "Zero-based sequence indexing; fails out of bounds. Guard with choose and length.",
