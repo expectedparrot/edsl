@@ -541,19 +541,18 @@ class Runtime:
         if op == "map_of":
             return {pair[0]: pair[1] for pair in args}
         if op == "add":
-            if isinstance(args[0], (str, list, tuple)) and isinstance(
-                args[1], type(args[0])
-            ):
+            # Machine constants freeze JSON arrays to tuples, whereas computed
+            # collections are lists. Both represent the same DSL sequence type.
+            # Check allocation bounds before normalizing/concatenating either.
+            if all(isinstance(value, (list, tuple)) for value in args):
+                _active_budget.get().check(
+                    "max_collection_items", len(args[0]) + len(args[1])
+                )
+                return [*args[0], *args[1]]
+            if all(isinstance(value, str) for value in args):
                 budget = _active_budget.get()
                 total = len(args[0]) + len(args[1])
-                budget.check(
-                    (
-                        "max_value_bytes"
-                        if isinstance(args[0], str)
-                        else "max_collection_items"
-                    ),
-                    6 * total + 2 if isinstance(args[0], str) else total,
-                )
+                budget.check("max_value_bytes", 6 * total + 2)
             return args[0] + args[1]
         if op == "subtract":
             return args[0] - args[1]
