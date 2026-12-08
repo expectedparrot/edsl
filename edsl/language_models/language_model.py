@@ -1058,7 +1058,21 @@ class LanguageModel(
 
             # Execute the model call with timeout
             try:
-                response = await asyncio.wait_for(f(**params), timeout=TIMEOUT)
+                from .call_observer import execute_with_observer
+
+                response = await asyncio.wait_for(
+                    execute_with_observer(
+                        self,
+                        f,
+                        params,
+                        (
+                            invigilator.question.question_name
+                            if invigilator
+                            else question_name
+                        ),
+                    ),
+                    timeout=TIMEOUT,
+                )
             except Exception as exc:
                 exc.provider_call_attempted = True
                 exc.cache_key = cache_key

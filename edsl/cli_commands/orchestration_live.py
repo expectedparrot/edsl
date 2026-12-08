@@ -252,8 +252,20 @@ def register_live_commands(group):
         type=click.Path(exists=True, dir_okay=False),
         help="Optional JSON presentation sidecar; does not change experiment rules.",
     )
+    @click.option(
+        "--debug",
+        is_flag=True,
+        help="Capture LLM calls and enable a private experimenter debug panel.",
+    )
     def serve(
-        file_path, output_dir, port, instance_id, resume, retry_failed, presentation
+        file_path,
+        output_dir,
+        port,
+        instance_id,
+        resume,
+        retry_failed,
+        presentation,
+        debug,
     ):
         """Serve a local live experiment. Configured LLM executors may call providers.
 
@@ -285,6 +297,7 @@ def register_live_commands(group):
                 presentation=(
                     json.loads(Path(presentation).read_text()) if presentation else None
                 ),
+                debug=debug,
             )
             app = create_live_app(runtime)
             # Bind before reporting success or starting model executors.
@@ -315,6 +328,11 @@ def register_live_commands(group):
                 "output_dir": output_dir,
                 "participant_links": links,
                 "participant_links_file": str(path),
+                **(
+                    {"debug_url": f"{base_url}/debug/{runtime.debug.token}"}
+                    if runtime.debug
+                    else {}
+                ),
             }
         )
         sys.stdout.flush()

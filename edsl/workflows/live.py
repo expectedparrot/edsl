@@ -6,6 +6,7 @@ never supply participant identities, state commands, or next-step decisions.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 import hashlib
 import json
@@ -164,6 +165,7 @@ class LiveWorkflow:
         retry_failed=False,
         instance_id="experiment",
         presentation=None,
+        debug=False,
     ):
         if retry_failed and not resume:
             raise ValueError("retry_failed requires resume")
@@ -179,6 +181,7 @@ class LiveWorkflow:
 
             validate_presentation(experiment, presentation)
         self.presentation = deepcopy(presentation)
+        self.debug = None
         for step in experiment.workflow.steps:
             from .deadlines import deadline_config
 
@@ -210,6 +213,10 @@ class LiveWorkflow:
         self.process_lock.acquire(timeout=0)
         try:
             self._initialize(resume, retry_failed=retry_failed)
+            if debug:
+                from .live_debug import LiveDebug
+
+                self.debug = LiveDebug(self)
             if self.presentation is not None:
                 folder = self.root / "presentations"
                 folder.mkdir(exist_ok=True)
@@ -539,21 +546,29 @@ class LiveWorkflow:
                     **options.get("parameters", {}),
                 )
                 self.store.record_model(item["id"], model.to_dict())
-                results = (
-                    survey.by(agent)
-                    .by(model)
-                    .run(
-                        disable_remote_inference=True,
-                        disable_remote_cache=True,
-                        cache=False,
-                        stop_on_exceptions=True,
-                    )
+                capture = (
+                    self.debug.capture(item, attempt, survey)
+                    if self.debug
+                    else nullcontext()
                 )
+                with capture:
+                    results = (
+                        survey.by(agent)
+                        .by(model)
+                        .run(
+                            disable_remote_inference=True,
+                            disable_remote_cache=True,
+                            cache=False,
+                            stop_on_exceptions=True,
+                        )
+                    )
                 folder = self.root / "results"
                 folder.mkdir(exist_ok=True)
                 (folder / f"{item['id']}-{attempt['id']}.json").write_text(
                     json.dumps(results.to_dict(), allow_nan=False) + "\n"
                 )
+                if self.debug is not None:
+                    self.debug.annotate(attempt["id"], results)
                 if len(results) != 1:
                     raise ValueError("Expected one model interview for the work item.")
                 answers = dict(results[0].answer)
@@ -733,9 +748,75 @@ def create_live_app(runtime: LiveWorkflow):
         except PermissionError as exc:
             raise HTTPException(401, str(exc)) from exc
 
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return PARTICIPANT_HTML
+    def debug_authorized(request):
+        return runtime.debug is not None and runtime.debug.authorized(
+            request.cookies.get(runtime.debug.cookie_name, "")
+        )
+
+    def index(request):
+        if debug_authorized(request):
+            from .live_debug_html import with_debug_panel
+
+            return HTMLResponse(with_debug_panel(PARTICIPANT_HTML))
+        return HTMLResponse(PARTICIPANT_HTML)
+
+    index.__annotations__ = {"request": Request}
+    app.get("/")(index)
+
+    if runtime.debug is not None:
+
+        @app.get("/debug/{token}")
+        def debug_join(token: str):
+            if not runtime.debug.authorized(token):
+                raise HTTPException(401, "Invalid experimenter debug link.")
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie(
+                runtime.debug.cookie_name, token, httponly=True, samesite="strict"
+            )
+            if len(runtime.tokens) == 1:
+                response.set_cookie(
+                    runtime.cookie_name,
+                    next(iter(runtime.tokens.values())),
+                    httponly=True,
+                    samesite="strict",
+                )
+            return response
+
+        def debug_calls(request, offset: int = 0, limit: int = 50):
+            if not debug_authorized(request):
+                raise HTTPException(401, "Experimenter debug access required.")
+            if offset < 0 or not 1 <= limit <= 100:
+                raise HTTPException(
+                    400, "Use a nonnegative offset and limit from 1 to 100."
+                )
+            return runtime.debug.listing(offset, limit)
+
+        debug_calls.__annotations__ = {"request": Request, "offset": int, "limit": int}
+        app.get("/api/debug/calls")(debug_calls)
+
+        def debug_call(call_id: str, request):
+            if not debug_authorized(request):
+                raise HTTPException(401, "Experimenter debug access required.")
+            try:
+                return runtime.debug.detail(call_id)
+            except KeyError:
+                raise HTTPException(404, "Call not found.")
+
+        debug_call.__annotations__ = {"call_id": str, "request": Request}
+        app.get("/api/debug/calls/{call_id}")(debug_call)
+
+        def debug_logout(request):
+            if (
+                not debug_authorized(request)
+                or request.headers.get("x-edsl-submit") != "1"
+            ):
+                raise HTTPException(403, "Use the debug panel to exit.")
+            response = JSONResponse({"ok": True})
+            response.delete_cookie(runtime.debug.cookie_name)
+            return response
+
+        debug_logout.__annotations__ = {"request": Request}
+        app.post("/api/debug/logout")(debug_logout)
 
     @app.get("/join/{token}")
     def join(token: str):

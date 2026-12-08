@@ -811,6 +811,33 @@ and matching logic require no experiment-specific Python. A new host must render
 the guided-practice metadata and preserve the coordinator's answer checks; this
 local UI has not been deployed to coopr.
 
+### Experimenter LLM debugging
+
+Add `--debug` to `ep orchestration serve` to capture model calls and return a
+separate private `debug_url` in the startup JSON. Open that link to show an
+optional side panel alongside the participant page. With one human participant,
+the link also opens that participant's session; with several, first open the
+desired participant link in the same browser.
+
+The panel lists calls by workflow step, with system/user prompts, model settings,
+raw provider responses, decoded answers when available, timing, errors, and the
+work-item attempt status. It can follow new calls or inspect an earlier call.
+Hide the panel to keep playing, or use **Exit debug mode** to clear operator access.
+Participant links alone cannot read the debug API. The debug view can reveal
+sealed choices, so it is an experimenter tool rather than participant feedback.
+
+Use `--resume --debug` with the original run to inspect existing saved Results.
+Imported records are explicitly labeled: earlier internal retries and per-call
+timing cannot be reconstructed. New automatic-executor calls, including retries
+and per-question model calls, are captured at EDSL's provider-call boundary.
+Provider SDK transport retries are not separate EDSL calls; attachment bodies
+are omitted from the text trace. Returned content is shown, not hidden reasoning.
+
+Traces persist in `debug.sqlite`, with credentials redacted, and the separate
+operator token persists in `debug-access.json`. Supply `--debug` on each restart
+to enable the panel and capture; omitting it disables the debug routes. Debugging
+does not change the serialized experiment, participant links, or scoring rules.
+
 ### Two-player payoff tables
 
 For games using a native two-player `payoff_matrix` outcome, create a presentation
