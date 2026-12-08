@@ -1,0 +1,176 @@
+"""CLI notation for native state expressions and types; no Python evaluation."""
+
+import ast
+import math
+from . import dsl
+
+
+def parse_expression(source, *, type_only=False):
+    constructors = {
+        name: getattr(dsl, name)
+        for name in (
+            "field",
+            "arg",
+            "constant",
+            "current",
+            "local",
+            "record",
+            "map_of",
+            "choose",
+            "reduce",
+            "map_items",
+            "filter_items",
+            "map_sequence",
+            "let",
+            "fold",
+            "iterate",
+            "take",
+            "seeded_integer",
+            "seeded_order",
+            "decimal_units",
+            "round_ratio",
+            "exp",
+            "logsumexp",
+            "decode_matrix",
+        )
+    }
+    types = {
+        name: getattr(dsl.StateType, name)
+        for name in (
+            "any",
+            "boolean",
+            "text",
+            "integer",
+            "number",
+            "choice",
+            "rank",
+            "optional",
+            "sequence",
+            "record",
+            "map",
+        )
+    }
+    operators = {
+        "get",
+        "at",
+        "values",
+        "length",
+        "contains",
+        "first",
+        "drop_first",
+        "append_value",
+        "remove_value",
+        "put_value",
+        "strip",
+        "casefold",
+        "minimum",
+        "concat",
+    }
+    binary = {
+        ast.Add: "add",
+        ast.Sub: "subtract",
+        ast.Mult: "multiply",
+        ast.Div: "divide",
+    }
+    compares = {
+        ast.Eq: "equals",
+        ast.NotEq: "not_equals",
+        ast.Lt: "less_than",
+        ast.LtE: "at_most",
+        ast.Gt: "greater_than",
+        ast.GtE: "at_least",
+    }
+
+    def convert(node, type_context=False):
+        if isinstance(node, ast.Constant) and type(node.value) in (
+            str,
+            int,
+            float,
+            bool,
+            type(None),
+        ):
+            if isinstance(node.value, float) and not math.isfinite(node.value):
+                raise ValueError("Numbers must be finite")
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in {"true", "false", "null"}:
+                return {"true": True, "false": False, "null": None}[node.id]
+            if type_context and node.id in {
+                "any",
+                "boolean",
+                "text",
+                "integer",
+                "number",
+            }:
+                return types[node.id]()
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [convert(v, type_context) for v in node.elts]
+        if isinstance(node, ast.Dict):
+            keys = [convert(k, False) for k in node.keys]
+            if any(not isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
+                raise ValueError("Objects require unique string keys")
+            return dict(zip(keys, [convert(v, type_context) for v in node.values]))
+        if not type_context:
+            if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+                value = convert(node.operand)
+                return (
+                    -value
+                    if type(value) in (int, float)
+                    else dsl.expr("subtract", 0, value)
+                )
+            if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+                return dsl.expr("not", convert(node.operand))
+            if isinstance(node, ast.BinOp) and type(node.op) in binary:
+                return dsl.expr(
+                    binary[type(node.op)], convert(node.left), convert(node.right)
+                )
+            if (
+                isinstance(node, ast.Compare)
+                and len(node.ops) == 1
+                and type(node.ops[0]) in compares
+            ):
+                return dsl.expr(
+                    compares[type(node.ops[0])],
+                    convert(node.left),
+                    convert(node.comparators[0]),
+                )
+            if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+                op = "and" if isinstance(node.op, ast.And) else "or"
+                values = [convert(v) for v in node.values]
+                result = values[0]
+                for value in values[1:]:
+                    result = dsl.expr(op, result, value)
+                return result
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if any(k.arg is None for k in node.keywords):
+                raise ValueError("Keyword unpacking is not supported")
+            if len({k.arg for k in node.keywords}) != len(node.keywords):
+                raise ValueError("Duplicate keyword")
+            args = [convert(v, type_context) for v in node.args]
+            kwargs = {k.arg: convert(k.value, type_context) for k in node.keywords}
+            allowed = types if type_context else constructors
+            if name in allowed:
+                return allowed[name](*args, **kwargs)
+            if not type_context and name in operators and not kwargs:
+                return dsl.expr(name, *args)
+            if (
+                not type_context
+                and name in {"sum", "mean", "maximum"}
+                and len(args) == 1
+                and not kwargs
+            ):
+                return dsl.reduce({"maximum": "max"}.get(name, name), args[0])
+        raise ValueError(
+            f"Unsupported state expression syntax: {ast.dump(node, include_attributes=False)}"
+        )
+
+    if len(source) > 20000:
+        raise ValueError("Expression exceeds 20000 characters")
+    try:
+        value = convert(ast.parse(source, mode="eval").body, type_only)
+    except (SyntaxError, RecursionError) as exc:
+        raise ValueError("Invalid state expression syntax") from exc
+    if type_only and (not isinstance(value, dsl.Expr) or value.op != "type"):
+        raise ValueError("Expected a state type such as number(minimum=0)")
+    return value

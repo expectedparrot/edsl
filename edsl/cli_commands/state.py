@@ -36,7 +36,11 @@ def _load_machine(path: str):
 def register(app: click.Group, results: click.Group) -> None:
     @app.group("state")
     def state_group():
-        """Validate, inspect, and simulate serialized shared-state machines."""
+        """Build, validate, inspect, and simulate native shared-state machines."""
+
+    from .state_author import register as register_author
+
+    register_author(state_group)
 
     @state_group.command("validate")
     @click.option(

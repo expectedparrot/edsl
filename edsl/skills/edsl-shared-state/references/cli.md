@@ -1,8 +1,73 @@
 # Shared-state CLI commands
 
-The CLI operates on a serialized `Machine` JSON file. It is useful for
-validation, local transition replay, and saved Results inspection; it does not
-provide an interactive Machine builder.
+The CLI incrementally builds and operates on native `Machine` JSON files.
+Each edit validates the machine and initializes its state before atomically
+saving it. These commands construct serializable data; expressions are parsed
+with an allowlist and are never evaluated as Python.
+
+```sh
+ep state init --name Ledger --output ledger.json
+ep state constant ledger.json --name budget --value 10
+ep state field ledger.json --name stock --type 'number(minimum=0)' --initial 'constant("budget")'
+ep state field ledger.json --name claims --type 'map(text,number(minimum=0))' --initial '{}'
+ep state command ledger.json --name take --input actor=text --input 'amount=number(minimum=0)'
+ep state effect ledger.json --command take --assert 'not contains(field("claims"),arg("actor"))' duplicate
+ep state effect ledger.json --command take --assert 'arg("amount")<=field("stock")' overdraw
+ep state effect ledger.json --command take --put claims 'arg("actor")' 'arg("amount")'
+ep state effect ledger.json --command take --set stock 'field("stock")-arg("amount")'
+ep state view ledger.json --field 'remaining=field("stock")'
+ep state complete ledger.json --when 'field("stock")==0'
+```
+
+Types include `text`, `boolean`, `number`, `integer`, `choice([...])`,
+`optional(TYPE)`, `sequence(TYPE)`, `map(KEY,VALUE)` and
+`record({"field":TYPE},allow_extra=false)`. Numeric types accept `minimum` and
+`maximum`. Constant values use JSON; initial values and effects accept literals,
+lists, objects, arithmetic, comparisons, `and`/`or`/`not`, and native state
+constructors such as `field`, `arg`, `constant`, `current`, `local`, `choose`,
+`get`, `at`, `values`, `length`, `contains`, `map_items` and `reduce`.
+`minimum(a,b)` compares scalar arguments; `sum(sequence)`, `mean(sequence)` and
+`maximum(sequence)` summarize a collection. State expressions and workflow
+answer expressions have different source namespaces; do not interchange them.
+
+Effects are atomic and **all read the pre-command snapshot**. A later effect
+does not see an earlier effect's write. `--when CONDITION` on an effect is a
+guard; `--on-close` adds a close effect instead of naming a command. `--append`
+adds a sequence entry. `--reject CODE` and `--assert CONDITION CODE` reject the
+entire transition without changing state. A command-level `--when` is a native
+requirement that yields a no-op if false.
+
+Names cannot be overwritten accidentally. For an edited protocol, rebuild into
+a new output path. Current commands do not yet author algorithm capabilities or
+provide batch edits.
+
+## Bind a machine to an experiment
+
+After creating a draft and its steps with `ep orchestration author`:
+
+```sh
+ep orchestration author state draft.json --name resource --machine ledger=ledger.json
+ep orchestration author state-read draft.json --step feedback --state resource --machine ledger --scope group-1
+ep orchestration author state-write draft.json --step choose --state resource --machine ledger --scope group-1 \
+  --command take --input-trait actor=slot --input-answer amount=amount
+ep orchestration author case-state draft.json --case exhausted --state resource --machine ledger --scope group-1 \
+  --field stock=0 --field 'claims={"A":3,"B":7}'
+```
+
+Use `author participant --trait 'slot="A"'` for a custom participant trait.
+`role` and `group` are reserved. State-write inputs can come from this step's
+answers, participant traits, or literal `--input-json NAME=JSON` values. Machine
+definitions are captured at binding time. Reads supply
+`{{ shared_state.ledger.remaining }}` to question templates; writes occur after
+the accepted response. Scope strings isolate group state.
+
+Distinguish two checks: `author case-reject` expects an invalid **response** that
+leaves the form available for retry; a valid response may instead cause a
+**rejected state transition**, recorded as a business event while the interview
+item completes. Use `case-state` to verify its unchanged resource. Do not assume
+that a completed item means its requested state change succeeded.
+
+## Validate and replay
 
 ```bash
 ep state validate --file machine.json

@@ -124,6 +124,7 @@ def derived_values(data):
 
 def compile_draft(data):
     from edsl import Agent, Survey
+    from edsl.sharedstate import SharedStateMap, step_from_dict
     from edsl.workflows.definition import (
         HumanStep,
         HumanWorkflow,
@@ -140,7 +141,7 @@ def compile_draft(data):
 
     agents, plan = [], ExecutionPlan()
     for p in data["participants"]:
-        traits = {"role": p["name"], "group": p["group"]}
+        traits = {**p.get("traits", {}), "role": p["name"], "group": p["group"]}
         agents.append(
             Agent(name=p["name"], traits=traits, instruction=p["instruction"])
         )
@@ -191,6 +192,8 @@ def compile_draft(data):
                 survey=Survey.from_dict(row["survey"]),
                 assignee=ParticipantSelector(row["assignee"]),
                 after=tuple(row["after"]),
+                reads=tuple(step_from_dict(op) for op in row.get("reads", [])),
+                writes=tuple(step_from_dict(op) for op in row.get("writes", [])),
                 settled_after=tuple(row.get("settled_after", [])),
                 enabled_when=(
                     condition_from_dict(row["condition"])
@@ -224,7 +227,7 @@ def compile_draft(data):
         }
     exp = WorkflowExperiment(
         HumanWorkflow(data["name"], steps, derived_values=derived),
-        [],
+        [SharedStateMap.from_dict(s["definition"]) for s in data.get("states", [])],
         agents,
         plan,
         metadata=metadata,
@@ -242,6 +245,10 @@ def register_author_commands(parent):
     @parent.group("author")
     def author():
         """Build experiments incrementally; compile validated drafts before running."""
+
+    from .orchestration_author_state import register_state_commands
+
+    register_state_commands(author)
 
     @author.command("init")
     @click.option("--name", required=True)
@@ -275,18 +282,32 @@ def register_author_commands(parent):
     @click.option("--instruction", required=True)
     @click.option("--model")
     @click.option("--service")
+    @click.option(
+        "--trait",
+        multiple=True,
+        help="NAME=JSON custom participant trait; role/group use their own options.",
+    )
     @edit
-    def participant(data, name, group, instruction, model, service):
+    def participant(data, name, group, instruction, model, service, trait):
         if not name.strip() or not group.strip() or bool(model) != bool(service):
             raise ValueError(
                 "Use nonempty names/groups; supply both model and service for AI"
             )
+        traits = {}
+        for binding in trait:
+            key, separator, value = binding.partition("=")
+            if not separator or not key or key in {*traits, "role", "group"}:
+                raise ValueError(
+                    "Traits require unique NAME=JSON; role and group are reserved"
+                )
+            traits[key] = json.loads(value)
         add(
             data["participants"],
             dict(
                 name=name,
                 group=group,
                 instruction=instruction,
+                traits=traits,
                 executor={
                     "kind": "llm" if model else "human",
                     "options": {"model": model, "service": service} if model else {},
@@ -881,7 +902,9 @@ def register_author_commands(parent):
                     description="CLI-authored experiment",
                     family="Authored",
                     parameters={},
-                    experiment=compile_draft(data).to_dict(),
+                    # Already compiled data must not be reinterpreted as template
+                    # directives (notably native $state_definition references).
+                    experiment={"$literal": compile_draft(data).to_dict()},
                     rehearsals=data["cases"],
                 )
             )

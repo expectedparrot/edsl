@@ -1,0 +1,177 @@
+"""Bind CLI-built native machines to scoped experiment steps."""
+
+import json
+import click
+from edsl.cli_shared import read_json_file
+from edsl.sharedstate import (
+    Machine,
+    SharedState,
+    SharedStateMap,
+    StateRead,
+    StateWrite,
+    step_to_dict,
+)
+from edsl.sharedstate.refs import AnswerRef, ContextRef
+from .orchestration_author import edit, add, named, rehearsal_case
+
+
+def state_map(data, name):
+    return SharedStateMap.from_dict(named(data.get("states", []), name)["definition"])
+
+
+def register_state_commands(author):
+    @author.command("state")
+    @click.option("--name", required=True, help="Stable state resource ID.")
+    @click.option(
+        "--machine",
+        multiple=True,
+        required=True,
+        help="NAME=PATH to a machine built with ep state.",
+    )
+    @edit
+    def state(data, name, machine):
+        machines = {}
+        for binding in machine:
+            key, separator, path = binding.partition("=")
+            if not separator or key in machines:
+                raise ValueError("Use unique NAME=PATH machine bindings")
+            machines[key] = Machine.from_dict(read_json_file(path))
+        value = SharedStateMap(SharedState(**machines), state_id=name)
+        add(
+            data.setdefault("states", []), {"name": name, "definition": value.to_dict()}
+        )
+
+    @author.command("state-read")
+    @click.option("--step", required=True)
+    @click.option("--state", required=True)
+    @click.option("--machine", required=True)
+    @click.option("--scope", required=True, help="Literal scope, e.g. group-1.")
+    @edit
+    def read(data, step, state, machine, scope):
+        row = named(data["steps"], step)
+        value = state_map(data, state)
+        if machine not in value.definition.machines or not scope:
+            raise ValueError("Use a known machine and nonempty scope")
+        reads = row.setdefault("reads", [])
+        if any(
+            op["state_id"] == state and op["target"] == machine and op["scope"] == scope
+            for op in reads
+        ):
+            raise ValueError("Duplicate state read")
+        op = StateRead(
+            state, value.definition, scope, machine, f"{step}-read-{len(reads)}"
+        )
+        reads.append(step_to_dict(op))
+
+    @author.command("state-write")
+    @click.option("--step", required=True)
+    @click.option("--state", required=True)
+    @click.option("--machine", required=True)
+    @click.option("--scope", required=True)
+    @click.option("--command", required=True)
+    @click.option(
+        "--input-answer", multiple=True, help="INPUT=QUESTION from this step's answer."
+    )
+    @click.option(
+        "--input-trait",
+        multiple=True,
+        help="INPUT=TRAIT from the responding participant.",
+    )
+    @click.option("--input-json", multiple=True, help="INPUT=JSON literal value.")
+    @edit
+    def write(
+        data,
+        step,
+        state,
+        machine,
+        scope,
+        command,
+        input_answer,
+        input_trait,
+        input_json,
+    ):
+        row = named(data["steps"], step)
+        value = state_map(data, state)
+        if machine not in value.definition.machines or not scope:
+            raise ValueError("Use a known machine and nonempty scope")
+        target = value.definition.machines[machine]
+        if command != "$close" and command not in target.commands:
+            raise ValueError(f"Unknown machine command: {command}")
+        inputs = {}
+        for kind, bindings in [
+            ("answer", input_answer),
+            ("trait", input_trait),
+            ("json", input_json),
+        ]:
+            for binding in bindings:
+                key, separator, raw = binding.partition("=")
+                if not separator or not key or key in inputs:
+                    raise ValueError("Use unique INPUT=VALUE bindings")
+                if kind == "answer":
+                    if raw not in [
+                        q["question_name"] for q in row["survey"]["questions"]
+                    ]:
+                        raise ValueError("Unknown answer question")
+                    inputs[key] = AnswerRef(raw)
+                elif kind == "trait":
+                    selected = [
+                        p
+                        for p in data["participants"]
+                        if all(
+                            {"role": p["name"], "group": p["group"]}.get(k) == v
+                            for k, v in row["assignee"].items()
+                        )
+                    ]
+                    if not raw or any(
+                        raw not in {"role", "group", *p.get("traits", {})}
+                        for p in selected
+                    ):
+                        raise ValueError(
+                            "Trait must exist for every assigned participant"
+                        )
+                    inputs[key] = ContextRef(("agent", raw))
+                else:
+                    inputs[key] = json.loads(raw)
+        expected = (
+            set() if command == "$close" else set(target.commands[command].inputs)
+        )
+        if expected != set(inputs):
+            raise ValueError(f"Command inputs mismatch: expected {sorted(expected)}")
+        writes = row.setdefault("writes", [])
+        op = StateWrite.create(
+            state_id=state,
+            definition=value.definition,
+            scope=scope,
+            target=machine,
+            command=command,
+            inputs=inputs,
+            step_id=f"{step}-write-{len(writes)}",
+        )
+        writes.append(step_to_dict(op))
+
+    @author.command("case-state")
+    @click.option("--case", required=True)
+    @click.option("--state", required=True)
+    @click.option("--scope", required=True)
+    @click.option("--machine", required=True)
+    @click.option(
+        "--field", multiple=True, required=True, help="FIELD=JSON expected final value."
+    )
+    @edit
+    def check(data, case, state, scope, machine, field):
+        value = state_map(data, state)
+        if machine not in value.definition.machines or not scope:
+            raise ValueError("Use a known machine and nonempty scope")
+        expected = {}
+        for binding in field:
+            key, separator, raw = binding.partition("=")
+            if (
+                not separator
+                or key in expected
+                or key not in value.definition.machines[machine].fields
+            ):
+                raise ValueError("Use unique known FIELD=JSON expectations")
+            expected[key] = json.loads(raw)
+        rehearsal_case(data, case).setdefault("expected_state", []).append(
+            {"state_id": state, "scope": scope, "machines": {machine: expected}}
+        )
