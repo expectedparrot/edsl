@@ -209,6 +209,32 @@ def bounds_text(question, pair):
     return f"{expression_text(low)} ≤ {question} ≤ {expression_text(high)}"
 
 
+def contract_rules(step, question=None):
+    """Explain enforced response constraints separately from prompt prose."""
+    rules = []
+    for contract in step["metadata"].get("response_contracts", []):
+        name = contract.get("question_name")
+        if contract.get("type") == "answer_key":
+            for key, value in contract["answers"].items():
+                if question is None or question == key:
+                    rules.append(
+                        f"{key}: must equal {compact(value)} before continuing"
+                    )
+        elif question is None or question == name:
+            if contract.get("type") == "allocation_vector":
+                relation = "=" if contract.get("exact", True) else "≤"
+                rules.append(
+                    f"{name}: total {relation} {contract['budget']}; nonnegative"
+                    + ("; whole numbers" if contract.get("whole_numbers") else "")
+                )
+            elif contract.get("type") in {"choice_table", "strategy_table"}:
+                rule = f"{name}: answer every row once"
+                if contract.get("require_monotone"):
+                    rule += "; option positions cannot move left in subsequent rows"
+                rules.append(rule)
+    return rules
+
+
 def question_summary(step):
     summaries = []
     for q in step["questions"]:
@@ -284,6 +310,7 @@ def graph(steps):
             inputs.append("if " + condition_text(step["condition"], index))
         for question, pair in step["answer_bounds"].items():
             inputs.append(bounds_text(question, pair))
+        inputs.extend(contract_rules(step))
         if step["answer_inputs"]:
             inputs.append(
                 "← "
@@ -557,6 +584,8 @@ def render_html(experiment):
                     + text(json.dumps(q["question_options"], ensure_ascii=False))
                     + "</p>"
                 )
+            for rule in contract_rules(s, q["question_name"]):
+                parts.append("<p><b>Response rule:</b> " + text(rule) + "</p>")
             if q["question_name"] in s["answer_bounds"]:
                 parts.append(
                     "<p><b>Runtime bounds:</b> <code>"

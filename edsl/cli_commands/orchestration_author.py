@@ -249,6 +249,9 @@ def register_author_commands(parent):
     from .orchestration_author_state import register_state_commands
 
     register_state_commands(author)
+    from .orchestration_author_contracts import register_contract_commands
+
+    register_contract_commands(author)
 
     @author.command("init")
     @click.option("--name", required=True)
@@ -752,8 +755,15 @@ def register_author_commands(parent):
         survey = Survey.from_dict(row["survey"])
         if set(values) != set(survey.question_names):
             raise ValueError("Supply exactly the survey question names")
-        for q in survey.questions:
-            q.response_model.model_validate({"answer": values[q.question_name]})
+        from edsl.workflows.live import validate_answers
+        from edsl.workflows.structured import structured_contract_from_dict
+
+        values = validate_answers(survey, values)
+        for raw_contract in row["metadata"].get("response_contracts", []):
+            contract = structured_contract_from_dict(raw_contract)
+            if hasattr(contract, "normalize"):
+                values = contract.normalize(values)
+            contract.validate(values)
         c = rehearsal_case(data, case)
         if any(
             r["step"] == step and r["participant"] == participant

@@ -22,7 +22,8 @@ ep state complete ledger.json --when 'field("stock")==0'
 Types include `text`, `boolean`, `number`, `integer`, `choice([...])`,
 `optional(TYPE)`, `sequence(TYPE)`, `map(KEY,VALUE)` and
 `record({"field":TYPE},allow_extra=false)`. Numeric types accept `minimum` and
-`maximum`. Constant values use JSON; initial values and effects accept literals,
+`maximum`. Choice types can refer to declared constants, for example
+`map(text,choice(constant("bid_grid")))`. Constant values use JSON; initial values and effects accept literals,
 lists, objects, arithmetic, comparisons, `and`/`or`/`not`, and native state
 constructors such as `field`, `arg`, `constant`, `current`, `local`, `choose`,
 `get`, `at`, `values`, `length`, `contains`, `map_items` and `reduce`.

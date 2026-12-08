@@ -37,6 +37,8 @@ def format_expression(expression):
         return f'{name}({json.dumps(options["step_name"])}, {json.dumps(options["question_name"])})'
     if op in {"submission_value", "submission_participant"} and not options:
         return "value" if op == "submission_value" else "participant"
+    if op == "order_statistic" and set(options) == {"rank", "direction"}:
+        return f'order_statistic({format_expression(args[0])}, {options["rank"]}, {json.dumps(options["direction"])})'
     if (
         op == "argmin_by"
         and options.get("ties") == "all"
@@ -101,6 +103,17 @@ def parse_expression(text):
             if any(v.op != "literal" for v in values):
                 raise ValueError("Lists must contain literal data")
             return E("literal", ([v.args[0] for v in values],))
+        if isinstance(node, ast.Dict):
+            if any(
+                not isinstance(k, ast.Constant) or not isinstance(k.value, str)
+                for k in node.keys
+            ):
+                raise ValueError("Objects require literal string keys")
+            keys = [k.value for k in node.keys]
+            values = [convert(v, mapped) for v in node.values]
+            if len(set(keys)) != len(keys) or any(v.op != "literal" for v in values):
+                raise ValueError("Objects require unique keys and literal values")
+            return E("literal", (dict(zip(keys, [v.args[0] for v in values])),))
         if isinstance(node, ast.Constant) and type(node.value) in (
             int,
             float,
@@ -150,6 +163,23 @@ def parse_expression(text):
             and not node.keywords
         ):
             name = node.func.id
+            if name == "order_statistic" and len(node.args) == 3:
+                rank, direction = node.args[1:]
+                if (
+                    not isinstance(rank, ast.Constant)
+                    or type(rank.value) is not int
+                    or rank.value < 1
+                    or not isinstance(direction, ast.Constant)
+                    or direction.value not in {"largest", "smallest"}
+                ):
+                    raise ValueError(
+                        'Use a positive integer rank and "largest" or "smallest"'
+                    )
+                return E(
+                    "order_statistic",
+                    (convert(node.args[0], mapped),),
+                    {"rank": rank.value, "direction": direction.value},
+                )
             if name in {"answer", "answers"}:
                 step, question = strings(node.args, 2)
                 return E(
@@ -204,5 +234,10 @@ def parse_expression(text):
         raise ValueError("Expression exceeds 10000 characters")
     try:
         return convert(ast.parse(text, mode="eval").body)
-    except (SyntaxError, RecursionError) as exc:
-        raise ValueError("Invalid expression syntax") from exc
+    except SyntaxError as exc:
+        raise ValueError(
+            f"Invalid expression syntax at line {exc.lineno}, "
+            f"column {exc.offset}: {exc.msg}"
+        ) from exc
+    except RecursionError as exc:
+        raise ValueError("Expression nesting is too deep") from exc

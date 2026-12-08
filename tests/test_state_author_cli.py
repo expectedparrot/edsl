@@ -26,6 +26,23 @@ def test_state_notation_rejects_executable_syntax(source):
         parse_expression(source)
 
 
+def test_state_notation_reports_source_location():
+    with pytest.raises(ValueError, match="line 1, column 4"):
+        parse_expression('let("x", 1,\n field("x")')
+
+
+def test_type_choices_may_reference_declared_constants():
+    from edsl.sharedstate import dsl
+
+    actual = parse_expression('map(text,choice(constant("grid")))', type_only=True)
+    expected = dsl.StateType.map(
+        dsl.StateType.text(), dsl.StateType.choice(dsl.constant("grid"))
+    )
+    assert actual.to_dict() == expected.to_dict()
+    with pytest.raises(ValueError):
+        parse_expression('map(text,choice(field("grid")))', type_only=True)
+
+
 def test_construct_and_replay_typed_ledger(tmp_path):
     path = tmp_path / "ledger.json"
     runner = CliRunner()

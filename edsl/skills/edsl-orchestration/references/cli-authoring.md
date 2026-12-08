@@ -48,7 +48,9 @@ notation that compiles to native WorkflowExpression objects. Supported notation:
 | `participant` | Current participant name inside `map_answers` |
 | `winners("step","question",target)` | Names of all participants tied for closest answer to target |
 | `get_item([0,1,2,4], index)` | Index into a literal cost or payoff schedule |
-| `true`, `false`, `null`, `[1,2,3]` | JSON literals and literal lists |
+| `get_item({"A":10,"B":8}, participant)` | Lookup a participant-specific constant |
+| `order_statistic(values, 2, "largest")` | Second-highest value; positive 1-based rank, `largest` or `smallest` |
+| `true`, `false`, `null`, `[1,2,3]`, `{"A":10}` | JSON literals, literal lists and maps |
 
 For public goods, for example:
 
@@ -141,6 +143,31 @@ supply a valid response for a skipped assignment. Checks reject participants who
 are not assigned to the named step. Text checks cover the rendered question text;
 they are not a comprehensive information-access audit.
 
+## Structured responses and practice checks
+
+Attach contracts to an existing step's survey. Rows, options, targets and budgets
+come from the saved question, avoiding a second conflicting definition:
+
+```sh
+ep orchestration author contract draft.json --step bids --question bids --kind choice-table --monotone
+ep orchestration author contract draft.json --step allocate --question allocation --kind allocation-vector --whole-numbers
+ep orchestration author contract draft.json --step practice --kind answer-key \
+  --answer-json 'ready="Ready"' --feedback 'ready=Review the payment rule and try again.'
+```
+
+`choice-table` and `strategy-table` require matrix questions. `--monotone` means
+that later rows cannot move backward through the displayed option order. For
+nonincreasing marginal bids, list options from high to low. An `allocation-vector`
+uses the budget question's targets and total; a strict question requires the exact
+total, a permissive question permits a smaller total. `--whole-numbers` disallows
+fractional allocations. `answer-key` checks expected question answers and provides
+retry guidance. These contracts are enforced by the runtime, not just described
+in question wording. The walkthrough displays them beside the affected step.
+
+`case-answer --answer-json` accepts canonical matrix and budget mappings and uses
+the same normalization and contracts as live submissions. `case-reject` exercises
+failed contracts before the valid response, confirming the form remains open.
+
 Current gaps: CLI authoring does not yet cover all state-machine, repeat-block,
-timed-step or response-contract capabilities of the runtime.
+or timed-step capabilities of the runtime.
 Do not assume template coverage means incremental authoring coverage.

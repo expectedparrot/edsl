@@ -35,11 +35,21 @@ def cli():
         "sum(values=[])",
         'answer("x")',
         "1e999",
+        '{"A": 1, "A": 2}',
+        '{"A": value}',
+        'order_statistic([1,2],true,"largest")',
+        'order_statistic([1,2],0,"largest")',
+        'order_statistic([1,2],1,"wrong")',
     ],
 )
 def test_expression_rejects_code_and_invalid_values(expression):
     with pytest.raises((ValueError, TypeError)):
         parse_expression(expression)
+
+
+def test_expression_syntax_error_has_source_location():
+    with pytest.raises(ValueError, match="line 1, column 4"):
+        parse_expression("sum([1,2]")
 
 
 def test_expression_preserves_dependencies_and_roundtrip():
@@ -63,6 +73,8 @@ def test_expression_preserves_dependencies_and_roundtrip():
         "false",
         "null",
         "[-1, 0, 3]",
+        'get_item({"A":10,"B":8}, "B")',
+        'order_statistic(answers("choose","bid"),2,"largest")',
         'map_answers("choose", "guess", if_else(contains(winners("choose", "guess", 20), participant), 12/length(winners("choose", "guess", 20)), 0))',
     ],
 )
@@ -71,6 +83,167 @@ def test_collection_expression_roundtrip(source):
 
     expr = parse_expression(source)
     assert parse_expression(format_expression(expr)) == expr
+
+
+def test_structured_contracts_and_canonical_rehearsal_answers(cli, tmp_path):
+    from edsl import QuestionBudget, QuestionMatrix
+
+    draft = tmp_path / "draft.json"
+    cli("author", "init", "--name", "Structured choices", "--output", draft)
+    cli(
+        "author",
+        "participant",
+        draft,
+        "--name",
+        "A",
+        "--instruction",
+        "Follow the rules.",
+    )
+    fixtures = [
+        (
+            "bids",
+            QuestionMatrix(
+                question_name="bid",
+                question_text="Bid for two units.",
+                question_items=["Unit 1", "Unit 2"],
+                question_options=[10, 5, 0],
+            ),
+            "choice-table",
+            ["--monotone"],
+            {"bid": {"Unit 1": 10, "Unit 2": 5}},
+            {"bid": {"Unit 1": 0, "Unit 2": 5}},
+            "monotone",
+        ),
+        (
+            "allocate",
+            QuestionBudget(
+                question_name="allocation",
+                question_text="Allocate ten whole tokens.",
+                question_options=["Resource", "Outside"],
+                budget_sum=10,
+            ),
+            "allocation-vector",
+            ["--whole-numbers"],
+            {"allocation": {"Resource": 4, "Outside": 6}},
+            {"allocation": {"Resource": 4.5, "Outside": 5.5}},
+            "whole numbers",
+        ),
+        (
+            "quiz",
+            QuestionMultipleChoice(
+                question_name="ready",
+                question_text="Pick Ready to continue.",
+                question_options=["Ready", "Retry"],
+            ),
+            "answer-key",
+            [
+                "--answer-json",
+                'ready="Ready"',
+                "--feedback",
+                "ready=Review the instructions.",
+            ],
+            {"ready": "Ready"},
+            {"ready": "Retry"},
+            "Review the instructions",
+        ),
+    ]
+    previous = []
+    for step, question, kind, flags, valid, invalid, error in fixtures:
+        path = tmp_path / f"{step}.json"
+        path.write_text(json.dumps(Survey([question]).to_dict()))
+        cli(
+            "author",
+            "step",
+            draft,
+            "--name",
+            step,
+            "--participant",
+            "A",
+            "--survey",
+            path,
+            *previous,
+        )
+        question_flag = (
+            [] if kind == "answer-key" else ["--question", question.question_name]
+        )
+        cli(
+            "author",
+            "contract",
+            draft,
+            "--step",
+            step,
+            "--kind",
+            kind,
+            *question_flag,
+            *flags,
+        )
+        before = draft.read_bytes()
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "valid",
+            "--step",
+            step,
+            "--participant",
+            "A",
+            "--answer-json",
+            question.question_name + "=" + json.dumps(invalid[question.question_name]),
+            ok=False,
+        )
+        cli(
+            "author",
+            "contract",
+            draft,
+            "--step",
+            step,
+            "--kind",
+            kind,
+            *question_flag,
+            *flags,
+            ok=False,
+        )
+        assert draft.read_bytes() == before
+        cli(
+            "author",
+            "case-reject",
+            draft,
+            "--case",
+            "valid",
+            "--step",
+            step,
+            "--participant",
+            "A",
+            "--answers",
+            json.dumps(invalid),
+            "--error-contains",
+            error,
+        )
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "valid",
+            "--step",
+            step,
+            "--participant",
+            "A",
+            "--answer-json",
+            question.question_name + "=" + json.dumps(valid[question.question_name]),
+        )
+        previous = ["--after", step]
+    receipt = cli("author", "rehearse", draft, "--output", tmp_path / "run")
+    result = receipt["data"]["rehearsals"][0]
+    assert result["completed_items"] == 3 and result["rejected_responses"] == 3
+    from edsl.cli_commands.orchestration_author import compile_draft, load_draft
+    from edsl.workflows.explain import render_html
+
+    report = render_html(compile_draft(load_draft(draft)))
+    assert "Response rule:" in report
+    assert "allocation: total = 10; nonnegative; whole numbers" in report
+    assert "option positions cannot move left in subsequent rows" in report
 
 
 def test_conditional_bounds_rejections_and_settled_join(cli, tmp_path):

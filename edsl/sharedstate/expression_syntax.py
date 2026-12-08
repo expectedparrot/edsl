@@ -149,7 +149,9 @@ def parse_expression(source, *, type_only=False):
                 raise ValueError("Duplicate keyword")
             args = [convert(v, type_context) for v in node.args]
             kwargs = {k.arg: convert(k.value, type_context) for k in node.keywords}
-            allowed = types if type_context else constructors
+            allowed = (
+                {**types, "constant": dsl.constant} if type_context else constructors
+            )
             if name in allowed:
                 return allowed[name](*args, **kwargs)
             if not type_context and name in operators and not kwargs:
@@ -169,8 +171,13 @@ def parse_expression(source, *, type_only=False):
         raise ValueError("Expression exceeds 20000 characters")
     try:
         value = convert(ast.parse(source, mode="eval").body, type_only)
-    except (SyntaxError, RecursionError) as exc:
-        raise ValueError("Invalid state expression syntax") from exc
+    except SyntaxError as exc:
+        raise ValueError(
+            f"Invalid state expression syntax at line {exc.lineno}, "
+            f"column {exc.offset}: {exc.msg}"
+        ) from exc
+    except RecursionError as exc:
+        raise ValueError("State expression nesting is too deep") from exc
     if type_only and (not isinstance(value, dsl.Expr) or value.op != "type"):
         raise ValueError("Expected a state type such as number(minimum=0)")
     return value
