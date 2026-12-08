@@ -35,6 +35,11 @@ def cli():
         "sum(values=[])",
         'answer("x")',
         "1e999",
+        'seeded_integer(1,2,"key")',
+        'seeded_integer(true,2,"key","choose")',
+        'seeded_integer(2,1,"key","choose")',
+        'seeded_uniform(1,1,"key","choose")',
+        'seeded_integer(1,2,"key","choose","choose")',
         '{"A": 1, "A": 2}',
         '{"A": value}',
         'order_statistic([1,2],true,"largest")',
@@ -69,6 +74,8 @@ def test_expression_preserves_dependencies_and_roundtrip():
     "source",
     [
         "get_item([0, 1, 2, 4], 3)",
+        'seeded_integer(1,100,"draw","choose")',
+        'seeded_uniform(-1,1,"draw","choose","other")',
         "true",
         "false",
         "null",
@@ -831,3 +838,114 @@ def test_simultaneous_matrix_reveals_outcome_after_both_choices(cli, tmp_path, r
             ]
     finally:
         with_run.close()
+
+
+def test_seeded_cli_draws_wait_for_commit_and_replay(cli, tmp_path):
+    from edsl.cli_commands.orchestration_author import compile_draft, load_draft
+    from edsl.workflows.live import LiveWorkflow
+
+    draft = tmp_path / "draft.json"
+    cli(
+        "author",
+        "init",
+        "--name",
+        "Lottery",
+        "--seed",
+        "test-private-seed",
+        "--output",
+        draft,
+    )
+    cli(
+        "author",
+        "participant",
+        draft,
+        "--name",
+        "A",
+        "--instruction",
+        "Choose a lottery.",
+    )
+    survey = tmp_path / "choose.ep"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="choice",
+                question_text="Choose before the draw.",
+                question_options=["A", "B"],
+            )
+        ]
+    ).save(str(survey))
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "choose",
+        "--participant",
+        "A",
+        "--survey",
+        survey,
+    )
+    old = draft.read_bytes()
+    cli(
+        "author",
+        "derive",
+        draft,
+        "--name",
+        "outcome",
+        "--field",
+        'draw=seeded_integer(1,100,"payment","missing")',
+        ok=False,
+    )
+    assert draft.read_bytes() == old
+    cli(
+        "author",
+        "derive",
+        draft,
+        "--name",
+        "outcome",
+        "--field",
+        'draw=seeded_integer(1,100,"payment","choose")',
+    )
+    feedback = tmp_path / "feedback.ep"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="ack",
+                question_text="Draw: {{ workflow.derived['outcome']['draw'] }}",
+                question_options=["Continue"],
+            )
+        ]
+    ).save(str(feedback))
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "feedback",
+        "--participant",
+        "A",
+        "--survey",
+        feedback,
+        "--after",
+        "choose",
+    )
+    exp = compile_draft(load_draft(draft))
+    assert exp.metadata["seed"] == "test-private-seed"
+    outcomes = []
+    for index in range(2):
+        run = LiveWorkflow(exp, tmp_path / f"run-{index}")
+        try:
+            snapshot = run.snapshot("A")
+            assert "test-private-seed" not in json.dumps(snapshot)
+            assert "Draw:" not in json.dumps(snapshot)
+            assert [i["step"] for i in snapshot["items"]] == ["choose"]
+            run.submit(
+                "A", snapshot["items"][0]["id"], {"choice": "A" if index == 0 else "B"}
+            )
+            snapshot = run.snapshot("A")
+            assert [i["step"] for i in snapshot["items"]] == ["feedback"]
+            outcomes.append(snapshot["items"][0]["questions"][0]["question_text"])
+        finally:
+            run.close()
+    assert outcomes[0] == outcomes[1]
+    assert outcomes[0].startswith("Draw: ")

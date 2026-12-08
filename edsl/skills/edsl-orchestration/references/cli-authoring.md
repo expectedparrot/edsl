@@ -143,6 +143,29 @@ supply a valid response for a skipped assignment. Checks reject participants who
 are not assigned to the named step. Text checks cover the rendered question text;
 they are not a comprehensive information-access audit.
 
+## Reproducible lottery draws
+
+```sh
+ep orchestration author init --name 'Lottery choices' --seed private-study-seed --output draft.json
+# After creating the choose step:
+ep orchestration author derive draft.json --name outcome \
+  --field 'paid_question=seeded_integer(1,2,"payment-question","choose")' \
+  --field 'ticket=seeded_integer(1,100,"outcome-draw","choose")'
+```
+
+`seeded_integer(low, high, key, step, ...)` includes both integer endpoints.
+`seeded_uniform(low, high, key, step, ...)` provides a continuous draw with a
+strictly higher upper bound. Bounds are literal numbers. Every draw must name at
+least one prerequisite step; its result becomes available only after those steps
+settle. Feedback referencing the draw must depend on the same prerequisites.
+The CLI rejects unknown steps and the walkthrough shows draw dependencies.
+
+Distinct keys identify distinct draws; use group/round-specific keys for repeated
+experiments. Reusing a seed and key intentionally replays the same value,
+independent of answers. `--seed` is stored in investigator-side experiment data,
+not participant snapshots. Demo seeds are reproducibility examples; use a private
+study seed for fieldwork and protect the full definition/command receipts.
+
 ## Structured responses and practice checks
 
 Attach contracts to an existing step's survey. Rows, options, targets and budgets

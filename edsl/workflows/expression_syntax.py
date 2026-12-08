@@ -37,6 +37,13 @@ def format_expression(expression):
         return f'{name}({json.dumps(options["step_name"])}, {json.dumps(options["question_name"])})'
     if op in {"submission_value", "submission_participant"} and not options:
         return "value" if op == "submission_value" else "participant"
+    if (
+        op in {"seeded_integer", "seeded_uniform"}
+        and set(options) == {"key", "dependencies"}
+        and options["dependencies"]
+    ):
+        values = [*args, options["key"], *options["dependencies"]]
+        return op + "(" + ", ".join(json.dumps(v) for v in values) + ")"
     if op == "order_statistic" and set(options) == {"rank", "direction"}:
         return f'order_statistic({format_expression(args[0])}, {options["rank"]}, {json.dumps(options["direction"])})'
     if (
@@ -163,6 +170,22 @@ def parse_expression(text):
             and not node.keywords
         ):
             name = node.func.id
+            if name in {"seeded_integer", "seeded_uniform"} and len(node.args) >= 4:
+                bounds = [convert(arg, mapped) for arg in node.args[:2]]
+                if any(bound.op != "literal" for bound in bounds):
+                    raise ValueError("Draw bounds must be literal numbers")
+                key, *dependencies = strings(node.args[2:], len(node.args) - 2)
+                if not key.strip() or any(not d.strip() for d in dependencies):
+                    raise ValueError(
+                        "Draw key and prerequisite steps must be non-empty"
+                    )
+                if len(set(dependencies)) != len(dependencies):
+                    raise ValueError("Draw prerequisite steps must be unique")
+                return E(
+                    name,
+                    tuple(b.args[0] for b in bounds),
+                    {"key": key, "dependencies": dependencies},
+                )
             if name == "order_statistic" and len(node.args) == 3:
                 rank, direction = node.args[1:]
                 if (

@@ -74,6 +74,8 @@ def parse_checked_expression(data, text):
     from edsl.workflows.expression_syntax import parse_expression
 
     expression = parse_expression(text)
+    for dependency in expression.dependencies:
+        named(data["steps"], dependency)
 
     def check(expr):
         if expr.op in {"step_answer", "step_outputs", "step_submissions"}:
@@ -220,6 +222,8 @@ def compile_draft(data):
         )
     derived = derived_values(data)
     metadata = {}
+    if data.get("seed") is not None:
+        metadata["seed"] = data["seed"]
     if data["matrices"]:
         metadata["matrix_experience"] = {
             "introduction": data["guide"],
@@ -255,9 +259,12 @@ def register_author_commands(parent):
 
     @author.command("init")
     @click.option("--name", required=True)
+    @click.option("--seed", help="Private reproducibility seed for workflow draws.")
     @click.option("--output", "path", required=True, type=click.Path(path_type=Path))
-    def init(name, path):
+    def init(name, seed, path):
         try:
+            if seed is not None and not seed.strip():
+                raise ValueError("Seed must be non-empty")
             with FileLock(str(path) + ".lock", timeout=30):
                 if path.exists():
                     raise ValueError("Choose a new draft path")
@@ -266,6 +273,7 @@ def register_author_commands(parent):
                         type="workflow_experiment_draft",
                         version=1,
                         name=name,
+                        seed=seed,
                         participants=[],
                         steps=[],
                         matrices=[],
