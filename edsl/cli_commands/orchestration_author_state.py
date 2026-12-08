@@ -26,6 +26,13 @@ def state_map(data, name):
     return SharedStateMap.from_dict(named(data.get("states", []), name)["definition"])
 
 
+def bound_operation(op):
+    """Reference the draft's saved resource rather than repeat its full machine."""
+    result = step_to_dict(op)
+    result["definition"] = {"$state_definition": op.state_id}
+    return result
+
+
 def register_state_commands(author):
     @author.command("state")
     @click.option("--name", required=True, help="Stable state resource ID.")
@@ -125,7 +132,7 @@ def register_state_commands(author):
             f"{step}-read-{len(reads)}",
             view_parameters=parameters,
         )
-        reads.append(step_to_dict(op))
+        reads.append(bound_operation(op))
 
     @author.command("state-write")
     @click.option("--step", required=True)
@@ -204,7 +211,7 @@ def register_state_commands(author):
             inputs=inputs,
             step_id=f"{step}-write-{len(writes)}",
         )
-        writes.append(step_to_dict(op))
+        writes.append(bound_operation(op))
 
     @author.command("case-state")
     @click.option("--case", required=True)

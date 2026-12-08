@@ -62,10 +62,19 @@ def edit(fn):
 
 
 def ancestors(data, row):
-    dependencies = [*row["after"], *row.get("settled_after", [])]
-    result = set(dependencies)
-    for source in dependencies:
-        result.update(ancestors(data, named(data["steps"], source)))
+    # Parallel chains share predecessors. Visit nodes once rather than expanding
+    # every path through successive fan-outs and joins (exponential in blocks).
+    pending = [*row["after"], *row.get("settled_after", [])]
+    result = set()
+    while pending:
+        source = pending.pop()
+        if source == row["name"]:
+            raise ValueError(f"Cyclic workflow dependency: {source}")
+        if source in result:
+            continue
+        previous = named(data["steps"], source)
+        result.add(source)
+        pending.extend([*previous["after"], *previous.get("settled_after", [])])
     return result
 
 
@@ -140,6 +149,18 @@ def derived_values(data):
 
 
 def compile_draft(data):
+    from edsl.sharedstate.serialization import reading_definitions
+
+    definitions = {}
+    for resource in data.get("states", []):
+        if resource["name"] in definitions:
+            raise ValueError(f"Duplicate state resource: {resource['name']}")
+        definitions[resource["name"]] = resource["definition"]["definition"]
+    with reading_definitions(definitions):
+        return _compile_draft(data)
+
+
+def _compile_draft(data):
     from edsl import Agent, Survey
     from edsl.sharedstate import SharedStateMap, step_from_dict
     from edsl.workflows.definition import (

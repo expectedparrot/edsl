@@ -1,4 +1,4 @@
-"""Context-local virtual time for explicitly scripted rehearsal advances only."""
+"""Context-local rehearsal time, advancing only at explicit scripted actions."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar

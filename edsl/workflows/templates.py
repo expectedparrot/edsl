@@ -338,7 +338,10 @@ def history_equal(actual, expected):
 def rehearse_template(template, case_name, output_dir, parameters=None):
     """Execute supplied decisions through live validation, without model calls."""
     experiment, case = template.rehearsal(case_name, parameters)
-    if any("advance_seconds" in row for row in case["responses"]):
+    if any("advance_seconds" in row for row in case["responses"]) or any(
+        "deadline" in step.metadata or "not_before" in step.metadata
+        for step in experiment.workflow.steps
+    ):
         from .rehearsal_clock import simulated_clock
 
         with simulated_clock() as clock:

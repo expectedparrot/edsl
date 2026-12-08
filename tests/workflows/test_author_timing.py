@@ -719,3 +719,58 @@ def test_complete_gate_requires_closed_machine_and_preserves_other_conditions(re
         "skipped",
     )
     author("rehearse", "--output", folder / "run")
+
+
+def test_timed_rehearsal_without_advances_freezes_clock_and_ignores_wall_speed(
+    recipe, monkeypatch
+):
+    from datetime import timedelta
+    import edsl.workflows.rehearsal_clock as clock_module
+
+    cli, author, draft, folder = recipe
+
+    class RushingWallClock(datetime):
+        tick = datetime(2035, 1, 1, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.tick += timedelta(seconds=10)
+            return cls.tick
+
+    monkeypatch.setattr(clock_module, "datetime", RushingWallClock)
+    for level in [1, 2]:
+        for person in ["A", "B"]:
+            configure(author, f"p{level}-{person}", 0, 0.1)
+    start_case(author, "fast")
+    for level in [1, 2]:
+        for person in ["A", "B"]:
+            author(
+                "case-answer",
+                "--case",
+                "fast",
+                "--step",
+                f"p{level}-{person}",
+                "--participant",
+                person,
+                "--answer",
+                "decision=Pass",
+            )
+            author(
+                "case-check",
+                "--case",
+                "fast",
+                "--step",
+                f"p{level}-{person}",
+                "--participant",
+                person,
+                "--response-source",
+                "submitted",
+                "--expect-answers",
+                '{"decision":"Pass"}',
+            )
+    end_case(author, "fast")
+    result = author("rehearse", "--output", folder / "run")["data"]["rehearsals"][0]
+    assert result["clock"] == "simulated"
+    assert result["elapsed_seconds"] == result["time_advances"] == 0
+    assert result["completed_items"] == 8
+    assert clock_module.now().year == 2035  # clock context restored outside rehearsal

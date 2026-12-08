@@ -309,13 +309,14 @@ ep orchestration author case-check draft.json --case silence \
   --response-source timeout
 ```
 
-A case containing an advance uses a context-local simulated clock from the start
-of the run. The clock starts at 2000-01-01 UTC, advances only where declared, and
+A case containing an advance, or an experiment containing a deadline or scheduled
+release, uses a context-local simulated clock from the start of the run. The clock starts at 2000-01-01 UTC, advances only where declared, and
 never changes host time. Each advance occurs after the earlier declared responses;
 it calls the normal release/expiry machinery. It is not a waiting retry loop.
 Rehearsals that lack a needed advance fail rather than silently accelerating time.
-Advances after completion and stale/unused responses also fail. Cases without
-advances retain their ordinary clock behavior. To test an idle Ready stage, place
+Advances after completion and stale/unused responses also fail. Timed cases without
+advances keep that clock fixed, so fast or slow machines produce the same scripted
+choices. Untimed cases without advances retain their ordinary clock behavior. To test an idle Ready stage, place
 an advance before its responses; no anchored timer should start during that idle.
 
 `case-check --response-source submitted` distinguishes submitted answers from
@@ -326,3 +327,25 @@ including its execution identity and rejection reason. `case-view`, `case-histor
 and `case-state` remain available for timed paths. Receipts include `clock`,
 `time_advances` and `elapsed_seconds`; the simulated timestamps are test evidence,
 not observed participant response times.
+
+## Repeated blocks and saved state definitions
+
+Draft state reads and writes reference the resource saved by `author state`. Each
+resource definition is stored once instead of being copied into every binding.
+The compiler resolves these document-local references and still accepts older
+drafts with inline definitions. Unknown, malformed and duplicate references fail
+compilation. Editing the original machine file after binding does not change the
+saved draft resource. Compiled experiment semantics and fingerprint checks remain
+unchanged.
+
+Dependency checks traverse shared predecessors once. Parallel task chains joined
+at repeated block barriers therefore do not enumerate every possible path. This
+also avoids recursion-depth limits in long chains. Batches still validate and save
+every successful command separately and retain numbered failure receipts.
+
+For fresh model interviews, explicitly recall earlier instructions when they remain
+part of the information treatment. For example, add `--history ready:ready` to each
+timed task. If a participant first chose a payment scheme, also recall that own
+choice with `--history compensation:scheme`. A previous browser page or successful
+Ready submission does not by itself put those rules into a later model prompt.
+Verify actual saved prompts as well as the question text and participant views.
