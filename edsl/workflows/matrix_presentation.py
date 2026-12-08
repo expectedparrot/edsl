@@ -100,7 +100,7 @@ def _binding(experiment, step_name, spec):
 def validate_presentation(experiment, config):
     if (
         not isinstance(config, dict)
-        or set(config) - {"version", "renderer", "steps", "feedback"}
+        or set(config) - {"version", "renderer", "steps", "feedback", "experience"}
         or not {"version", "renderer", "steps"}.issubset(config)
         or type(config["version"]) is not int
         or config["version"] != 1
@@ -115,6 +115,9 @@ def validate_presentation(experiment, config):
         raise ValueError("Matrix feedback must be a mapping")
     for step_name, spec in config.get("feedback", {}).items():
         _feedback_binding(experiment, config, step_name, spec)
+    from .matrix_experience import validate_experience
+
+    validate_experience(experiment, config)
 
 
 def _feedback_binding(experiment, config, step_name, spec):
@@ -211,6 +214,10 @@ def matrix_presentation(experiment):
     }
     if feedback:
         config["feedback"] = feedback
+    if "matrix_experience" in experiment.metadata:
+        from copy import deepcopy
+
+        config["experience"] = deepcopy(experiment.metadata["matrix_experience"])
     validate_presentation(experiment, config)
     return config
 
@@ -310,6 +317,9 @@ def attach_tables(runtime, result):
                     ),
                 }
     _attach_progress(runtime, result)
+    from .matrix_experience import attach_experience
+
+    attach_experience(runtime, result)
 
 
 def _attach_progress(runtime, result):

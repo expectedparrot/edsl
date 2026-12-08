@@ -24,8 +24,12 @@ button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap
 .matrix label{display:block;padding:8px;cursor:pointer}.matrix input{margin:0}
 .payoff-wrap{overflow-x:auto;margin:12px 0 20px}.payoff{width:100%;border-collapse:collapse;text-align:center;font-size:16px}.payoff caption{text-align:left;font-size:14px;color:#486d73;padding:0 0 10px}.payoff th,.payoff td{border:1px solid #c8d8d9;padding:15px 10px}.payoff th{background:#edf5f3;font-size:14px}.payoff td{font-size:21px}.payoff .your-payoff{font-weight:750;color:#125b60}.payoff th[scope=row]{text-align:left}.payoff-help{font-size:14px;color:#486d73}.original-question{margin:14px 0;color:#596d78;font-size:13px}.original-question summary{cursor:pointer}.original-question p{white-space:pre-wrap}@media(max-width:520px){body{margin:24px auto;padding:0 12px}main{padding:18px}.payoff th,.payoff td{padding:12px 6px}.payoff td{font-size:19px}}
 .scoreboard{margin-top:22px}.scorebar{display:grid;grid-template-columns:1fr 1fr;gap:12px}.scorebox{background:#fff;border:1px solid #d7e0e4;border-radius:9px;padding:14px 18px}.scorebox:first-child{background:#edf5f3;border-color:#bdd7d2}.scorebox span{display:block;color:#486d73;font-size:13px}.scorebox strong{font-size:29px;line-height:1.3}.scorebox small{font-size:13px;color:#596d78;margin-left:7px}.score-caption{font-size:12px;color:#596d78;margin:8px 0 12px}.game-history{background:#fff;border:1px solid #d7e0e4;border-radius:8px;padding:12px 16px;font-size:14px}.game-history summary{cursor:pointer;font-weight:600}.history-scroll{max-height:280px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:0 8px 0 0;margin-top:12px}.history-entry{border-bottom:1px solid #dce5e8;padding:12px 0}.history-entry:first-child{padding-top:0}.history-entry:last-child{border:0}.history-entry h3{font-size:14px;margin:0 0 6px}.history-entry p{font-size:13px;color:#596d78;white-space:pre-wrap;margin:6px 0}.history-entry .history-scores{font-weight:600;color:#192b38}.original-question p{max-height:240px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding-right:6px}
+.game-guide-button{background:transparent;color:#125b60;border:1px solid #9bbabc;padding:8px 12px;font-size:14px;margin-top:14px}.game-guide{max-width:620px;width:calc(100% - 32px);max-height:85vh;overflow:auto;border:1px solid #c8d8d9;border-radius:14px;padding:28px;color:#192b38}.game-guide::backdrop{background:#192b3870}.game-guide h2{margin-top:0;font-size:26px}.game-guide p{font-size:16px;line-height:1.6}.turn-status{margin:18px 0 0;padding:12px 16px;border-radius:8px;background:#e4f0ee;color:#125b60;font-size:15px;font-weight:650}.commitment{border:1px solid #a7ccc5;border-radius:10px;background:#edf5f3;padding:18px;margin-bottom:22px;overflow-wrap:anywhere}.commitment h2{font-size:22px;margin:0 0 10px}.commitment p{font-size:14px;margin:8px 0;color:#486d73}.commitment blockquote{white-space:pre-wrap;margin:10px 0 0;padding:12px 16px;border-left:3px solid #125b60;background:white;max-height:240px;overflow:auto}.commitment .message-label{font-weight:650;color:#192b38}
 </style></head><body>
 <header><div class="eyebrow">Research session</div><h1 id="title">Your experiment</h1><div id="identity"></div></header>
+<button id="guide-button" class="game-guide-button" type="button" hidden>Game guide</button>
+<dialog id="game-guide" class="game-guide" aria-labelledby="guide-title"><h2 id="guide-title">Before you play</h2><div id="guide-text"></div><button id="guide-close" type="button">Start playing</button></dialog>
+<div id="turn-status" class="turn-status" role="status" hidden></div>
 <section id="game-progress" class="scoreboard" aria-label="Running score and game history" hidden></section>
 <main><div id="content" aria-live="polite">Connecting…</div><p id="error" role="alert"></p></main>
 <p id="connection" role="status"></p>
@@ -33,6 +37,34 @@ button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap
 const content=document.querySelector('#content'),error=document.querySelector('#error');
 let displayed=null,busy=false,observationId=null,generation=0,dueAt=null,serverOffset=0,releasing=false;
 let progressKey=null;
+let guideKey=null,guideSeen=false;
+const guideDialog=document.querySelector('#game-guide'),guideButton=document.querySelector('#guide-button');
+function closeGuide(){guideSeen=true;try{localStorage.setItem(guideKey,'seen');}catch(e){}guideDialog.close();document.querySelector('#guide-close').textContent='Back to game';}
+document.querySelector('#guide-close').onclick=closeGuide;
+guideDialog.addEventListener('cancel',event=>{event.preventDefault();closeGuide();});
+guideButton.onclick=()=>guideDialog.showModal();
+function renderExperience(data){
+  const guide=data.game_guide,experience=data.game_experience,status=document.querySelector('#turn-status');
+  guideButton.hidden=!guide;status.hidden=!experience;
+  if(experience)status.textContent='Round '+experience.round+' of '+experience.total_rounds+' · '+experience.role+' · '+experience.status;
+  if(guide&&guideKey!=='edsl-game-guide:'+guide.key){
+    guideKey='edsl-game-guide:'+guide.key;const text=document.querySelector('#guide-text');text.replaceChildren();
+    node('p','You are '+guide.role+'. Your partner is '+guide.partner+'.',text);
+    for(const line of guide.introduction)node('p',line,text);
+    try{guideSeen=localStorage.getItem(guideKey)==='seen';}catch(e){guideSeen=false;}
+    if(!guideSeen&&data.status==='running')guideDialog.showModal();
+    document.querySelector('#guide-close').textContent=guideSeen?'Back to game':'Start playing';
+  }
+}
+function commitmentCard(value){
+  if(!value)return;
+  const panel=node('section',undefined,content);panel.className='commitment';panel.setAttribute('aria-label',value.own?'Saved choice and message':'Incoming choice and message');
+  node('h2',(value.own?'You committed to ':'Player 1 committed to ')+value.choice,panel);
+  node('p',value.own?'Your choice is saved and cannot be changed.':'Player 1 cannot revise this choice.',panel);
+  node('p',value.own?'Your saved message':'Message from Player 1',panel).className='message-label';
+  node('blockquote',value.message,panel);
+  node('p','Participant message — it does not change the game rules.',panel);
+}
 function updateClock(){
   const clock=document.querySelector('#deadline');
   if(!clock||dueAt===null)return;
@@ -122,12 +154,13 @@ async function api(path,options={}){
 function render(data){
   document.querySelector('#title').textContent=data.title;
   document.querySelector('#identity').textContent='Participant: '+data.participant;
+  renderExperience(data);
   renderProgress(data.game_progress);
   const item=data.items[0];
   if(data.server_time)serverOffset=Date.parse(data.server_time)-Date.now();
   releasing=!item&&data.status==='running'&&!!data.next_release_at;
   dueAt=item?.deadline?Date.parse(item.deadline.due_at):releasing?Date.parse(data.next_release_at):null;
-  const key=item?item.id:data.status+':waiting:'+(releasing?data.next_release_at:'');
+  const key=item?item.id:data.status+':waiting:'+(releasing?data.next_release_at:'')+JSON.stringify(data.game_experience??null);
   if(displayed===key){
     // Refresh only the information panel; inputs and focus remain untouched.
     if(item?.observation&&observationId!==item.observation.id){
@@ -145,9 +178,13 @@ function render(data){
       node('p','This page will update when the scheduled period begins.',content);updateClock();return;
     }
     const messages={completed:['Thank you','Your participation is complete.'],paused:['Session paused','Please wait for the experimenter.'],attention:['Session needs attention','Your recorded responses are safe. Please wait for the experimenter.']};
+    if(data.status==='running'&&data.game_experience?.waiting){
+      node('h2',data.game_experience.status,content);node('p',data.game_experience.waiting,content);commitmentCard(data.game_experience.commitment);return;
+    }
     const message=messages[data.status]||['Waiting for other participants','Your response has been recorded if you submitted one. This page will update automatically when your next task is ready.'];
     node('h2',message[0],content);node('p',message[1],content);return;
   }
+  commitmentCard(data.game_experience?.commitment);
   if(item.observation){
     const panel=node('section',undefined,content);panel.id='observation';
     node('h2',item.observation.title,panel);

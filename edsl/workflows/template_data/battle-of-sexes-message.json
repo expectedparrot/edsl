@@ -659,7 +659,50 @@
     },
     "metadata": {
       "seed": "template-rehearsal",
-      "payoff_unit": "tokens"
+      "payoff_unit": "tokens",
+      "matrix_experience": {
+        "introduction": [
+          "Play ${rounds} rounds with the same partner. Your total is the sum of your points from every round. These are demo points, not cash payments.",
+          "Player 1 chooses Opera or Football and sends a message. Submitting makes that choice final.",
+          "Player 2 sees the committed choice and message, then chooses. Messages are from the other player; they do not change the rules.",
+          "If both choose Opera, Player 1 earns 3 points and Player 2 earns 2. If both choose Football, Player 1 earns 2 and Player 2 earns 3. Different choices give both players 0.",
+          "After each round, both players see the choices and points. Both click Continue before the next round. You can reopen this guide and review your history while playing."
+        ],
+        "rounds": [
+          {
+            "$for": {
+              "var": "g",
+              "range": [
+                1,
+                {
+                  "$param": "groups"
+                }
+              ]
+            },
+            "body": [
+              {
+                "$for": {
+                  "var": "r",
+                  "range": [
+                    1,
+                    {
+                      "$param": "rounds"
+                    }
+                  ]
+                },
+                "body": [
+                  {
+                    "commit": "g${g}-r${r}-commit",
+                    "reply": "g${g}-r${r}-reply",
+                    "feedback": "g${g}-r${r}-feedback",
+                    "message": "message"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   },
   "rehearsals": [

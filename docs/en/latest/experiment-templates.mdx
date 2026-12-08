@@ -913,6 +913,22 @@ feedback already released to the viewing participant. Totals remain available on
 waiting and completion screens and survive refresh or resume. Private-feedback
 treatments do not acquire opponent totals through this display.
 
+The sequential message template also declares `metadata.matrix_experience`:
+an `introduction` list and ordered `rounds` bindings (`commit`, `reply`,
+`feedback`, and the `message` question). The matrix presentation copies and
+validates this declaration against the experiment's dependencies, payoff sources,
+and output visibility. The browser shows a short guide on first visit, with a
+Game guide button to reopen it. Dismissing the guide is a local browser preference,
+not a recorded comprehension check or an additional workflow step.
+
+Each round displays the player's role, round count, and turn status. Player 2
+sees the committed choice and literal incoming message above the decision form,
+without opening Full instructions. Player 1 sees a durable saved-choice/message
+receipt while waiting. Waiting for the first choice, the reply, and the other
+player's acknowledgement are distinct states. Receipts use committed answers;
+they do not claim the other player has read a message. These components require
+no experiment-specific Python or JavaScript.
+
 To apply this presentation to an existing run, stop its host and restart with the
 same experiment file, run directory and port, adding `--resume --presentation
 game-ui.json`. Participant links and recorded progress are preserved. Supply the
