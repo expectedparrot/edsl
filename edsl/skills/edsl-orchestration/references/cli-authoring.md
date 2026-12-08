@@ -124,6 +124,10 @@ Add `--when 'answer("send","sent") >= 1'` when the protocol skips the return
 step for smaller transfers. Conditions must produce a boolean; their source steps
 must be declared prerequisites. `--after STEP` requires completed work;
 `--after-settled STEP` also accepts a skipped step and supports joining branches.
+For `--after STEP --when EXPRESSION`, the compiler checks that STEP completed
+successfully before evaluating the expression. A skipped predecessor therefore
+skips a continuation without trying to read its absent answer. Use
+`--after-settled` explicitly when a join must proceed after skipping.
 The walkthrough displays conditions and dynamic limits in the map and inspector.
 
 Verify both accepted and rejected responses, the bounds actually shown, and

@@ -949,3 +949,82 @@ def test_seeded_cli_draws_wait_for_commit_and_replay(cli, tmp_path):
             run.close()
     assert outcomes[0] == outcomes[1]
     assert outcomes[0].startswith("Draw: ")
+
+
+def test_conditional_chain_short_circuits_skipped_predecessor(cli, tmp_path):
+    from edsl.cli_commands.orchestration_author import compile_draft, load_draft
+    from edsl.workflows.live import LiveWorkflow
+
+    draft = tmp_path / "search.json"
+    cli("author", "init", "--name", "Search branch", "--output", draft)
+    cli("author", "participant", draft, "--name", "A", "--instruction", "Choose.")
+    survey = tmp_path / "action.ep"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="action",
+                question_text="Accept or Continue?",
+                question_options=["Accept", "Continue"],
+            )
+        ]
+    ).save(str(survey))
+    previous = []
+    for i in range(1, 4):
+        cli(
+            "author",
+            "step",
+            draft,
+            "--name",
+            f"draw{i}",
+            "--participant",
+            "A",
+            "--survey",
+            survey,
+            *previous,
+        )
+        previous = [
+            "--after",
+            f"draw{i}",
+            "--when",
+            f'answer("draw{i}","action")=="Continue"',
+        ]
+    final = tmp_path / "final.ep"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="ack",
+                question_text="Finished.",
+                question_options=["Continue"],
+            )
+        ]
+    ).save(str(final))
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "feedback",
+        "--participant",
+        "A",
+        "--survey",
+        final,
+        "--after-settled",
+        "draw3",
+    )
+    experiment = compile_draft(load_draft(draft))
+    for stop in range(1, 4):
+        run = LiveWorkflow(experiment, tmp_path / f"run-{stop}")
+        try:
+            for i in range(1, stop + 1):
+                item = run.snapshot("A")["items"][0]
+                assert item["step"] == f"draw{i}"
+                run.submit(
+                    "A", item["id"], {"action": "Accept" if i == stop else "Continue"}
+                )
+            assert [i["step"] for i in run.snapshot("A")["items"]] == ["feedback"]
+            status = {
+                i["step_name"]: i["status"] for i in run.store.items(run.instance_id)
+            }
+            assert all(status[f"draw{i}"] == "skipped" for i in range(stop + 1, 4))
+        finally:
+            run.close()

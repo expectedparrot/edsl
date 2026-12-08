@@ -178,6 +178,18 @@ def condition_text(condition, indices):
         return "—"
     if condition.get("type") == "expression":
         return expression_text(condition["expression"])
+    if condition.get("type") in {"all", "any"}:
+        children = condition.get("conditions", [])
+        if not children:
+            return "always" if condition["type"] == "all" else "never"
+        joiner = " and " if condition["type"] == "all" else " or "
+        return "(" + joiner.join(condition_text(c, indices) for c in children) + ")"
+    if condition.get("type") == "not":
+        return "not (" + condition_text(condition["condition"], indices) + ")"
+    if condition.get("type") == "step_completed":
+        source = condition.get("step_name", "?")
+        source = str(indices[source] + 1).zfill(2) if source in indices else source
+        return "completed(" + source + ")"
     if condition.get("type") == "answer_equals":
         source = condition.get("step_name", "?")
         source = str(indices[source] + 1).zfill(2) if source in indices else source

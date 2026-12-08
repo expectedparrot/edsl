@@ -42,6 +42,22 @@ Names cannot be overwritten accidentally. For an edited protocol, rebuild into
 a new output path. Current commands do not yet author algorithm capabilities or
 provide batch edits.
 
+## Keyed random draws
+
+Native machine `seeded_integer(seed, low, high, scope=..., key=...)` uses an
+**exclusive** upper bound. For offers from 0 through 100 inclusive, use:
+
+```text
+seeded_integer(constant("seed"),0,101,scope=constant("draw_scope"),key="offer-1")
+```
+
+The workflow scoring notation's `seeded_integer(low,high,key,step,...)` instead
+includes both endpoints and takes its seed from experiment metadata. These are
+different native protocols; do not exchange their argument lists or expected
+streams. Machine draws use a versioned, length-prefixed hash with rejection
+sampling. Save draw receipts and use distinct scope/key values for independent
+rounds. Keep investigator seeds out of participant views.
+
 ## Bind a machine to an experiment
 
 After creating a draft and its steps with `ep orchestration author`:

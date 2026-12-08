@@ -135,6 +135,8 @@ def compile_draft(data):
         ParticipantSubmissionView,
         DerivedValue,
         WorkflowExpression,
+        AllCondition,
+        StepCompletedCondition,
         condition_from_dict,
     )
     from edsl.workflows.execution import ExecutionPlan, ExecutorSpec
@@ -188,6 +190,17 @@ def compile_draft(data):
                         raise ValueError(
                             "Derived outcome is not yet available to this step"
                         )
+        condition = (
+            condition_from_dict(row["condition"]) if row.get("condition") else None
+        )
+        if condition is not None and row["after"]:
+            # Native conditions may intentionally join skipped branches. The CLI
+            # distinguishes that with --after-settled; --after still requires
+            # success before evaluating an expression that may read its answers.
+            condition = AllCondition(
+                tuple(StepCompletedCondition(source) for source in row["after"])
+                + (condition,)
+            )
         steps.append(
             HumanStep(
                 name=row["name"],
@@ -197,11 +210,7 @@ def compile_draft(data):
                 reads=tuple(step_from_dict(op) for op in row.get("reads", [])),
                 writes=tuple(step_from_dict(op) for op in row.get("writes", [])),
                 settled_after=tuple(row.get("settled_after", [])),
-                enabled_when=(
-                    condition_from_dict(row["condition"])
-                    if row.get("condition")
-                    else None
-                ),
+                enabled_when=condition,
                 answer_bounds={
                     q: tuple(WorkflowExpression.from_dict(e) for e in pair)
                     for q, pair in row.get("bounds", {}).items()
