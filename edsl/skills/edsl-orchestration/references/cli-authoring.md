@@ -32,6 +32,22 @@ ep orchestration author derive draft.json --name outcome \
   --field 'Recipient=answer("allocate","transfer")'
 ```
 
+Assign a subset of a group using declared traits:
+
+```sh
+ep orchestration author participant draft.json --name Employer1 --group market-1 \
+  --instruction "Make a sealed offer." --trait 'job="employer"'
+ep orchestration author step draft.json --name offers --group market-1 \
+  --where 'job="employer"' --survey offers.ep --private
+```
+
+`--where TRAIT=JSON` compiles to the native exact-trait participant selector.
+Repeat it to require all filters. It requires `--group`, cannot be combined with
+`--participant`, and fails if nobody matches. Custom traits use `--trait`;
+`role` and `group` remain reserved. Null filters are rejected because native
+selector lookup treats missing traits as null. Rehearsal assignment checks,
+state input bindings and matrix player selection use the same selected roster.
+
 Supply a complete survey before assigning it. Derived expressions use a small
 notation that compiles to native WorkflowExpression objects. Supported notation:
 

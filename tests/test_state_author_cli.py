@@ -242,6 +242,17 @@ def test_construct_and_replay_typed_ledger(tmp_path):
     )
     for group, amounts, stock in [("one", [3, 7], 0), ("two", [2, 3], 5)]:
         choose, done = f"{group}-take", f"{group}-done"
+        author(
+            "participant",
+            "--name",
+            f"{group}-observer",
+            "--group",
+            group,
+            "--instruction",
+            "Observe only.",
+            "--trait",
+            'job="observer"',
+        )
         for slot in ["A", "B"]:
             author(
                 "participant",
@@ -253,6 +264,8 @@ def test_construct_and_replay_typed_ledger(tmp_path):
                 "Follow the resource rules.",
                 "--trait",
                 f'slot="{slot}"',
+                "--trait",
+                'job="claimant"',
             )
         author(
             "step",
@@ -260,6 +273,8 @@ def test_construct_and_replay_typed_ledger(tmp_path):
             choose,
             "--group",
             group,
+            "--where",
+            'job="claimant"',
             "--survey",
             decision,
             "--private",
@@ -331,6 +346,8 @@ def test_construct_and_replay_typed_ledger(tmp_path):
             done,
             "--group",
             group,
+            "--where",
+            'job="claimant"',
             "--survey",
             feedback,
             "--after",

@@ -107,10 +107,25 @@ def rehearsal_case(data, name):
     return named(data["cases"], name)
 
 
+def participant_traits(person):
+    return {
+        **person.get("traits", {}),
+        "role": person["name"],
+        "group": person["group"],
+    }
+
+
+def assigned_participants(data, selector):
+    from edsl.workflows.definition import ParticipantSelector
+
+    rule = ParticipantSelector(selector)
+    return [p for p in data["participants"] if rule.matches(participant_traits(p))]
+
+
 def check_assigned(data, step, participant):
     row = named(data["steps"], step)
     person = named(data["participants"], participant)
-    traits = {"role": person["name"], "group": person["group"]}
+    traits = participant_traits(person)
     if any(traits.get(k) != v for k, v in row["assignee"].items()):
         raise ValueError(f"{participant} is not assigned to {step}")
     return row
@@ -145,7 +160,7 @@ def compile_draft(data):
 
     agents, plan = [], ExecutionPlan()
     for p in data["participants"]:
-        traits = {**p.get("traits", {}), "role": p["name"], "group": p["group"]}
+        traits = participant_traits(p)
         agents.append(
             Agent(name=p["name"], traits=traits, instruction=p["instruction"])
         )
@@ -340,6 +355,11 @@ def register_author_commands(parent):
     @click.option("--survey", required=True, type=click.Path(exists=True))
     @click.option("--participant")
     @click.option("--group")
+    @click.option(
+        "--where",
+        multiple=True,
+        help="TRAIT=JSON equality filter within --group; repeat to require all traits. Null is not supported.",
+    )
     @click.option("--after", multiple=True)
     @click.option(
         "--after-settled",
@@ -380,6 +400,7 @@ def register_author_commands(parent):
         survey,
         participant,
         group,
+        where,
         after,
         optional_text,
         history,
@@ -394,6 +415,8 @@ def register_author_commands(parent):
 
         if bool(participant) == bool(group):
             raise ValueError("Choose exactly one of --participant or --group")
+        if where and participant:
+            raise ValueError("Use --where with --group, not --participant")
         if participant:
             person = named(data["participants"], participant)
             group = person["group"]
@@ -402,6 +425,20 @@ def register_author_commands(parent):
             if not any(p["group"] == group for p in data["participants"]):
                 raise ValueError("Unknown group")
             assignee = {"group": group}
+            for binding in where:
+                key, separator, raw = binding.partition("=")
+                if not separator or not key or key in {*assignee, "role"}:
+                    raise ValueError(
+                        "Use unique custom TRAIT=JSON filters; role/group are reserved"
+                    )
+                value = json.loads(raw)
+                if value is None:
+                    raise ValueError(
+                        "Null filters are ambiguous with missing traits; use an explicit value"
+                    )
+                assignee[key] = value
+            if not assigned_participants(data, assignee):
+                raise ValueError("No participants match the group and trait filters")
         for source in (*after, *after_settled):
             named(data["steps"], source)
         if set(after) & set(after_settled):
@@ -656,12 +693,7 @@ def register_author_commands(parent):
         if decision not in result["after"]:
             raise ValueError("Feedback must depend on the simultaneous decision step")
         players = sorted(
-            p["name"]
-            for p in data["participants"]
-            if all(
-                {"role": p["name"], "group": p["group"]}.get(k) == v
-                for k, v in source["assignee"].items()
-            )
+            p["name"] for p in assigned_participants(data, source["assignee"])
         )
         if len(players) != 2:
             raise ValueError(

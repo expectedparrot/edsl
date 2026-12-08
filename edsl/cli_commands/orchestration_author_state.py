@@ -12,7 +12,14 @@ from edsl.sharedstate import (
     step_to_dict,
 )
 from edsl.sharedstate.refs import AnswerRef, ContextRef
-from .orchestration_author import edit, add, named, rehearsal_case, check_assigned
+from .orchestration_author import (
+    edit,
+    add,
+    named,
+    rehearsal_case,
+    check_assigned,
+    assigned_participants,
+)
 
 
 def state_map(data, name):
@@ -114,14 +121,7 @@ def register_state_commands(author):
                         raise ValueError("Unknown answer question")
                     inputs[key] = AnswerRef(raw)
                 elif kind == "trait":
-                    selected = [
-                        p
-                        for p in data["participants"]
-                        if all(
-                            {"role": p["name"], "group": p["group"]}.get(k) == v
-                            for k, v in row["assignee"].items()
-                        )
-                    ]
+                    selected = assigned_participants(data, row["assignee"])
                     if not raw or any(
                         raw not in {"role", "group", *p.get("traits", {})}
                         for p in selected

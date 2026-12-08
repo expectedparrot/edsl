@@ -1028,3 +1028,176 @@ def test_conditional_chain_short_circuits_skipped_predecessor(cli, tmp_path):
             assert all(status[f"draw{i}"] == "skipped" for i in range(stop + 1, 4))
         finally:
             run.close()
+
+
+def test_group_trait_assignment_filters_rehearsals_and_matrix_players(cli, tmp_path):
+    draft = tmp_path / "draft.json"
+    question = tmp_path / "choose.json"
+    feedback = tmp_path / "feedback.json"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="action",
+                question_text="Choose.",
+                question_options=["A", "B"],
+            )
+        ]
+    ).save(question)
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="acknowledge",
+                question_text="Done.",
+                question_options=["Continue"],
+            )
+        ]
+    ).save(feedback)
+    cli("author", "init", "--name", "Scoped employers", "--output", draft)
+    for name, group, job in [
+        ("Worker", "one", "worker"),
+        ("E1", "one", "employer"),
+        ("E2", "one", "employer"),
+        ("Other", "two", "employer"),
+    ]:
+        cli(
+            "author",
+            "participant",
+            draft,
+            "--name",
+            name,
+            "--group",
+            group,
+            "--instruction",
+            "Play.",
+            "--trait",
+            f'job="{job}"',
+            "--trait",
+            "active=true",
+        )
+    before = draft.read_bytes()
+    for flags in [
+        ["--participant", "E1", "--where", 'job="employer"'],
+        ["--group", "one", "--where", 'job="missing"'],
+        ["--group", "one", "--where", 'role="Worker"'],
+        ["--group", "one", "--where", 'job="employer"', "--where", 'job="worker"'],
+        ["--group", "one", "--where", "unknown=null"],
+    ]:
+        cli(
+            "author",
+            "step",
+            draft,
+            "--name",
+            "bad",
+            "--survey",
+            question,
+            *flags,
+            ok=False,
+        )
+        assert draft.read_bytes() == before
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "choose",
+        "--survey",
+        question,
+        "--group",
+        "one",
+        "--where",
+        'job="employer"',
+        "--where",
+        "active=true",
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "done",
+        "--survey",
+        feedback,
+        "--group",
+        "one",
+        "--where",
+        'job="employer"',
+        "--after",
+        "choose",
+    )
+    cli(
+        "author",
+        "matrix",
+        draft,
+        "--name",
+        "pay",
+        "--decision",
+        "choose",
+        "--feedback",
+        "done",
+        "--cell",
+        "A",
+        "A",
+        2,
+        2,
+        "--cell",
+        "A",
+        "B",
+        0,
+        0,
+        "--cell",
+        "B",
+        "A",
+        0,
+        0,
+        "--cell",
+        "B",
+        "B",
+        1,
+        1,
+    )
+    before = draft.read_bytes()
+    for person in ["Worker", "Other"]:
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "both",
+            "--step",
+            "choose",
+            "--participant",
+            person,
+            "--answer",
+            "action=A",
+            ok=False,
+        )
+        assert draft.read_bytes() == before
+    for person in ["E1", "E2"]:
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "both",
+            "--step",
+            "choose",
+            "--participant",
+            person,
+            "--answer",
+            "action=A",
+        )
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            "both",
+            "--step",
+            "done",
+            "--participant",
+            person,
+            "--answer",
+            "acknowledge=Continue",
+        )
+    result = cli("author", "rehearse", draft, "--output", tmp_path / "run")
+    assert result["data"]["rehearsals"][0]["completed_items"] == 4
