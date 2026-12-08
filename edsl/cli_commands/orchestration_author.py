@@ -45,7 +45,7 @@ def edit(fn):
         try:
             with FileLock(str(draft) + ".lock", timeout=30):
                 data = load_draft(draft)
-                fn(data, **kwargs)
+                details = fn(data, **kwargs)
                 save(data, draft)
             output(
                 {
@@ -53,12 +53,52 @@ def edit(fn):
                     "operation": fn.__name__,
                     "runnable": False,
                     "next_command": f"ep orchestration author build {draft} --output experiment.json",
+                    **(details or {}),
                 }
             )
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     return click.argument("draft", type=click.Path(exists=True, path_type=Path))(invoke)
+
+
+def validate_authored_answers(survey, values):
+    """Validate static answers; defer unresolved response domains to rehearsal.
+
+    Rendering a state-dependent menu requires the preceding accepted responses.
+    Never infer that menu from the proposed answer. LiveWorkflow validates the
+    stored literal value against the rendered question when the case is replayed.
+    """
+    from edsl import Survey
+    from edsl._data_contracts import validate_data
+    from edsl.cli_commands.survey_answers import has_dynamic_options
+    from edsl.questions.question_base_gen_mixin import TemplateRenderer
+    from edsl.workflows.live import validate_answers
+
+    validate_data(values, path="case answers")
+    deferred = []
+    static = []
+    for question in survey.questions:
+        items = getattr(question, "question_items", None)
+        dynamic_items = isinstance(items, (str, dict)) or (
+            isinstance(items, list)
+            and any(TemplateRenderer.has_jinja_syntax(item) for item in items)
+        )
+        if has_dynamic_options(question) or dynamic_items:
+            deferred.append(question.question_name)
+        else:
+            static.append(question)
+    if not deferred:
+        return validate_answers(survey, values), deferred
+    normalized = dict(values)
+    if static:
+        normalized.update(
+            validate_answers(
+                Survey(static),
+                {q.question_name: values[q.question_name] for q in static},
+            )
+        )
+    return normalized, deferred
 
 
 def ancestors(data, row):
@@ -836,10 +876,9 @@ def register_author_commands(parent):
         survey = Survey.from_dict(row["survey"])
         if set(values) != set(survey.question_names):
             raise ValueError("Supply exactly the survey question names")
-        from edsl.workflows.live import validate_answers
         from edsl.workflows.structured import structured_contract_from_dict
 
-        values = validate_answers(survey, values)
+        values, deferred = validate_authored_answers(survey, values)
         from edsl.workflows.structured import validate_text_requirements
 
         validate_text_requirements(
@@ -883,6 +922,14 @@ def register_author_commands(parent):
             if field in expected and expected[field] != parsed:
                 raise ValueError(f"Conflicting expectation: {key}")
             expected[field] = parsed
+        return {
+            "answer_validation": {
+                "validated_questions": [
+                    q for q in survey.question_names if q not in deferred
+                ],
+                "deferred_questions": deferred,
+            }
+        }
 
     @author.command("case-reject")
     @click.option("--case", required=True)

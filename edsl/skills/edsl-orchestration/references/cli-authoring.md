@@ -136,6 +136,16 @@ compares an entire field exactly. `--expect-payoff OUTCOME NUMBER` accumulates
 expectations for participant-keyed payoff fields; provide all participants.
 Rehearsals make no model calls and preserve run evidence in the output directory.
 
+For a state-dependent menu, keep its question options as a template such as
+`{{ shared_state.ledger.available_choices }}`. `case-answer` stores the proposed
+literal reply and reports that question in `answer_validation.deferred_questions`.
+It cannot know the available choices until preceding responses have changed state.
+The rehearsal renders the question and validates the reply against that exact menu.
+Dynamic rank options, matrix rows and templated option labels follow the same rule.
+Static questions in the same survey still validate immediately; nonfinite data is
+always rejected. Use `case-reject` to test unavailable choices. Saving a case answer
+does not establish that it is valid at runtime: execute `author rehearse`.
+
 ## Conditional steps and response limits
 
 Dynamic limits use the same notation as payoffs. They are evaluated from accepted
