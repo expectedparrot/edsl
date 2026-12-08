@@ -27,12 +27,19 @@
       "type": "boolean",
       "default": false,
       "description": "Reveal both choices and payoffs after both players have decided."
+    },
+    "memory_rounds": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 20,
+      "description": "Completed rounds to recall before each decision: 0 means all earlier rounds; a positive number keeps that many most recent rounds."
     }
   },
   "sources": [
     "https://www.web.stanford.edu/~alroth/handbook.html"
   ],
-  "information_policy": "Choices are sealed until both players finish. By default only own payoff is disclosed. With full_feedback=true, both choices and both payoffs are revealed after each round. Players remember their own previous decisions and feedback.",
+  "information_policy": "Choices are sealed until both players finish. By default only own payoff is disclosed. With full_feedback=true, both choices and both payoffs are revealed after each round. Each decision recalls all earlier decisions and feedback by default; memory_rounds > 0 restricts recall to that many most recent rounds. Only information previously shown to that participant is recalled.",
   "limitations": [
     "Fixed groups and roles; no actual money disbursement."
   ],
@@ -82,6 +89,77 @@
                         1
                       ],
                       "kwargs": {}
+                    }
+                  },
+                  "history_start": {
+                    "$if": {
+                      "$eval": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "memory_rounds"
+                            }
+                          },
+                          0
+                        ],
+                        "kwargs": {}
+                      }
+                    },
+                    "then": 1,
+                    "else": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "memory_rounds"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": {
+                        "$eval": {
+                          "op": "subtract",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "memory_rounds"
+                              }
+                            }
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "else": 1
                     }
                   }
                 },
@@ -186,40 +264,35 @@
                       ],
                       "else": []
                     },
-                    "participant_history": {
-                      "$if": {
-                        "$eval": {
-                          "op": "greater_than",
-                          "args": [
+                    "participant_history": [
+                      {
+                        "$for": {
+                          "var": "past_round",
+                          "range": [
                             {
-                              "op": "ref",
-                              "args": [],
-                              "kwargs": {
-                                "namespace": "input",
-                                "name": "r"
-                              }
+                              "$param": "history_start"
                             },
-                            1
-                          ],
-                          "kwargs": {}
-                        }
-                      },
-                      "then": [
-                        {
-                          "source_step": "g${g}-r${previous}-choose",
-                          "questions": [
-                            "action"
+                            {
+                              "$param": "previous"
+                            }
                           ]
                         },
-                        {
-                          "source_step": "g${g}-r${previous}-feedback",
-                          "questions": [
-                            "acknowledge"
-                          ]
-                        }
-                      ],
-                      "else": []
-                    }
+                        "body": [
+                          {
+                            "source_step": "g${g}-r${past_round}-choose",
+                            "questions": [
+                              "action"
+                            ]
+                          },
+                          {
+                            "source_step": "g${g}-r${past_round}-feedback",
+                            "questions": [
+                              "acknowledge"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
                   },
                   {
                     "name": "g${g}-r${r}-feedback",
