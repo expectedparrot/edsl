@@ -367,6 +367,17 @@ def test_construct_and_replay_typed_ledger(tmp_path):
         for slot, amount in zip(["A", "B"], amounts):
             person = f"{group}-{slot}"
             author(
+                "case-event",
+                "--case",
+                "isolation",
+                "--step",
+                choose,
+                "--participant",
+                person,
+                "--status",
+                "applied",
+            )
+            author(
                 "case-view",
                 "--case",
                 "isolation",
@@ -436,6 +447,7 @@ def test_construct_and_replay_typed_ledger(tmp_path):
     check = receipt["data"]["rehearsals"][0]
     assert check["completed_items"] == 8 and check["state_checks"] == 2
     assert check["view_checks"] == 6
+    assert check["event_checks"] == 4
     assert check["rejected_responses"] == 1 and check["model_calls"] == 0
 
     # A valid response can request a transition that the machine rejects. That
@@ -443,6 +455,19 @@ def test_construct_and_replay_typed_ledger(tmp_path):
     # It is distinct from case-reject's invalid-form/retry semantics.
     for group, amounts, stock in [("one", [3, 8], 7), ("two", [2, 3], 5)]:
         for slot, amount in zip(["A", "B"], amounts):
+            rejected = group == "one" and slot == "B"
+            author(
+                "case-event",
+                "--case",
+                "business-rejection",
+                "--step",
+                f"{group}-take",
+                "--participant",
+                f"{group}-{slot}",
+                "--status",
+                "rejected" if rejected else "applied",
+                *(["--reason", "overdraw"] if rejected else []),
+            )
             author(
                 "case-answer",
                 "--case",
@@ -485,6 +510,39 @@ def test_construct_and_replay_typed_ledger(tmp_path):
         )
     receipt = author("rehearse", "--output", tmp_path / "business-run")
     assert len(receipt["data"]["rehearsals"]) == 2
+    assert all(c["event_checks"] == 4 for c in receipt["data"]["rehearsals"])
+
+    before_events = draft.read_bytes()
+    for extra in [
+        ["--participant", "outsider", "--status", "applied"],
+        ["--participant", "one-A", "--status", "applied", "--write-index", "1"],
+        ["--participant", "one-A", "--status", "rejected"],
+        ["--participant", "one-A", "--status", "applied", "--reason", "overdraw"],
+        ["--participant", "one-A", "--status", "applied"],  # duplicate
+    ]:
+        author(
+            "case-event", "--case", "isolation", "--step", "one-take", *extra, ok=False
+        )
+        assert draft.read_bytes() == before_events
+
+    # Check the event itself, not the item's completed status or final balance.
+    for index, (status, reason) in enumerate(
+        [("applied", None), ("rejected", "wrong_code")]
+    ):
+        data = json.loads(before_events)
+        case = next(c for c in data["cases"] if c["name"] == "business-rejection")
+        check = next(c for c in case["expected_events"] if c["participant"] == "one-B")
+        check.update(status=status, reason_code=reason)
+        draft.write_text(json.dumps(data))
+        failed = author(
+            "rehearse", "--output", tmp_path / f"bad-event-{index}", ok=False
+        )
+        assert (
+            "Incorrect state event one-take/one-B write 0 (ledger.take)"
+            in failed["error"]["message"]
+        )
+        assert "overdraw" in failed["error"]["message"]
+    draft.write_bytes(before_events)
 
     # Validate assignment/read binding before saving, and compare exact saved
     # views: a correct subset must not conceal an extra exposed field.
@@ -536,6 +594,50 @@ def test_construct_and_replay_typed_ledger(tmp_path):
             "Incorrect opened view one-take/one-A.ledger" in failed["error"]["message"]
         )
         draft.write_bytes(before)
+
+    # Two writes in one response have separate identities. The repeat is a
+    # recorded business rejection, not a second withdrawal or a transport retry.
+    author(
+        "state-write",
+        "--step",
+        "one-take",
+        "--state",
+        "resource",
+        "--machine",
+        "ledger",
+        "--scope",
+        "one",
+        "--command",
+        "take",
+        "--input-answer",
+        "amount=amount",
+        "--input-trait",
+        "actor=slot",
+    )
+    for case in ["isolation", "business-rejection"]:
+        for person in ["one-A", "one-B"]:
+            reason = (
+                "overdraw"
+                if case == "business-rejection" and person == "one-B"
+                else "duplicate"
+            )
+            author(
+                "case-event",
+                "--case",
+                case,
+                "--step",
+                "one-take",
+                "--participant",
+                person,
+                "--write-index",
+                "1",
+                "--status",
+                "rejected",
+                "--reason",
+                reason,
+            )
+    receipt = author("rehearse", "--output", tmp_path / "two-write-run")
+    assert all(c["event_checks"] == 6 for c in receipt["data"]["rehearsals"])
 
 
 def test_map_and_type_notation_compile_to_native_data():

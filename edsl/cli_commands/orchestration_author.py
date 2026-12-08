@@ -320,7 +320,7 @@ def register_author_commands(parent):
     @click.option(
         "--trait",
         multiple=True,
-        help="NAME=JSON custom participant trait; role/group use their own options.",
+        help="NAME=JSON custom trait. Reserved role equals --name; group uses --group. Use a custom trait for a shared economic role.",
     )
     @edit
     def participant(data, name, group, instruction, model, service, trait):

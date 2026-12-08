@@ -72,7 +72,9 @@ ep orchestration author case-state draft.json --case exhausted --state resource 
 ```
 
 Use `author participant --trait 'slot="A"'` for a custom participant trait.
-`role` and `group` are reserved. State-write inputs can come from this step's
+`role` and `group` are reserved. The CLI sets `role` to the participant name;
+use a custom trait such as `job="player"` for a shared economic role and reference
+`current("job")` in machine guards. State-write inputs can come from this step's
 answers, participant traits, or literal `--input-json NAME=JSON` values. Machine
 definitions are captured at binding time. Reads supply
 `{{ shared_state.ledger.remaining }}` to question templates; writes occur after
@@ -97,8 +99,19 @@ question text. Rehearsal receipts count these assertions as `view_checks`.
 Distinguish two checks: `author case-reject` expects an invalid **response** that
 leaves the form available for retry; a valid response may instead cause a
 **rejected state transition**, recorded as a business event while the interview
-item completes. Use `case-state` to verify its unchanged resource. Do not assume
-that a completed item means its requested state change succeeded.
+item completes. Check the recorded event explicitly:
+
+```sh
+ep orchestration author case-event draft.json --case exhausted --step choose --participant A --status applied
+ep orchestration author case-event draft.json --case overdraw --step choose --participant B --status rejected --reason overdraw
+```
+
+`case-event` selects the step's first state write by default. Use `--write-index 1`
+for its second write. The rehearsal matches the responding item and write identity,
+checks the event immediately after submission, and counts it as `event_checks`.
+`--reason` is required for `rejected` and forbidden for `applied` or `noop`.
+Use `case-state` as well to verify the unchanged resource after a rejection. A
+completed item means the response was processed, not that its state change succeeded.
 
 ## Validate and replay
 

@@ -327,6 +327,7 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
     used = set()
     response_order = {key: index for index, key in enumerate(responses)}
     rejected = []
+    event_checks = 0
     run = LiveWorkflow(experiment, output_dir)
     try:
         while run.store.instance_status(run.instance_id) == "running":
@@ -393,6 +394,29 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
                     answers,
                     observation_id=observation_id,
                 )
+                for check in case.get("expected_events", []):
+                    if (check["step"], check["participant"]) != key:
+                        continue
+                    writes = experiment.workflow.step(item["step_name"]).writes
+                    write = writes[check["write_index"]]
+                    events = [
+                        event
+                        for event in run.backends[write.state_id].history()
+                        if event["kind"] == "write"
+                        and event["execution_id"] == item["id"]
+                        and event["step_id"] == write.step_id
+                    ]
+                    actual = [
+                        (event["status"], event["reason_code"]) for event in events
+                    ]
+                    expected = [(check["status"], check["reason_code"])]
+                    if actual != expected:
+                        raise ValueError(
+                            f"Incorrect state event {key[0]}/{key[1]} "
+                            f"write {check['write_index']} ({write.target}.{write.command}): "
+                            f"expected {expected!r}, got {actual!r}"
+                        )
+                    event_checks += 1
         if run.store.instance_status(run.instance_id) != "completed":
             raise ValueError("Rehearsal did not complete")
         if set(responses) != used:
@@ -401,6 +425,8 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
             )
         if len(rejected) != len(case.get("reject", [])):
             raise ValueError("Some invalid-response checks were never exercised")
+        if event_checks != len(case.get("expected_events", [])):
+            raise ValueError("Some state-event checks were never exercised")
         for check in case["checks"]:
             recorded = SQLiteWorkflowStore.read_recorded_item(
                 Path(output_dir) / "workflow.sqlite",
@@ -491,6 +517,7 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
             "rejected_responses": len(rejected),
             "state_checks": len(case.get("expected_state", [])),
             "view_checks": len(case.get("expected_views", [])),
+            "event_checks": event_checks,
             "model_calls": 0,
         }
         (Path(output_dir) / "rehearsal.json").write_text(

@@ -197,3 +197,47 @@ def register_state_commands(author):
         rehearsal_case(data, case).setdefault("expected_views", []).append(
             dict(step=step, participant=participant, machine=machine, equals=expected)
         )
+
+    @author.command("case-event")
+    @click.option("--case", required=True)
+    @click.option("--step", required=True)
+    @click.option("--participant", required=True)
+    @click.option(
+        "--write-index",
+        default=0,
+        type=click.IntRange(min=0),
+        show_default=True,
+        help="Zero-based state-write index within this step.",
+    )
+    @click.option(
+        "--status",
+        required=True,
+        type=click.Choice(["applied", "noop", "rejected"]),
+        help="Expected machine event, distinct from successful interview submission.",
+    )
+    @click.option(
+        "--reason", help="Required rejection reason code for rejected events."
+    )
+    @edit
+    def check_event(data, case, step, participant, write_index, status, reason):
+        row = check_assigned(data, step, participant)
+        if write_index >= len(row.get("writes", [])):
+            raise ValueError("The step must have a state write at --write-index")
+        if (status == "rejected") != bool(reason):
+            raise ValueError("Use --reason exactly when --status is rejected")
+        checks = rehearsal_case(data, case).setdefault("expected_events", [])
+        if any(
+            (check["step"], check["participant"], check["write_index"])
+            == (step, participant, write_index)
+            for check in checks
+        ):
+            raise ValueError("Duplicate state-event expectation")
+        checks.append(
+            dict(
+                step=step,
+                participant=participant,
+                write_index=write_index,
+                status=status,
+                reason_code=reason,
+            )
+        )
