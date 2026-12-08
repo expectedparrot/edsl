@@ -1,0 +1,58 @@
+"""Walkthrough navigation is offline and works across distinct mechanisms."""
+
+import os
+import pytest
+from edsl.workflows.explain import render_html
+from edsl.workflows.templates import load_template
+from edsl.workflows.live_example import public_goods_experiment
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("EDSL_LIVE_BROWSER_TEST") != "1", reason="opt-in browser test"
+)
+
+
+@pytest.mark.parametrize("kind", ["matrix", "stateful", "branching"])
+@pytest.mark.parametrize("width", [1280, 390])
+def test_offline_report_navigation(tmp_path, kind, width):
+    pw = pytest.importorskip("playwright.sync_api")
+    exp = (
+        public_goods_experiment()
+        if kind == "stateful"
+        else load_template(
+            "battle-of-sexes-message" if kind == "matrix" else "alternating-offers"
+        ).expand()
+    )
+    path = tmp_path / "report.html"
+    path.write_text(render_html(exp))
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": 900})
+        errors = []
+        external = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on(
+            "request",
+            lambda r: (
+                external.append(r.url)
+                if r.url.startswith(("http:", "https:"))
+                else None
+            ),
+        )
+        page.goto(path.as_uri())
+        assert page.locator(".step").count() == len(exp.workflow.steps)
+        page.locator(".flow-link").first.click()
+        assert page.locator("#step-0").evaluate("e=>e.open")
+        page.locator("#search").fill("no-such-step-123456")
+        pw.expect(page.locator("#match-count")).to_have_text(
+            f"0 of {len(exp.workflow.steps)} steps"
+        )
+        page.locator("#search").fill("")
+        page.locator("#expand").click()
+        assert page.locator(".step").evaluate_all("els=>els.every(e=>e.open)")
+        page.locator("#collapse").click()
+        assert page.locator(".step").evaluate_all("els=>els.every(e=>!e.open)")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.evaluate("scrollTo(0,0)")
+        page.screenshot(path=str(tmp_path / "report.png"))
+        assert not errors and not external
+        browser.close()

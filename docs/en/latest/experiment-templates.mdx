@@ -1002,3 +1002,27 @@ payoff ordering (for example, Player1 and Player2). Repeat CLI steps in a shell
 loop for multiple rounds; this does not introduce another runtime loop language.
 Shared-state Machine authoring, general expression editing, and in-place replacement
 of named draft records are not exposed by these commands yet.
+
+### Understand a built experiment
+
+```sh
+ep orchestration explain --file experiment.json --output walkthrough.html --open
+```
+
+This general command reads any validated `WorkflowExperiment`, regardless of its
+template or authoring method. It writes a self-contained HTML report with a
+clickable dependency diagram, participant/executor assignments, searchable and
+expandable steps, question templates, information references, output permissions,
+history selections, conditions, deadlines, shared-state operations, and derived
+values. Known two-player matrices additionally render as payoff tables.
+
+The report is generated deterministically without launching a run or making model
+calls. It works offline; `--open` is optional and opens the saved report. Choose a
+new `.html` path: existing files are not overwritten. Stdout remains a JSON receipt.
+
+The diagram represents declared dependencies, not an executed path. Question text
+is shown as a template, not an actual participant or model prompt. Dynamic lookups
+are marked, and expressions without a specialized explanation retain their full
+serialized definitions. This is an experimenter view of the entire definition,
+not a participant-specific disclosure view. Use saved run evidence and the debug
+panel separately to inspect actual rendered inputs and model calls.

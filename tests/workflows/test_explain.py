@@ -1,0 +1,82 @@
+"""The walkthrough is structural, offline and independent of game templates."""
+
+import json
+import click
+import pytest
+from click.testing import CliRunner
+from edsl import Agent, QuestionFreeText, Survey
+from edsl.workflows import Workflow, WorkflowExperiment, ExecutionPlan, human, role
+from edsl.workflows.explain import explain_data, render_html
+from edsl.workflows.live_example import public_goods_experiment
+from edsl.workflows.templates import template_catalog, load_template
+
+
+@pytest.mark.parametrize("name", template_catalog())
+def test_every_bundled_template_can_be_explained_without_running(name):
+    experiment = load_template(name).expand()
+    original = experiment.to_dict()
+    data = explain_data(experiment)
+    report = render_html(experiment)
+    assert len(data["steps"]) == len(experiment.workflow.steps)
+    assert "Workflow map" in report and "Step walkthrough" in report
+    assert "No model calls" in report
+    assert experiment.to_dict() == original
+
+
+def test_non_game_workflow_and_escaping():
+    malicious = '</script><img src=x onerror="window.injected=true">'
+    workflow = Workflow("Review " + malicious)
+    step = workflow.step(
+        "Review " + malicious,
+        Survey([QuestionFreeText(question_name="review", question_text=malicious)]),
+        assigned_to=role("reviewer"),
+    )
+    experiment = WorkflowExperiment(
+        workflow.compile(),
+        [],
+        [Agent(name="Reviewer", traits={"role": "reviewer"})],
+        ExecutionPlan().bind(role("reviewer"), human()),
+    )
+    data = explain_data(experiment)
+    assert data["steps"][0]["assigned"] == ["Reviewer"]
+    report = render_html(experiment)
+    assert malicious not in report
+    assert "&lt;img" in report
+    assert "No workflow derived values" in report
+    assert "No shared-state maps" in report
+
+
+def test_shared_state_is_not_described_as_stateless():
+    exp = public_goods_experiment()
+    data = explain_data(exp)
+    assert data["states"]
+    assert any(s["reads"] for s in data["steps"])
+    assert any(s["writes"] for s in data["steps"])
+    report = render_html(exp)
+    assert "No shared-state maps" not in report
+    assert "Read declarations" in report and "Write declarations" in report
+
+
+def test_cli_exports_and_refuses_overwrite(tmp_path):
+    from edsl.cli_commands.orchestration_explain import register_explain_command
+
+    group = click.Group()
+    register_explain_command(group)
+    path = tmp_path / "experiment.json"
+    public_goods_experiment().save(path)
+    before = path.read_bytes()
+    dest = tmp_path / "report.html"
+    result = CliRunner().invoke(
+        group, ["explain", "--file", str(path), "--output", str(dest)]
+    )
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)
+    assert receipt["status"] == "ok" and receipt["data"]["model_calls"] == 0
+    assert receipt["data"]["browser_open_requested"] is False
+    assert path.read_bytes() == before
+    saved = dest.read_bytes()
+    result = CliRunner().invoke(
+        group, ["explain", "--file", str(path), "--output", str(dest)]
+    )
+    assert result.exit_code == 5 and json.loads(result.output)["status"] == "error"
+    assert dest.read_bytes() == saved
