@@ -175,7 +175,13 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                 pages = {}
                 errors = []
                 for name, link in links.items():
-                    page = browser.new_context().new_page()
+                    page = browser.new_context(
+                        viewport=(
+                            {"width": 390, "height": 850}
+                            if template_name == "multi-unit-auction"
+                            else {"width": 1280, "height": 850}
+                        )
+                    ).new_page()
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(link)
                     pages[name] = page
@@ -285,6 +291,13 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                         elif question["question_type"] == "free_text":
                             page.get_by_role("textbox").fill(value)
                         elif question["question_type"] == "matrix":
+                            assert page.evaluate(
+                                "document.documentElement.scrollWidth <= window.innerWidth"
+                            ), "Wide decision tables must scroll inside the form"
+                            wrapper = page.locator(".matrix-wrap")
+                            playwright.expect(wrapper).to_have_attribute(
+                                "tabindex", "0"
+                            )
                             if not (tmp_path / "matrix-form.png").exists():
                                 page.screenshot(
                                     path=str(tmp_path / "matrix-form.png"),
