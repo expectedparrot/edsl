@@ -39,8 +39,34 @@ entire transition without changing state. A command-level `--when` is a native
 requirement that yields a no-op if false.
 
 Names cannot be overwritten accidentally. For an edited protocol, rebuild into
-a new output path. Current commands do not yet author algorithm capabilities or
-provide batch edits.
+a new output path. Current commands do not yet author algorithm capabilities.
+
+## Execute a construction recipe in one process
+
+`ep orchestration author batch` executes ordinary local CLI commands sequentially.
+Use JSON Lines containing argument arrays, without the `ep` executable:
+
+```json
+["state","init","--name","Ledger","--output","build/ledger.json"]
+["state","field","build/ledger.json","--name","stock","--type","number(minimum=0)","--initial","10"]
+```
+
+```sh
+ep orchestration author batch --commands commands.jsonl --check-only
+ep orchestration author batch --commands commands.jsonl --receipts build/receipts
+```
+
+Supported commands cover native state construction/inspection/simulation, local
+survey construction, experiment authoring/build/rehearse, validate and explain.
+Paths resolve from the working directory. Arguments are literal strings; there
+is no shell evaluation. Each command still performs its normal validation and
+save. Use durable file outputs rather than raw stdout.
+
+The receipt directory must be new. It records numbered argument arrays, stdout
+envelopes, stderr, exit codes and timings. The summary forwards command warnings.
+The batch stops at the first failed command; earlier successful files remain.
+This is not an all-or-nothing transaction or automatic resume. `--check-only`
+checks the list shape and supported command prefixes, not future file dependencies.
 
 ## Keyed random draws
 

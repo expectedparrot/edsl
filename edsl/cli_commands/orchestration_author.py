@@ -280,6 +280,9 @@ def register_author_commands(parent):
     from .orchestration_author_contracts import register_contract_commands
 
     register_contract_commands(author)
+    from .orchestration_author_batch import register_batch_command
+
+    register_batch_command(author)
 
     @author.command("init")
     @click.option("--name", required=True)
