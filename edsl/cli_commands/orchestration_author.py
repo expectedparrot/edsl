@@ -62,10 +62,56 @@ def edit(fn):
 
 
 def ancestors(data, row):
-    result = set(row["after"])
-    for source in row["after"]:
+    dependencies = [*row["after"], *row.get("settled_after", [])]
+    result = set(dependencies)
+    for source in dependencies:
         result.update(ancestors(data, named(data["steps"], source)))
     return result
+
+
+def parse_checked_expression(data, text):
+    from edsl.workflows.definition import WorkflowExpression
+    from edsl.workflows.expression_syntax import parse_expression
+
+    expression = parse_expression(text)
+
+    def check(expr):
+        if expr.op in {"step_answer", "step_outputs", "step_submissions"}:
+            source = named(data["steps"], expr.options["step_name"])
+            question = expr.options.get("question_name")
+            if question and question not in [
+                q["question_name"] for q in source["survey"]["questions"]
+            ]:
+                raise ValueError(f"Unknown source question: {question}")
+        if expr.op in {"map_submissions", "argmin_by"}:
+            source = named(data["steps"], expr.args[0].options["step_name"])
+            if expr.options["question_name"] not in [
+                q["question_name"] for q in source["survey"]["questions"]
+            ]:
+                raise ValueError("Unknown mapped question")
+        for arg in expr.args:
+            if isinstance(arg, WorkflowExpression):
+                check(arg)
+
+    check(expression)
+    return expression
+
+
+def rehearsal_case(data, name):
+    if not any(c["name"] == name for c in data["cases"]):
+        add(
+            data["cases"], dict(name=name, responses=[], checks=[], expected_derived={})
+        )
+    return named(data["cases"], name)
+
+
+def check_assigned(data, step, participant):
+    row = named(data["steps"], step)
+    person = named(data["participants"], participant)
+    traits = {"role": person["name"], "group": person["group"]}
+    if any(traits.get(k) != v for k, v in row["assignee"].items()):
+        raise ValueError(f"{participant} is not assigned to {step}")
+    return row
 
 
 def derived_values(data):
@@ -86,6 +132,7 @@ def compile_draft(data):
         ParticipantSubmissionView,
         DerivedValue,
         WorkflowExpression,
+        condition_from_dict,
     )
     from edsl.workflows.execution import ExecutionPlan, ExecutorSpec
     from edsl.workflows.experiment import WorkflowExperiment
@@ -144,6 +191,16 @@ def compile_draft(data):
                 survey=Survey.from_dict(row["survey"]),
                 assignee=ParticipantSelector(row["assignee"]),
                 after=tuple(row["after"]),
+                settled_after=tuple(row.get("settled_after", [])),
+                enabled_when=(
+                    condition_from_dict(row["condition"])
+                    if row.get("condition")
+                    else None
+                ),
+                answer_bounds={
+                    q: tuple(WorkflowExpression.from_dict(e) for e in pair)
+                    for q, pair in row.get("bounds", {}).items()
+                },
                 output_visibility=(
                     ()
                     if row.get("private")
@@ -243,6 +300,21 @@ def register_author_commands(parent):
     @click.option("--participant")
     @click.option("--group")
     @click.option("--after", multiple=True)
+    @click.option(
+        "--after-settled",
+        multiple=True,
+        help="Wait for completion or skipping of this step.",
+    )
+    @click.option(
+        "--when",
+        help="Condition expressed using answer/answers, comparisons and numeric summaries.",
+    )
+    @click.option(
+        "--bound",
+        multiple=True,
+        type=(str, str, str),
+        help="QUESTION MIN_EXPRESSION MAX_EXPRESSION; bounds are evaluated from earlier answers.",
+    )
     @click.option("--optional-text", multiple=True)
     @click.option(
         "--history",
@@ -273,6 +345,9 @@ def register_author_commands(parent):
         title,
         private,
         view,
+        after_settled,
+        when,
+        bound,
     ):
         from .surveys import _load_survey
 
@@ -286,9 +361,32 @@ def register_author_commands(parent):
             if not any(p["group"] == group for p in data["participants"]):
                 raise ValueError("Unknown group")
             assignee = {"group": group}
-        for source in after:
+        for source in (*after, *after_settled):
             named(data["steps"], source)
+        if set(after) & set(after_settled):
+            raise ValueError("A dependency cannot be both completed and settled")
         obj = _load_survey(survey)
+        from edsl.workflows.definition import ExpressionCondition
+
+        condition = (
+            ExpressionCondition(parse_checked_expression(data, when)).to_dict()
+            if when
+            else None
+        )
+        bounds = {}
+        for question, low, high in bound:
+            if question not in obj.question_names or question in bounds:
+                raise ValueError("Bounds require a unique, known question")
+            if (
+                next(
+                    q for q in obj.questions if q.question_name == question
+                ).question_type
+                != "numerical"
+            ):
+                raise ValueError("Bounds require a numerical question")
+            bounds[question] = [
+                parse_checked_expression(data, text).to_dict() for text in (low, high)
+            ]
         for question in optional_text:
             if not any(
                 q.question_name == question and q.question_type == "free_text"
@@ -310,7 +408,7 @@ def register_author_commands(parent):
         views = []
         for binding in view:
             key, separator, source = binding.partition("=")
-            if not separator or not key or source not in after:
+            if not separator or not key or source not in (*after, *after_settled):
                 raise ValueError("Use --view NAME=SOURCE with a direct dependency")
             add(views, {"name": key, "source_step": source})
         add(
@@ -321,6 +419,9 @@ def register_author_commands(parent):
                 assignee=assignee,
                 visible_group=group,
                 after=list(after),
+                settled_after=list(after_settled),
+                condition=condition,
+                bounds=bounds,
                 metadata=metadata,
                 history=[
                     {"source_step": s, "questions": qs} for s, qs in memories.items()
@@ -340,37 +441,17 @@ def register_author_commands(parent):
     )
     @edit
     def derive(data, name, field):
-        from edsl.workflows.definition import DerivedValue, WorkflowExpression
-        from edsl.workflows.expression_syntax import parse_expression
+        from edsl.workflows.definition import DerivedValue
 
         if any(d.name == name for d in derived_values(data)):
             raise ValueError(f"Name already exists: {name}")
         fields = {}
 
-        def check(expression):
-            if expression.op in {"step_answer", "step_outputs", "step_submissions"}:
-                row = named(data["steps"], expression.options["step_name"])
-                question = expression.options.get("question_name")
-                if question and question not in [
-                    q["question_name"] for q in row["survey"]["questions"]
-                ]:
-                    raise ValueError(f"Unknown source question: {question}")
-            if expression.op == "map_submissions":
-                row = named(data["steps"], expression.args[0].options["step_name"])
-                if expression.options["question_name"] not in [
-                    q["question_name"] for q in row["survey"]["questions"]
-                ]:
-                    raise ValueError("Unknown mapped question")
-            for argument in expression.args:
-                if isinstance(argument, WorkflowExpression):
-                    check(argument)
-
         for item in field:
             key, separator, formula = item.partition("=")
             if not separator or not key or key in fields:
                 raise ValueError("Supply unique FIELD=EXPRESSION assignments")
-            expression = parse_expression(formula)
-            check(expression)
+            expression = parse_checked_expression(data, formula)
             fields[key] = expression
         data.setdefault("derived", []).append(DerivedValue(name, fields).to_dict())
 
@@ -403,13 +484,15 @@ def register_author_commands(parent):
             raise ValueError("Unknown source question")
         obj = Survey.from_dict(target["survey"])
         q = next((q for q in obj.questions if q.question_name == question), None)
-        marker = "{{ " + placeholder + " }}"
-        if q is None or marker not in q.question_text:
-            raise ValueError(f"Question must contain {marker}")
+        pattern = r"\{\{\s*" + re.escape(placeholder) + r"\s*\}\}"
+        if q is None or not re.search(pattern, q.question_text):
+            raise ValueError(f"Question must contain {{{{ {placeholder} }}}}")
         expr = f"workflow.answers[{source!r}][{source_question!r}]"
         if empty_text is not None:
             expr += f" or {empty_text!r}"
-        q.question_text = q.question_text.replace(marker, "{{ " + expr + " }}")
+        q.question_text = re.sub(
+            pattern, lambda _: "{{ " + expr + " }}", q.question_text
+        )
         target["survey"] = obj.to_dict()
 
     @author.command("matrix-round")
@@ -633,8 +716,7 @@ def register_author_commands(parent):
     ):
         from edsl import Survey
 
-        row = named(data["steps"], step)
-        named(data["participants"], participant)
+        row = check_assigned(data, step, participant)
         values = {}
         for pair in answer:
             key, value = pair.split("=", 1)
@@ -651,11 +733,7 @@ def register_author_commands(parent):
             raise ValueError("Supply exactly the survey question names")
         for q in survey.questions:
             q.response_model.model_validate({"answer": values[q.question_name]})
-        if not any(c["name"] == case for c in data["cases"]):
-            data["cases"].append(
-                dict(name=case, responses=[], checks=[], expected_derived={})
-            )
-        c = named(data["cases"], case)
+        c = rehearsal_case(data, case)
         if any(
             r["step"] == step and r["participant"] == participant
             for r in c["responses"]
@@ -688,6 +766,76 @@ def register_author_commands(parent):
             if field in expected and expected[field] != parsed:
                 raise ValueError(f"Conflicting expectation: {key}")
             expected[field] = parsed
+
+    @author.command("case-reject")
+    @click.option("--case", required=True)
+    @click.option("--step", required=True)
+    @click.option("--participant", required=True)
+    @click.option(
+        "--answers",
+        required=True,
+        help="JSON object submitted as an invalid attempt before the valid case answer.",
+    )
+    @click.option(
+        "--error-contains",
+        default="",
+        help="Optional expected substring of the rejection error.",
+    )
+    @edit
+    def case_reject(data, case, step, participant, answers, error_contains):
+        check_assigned(data, step, participant)
+        values = json.loads(answers)
+        if not isinstance(values, dict):
+            raise ValueError("Invalid-attempt answers must be a JSON object")
+        c = rehearsal_case(data, case)
+        c.setdefault("reject", []).append(
+            dict(
+                step=step,
+                participant=participant,
+                answers=values,
+                message=error_contains,
+            )
+        )
+
+    @author.command("case-check")
+    @click.option("--case", required=True)
+    @click.option("--step", required=True)
+    @click.option("--participant", required=True)
+    @click.option(
+        "--status",
+        default="completed",
+        type=click.Choice(["completed", "skipped", "superseded", "expired"]),
+    )
+    @click.option("--expect-text", multiple=True)
+    @click.option("--forbid-text", multiple=True)
+    @click.option(
+        "--bound",
+        multiple=True,
+        type=(str, str, str),
+        help="QUESTION min_value|max_value JSON_VALUE as shown to the participant.",
+    )
+    @edit
+    def case_check(
+        data, case, step, participant, status, expect_text, forbid_text, bound
+    ):
+        row = check_assigned(data, step, participant)
+        bounds = {}
+        for question, key, value in bound:
+            if question not in [
+                q["question_name"] for q in row["survey"]["questions"]
+            ] or key not in {"min_value", "max_value"}:
+                raise ValueError("Unknown numerical bound")
+            bounds.setdefault(question, {})[key] = json.loads(value)
+        rehearsal_case(data, case)["checks"].append(
+            dict(
+                step=step,
+                participant=participant,
+                status=status,
+                contains=list(expect_text),
+                excludes=list(forbid_text),
+                bounds=bounds,
+            )
+        )
 
     @author.command("build")
     @click.argument("draft", type=click.Path(exists=True, path_type=Path))

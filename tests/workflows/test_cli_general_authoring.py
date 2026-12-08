@@ -55,6 +55,257 @@ def test_expression_preserves_dependencies_and_roundtrip():
     assert parse_expression(format_expression(value)) == value
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "get_item([0, 1, 2, 4], 3)",
+        "true",
+        "false",
+        "null",
+        "[-1, 0, 3]",
+        'map_answers("choose", "guess", if_else(contains(winners("choose", "guess", 20), participant), 12/length(winners("choose", "guess", 20)), 0))',
+    ],
+)
+def test_collection_expression_roundtrip(source):
+    from edsl.workflows.expression_syntax import format_expression
+
+    expr = parse_expression(source)
+    assert parse_expression(format_expression(expr)) == expr
+
+
+def test_conditional_bounds_rejections_and_settled_join(cli, tmp_path):
+    draft = tmp_path / "draft.json"
+    cli("author", "init", "--name", "Conditional return", "--output", draft)
+    for person in ["Sender", "Trustee"]:
+        cli(
+            "author",
+            "participant",
+            draft,
+            "--name",
+            person,
+            "--instruction",
+            "Follow the displayed rules.",
+        )
+
+    def saved(name, question):
+        path = tmp_path / (name + ".json")
+        path.write_text(json.dumps(Survey([question]).to_dict()))
+        return path
+
+    send = saved(
+        "send",
+        QuestionNumerical(
+            question_name="sent",
+            question_text="Send tokens.",
+            min_value=0,
+            max_value=10,
+        ),
+    )
+    reply = saved(
+        "reply",
+        QuestionNumerical(
+            question_name="returned",
+            question_text="Received {{sent}}. Return up to the displayed limit.",
+            min_value=0,
+            max_value=30,
+        ),
+    )
+    done = saved(
+        "done",
+        QuestionMultipleChoice(
+            question_name="acknowledge",
+            question_text="Done.",
+            question_options=["Continue"],
+        ),
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "send",
+        "--participant",
+        "Sender",
+        "--survey",
+        send,
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "return",
+        "--participant",
+        "Trustee",
+        "--survey",
+        reply,
+        "--after",
+        "send",
+        "--when",
+        'answer("send","sent") >= 1',
+        "--bound",
+        "returned",
+        "0",
+        '3*answer("send","sent")',
+    )
+    cli(
+        "author",
+        "bind-answer",
+        draft,
+        "--step",
+        "return",
+        "--question",
+        "returned",
+        "--placeholder",
+        "sent",
+        "--source",
+        "send",
+        "--source-question",
+        "sent",
+    )
+    cli(
+        "author",
+        "step",
+        draft,
+        "--name",
+        "done",
+        "--group",
+        "group-1",
+        "--survey",
+        done,
+        "--after",
+        "send",
+        "--after-settled",
+        "return",
+    )
+    for case, amount in [("positive", 4), ("zero", 0)]:
+        cli(
+            "author",
+            "case-answer",
+            draft,
+            "--case",
+            case,
+            "--step",
+            "send",
+            "--participant",
+            "Sender",
+            "--answer-json",
+            f"sent={amount}",
+        )
+        if amount:
+            cli(
+                "author",
+                "case-reject",
+                draft,
+                "--case",
+                case,
+                "--step",
+                "return",
+                "--participant",
+                "Trustee",
+                "--answers",
+                '{"returned":13}',
+            )
+            cli(
+                "author",
+                "case-answer",
+                draft,
+                "--case",
+                case,
+                "--step",
+                "return",
+                "--participant",
+                "Trustee",
+                "--answer-json",
+                "returned=12",
+            )
+            cli(
+                "author",
+                "case-check",
+                draft,
+                "--case",
+                case,
+                "--step",
+                "return",
+                "--participant",
+                "Trustee",
+                "--bound",
+                "returned",
+                "max_value",
+                "12",
+                "--expect-text",
+                "Received 4",
+                "--forbid-text",
+                "other group",
+            )
+        else:
+            cli(
+                "author",
+                "case-check",
+                draft,
+                "--case",
+                case,
+                "--step",
+                "return",
+                "--participant",
+                "Trustee",
+                "--status",
+                "skipped",
+            )
+        for person in ["Sender", "Trustee"]:
+            cli(
+                "author",
+                "case-answer",
+                draft,
+                "--case",
+                case,
+                "--step",
+                "done",
+                "--participant",
+                person,
+                "--answer",
+                "acknowledge=Continue",
+            )
+    before = draft.read_bytes()
+    cli(
+        "author",
+        "case-check",
+        draft,
+        "--case",
+        "zero",
+        "--step",
+        "send",
+        "--participant",
+        "Trustee",
+        ok=False,
+    )
+    assert draft.read_bytes() == before
+    output = tmp_path / "run"
+    from edsl.cli_commands.orchestration_author import compile_draft, load_draft
+    from edsl.workflows.explain import explain_data, render_html, condition_text
+
+    experiment = compile_draft(load_draft(draft))
+    explained = explain_data(experiment)
+    returned = next(s for s in explained["steps"] if s["name"] == "return")
+    assert returned["answer_bounds"]["returned"][1]["op"] == "multiply"
+    assert 'answer("send", "sent")' in condition_text(returned["condition"], {})
+    report = render_html(experiment)
+    assert "Runtime bounds:" in report and "≤ returned ≤" in report
+    receipt = cli("author", "rehearse", draft, "--output", output)
+    assert [r["completed_items"] for r in receipt["data"]["rehearsals"]] == [4, 3]
+    assert [r["rejected_responses"] for r in receipt["data"]["rehearsals"]] == [1, 0]
+    from edsl.workflows.store import SQLiteWorkflowStore
+
+    skipped = SQLiteWorkflowStore.read_recorded_item(
+        output / "zero" / "workflow.sqlite", "experiment", "return", "Trustee"
+    )
+    assert (
+        skipped["status"] == "skipped"
+        and skipped["survey"] is None
+        and skipped["answers"] is None
+    )
+
+
 def test_typed_parameters_fail_before_output(cli, tmp_path):
     path = tmp_path / "experiment.json"
     for assignments in [

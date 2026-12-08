@@ -11,7 +11,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.mark.parametrize("kind", ["matrix", "stateful", "branching"])
+@pytest.mark.parametrize("kind", ["matrix", "stateful", "branching", "bounds"])
 @pytest.mark.parametrize("width", [1280, 390])
 def test_offline_report_navigation(tmp_path, kind, width):
     pw = pytest.importorskip("playwright.sync_api")
@@ -19,7 +19,11 @@ def test_offline_report_navigation(tmp_path, kind, width):
         public_goods_experiment()
         if kind == "stateful"
         else load_template(
-            "battle-of-sexes-message" if kind == "matrix" else "alternating-offers"
+            {
+                "matrix": "battle-of-sexes-message",
+                "branching": "alternating-offers",
+                "bounds": "trust",
+            }[kind]
         ).expand()
     )
     path = tmp_path / "report.html"
@@ -49,6 +53,12 @@ def test_offline_report_navigation(tmp_path, kind, width):
         if kind == "branching":
             assert '02.decision = "Reject"' in page.locator(".flow").inner_text()
             assert page.locator(".dependency.settled_after").count() == 2
+        if kind == "bounds":
+            assert "≤ returned ≤" in page.locator(".flow").inner_text()
+            page.locator(".flow-link").nth(1).click()
+            pw.expect(page.locator("#inspect-body")).to_contain_text("Runtime bounds:")
+            page.screenshot(path=str(tmp_path / "bounds-inspector.png"))
+            page.keyboard.press("Escape")
         page.screenshot(path=str(tmp_path / "overview.png"))
         page.locator(".flow-link").first.click()
         assert page.locator("#step-0").evaluate("e=>e.open")

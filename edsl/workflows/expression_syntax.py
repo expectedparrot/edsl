@@ -35,8 +35,20 @@ def format_expression(expression):
     }:
         name = "answer" if op == "step_answer" else "answers"
         return f'{name}({json.dumps(options["step_name"])}, {json.dumps(options["question_name"])})'
-    if op == "submission_value" and not options:
-        return "value"
+    if op in {"submission_value", "submission_participant"} and not options:
+        return "value" if op == "submission_value" else "participant"
+    if (
+        op == "argmin_by"
+        and options.get("ties") == "all"
+        and set(options) == {"question_name", "ties"}
+    ):
+        source = args[0]
+        if (
+            isinstance(source, E)
+            and source.op == "step_submissions"
+            and set(source.options) == {"step_name"}
+        ):
+            return f'winners({json.dumps(source.options["step_name"])}, {json.dumps(options["question_name"])}, {format_expression(args[1])})'
     if op == "map_submissions" and set(options) == {"question_name"}:
         source = args[0]
         if (
@@ -58,6 +70,7 @@ def format_expression(expression):
         "length",
         "contains",
         "absolute",
+        "get_item",
     }
     if op in functions and not options:
         return (
@@ -79,6 +92,15 @@ def parse_expression(text):
         return [n.value for n in nodes]
 
     def convert(node, mapped=False):
+        if isinstance(node, ast.Name) and node.id in {"true", "false", "null"}:
+            return E(
+                "literal", ({"true": True, "false": False, "null": None}[node.id],)
+            )
+        if isinstance(node, ast.List):
+            values = [convert(n, mapped) for n in node.elts]
+            if any(v.op != "literal" for v in values):
+                raise ValueError("Lists must contain literal data")
+            return E("literal", ([v.args[0] for v in values],))
         if isinstance(node, ast.Constant) and type(node.value) in (
             int,
             float,
@@ -86,9 +108,20 @@ def parse_expression(text):
             bool,
         ):
             return E("literal", (node.value,))
-        if isinstance(node, ast.Name) and node.id == "value" and mapped:
-            return E("submission_value")
+        if (
+            isinstance(node, ast.Name)
+            and node.id in {"value", "participant"}
+            and mapped
+        ):
+            return E(
+                "submission_value" if node.id == "value" else "submission_participant"
+            )
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            if isinstance(node.operand, ast.Constant) and type(node.operand.value) in (
+                int,
+                float,
+            ):
+                return E("literal", (-node.operand.value,))
             return E("subtract", (0, convert(node.operand, mapped)))
         binary = {
             ast.Add: "add",
@@ -123,6 +156,16 @@ def parse_expression(text):
                     "step_answer" if name == "answer" else "step_outputs",
                     options={"step_name": step, "question_name": question},
                 )
+            if name == "winners" and len(node.args) == 3:
+                step, question = strings(node.args[:2], 2)
+                return E(
+                    "argmin_by",
+                    (
+                        E("step_submissions", options={"step_name": step}),
+                        convert(node.args[2], mapped),
+                    ),
+                    {"question_name": question, "ties": "all"},
+                )
             if name == "map_answers" and len(node.args) == 3 and not mapped:
                 step, question = strings(node.args[:2], 2)
                 return E(
@@ -147,6 +190,7 @@ def parse_expression(text):
                     "if_else",
                     "length",
                     "contains",
+                    "get_item",
                 )
             }
             functions["abs"] = "absolute"

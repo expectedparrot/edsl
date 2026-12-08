@@ -57,6 +57,25 @@ def test_shared_state_is_not_described_as_stateless():
     assert "Read declarations" in report and "Write declarations" in report
 
 
+def test_one_sided_dynamic_bound_is_visible():
+    from dataclasses import replace
+
+    exp = load_template("trust").expand()
+    step = exp.workflow.steps[1]
+    high = step.answer_bounds["returned"][1]
+    steps = list(exp.workflow.steps)
+    steps[1] = replace(step, answer_bounds={"returned": (None, high)})
+    changed = WorkflowExperiment(
+        replace(exp.workflow, steps=tuple(steps)),
+        exp.states,
+        exp.agents,
+        exp.execution_plan,
+    )
+    report = render_html(changed)
+    assert "Runtime bounds:" in report
+    assert "returned ≤" in report
+
+
 def test_cli_exports_and_refuses_overwrite(tmp_path):
     from edsl.cli_commands.orchestration_explain import register_explain_command
 

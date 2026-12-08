@@ -45,6 +45,10 @@ notation that compiles to native WorkflowExpression objects. Supported notation:
 | `count_value(values, value)`, `all_equal(values)` | Choice summaries |
 | `length(values)`, `contains(values, value)` | Collection operations |
 | `map_answers("step","question", formula)` | Payoffs keyed by participant; `value` is that participant's answer |
+| `participant` | Current participant name inside `map_answers` |
+| `winners("step","question",target)` | Names of all participants tied for closest answer to target |
+| `get_item([0,1,2,4], index)` | Index into a literal cost or payoff schedule |
+| `true`, `false`, `null`, `[1,2,3]` | JSON literals and literal lists |
 
 For public goods, for example:
 
@@ -104,6 +108,39 @@ compares an entire field exactly. `--expect-payoff OUTCOME NUMBER` accumulates
 expectations for participant-keyed payoff fields; provide all participants.
 Rehearsals make no model calls and preserve run evidence in the output directory.
 
-Current gaps: CLI authoring does not yet cover all branching, state-machine,
-repeat-block, timed-step or response-contract capabilities of the runtime.
+## Conditional steps and response limits
+
+Dynamic limits use the same notation as payoffs. They are evaluated from accepted
+answers, displayed on the form, and enforced on submission:
+
+```sh
+ep orchestration author step draft.json --name return --participant Trustee --survey return.ep \
+  --after send --bound returned 0 '3*answer("send","sent")'
+```
+
+Add `--when 'answer("send","sent") >= 1'` when the protocol skips the return
+step for smaller transfers. Conditions must produce a boolean; their source steps
+must be declared prerequisites. `--after STEP` requires completed work;
+`--after-settled STEP` also accepts a skipped step and supports joining branches.
+The walkthrough displays conditions and dynamic limits in the map and inspector.
+
+Verify both accepted and rejected responses, the bounds actually shown, and
+skipped branches:
+
+```sh
+ep orchestration author case-reject draft.json --case send-four --step return --participant Trustee \
+  --answers '{"returned":13}'
+ep orchestration author case-check draft.json --case send-four --step return --participant Trustee \
+  --bound returned max_value 12 --expect-text 'Received 4' --forbid-text 'Other group'
+ep orchestration author case-check draft.json --case zero --step return --participant Trustee --status skipped
+```
+
+A rejection attempt precedes the valid `case-answer`; it must fail without
+advancing the run. Optional `--error-contains` checks the rejection reason. Do not
+supply a valid response for a skipped assignment. Checks reject participants who
+are not assigned to the named step. Text checks cover the rendered question text;
+they are not a comprehensive information-access audit.
+
+Current gaps: CLI authoring does not yet cover all state-machine, repeat-block,
+timed-step or response-contract capabilities of the runtime.
 Do not assume template coverage means incremental authoring coverage.

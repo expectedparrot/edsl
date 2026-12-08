@@ -103,6 +103,12 @@ def explain_data(experiment):
                     if step.enabled_when is not None
                     else None
                 ),
+                "answer_bounds": {
+                    question: [
+                        bound.to_dict() if bound is not None else None for bound in pair
+                    ]
+                    for question, pair in step.answer_bounds.items()
+                },
                 "questions": survey["questions"],
                 "references": refs,
                 "answer_inputs": sorted(
@@ -170,6 +176,8 @@ def compact(value):
 def condition_text(condition, indices):
     if condition is None:
         return "—"
+    if condition.get("type") == "expression":
+        return expression_text(condition["expression"])
     if condition.get("type") == "answer_equals":
         source = condition.get("step_name", "?")
         source = str(indices[source] + 1).zfill(2) if source in indices else source
@@ -181,6 +189,24 @@ def condition_text(condition, indices):
             + compact(condition.get("equals"))
         )
     return compact(condition)
+
+
+def expression_text(value):
+    from .definition import WorkflowExpression
+    from .expression_syntax import format_expression
+
+    return format_expression(WorkflowExpression.from_dict(value))
+
+
+def bounds_text(question, pair):
+    low, high = pair
+    if low is None and high is None:
+        return f"{question}: no dynamic bound"
+    if low is None:
+        return f"{question} ≤ {expression_text(high)}"
+    if high is None:
+        return f"{expression_text(low)} ≤ {question}"
+    return f"{expression_text(low)} ≤ {question} ≤ {expression_text(high)}"
 
 
 def question_summary(step):
@@ -256,6 +282,8 @@ def graph(steps):
         inputs = []
         if step["condition"] is not None:
             inputs.append("if " + condition_text(step["condition"], index))
+        for question, pair in step["answer_bounds"].items():
+            inputs.append(bounds_text(question, pair))
         if step["answer_inputs"]:
             inputs.append(
                 "← "
@@ -527,6 +555,32 @@ def render_html(experiment):
                 parts.append(
                     "<p><b>Options:</b> "
                     + text(json.dumps(q["question_options"], ensure_ascii=False))
+                    + "</p>"
+                )
+            if q["question_name"] in s["answer_bounds"]:
+                parts.append(
+                    "<p><b>Runtime bounds:</b> <code>"
+                    + text(
+                        bounds_text(
+                            q["question_name"], s["answer_bounds"][q["question_name"]]
+                        )
+                    )
+                    + "</code></p>"
+                )
+            elif q.get("min_value") is not None or q.get("max_value") is not None:
+                parts.append(
+                    "<p><b>Allowed range:</b> "
+                    + text(
+                        str(q["min_value"])
+                        if q.get("min_value") is not None
+                        else "unbounded"
+                    )
+                    + " to "
+                    + text(
+                        str(q["max_value"])
+                        if q.get("max_value") is not None
+                        else "unbounded"
+                    )
                     + "</p>"
                 )
             parts.append(detail("Complete question definition", q) + "</article>")
