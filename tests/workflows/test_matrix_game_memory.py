@@ -68,7 +68,16 @@ def test_default_full_history_reaches_round_five_model_call_and_survives_resume(
         assert run.advance_automatic()
         calls = [c for c in run.debug.listing()["calls"] if c["step"] == "g1-r5-choose"]
         assert len(calls) == 1
-        prompt = run.debug.detail(calls[0]["id"])["request"]["user_prompt"]
+        request = run.debug.detail(calls[0]["id"])["request"]
+        assert (
+            "You are Player 2 in a 5-round Battle of the Sexes game."
+            in request["system_prompt"]
+        )
+        assert (
+            "Maximize your own total token payoff across all 5 rounds."
+            in request["system_prompt"]
+        )
+        prompt = request["user_prompt"]
         assert frozen in prompt
         for r in range(1, 5):
             assert prompt.count(f"Round {r} results.") == 1

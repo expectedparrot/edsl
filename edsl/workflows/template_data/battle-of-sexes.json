@@ -544,7 +544,7 @@
                   }
                 },
                 "name": "group-${g}-player-${i}",
-                "instruction": "Participate using only the information provided.",
+                "instruction": "You are Player ${i} in a ${rounds}-round Battle of the Sexes game. Maximize your own total token payoff across all ${rounds} rounds. Use the displayed payoff rules and the history supplied to you when choosing an action. You cannot see the other player\u2019s current choice. Do not invent messages or information from the other player. Return only a valid option for the current question.",
                 "edsl_version": "1.0.8.dev1",
                 "edsl_class_name": "Agent"
               }
