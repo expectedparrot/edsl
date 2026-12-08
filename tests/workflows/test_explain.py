@@ -99,3 +99,36 @@ def test_cli_exports_and_refuses_overwrite(tmp_path):
     )
     assert result.exit_code == 5 and json.loads(result.output)["status"] == "error"
     assert dest.read_bytes() == saved
+
+
+def test_choice_table_shows_rows_and_escapes_labels():
+    from edsl import QuestionMatrix
+
+    label = '<img src=x onerror="alert(1)">'
+    workflow = Workflow("Choice table")
+    workflow.step(
+        "choose",
+        Survey(
+            [
+                QuestionMatrix(
+                    question_name="choices",
+                    question_text="Choose.",
+                    question_items=[label, "Second row"],
+                    question_options=["A", "B"],
+                )
+            ]
+        ),
+        assigned_to=role("player"),
+    )
+    exp = WorkflowExperiment(
+        workflow.compile(),
+        [],
+        [Agent(name="A", traits={"role": "player"})],
+        ExecutionPlan().bind(role("player"), human()),
+    )
+    report = render_html(exp)
+    assert 'class="choice-table"' in report
+    assert "2 rows × A / B" in report
+    assert label not in report
+    assert "&lt;img" in report
+    assert '<th scope="row">Second row</th>' in report

@@ -11,7 +11,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.mark.parametrize("kind", ["matrix", "stateful", "branching", "bounds"])
+@pytest.mark.parametrize(
+    "kind", ["matrix", "stateful", "branching", "bounds", "choice-table", "wide-table"]
+)
 @pytest.mark.parametrize("width", [1280, 390])
 def test_offline_report_navigation(tmp_path, kind, width):
     pw = pytest.importorskip("playwright.sync_api")
@@ -23,6 +25,8 @@ def test_offline_report_navigation(tmp_path, kind, width):
                 "matrix": "battle-of-sexes-message",
                 "branching": "alternating-offers",
                 "bounds": "trust",
+                "choice-table": "risk-mpl",
+                "wide-table": "multi-unit-auction",
             }[kind]
         ).expand()
     )
@@ -45,7 +49,9 @@ def test_offline_report_navigation(tmp_path, kind, width):
         page.goto(path.as_uri())
         assert page.locator(".step").count() == len(exp.workflow.steps)
         # The mechanism is visible on the opening screen, before any detail.
-        assert page.locator(".flow").bounding_box()["y"] < 320
+        assert page.locator(".flow").bounding_box()["y"] < 450
+        # Mechanism constants may wrap on mobile; the map still starts in the
+        # upper half of the 900px viewport.
         assert page.locator(".flow-link").count() == len(exp.workflow.steps)
         assert page.locator(".dependency").count() == sum(
             len(s.after) + len(s.settled_after) for s in exp.workflow.steps
@@ -64,6 +70,18 @@ def test_offline_report_navigation(tmp_path, kind, width):
         assert page.locator("#step-0").evaluate("e=>e.open")
         pw.expect(page.locator("#inspector")).to_be_visible()
         assert page.locator("#inspect-body .question").count() > 0
+        if kind in {"choice-table", "wide-table"}:
+            table = page.locator("#inspect-body .choice-table")
+            pw.expect(table).to_be_visible()
+            assert table.locator("tbody tr").count() == (
+                10 if kind == "choice-table" else 2
+            )
+            assert table.locator("thead th").count() == (
+                3 if kind == "choice-table" else 12
+            )
+            assert page.locator("#inspector").evaluate(
+                "e=>e.scrollWidth <= e.clientWidth"
+            )
         assert page.locator(".dependency.active").count() > 0
         page.screenshot(path=str(tmp_path / "inspector.png"))
         page.keyboard.press("Escape")
