@@ -48,6 +48,45 @@ def register_state_commands(author):
             data.setdefault("states", []), {"name": name, "definition": value.to_dict()}
         )
 
+    @author.command("state-gate")
+    @click.option("--step", required=True)
+    @click.option("--state", required=True)
+    @click.option("--machine", required=True)
+    @click.option("--scope", required=True)
+    @click.option("--when", required=True, type=click.Choice(["open", "complete"]))
+    @edit
+    def gate(data, step, state, machine, scope, when):
+        """Gate new work on a machine being open or complete; combine with existing conditions."""
+        from edsl.sharedstate import StateCondition
+        from edsl.workflows.definition import (
+            MachineCompleteCondition,
+            NotCondition,
+            AllCondition,
+            condition_from_dict,
+        )
+
+        row = named(data["steps"], step)
+        value = state_map(data, state)
+        if machine not in value.definition.machines or not scope:
+            raise ValueError("Use a known machine and nonempty scope")
+        if value.definition.machines[machine].complete_when is None:
+            raise ValueError(
+                "Declare the machine's completion condition before binding it"
+            )
+        identity = {"state": state, "machine": machine, "scope": scope}
+        gates = row.setdefault("state_gates", [])
+        if identity in gates:
+            raise ValueError("A gate for this state/machine/scope is already declared")
+        condition = MachineCompleteCondition(
+            StateCondition(state, value.definition, scope, machine)
+        )
+        if when == "open":
+            condition = NotCondition(condition)
+        if row.get("condition") is not None:
+            condition = AllCondition((condition, condition_from_dict(row["condition"])))
+        row["condition"] = condition.to_dict()
+        gates.append(identity)
+
     @author.command("state-read")
     @click.option("--step", required=True)
     @click.option("--state", required=True)

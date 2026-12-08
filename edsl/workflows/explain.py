@@ -185,6 +185,17 @@ def compact(value):
 def condition_text(condition, indices):
     if condition is None:
         return "—"
+    state_condition = condition
+    state_status = "complete"
+    if (
+        condition.get("type") == "not"
+        and condition.get("condition", {}).get("type") == "machine_complete"
+    ):
+        state_condition = condition["condition"]
+        state_status = "open"
+    if state_condition.get("type") == "machine_complete":
+        source = state_condition["state_condition"]
+        return f"{state_status}({source['state_id']}[{compact(source['scope'])}].{source['target']})"
     if condition.get("type") == "expression":
         from .definition import WorkflowExpression
 
@@ -284,6 +295,68 @@ def contract_rules(step, question=None):
     return rules
 
 
+def timing_summary(step, indices):
+    metadata = step["metadata"]
+    release, deadline = metadata.get("not_before"), metadata.get("deadline")
+    if not release and not deadline:
+        return ""
+
+    def origin(config):
+        name = config.get("anchor_step")
+        if name is None:
+            return "item opening"
+        label = f"{indices[name]+1:02}" if name in indices else name
+        return label + " settled"
+
+    def seconds(value):
+        return str(value).removesuffix(".0") + "s"
+
+    if release and deadline and release["anchor_step"] == deadline.get("anchor_step"):
+        parts = [
+            seconds(release["seconds"])
+            + "–"
+            + seconds(deadline["seconds"])
+            + " after "
+            + origin(release)
+        ]
+    else:
+        parts = []
+        if release:
+            parts.append(
+                "release " + seconds(release["seconds"]) + " after " + origin(release)
+            )
+        if deadline:
+            parts.append(
+                "expires " + seconds(deadline["seconds"]) + " after " + origin(deadline)
+            )
+    if deadline:
+        if deadline.get("on_expiry", "skip") == "answer":
+            parts.append(
+                "timeout: "
+                + ", ".join(
+                    k + "=" + compact(v) for k, v in deadline["answers"].items()
+                )
+            )
+        else:
+            parts.append("timeout: skip")
+    return "; ".join(parts)
+
+
+def completion_summary(step):
+    policy = step["completion"]
+    if policy["type"] == "first_matching_answer":
+        return (
+            "First "
+            + policy["question_name"]
+            + "="
+            + compact(policy["equals"])
+            + " completes the step; otherwise all assigned responses are required. Remaining uncommitted assignments are superseded."
+        )
+    if policy["type"] == "quorum":
+        return f"{policy['count']} completed responses finish the step; remaining uncommitted assignments are superseded."
+    return "All assigned participants complete."
+
+
 def question_summary(step):
     summaries = []
     for q in step["questions"]:
@@ -356,7 +429,8 @@ def graph(steps):
             )
             or "—"
         )
-        inputs = []
+        timing = timing_summary(step, index)
+        inputs = [timing] if timing else []
         if step["condition"] is not None:
             inputs.append("if " + condition_text(step["condition"], index))
         for question, pair in step["answer_bounds"].items():
@@ -654,7 +728,7 @@ def render_html(experiment):
                 else f"All {len(s['assigned'])} assigned participants complete."
             )
             if completion["type"] == "all_assigned"
-            else "Completion policy: " + completion["type"] + " (definition below)."
+            else completion_summary(s)
         )
         parts.append("<dt>Completion</dt><dd>" + text(desc) + "</dd></dl>")
         if completion["type"] != "all_assigned":
@@ -670,6 +744,13 @@ def render_html(experiment):
                 )
                 + "</code></p>"
                 + detail("Condition", s["condition"])
+            )
+        timing = timing_summary(s, {v["name"]: n for n, v in enumerate(data["steps"])})
+        if timing:
+            parts.append(
+                '<p class="timing-summary"><b>Clock:</b> '
+                + text(timing)
+                + ". Server time determines expiry; the interval ends at the deadline.</p>"
             )
         for key, label in [
             ("deadline", "Deadline and expiry action"),

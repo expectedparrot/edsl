@@ -134,7 +134,7 @@ ep orchestration author case-event draft.json --case overdraw --step choose --pa
 
 `case-event` selects the step's first state write by default. Use `--write-index 1`
 for its second write. The rehearsal matches the responding item and write identity,
-checks the event immediately after submission, and counts it as `event_checks`.
+checks the persisted event (including automatic expiry answers), and counts it as `event_checks`.
 `--reason` is required for `rejected` and forbidden for `applied` or `noop`.
 Use `case-state` as well to verify the unchanged resource after a rejection. A
 completed item means the response was processed, not that its state change succeeded.

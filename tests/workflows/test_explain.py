@@ -239,3 +239,58 @@ def test_repeated_machine_settings_keep_differences_and_missing_values_visible()
     assert "Values varying by instance: x, optional" in summary
     assert "Not declared" in summary and "null" in summary
     assert "<script>" not in summary and "&lt;script&gt;one" in summary
+
+
+def test_timing_and_state_gates_have_readable_summaries_without_embedded_definitions():
+    from edsl.workflows.explain import (
+        condition_text,
+        timing_summary,
+        completion_summary,
+    )
+
+    exp = load_template("dutch-auction").expand({"price_seconds": 5, "price_levels": 3})
+    data = explain_data(exp)
+    step = data["steps"][1]
+    indices = {s["name"]: i for i, s in enumerate(data["steps"])}
+    label = condition_text(step["condition"], indices)
+    assert label == 'open(dutch-g1-r1["group-1/round-1"].ledger)'
+    assert len(label) < 80 and "definition" not in label
+    assert (
+        timing_summary(step, indices)
+        == '0s–5s after 01 settled; timeout: decision="Pass"'
+    )
+    assert 'First decision="Buy"' in completion_summary(step)
+    html = render_html(exp)
+    assert "Server time determines expiry" in html
+    assert "0s–5s after 01 settled" in html
+    assert "remaining uncommitted" in html.lower()
+    assert (
+        exp.to_dict()
+        == load_template("dutch-auction")
+        .expand({"price_seconds": 5, "price_levels": 3})
+        .to_dict()
+    )
+
+
+def test_unanchored_and_separately_anchored_timing_is_not_called_a_shared_period():
+    from edsl.workflows.explain import timing_summary
+
+    assert (
+        timing_summary(
+            {"metadata": {"deadline": {"seconds": 2, "on_expiry": "skip"}}}, {}
+        )
+        == "expires 2s after item opening; timeout: skip"
+    )
+    text = timing_summary(
+        {
+            "metadata": {
+                "not_before": {"seconds": 0, "anchor_step": "one"},
+                "deadline": {"seconds": 5, "anchor_step": "two", "on_expiry": "skip"},
+            }
+        },
+        {"one": 0, "two": 1},
+    )
+    assert (
+        text
+        == "release 0s after 01 settled; expires 5s after 02 settled; timeout: skip"
+    )

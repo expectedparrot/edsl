@@ -221,8 +221,8 @@ in question wording. The walkthrough displays them beside the affected step.
 the same normalization and contracts as live submissions. `case-reject` exercises
 failed contracts before the valid response, confirming the form remains open.
 
-Current gaps: CLI authoring does not yet cover all state-machine, repeat-block,
-or timed-step capabilities of the runtime.
+Current gaps: CLI authoring does not yet cover all state-machine or repeat-block
+capabilities of the runtime.
 Do not assume template coverage means incremental authoring coverage.
 
 ## Verify exactly which own decisions were recalled
@@ -250,3 +250,79 @@ and answer. Runtime item IDs and rendered question text are excluded from this
 comparison; use `case-check --expect-text/--forbid-text` for rendered prose.
 Receipts report `history_checks`. This is an assertion about supplied context,
 not proof that an LLM uses or understands that context.
+
+## State gates, completion policies and fixed clock periods
+
+A state gate tests a bound machine's declared completion predicate before opening
+work. It does **not** cancel assignments that already opened. Use a completion
+policy when one accepted response should supersede remaining assignments on the
+same step:
+
+```sh
+ep orchestration author state-gate draft.json --step price-2 \
+  --state auction --machine ledger --scope group-1/round-1 --when open
+ep orchestration author completion draft.json --step price-2 \
+  --kind first-match --question decision --equals '"Buy"'
+# Other policies: --kind all-assigned, or --kind quorum --count 2.
+```
+
+`--when complete` reverses the state gate. Existing answer conditions are combined
+with the gate. With `--after`, predecessors must still complete; use
+`--after-settled` for predecessors that may be skipped. Completion defaults to
+all assigned participants. First-match finishes after a matching response, or
+when everyone responds without matching; uncommitted remaining assignments are
+superseded. Quorum counts cannot exceed the selected participants.
+
+Configure releases and deadlines on an existing step with native clock metadata:
+
+```sh
+ep orchestration author timing draft.json --step price-2 --anchor-step ready \
+  --release-after 5 --deadline-after 10 --on-expiry answer \
+  --answer-json 'decision="Drop"'
+```
+
+Both offsets are seconds after the anchor step **settles**. A common all-assigned
+Ready step therefore starts the same clock for every bidder. Early replies do not
+accelerate scheduled release. A release requires an ancestor anchor; an unanchored
+deadline instead runs from each item's opening. Offsets are bounded by 86400
+seconds, releases include zero, and a deadline must be later than a release with
+the same anchor. `--on-expiry skip` is the default. Automatic answers must cover
+all questions and pass question/contract validation. Dynamic answer bounds cannot
+be used with automatic answers. Timing and completion declarations cannot be
+silently overwritten; rebuild the recipe for another treatment.
+
+Deadline defaults are system actions, not participant decisions. The runtime uses
+server acceptance time, persists absolute deadlines, and catches up overdue work
+when a run resumes. Configuration does not pause clocks during disconnects.
+
+## Rehearse time explicitly without sleeping
+
+Insert clock advances among declared case answers:
+
+```sh
+ep orchestration author case-answer draft.json --case silence \
+  --step ready --participant A --answer ready=Ready
+# Add every other required Ready response before advancing.
+ep orchestration author case-advance draft.json --case silence --seconds 10
+ep orchestration author case-check draft.json --case silence \
+  --step price-2 --participant A --expect-answers '{"decision":"Drop"}' \
+  --response-source timeout
+```
+
+A case containing an advance uses a context-local simulated clock from the start
+of the run. The clock starts at 2000-01-01 UTC, advances only where declared, and
+never changes host time. Each advance occurs after the earlier declared responses;
+it calls the normal release/expiry machinery. It is not a waiting retry loop.
+Rehearsals that lack a needed advance fail rather than silently accelerating time.
+Advances after completion and stale/unused responses also fail. Cases without
+advances retain their ordinary clock behavior. To test an idle Ready stage, place
+an advance before its responses; no anchored timer should start during that idle.
+
+`case-check --response-source submitted` distinguishes submitted answers from
+expiry answers without claiming whether a human or model supplied them.
+`--expect-answers` compares the complete answer object. Existing `case-event`
+checks also work for automatic answers: they inspect the exact durable write event,
+including its execution identity and rejection reason. `case-view`, `case-history`
+and `case-state` remain available for timed paths. Receipts include `clock`,
+`time_advances` and `elapsed_seconds`; the simulated timestamps are test evidence,
+not observed participant response times.

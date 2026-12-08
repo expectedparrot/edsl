@@ -15,7 +15,9 @@ from edsl._data_contracts import canonical_data, definition_fingerprint
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    from .rehearsal_clock import now
+
+    return now().isoformat()
 
 
 @lru_cache(maxsize=8)

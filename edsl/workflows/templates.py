@@ -337,12 +337,33 @@ def history_equal(actual, expected):
 
 def rehearse_template(template, case_name, output_dir, parameters=None):
     """Execute supplied decisions through live validation, without model calls."""
+    experiment, case = template.rehearsal(case_name, parameters)
+    if any("advance_seconds" in row for row in case["responses"]):
+        from .rehearsal_clock import simulated_clock
+
+        with simulated_clock() as clock:
+            return _rehearse_experiment(
+                template, case_name, output_dir, experiment, case, clock
+            )
+    return _rehearse_experiment(template, case_name, output_dir, experiment, case)
+
+
+def _rehearse_experiment(template, case_name, output_dir, experiment, case, clock=None):
     from .live import LiveWorkflow
     from .store import SQLiteWorkflowStore
 
-    experiment, case = template.rehearsal(case_name, parameters)
     responses = {}
+    waits = []
     for row in case["responses"]:
+        if "advance_seconds" in row:
+            if set(row) != {"advance_seconds"}:
+                raise ValueError("A clock advance cannot also submit a response")
+            # Validate before starting the run, including malicious serialized input.
+            from .rehearsal_clock import RehearsalClock
+
+            RehearsalClock().advance(row["advance_seconds"])
+            waits.append((set(responses), row["advance_seconds"]))
+            continue
         key = (row["step"], row["participant"])
         if key in responses:
             raise ValueError(f"Duplicate rehearsal response: {key}")
@@ -351,16 +372,32 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
     response_order = {key: index for index, key in enumerate(responses)}
     rejected = []
     event_checks = 0
+    time_advances = 0
     run = LiveWorkflow(experiment, output_dir)
     try:
         while run.store.instance_status(run.instance_id) == "running":
+            if waits and waits[0][0] <= used:
+                _, seconds = waits.pop(0)
+                clock.advance(seconds)
+                time_advances += 1
+                # A participant refresh uses the normal deadline and release machinery.
+                run.snapshot(next(iter(run.agents)))
+                continue
             ready = [
                 i
                 for i in run.store.items(run.instance_id)
                 if i["status"] in {"ready", "in_progress"}
             ]
+            if waits:
+                ready = [
+                    i
+                    for i in ready
+                    if (i["step_name"], i["participant_id"]) in waits[0][0]
+                ]
             if not ready:
-                raise ValueError("Rehearsal stalled before completion")
+                raise ValueError(
+                    "Rehearsal stalled before completion; timed cases require explicit case-advance actions at the intended points"
+                )
             ready.sort(
                 key=lambda item: response_order.get(
                     (item["step_name"], item["participant_id"]), len(response_order)
@@ -417,37 +454,45 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
                     answers,
                     observation_id=observation_id,
                 )
-                for check in case.get("expected_events", []):
-                    if (check["step"], check["participant"]) != key:
-                        continue
-                    writes = experiment.workflow.step(item["step_name"]).writes
-                    write = writes[check["write_index"]]
-                    events = [
-                        event
-                        for event in run.backends[write.state_id].history()
-                        if event["kind"] == "write"
-                        and event["execution_id"] == item["id"]
-                        and event["step_id"] == write.step_id
-                    ]
-                    actual = [
-                        (event["status"], event["reason_code"]) for event in events
-                    ]
-                    expected = [(check["status"], check["reason_code"])]
-                    if actual != expected:
-                        raise ValueError(
-                            f"Incorrect state event {key[0]}/{key[1]} "
-                            f"write {check['write_index']} ({write.target}.{write.command}): "
-                            f"expected {expected!r}, got {actual!r}"
-                        )
-                    event_checks += 1
         if run.store.instance_status(run.instance_id) != "completed":
             raise ValueError("Rehearsal did not complete")
+        if waits:
+            raise ValueError("Unused rehearsal clock advances after completion")
         if set(responses) != used:
             raise ValueError(
                 f"Unused rehearsal responses: {sorted(set(responses) - used)}"
             )
         if len(rejected) != len(case.get("reject", [])):
             raise ValueError("Some invalid-response checks were never exercised")
+        for check in case.get("expected_events", []):
+            key = (check["step"], check["participant"])
+            matches = [
+                i
+                for i in run.store.items(run.instance_id, step_name=check["step"])
+                if i["participant_id"] == check["participant"]
+                and i["status"] == "completed"
+            ]
+            if len(matches) != 1:
+                raise ValueError(f"State-event target did not complete: {key}")
+            item = matches[0]
+            writes = experiment.workflow.step(item["step_name"]).writes
+            write = writes[check["write_index"]]
+            events = [
+                event
+                for event in run.backends[write.state_id].history()
+                if event["kind"] == "write"
+                and event["execution_id"] == item["id"]
+                and event["step_id"] == write.step_id
+            ]
+            actual = [(event["status"], event["reason_code"]) for event in events]
+            expected = [(check["status"], check["reason_code"])]
+            if actual != expected:
+                raise ValueError(
+                    f"Incorrect state event {key[0]}/{key[1]} "
+                    f"write {check['write_index']} ({write.target}.{write.command}): "
+                    f"expected {expected!r}, got {actual!r}"
+                )
+            event_checks += 1
         if event_checks != len(case.get("expected_events", [])):
             raise ValueError("Some state-event checks were never exercised")
         for check in case["checks"]:
@@ -461,6 +506,21 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
                 "status", "completed"
             ):
                 raise ValueError(f"Rehearsal status check failed: {check}")
+            if "answers" in check and not history_equal(
+                recorded.get("answers"), check["answers"]
+            ):
+                raise ValueError(f"Rehearsal answer check failed: {check}")
+            if "response_source" in check:
+                source = (
+                    "timeout"
+                    if recorded.get("response_source") == "timeout"
+                    else "submitted"
+                )
+                if (
+                    recorded.get("answers") is None
+                    or source != check["response_source"]
+                ):
+                    raise ValueError(f"Rehearsal response-source check failed: {check}")
             text = "\n".join(
                 q["question_text"]
                 for q in (recorded["survey"] or {}).get("questions", [])
@@ -560,6 +620,15 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
             "event_checks": event_checks,
             "history_checks": len(case.get("expected_history", [])),
             "model_calls": 0,
+            **(
+                {
+                    "clock": "simulated",
+                    "time_advances": time_advances,
+                    "elapsed_seconds": clock.elapsed,
+                }
+                if clock is not None
+                else {}
+            ),
         }
         (Path(output_dir) / "rehearsal.json").write_text(
             json.dumps(receipt, indent=2) + "\n"

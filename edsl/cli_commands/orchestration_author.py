@@ -153,6 +153,7 @@ def compile_draft(data):
         AllCondition,
         StepCompletedCondition,
         condition_from_dict,
+        completion_from_dict,
     )
     from edsl.workflows.execution import ExecutionPlan, ExecutorSpec
     from edsl.workflows.experiment import WorkflowExperiment
@@ -226,6 +227,7 @@ def compile_draft(data):
                 writes=tuple(step_from_dict(op) for op in row.get("writes", [])),
                 settled_after=tuple(row.get("settled_after", [])),
                 enabled_when=condition,
+                completion=completion_from_dict(row.get("completion")),
                 answer_bounds={
                     q: tuple(WorkflowExpression.from_dict(e) for e in pair)
                     for q, pair in row.get("bounds", {}).items()
@@ -286,6 +288,9 @@ def register_author_commands(parent):
     from .orchestration_author_history import register_history_checks
 
     register_history_checks(author)
+    from .orchestration_author_timing import register_timing_commands
+
+    register_timing_commands(author)
 
     @author.command("init")
     @click.option("--name", required=True)
@@ -826,7 +831,7 @@ def register_author_commands(parent):
             contract.validate(values)
         c = rehearsal_case(data, case)
         if any(
-            r["step"] == step and r["participant"] == participant
+            r.get("step") == step and r.get("participant") == participant
             for r in c["responses"]
         ):
             raise ValueError("Duplicate case response")
@@ -900,6 +905,11 @@ def register_author_commands(parent):
     @click.option("--expect-text", multiple=True)
     @click.option("--forbid-text", multiple=True)
     @click.option(
+        "--expect-answers",
+        help="Exact JSON answer object, including automatic expiry answers.",
+    )
+    @click.option("--response-source", type=click.Choice(["submitted", "timeout"]))
+    @click.option(
         "--bound",
         multiple=True,
         type=(str, str, str),
@@ -907,9 +917,25 @@ def register_author_commands(parent):
     )
     @edit
     def case_check(
-        data, case, step, participant, status, expect_text, forbid_text, bound
+        data,
+        case,
+        step,
+        participant,
+        status,
+        expect_text,
+        forbid_text,
+        bound,
+        expect_answers,
+        response_source,
     ):
         row = check_assigned(data, step, participant)
+        expected = json.loads(expect_answers) if expect_answers is not None else None
+        if expect_answers is not None and not isinstance(expected, dict):
+            raise ValueError("Expected answers must be a JSON object")
+        if (
+            expect_answers is not None or response_source is not None
+        ) and status != "completed":
+            raise ValueError("Answer/source checks require completed status")
         bounds = {}
         for question, key, value in bound:
             if question not in [
@@ -925,6 +951,12 @@ def register_author_commands(parent):
                 contains=list(expect_text),
                 excludes=list(forbid_text),
                 bounds=bounds,
+                **({"answers": expected} if expect_answers is not None else {}),
+                **(
+                    {"response_source": response_source}
+                    if response_source is not None
+                    else {}
+                ),
             )
         )
 
