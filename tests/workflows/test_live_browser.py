@@ -244,14 +244,19 @@ def test_cli_mixed_players_receive_private_history_after_restart(tmp_path):
                 playwright.expect(page.get_by_role("spinbutton")).to_be_visible(
                     timeout=30000
                 )
-                playwright.expect(page.locator("legend")).to_contain_text(
+                history = page.locator(".game-history")
+                playwright.expect(history).to_be_visible()
+                assert not history.evaluate("e=>e.open")
+                playwright.expect(page.locator("legend")).not_to_contain_text(
                     "Your previous experience"
                 )
-                playwright.expect(page.locator("legend")).to_contain_text(
-                    "Your contribution was 9"
-                )
-                playwright.expect(page.locator("legend")).not_to_contain_text(
+                history.locator("summary").click()
+                playwright.expect(history).to_contain_text("Your contribution was 9")
+                playwright.expect(history).not_to_contain_text(
                     "Your contribution was 4"
+                )
+                assert page.locator(".history-scroll").evaluate(
+                    "e=>e.clientHeight <= 280"
                 )
                 frozen = page.locator("legend").inner_text()
                 server.kill()

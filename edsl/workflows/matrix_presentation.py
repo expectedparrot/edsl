@@ -226,16 +226,6 @@ def attach_tables(runtime, result):
     from .rendering import WorkflowTemplateRenderer
 
     for item in result["items"]:
-        saved = runtime.store.rendered_item(item["id"])
-        stems = runtime.store.question_stems(item["id"])
-        if saved and saved.get("participant_history") and stems:
-            item["participant_history"] = [
-                {key: entry[key] for key in ("question_text", "answer")}
-                for entry in saved["participant_history"]
-            ]
-            for displayed in item["questions"]:
-                if displayed["question_name"] in stems:
-                    displayed["display_text"] = stems[displayed["question_name"]]
         feedback = runtime.presentation.get("feedback", {}).get(item["step"])
         decision_step = feedback["decision_step"] if feedback else item["step"]
         spec = runtime.presentation["steps"].get(decision_step)

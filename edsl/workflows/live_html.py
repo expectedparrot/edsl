@@ -96,7 +96,7 @@ function renderProgress(p){
 }
 function renderRecall(entries){
   const {scroll}=historyBox(content,'Previous decisions and feedback');
-  for(const r of entries){const entry=node('article',undefined,scroll);entry.className='history-entry';node('p',r.question_text,entry);node('p','Your answer: '+(typeof r.answer==='string'?r.answer:JSON.stringify(r.answer)),entry);}
+  for(const r of entries){const entry=node('article',undefined,scroll);entry.className='history-entry';node('p',r.question_text,entry);if(r.question_options)node('p','Displayed options: '+JSON.stringify(r.question_options),entry);node('p',(r.response_source==='timeout'?'Automatic timeout answer: ':'Your answer: ')+(typeof r.answer==='string'?r.answer:JSON.stringify(r.answer)),entry);}
 }
 function acknowledgement(q,form){
   // Format only the already-authorized, rendered feedback. No outcome is

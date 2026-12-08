@@ -100,6 +100,18 @@ def test_private_history_roundtrip_prompt_and_restart(tmp_path):
             assert f"{name}-ONLY" in text
             assert f"{other}-ONLY" not in text
             assert "DO-NOT-INCLUDE" not in text
+            assert snapshots[name]["questions"][0]["display_text"] == "Choose 0 to 10"
+            recalled = snapshots[name]["participant_history"]
+            assert len(recalled) == 1
+            assert recalled[0]["answer"] == f"{name}-ONLY {{{{ 7 * 7 }}}}"
+            assert set(recalled[0]) <= {
+                "question_text",
+                "answer",
+                "question_options",
+                "response_source",
+            }
+            assert f"{other}-ONLY" not in json.dumps(recalled)
+            assert "DO-NOT-INCLUDE" not in json.dumps(recalled)
             saved = run.store.rendered_item(snapshots[name]["id"])
             assert len(saved["participant_history"]) == 1
             assert (
@@ -501,6 +513,11 @@ def test_legacy_render_without_separate_stems_remains_frozen_on_resume(tmp_path)
     run = LiveWorkflow(experiment, tmp_path / "run")
     run.submit("person", ready(run, "person")["id"], {"reply": "legacy answer"})
     saved = ready(run, "person")
+    # Pre-stem runs cannot safely separate current text from literal history.
+    # Their browser presentation falls back to the unchanged full prompt.
+    saved.pop("participant_history", None)
+    for question in saved["questions"]:
+        question.pop("display_text", None)
     run.close()
     with sqlite3.connect(tmp_path / "run/workflow.sqlite") as db:
         db.execute("DROP TABLE workflow_item_stems")

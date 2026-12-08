@@ -94,6 +94,16 @@ table and result bindings for either form.
 Write the corresponding feedback question for LLM participants too: presentation
 metadata affects the browser, not the model's prompt.
 
+## Recalled experience
+
+`author step --history earlier:question` selects a participant's own committed
+question/answer for recall. Repeat the flag for more selections. The model receives
+this frozen history in its prompt. The generic browser form shows the current
+question first and places previous decisions in a collapsible scroll box, with
+original options and timeout attribution preserved. It does not fetch other
+participants' responses or unselected answers. Existing runs without separately
+saved question stems retain their original combined text.
+
 ## Typed rehearsals
 
 ```sh

@@ -394,12 +394,37 @@ class LiveWorkflow:
                         saved = self.store.rendered_item(item["id"])
                         # Only the rendered questionnaire and declared input
                         # constraints cross the boundary.
-                        # No traits, private workflow history, or raw machine state.
+                        # No traits, unselected workflow history, or raw machine state.
                         visible = {
                             "id": item["id"],
                             "step": item["step_name"],
                             "questions": saved["survey"]["questions"],
                         }
+                        stems = self.store.question_stems(item["id"])
+                        if saved.get("participant_history") and all(
+                            q["question_name"] in stems for q in visible["questions"]
+                        ):
+                            # This is the same recipient-selected recall already
+                            # embedded in the frozen prompt. Separate it for the
+                            # browser without changing model context or exposing
+                            # internal item IDs, traits, or unselected answers.
+                            visible["participant_history"] = [
+                                {
+                                    key: entry[key]
+                                    for key in (
+                                        "question_text",
+                                        "answer",
+                                        "question_options",
+                                        "response_source",
+                                    )
+                                    if key in entry
+                                }
+                                for entry in saved["participant_history"]
+                            ]
+                            for question in visible["questions"]:
+                                question["display_text"] = stems[
+                                    question["question_name"]
+                                ]
                         optional = self.experiment.workflow.step(
                             item["step_name"]
                         ).metadata.get("optional_text_questions", [])
