@@ -47,6 +47,7 @@ def read_commands(path):
                     "inspect",
                     "simulate",
                     "syntax",
+                    "evaluate",
                 }
             )
             or (

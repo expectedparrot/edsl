@@ -198,3 +198,33 @@ orders bids high-to-low, then breaks ties by ascending slot. `let` can name pend
 bids or a ranked list within one expression, avoiding repeated serialized trees.
 The catalog applies to native state expressions; workflow scoring uses a separate
 expression vocabulary.
+
+## Evaluate a calculation without running the mechanism
+
+`ep state evaluate` parses the same native expression syntax used by fields and
+effects. It executes no transition and writes no file. Use it to inspect constants,
+probe a calculation, or obtain a keyed draw without constructing a disposable
+machine or supplying Python code:
+
+```sh
+ep state evaluate --expression 'let("values",[12,8],maximum(local("values")))'
+ep state evaluate --file contest.json \
+  --expression 'seeded_integer(constant("seed"),0,arg("total"),scope=constant("draw_scope"),key="winner")' \
+  --inputs '{"total":20}'
+ep state evaluate --file ledger.json --expression 'field("stock")-arg("amount")' \
+  --inputs '{"amount":3}' --state '{"stock":8,"claims":{}}'
+```
+
+Without `--file`, constants and state are empty. With it, the initialized state is
+used unless `--state` supplies a complete JSON snapshot. Snapshot fields must
+exactly match the machine and pass their declared types. `--inputs` and `--current`
+are JSON maps for the native input and participant namespaces. Inputs do not pass
+through a command contract: this probes an expression, not the validity or effect
+of a transition. Use `state simulate` to check commands and guards.
+
+The JSON receipt reports `value`, `read_only`, `machine` and `state_source`.
+Evaluation uses the bounded native interpreter and its installed capabilities;
+arbitrary Python, imports and attribute execution are unavailable. The command
+also works inside `orchestration author batch`, with the normal numbered receipt.
+A calculation can deliberately select private investigator data, so its receipt
+is not a participant view. Only declared machine views belong in participant data.
