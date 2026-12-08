@@ -72,10 +72,9 @@ def test_resale_dividends_and_portfolios_in_four_browsers(tmp_path, clock):
             clock(10)
             for page in pages:
                 playwright.expect(
-                    page.get_by_role("radio", name="Continue", exact=True)
+                    page.get_by_role("button", name="Continue", exact=True)
                 ).to_be_visible()
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit").click()
+                page.get_by_role("button", name="Continue", exact=True).click()
             for page in pages:
                 page.get_by_role("radio", name="Ready", exact=True).check()
                 page.get_by_role("button", name="Submit").click()
@@ -96,7 +95,7 @@ def test_resale_dividends_and_portfolios_in_four_browsers(tmp_path, clock):
             clock(10)
             for page in pages:
                 playwright.expect(
-                    page.get_by_role("radio", name="Continue", exact=True)
+                    page.get_by_role("button", name="Continue", exact=True)
                 ).to_be_visible()
                 playwright.expect(page.locator("body")).to_contain_text(
                     "The asset has expired"

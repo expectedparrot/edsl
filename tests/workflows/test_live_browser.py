@@ -122,8 +122,7 @@ def test_four_participants_two_rounds_and_server_restart(tmp_path):
                 )
                 if payoff == 14:
                     page.screenshot(path=str(tmp_path / "feedback.png"), full_page=True)
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit").click()
+                page.get_by_role("button", name="Continue", exact=True).click()
             for page in pages:
                 playwright.expect(page.locator("legend")).to_contain_text(
                     "Round 2 of 2"
@@ -134,8 +133,7 @@ def test_four_participants_two_rounds_and_server_restart(tmp_path):
                 playwright.expect(page.locator("legend")).to_contain_text(
                     "Your payoff is 20"
                 )
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit").click()
+                page.get_by_role("button", name="Continue", exact=True).click()
                 playwright.expect(
                     page.get_by_role("heading", name="Thank you", exact=True)
                 ).to_be_visible()
@@ -242,8 +240,7 @@ def test_cli_mixed_players_receive_private_history_after_restart(tmp_path):
                 playwright.expect(page.locator("legend")).to_contain_text(
                     "Your payoff is 11.5", timeout=30000
                 )
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit").click()
+                page.get_by_role("button", name="Continue", exact=True).click()
                 playwright.expect(page.get_by_role("spinbutton")).to_be_visible(
                     timeout=30000
                 )
@@ -274,8 +271,7 @@ def test_cli_mixed_players_receive_private_history_after_restart(tmp_path):
                 playwright.expect(page.locator("legend")).to_contain_text(
                     "Your payoff is 11.0", timeout=30000
                 )
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit").click()
+                page.get_by_role("button", name="Continue", exact=True).click()
                 playwright.expect(
                     page.get_by_role("heading", name="Thank you", exact=True)
                 ).to_be_visible()

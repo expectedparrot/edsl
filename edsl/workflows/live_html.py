@@ -14,6 +14,7 @@ textarea{min-height:110px}.option{display:block;padding:8px 0}input[type=radio],
 button{background:#125b60;color:white;border:0;border-radius:6px;padding:12px 24px;font:inherit;cursor:pointer}
 button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap}#connection{color:#5e6c73;font-size:14px}
 .hint{font-size:14px;color:#596d78}#identity{color:#596d78}
+.round-result{padding:4px 0 24px}.round-result h2{font-size:24px;margin:0 0 20px}.payoff-summary{border-left:4px solid #125b60;background:#edf5f3;border-radius:0 10px 10px 0;padding:20px 24px}.payoff-label{margin:0;color:#486d73;font-size:15px}.payoff-amount{margin:4px 0;line-height:1.2;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.payoff-amount strong{font-size:52px;letter-spacing:-.03em}.payoff-amount span{font-size:20px;color:#486d73}.result-note{font-size:14px;color:#596d78;margin:12px 0 0}.acknowledgement{margin:0 0 24px;white-space:pre-wrap}form.ack-form{margin:0}form.ack-form button{min-width:160px}
 #observation{border-bottom:1px solid #d7e0e4;margin-bottom:20px;padding-bottom:16px}
 #observation-text{white-space:pre-wrap}#observation h2{font-size:20px;margin-top:0}
 .matrix-wrap{overflow-x:auto}.matrix{width:100%;border-collapse:collapse;font-size:14px}
@@ -37,6 +38,19 @@ function updateClock(){
   if(button)button.disabled=busy||remaining===0;
 }
 function node(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n;}
+function acknowledgement(q,form){
+  // Format only the already-authorized, rendered feedback. No outcome is
+  // inferred from a score and no additional participant data is requested.
+  const match=q.question_text.match(/^Round (\d+) results\. Your payoff is (-?\d+(?:\.\d+)?) tokens\.$/);
+  if(!match){const field=node('fieldset',undefined,form);field.className='acknowledgement';node('legend',q.question_text,field);return;}
+  const section=node('section',undefined,form);section.className='round-result';
+  const heading=node('h2','Round '+match[1]+' complete',section);heading.id='result-heading';section.setAttribute('aria-labelledby',heading.id);
+  const summary=node('div',undefined,section);summary.className='payoff-summary';
+  node('p','Your payoff',summary).className='payoff-label';
+  const amount=node('p',undefined,summary);amount.className='payoff-amount';
+  node('strong',match[2],amount);node('span',Number(match[2])===1?'token':'tokens',amount);
+  node('p','Recorded for this round.',summary).className='result-note';
+}
 function payoffTable(q,field){
   const p=q.payoff_table;node('legend',p.title,field);
   node('p','Rows are your choice. Columns are '+p.column_label.toLowerCase()+"’s choice.",field).className='payoff-help';
@@ -93,11 +107,16 @@ function render(data){
     observationId=item.observation.id;
   }
   const form=node('form',undefined,content),readers={};
+  // A single Continue option is an acknowledgement, still submitted only
+  // after an explicit click through the ordinary durable answer endpoint.
+  const ack=item.questions.length===1&&item.questions[0].question_type==='multiple_choice'&&item.questions[0].question_options?.length===1&&item.questions[0].question_options[0]==='Continue';
+  if(ack)form.className='ack-form';
   if(item.deadline){
     const clock=node('p','',form);clock.id='deadline';clock.setAttribute('role','timer');
     node('p',item.deadline.on_expiry==='skip'?'Unsubmitted answers are skipped when time expires.':'The experiment’s stated default action applies when time expires.',form).className='hint';
   }
   for(const q of item.questions){
+    if(ack){acknowledgement(q,form);readers[q.question_name]=()=>q.question_options[0];continue;}
     const field=node('fieldset',undefined,form);if(q.payoff_table)payoffTable(q,field);else node('legend',q.question_text,field);
     const id='answer-'+q.question_name;
     if(q.question_type==='numerical'||q.question_type==='free_text'){
@@ -164,7 +183,7 @@ function render(data){
       readers[q.question_name]=()=>multiple?inputs.filter(i=>i.checked).map(i=>q.question_options[Number(i.value)]):q.question_options[Number(inputs.find(i=>i.checked).value)];
     }
   }
-  const button=node('button','Submit',form);button.type='submit';
+  const button=node('button',ack?'Continue':'Submit',form);button.type='submit';
   form.onsubmit=async event=>{
     event.preventDefault();if(busy||dueAt!==null&&Date.now()+serverOffset>=dueAt)return;busy=true;generation++;button.disabled=true;error.textContent='';
     try{const answers=Object.fromEntries(Object.entries(readers).map(([key,read])=>[key,read()]));

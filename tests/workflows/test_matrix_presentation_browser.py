@@ -16,7 +16,10 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize("width", [1240, 390])
-def test_payoffs_render_in_table_and_choices_still_settle(tmp_path, width):
+@pytest.mark.parametrize("other_action,payoff", [("Opera", "3"), ("Football", "0")])
+def test_payoffs_render_in_table_and_choices_still_settle(
+    tmp_path, width, other_action, payoff
+):
     playwright = pytest.importorskip("playwright.sync_api")
     uvicorn = pytest.importorskip("uvicorn")
     exp = experiment()
@@ -49,12 +52,38 @@ def test_payoffs_render_in_table_and_choices_still_settle(tmp_path, width):
             page.get_by_role("radio", name="Opera", exact=True).check()
             page.get_by_role("button", name="Submit").click()
             other = run.snapshot("group-1-player-2")["items"][0]
-            run.submit("group-1-player-2", other["id"], {"action": "Opera"})
+            run.submit("group-1-player-2", other["id"], {"action": other_action})
             playwright.expect(
-                page.get_by_text(
-                    "Round 1 results. Your payoff is 3 tokens.", exact=True
-                )
+                page.get_by_role("heading", name="Round 1 complete", exact=True)
             ).to_be_visible()
+            playwright.expect(page.locator(".payoff-amount strong")).to_have_text(
+                payoff
+            )
+            playwright.expect(page.get_by_role("radio")).to_have_count(0)
+            playwright.expect(
+                page.get_by_role("button", name="Submit", exact=True)
+            ).to_have_count(0)
+            playwright.expect(
+                page.get_by_role("button", name="Continue", exact=True)
+            ).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(tmp_path / "feedback.png"), full_page=True)
+            # Refresh must not silently acknowledge feedback.
+            page.reload()
+            playwright.expect(
+                page.get_by_role("heading", name="Round 1 complete")
+            ).to_be_visible()
+            own = run.snapshot("group-1-player-1")["items"][0]
+            assert own["step"] == "g1-r1-feedback"
+            other = run.snapshot("group-1-player-2")["items"][0]
+            run.submit("group-1-player-2", other["id"], {"acknowledge": "Continue"})
+            page.get_by_role("button", name="Continue", exact=True).click()
+            playwright.expect(
+                page.get_by_role("table", name="Payoffs: (you, other player)")
+            ).to_be_visible()
+            assert (
+                run.snapshot("group-1-player-1")["items"][0]["step"] == "g1-r2-choose"
+            )
             assert not errors, errors
             browser.close()
     finally:

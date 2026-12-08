@@ -827,6 +827,11 @@ payoff first. Player two sees the transposed table with payoff pairs reversed.
 Current choices remain sealed; the display never reads either player's submission.
 The original instructions and previous feedback remain available below the table.
 
+Single-question acknowledgements with only a `Continue` option render as one
+Continue button. Standard round-payoff feedback is displayed as a results card
+using its already-rendered text. Clicking still records the ordinary survey
+answer; opening or refreshing the page never acknowledges it automatically.
+
 To apply this presentation to an existing run, stop its host and restart with the
 same experiment file, run directory and port, adding `--resume --presentation
 game-ui.json`. Participant links and recorded progress are preserved. Supply the

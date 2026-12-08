@@ -211,7 +211,7 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                     page = pages[response["participant"]]
                     page.reload()
                     playwright.expect(
-                        page.get_by_role("button", name="Submit", exact=True)
+                        page.locator("button[type=submit]")
                     ).to_be_visible()
                     state = page.evaluate("fetch('/api/state').then(r=>r.json())")
                     task = next(
@@ -224,9 +224,16 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                         ):
                             continue
                         for text in check.get("contains", []):
-                            playwright.expect(page.locator("form")).to_contain_text(
-                                text
-                            )
+                            if page.locator(".round-result").count():
+                                # The card restructures the authorized feedback text.
+                                assert text in task["questions"][0]["question_text"]
+                                playwright.expect(
+                                    page.locator(".payoff-amount strong")
+                                ).to_be_visible()
+                            else:
+                                playwright.expect(page.locator("form")).to_contain_text(
+                                    text
+                                )
                         for text in check.get("excludes", []):
                             playwright.expect(page.locator("form")).not_to_contain_text(
                                 text
@@ -334,9 +341,19 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                             "yes_no",
                             "linear_scale",
                         }:
-                            page.get_by_role(
-                                "radio", name=str(value), exact=True
-                            ).check()
+                            if (
+                                question["question_options"] == ["Continue"]
+                                and len(task["questions"]) == 1
+                            ):
+                                playwright.expect(
+                                    page.get_by_role(
+                                        "button", name="Continue", exact=True
+                                    )
+                                ).to_be_visible()
+                            else:
+                                page.get_by_role(
+                                    "radio", name=str(value), exact=True
+                                ).check()
                         else:
                             pytest.fail("Add a browser driver for this decision widget")
                     if (
@@ -353,7 +370,7 @@ def test_data_template_browser_rehearsal(template_name, case_name, tmp_path):
                         page.screenshot(
                             path=str(tmp_path / "choice-form.png"), full_page=True
                         )
-                    page.get_by_role("button", name="Submit", exact=True).click()
+                    page.locator("button[type=submit]").click()
                     page.wait_for_function(
                         """async id => !(await (await fetch('/api/state')).json()).items.some(i=>i.id===id)""",
                         arg=task["id"],

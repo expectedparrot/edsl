@@ -113,7 +113,7 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
             assert delayed
             b.get_by_role("button", name="Submit", exact=True).click()
             playwright.expect(
-                b.get_by_role("radio", name="Continue", exact=True)
+                b.get_by_role("button", name="Continue", exact=True)
             ).to_be_visible()
             delayed.pop().fulfill(
                 status=200, content_type="application/json", body=json.dumps(stale)
@@ -122,8 +122,7 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
             playwright.expect(b.get_by_role("spinbutton")).to_have_count(0)
             assert "Public total: 7" in b.locator("legend").inner_text()
             for page in [a, b]:
-                page.get_by_role("radio", name="Continue", exact=True).check()
-                page.get_by_role("button", name="Submit", exact=True).click()
+                page.get_by_role("button", name="Continue", exact=True).click()
                 playwright.expect(
                     page.get_by_role("heading", name="Thank you", exact=True)
                 ).to_be_visible()

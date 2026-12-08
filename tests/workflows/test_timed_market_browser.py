@@ -78,7 +78,7 @@ def test_timed_closing_preserves_trade_and_discards_unsubmitted_order(tmp_path, 
             clock(7)
             for page in pages:
                 playwright.expect(
-                    page.get_by_role("radio", name="Continue", exact=True)
+                    page.get_by_role("button", name="Continue", exact=True)
                 ).to_be_visible()
                 assert page.get_by_role("spinbutton").count() == 0
             market = state(run)

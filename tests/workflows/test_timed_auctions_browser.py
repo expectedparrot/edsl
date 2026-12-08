@@ -81,7 +81,7 @@ def test_fixed_period_wait_and_expired_forms(tmp_path, clock, name, decision):
                     f"Winner: {winner}. Sale price: {price}."
                 )
                 playwright.expect(
-                    page.get_by_role("radio", name="Continue", exact=True)
+                    page.get_by_role("button", name="Continue", exact=True)
                 ).to_be_visible()
             assert not errors
             browser.close()
