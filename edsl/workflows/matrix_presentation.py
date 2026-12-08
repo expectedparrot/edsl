@@ -1,0 +1,163 @@
+"""Opt-in public payoff tables sourced from native two-player outcome data."""
+
+from itertools import product
+import math
+
+from jinja2 import Environment, meta
+
+
+def _binding(experiment, step_name, spec):
+    step = experiment.workflow.step(step_name)
+    if not isinstance(spec, dict) or set(spec) != {
+        "question",
+        "outcome",
+        "field",
+        "title",
+    }:
+        raise ValueError(
+            "Payoff-table bindings require question, outcome, field and title"
+        )
+    derived = next(
+        (d for d in experiment.workflow.derived_values if d.name == spec["outcome"]),
+        None,
+    )
+    expression = derived.fields.get(spec["field"]) if derived else None
+    if (
+        expression is None
+        or expression.op != "payoff_matrix"
+        or len(expression.args) != 1
+        or expression.args[0].op != "step_submissions"
+        or expression.args[0].options.get("step_name") != step_name
+        or expression.options.get("question_name") != spec["question"]
+    ):
+        raise ValueError("Payoff table must reference this step’s native payoff_matrix")
+    question = next(
+        (q for q in step.survey.questions if q.question_name == spec["question"]), None
+    )
+    if question is None or question.question_type != "multiple_choice":
+        raise ValueError("Payoff tables require a multiple-choice decision")
+    choices = question.question_options
+    codes = expression.options.get("action_codes")
+    players = sorted(
+        a.name for a in experiment.agents if step.assignee.matches(a.traits)
+    )
+    if (
+        len(choices) != 2
+        or not all(isinstance(v, str) for v in choices)
+        or len(players) != 2
+        or not isinstance(codes, dict)
+        or set(codes) != set(choices)
+    ):
+        raise ValueError(
+            "Payoff tables require two players, two choices and explicit action codes"
+        )
+    matrix = expression.options["matrix"]
+    for row, col in product(choices, repeat=2):
+        pair = matrix.get(codes[row] + codes[col])
+        if (
+            not isinstance(pair, (list, tuple))
+            or len(pair) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in pair)
+        ):
+            raise ValueError(
+                "Each payoff-table cell requires two finite numeric payoffs"
+            )
+    if not isinstance(spec["title"], str) or not spec["title"].strip():
+        raise ValueError("Payoff tables require a title")
+    if meta.find_undeclared_variables(Environment().parse(spec["title"])) - {
+        "participant"
+    }:
+        raise ValueError("Payoff-table titles may reference only participant traits")
+    return question, expression, players
+
+
+def validate_presentation(experiment, config):
+    if (
+        not isinstance(config, dict)
+        or set(config) != {"version", "renderer", "steps"}
+        or type(config["version"]) is not int
+        or config["version"] != 1
+        or config["renderer"] != "payoff-matrix"
+        or not isinstance(config["steps"], dict)
+        or not config["steps"]
+    ):
+        raise ValueError("Invalid payoff-matrix presentation version 1")
+    for step_name, spec in config["steps"].items():
+        _binding(experiment, step_name, spec)
+
+
+def matrix_presentation(experiment):
+    steps = {}
+    for derived in experiment.workflow.derived_values:
+        for field, expression in derived.fields.items():
+            if expression.op != "payoff_matrix":
+                continue
+            if len(expression.args) != 1 or expression.args[0].op != "step_submissions":
+                continue
+            name = expression.args[0].options["step_name"]
+            if name in steps:
+                raise ValueError("Choose one explicit payoff-table binding per step")
+            step = experiment.workflow.step(name)
+            question = next(
+                q
+                for q in step.survey.questions
+                if q.question_name == expression.options["question_name"]
+            )
+            text = question.question_text
+            title = (
+                text.split("Choose privately.", 1)[0] + "Choose privately."
+                if "Choose privately." in text
+                else "Choose privately."
+            )
+            steps[name] = {
+                "question": question.question_name,
+                "outcome": derived.name,
+                "field": field,
+                "title": title,
+            }
+    config = {"version": 1, "renderer": "payoff-matrix", "steps": steps}
+    validate_presentation(experiment, config)
+    return config
+
+
+def attach_tables(runtime, result):
+    from .rendering import WorkflowTemplateRenderer
+
+    for item in result["items"]:
+        spec = runtime.presentation["steps"].get(item["step"])
+        if spec is None:
+            continue
+        question, expression, players = _binding(runtime.experiment, item["step"], spec)
+        index = players.index(result["participant"])
+        choices = question.question_options
+        matrix, codes = expression.options["matrix"], expression.options["action_codes"]
+        # Rows are always the viewer's action. Transpose the native matrix for
+        # player two, then reorder each payoff pair to (viewer, other player).
+        cells = []
+        for row in choices:
+            cells.append([])
+            for col in choices:
+                actions = (row, col) if index == 0 else (col, row)
+                values = matrix[codes[actions[0]] + codes[actions[1]]]
+                cells[-1].append([values[index], values[1 - index]])
+        agent = runtime.agents[result["participant"]]
+        peer = runtime.agents[players[1 - index]]
+        peer_label = (
+            "LLM"
+            if runtime.experiment.execution_plan.resolve(peer.traits).kind == "llm"
+            else "Other player"
+        )
+        title = WorkflowTemplateRenderer().render_string(
+            spec["title"], {"participant": {**agent.traits, "name": agent.name}}
+        )
+        for displayed in item["questions"]:
+            if displayed["question_name"] == spec["question"]:
+                displayed["payoff_table"] = {
+                    "title": title,
+                    "rows": list(choices),
+                    "columns": list(choices),
+                    "cells": cells,
+                    "row_label": f"You (Player {index+1})",
+                    "column_label": f"{peer_label} (Player {2-index})",
+                    "caption": "Payoffs: (you, other player)",
+                }

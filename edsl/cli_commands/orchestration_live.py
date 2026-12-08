@@ -11,6 +11,27 @@ from edsl.cli_shared import EXIT_USAGE, EXIT_VALIDATION, error, output
 
 
 def register_live_commands(group):
+    @group.command("matrix-presentation")
+    @click.option("--file", "file_path", required=True, type=click.Path(exists=True))
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    def payoff_matrix_presentation(file_path, output_path):
+        """Display declared two-player payoff matrices as public browser tables."""
+        from .orchestration import _load_experiment
+        from edsl.workflows.matrix_presentation import matrix_presentation
+
+        if output_path.exists():
+            error(
+                "USAGE_ERROR", "Choose a new presentation file.", exit_code=EXIT_USAGE
+            )
+        try:
+            config = matrix_presentation(_load_experiment(file_path))
+            output_path.write_text(json.dumps(config, indent=2) + "\n")
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        output({"path": str(output_path), "renderer": config["renderer"]})
+
     @group.command("market-presentation")
     @click.option("--file", "file_path", required=True, type=click.Path(exists=True))
     @click.option(

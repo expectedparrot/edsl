@@ -20,6 +20,7 @@ button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap
 .matrix th,.matrix td{border-bottom:1px solid #d7e0e4;padding:10px;text-align:center}
 .matrix th:first-child{text-align:left;font-weight:400}.matrix thead th{background:#f3f6f7}
 .matrix label{display:block;padding:8px;cursor:pointer}.matrix input{margin:0}
+.payoff-wrap{overflow-x:auto;margin:12px 0 20px}.payoff{width:100%;border-collapse:collapse;text-align:center;font-size:16px}.payoff caption{text-align:left;font-size:14px;color:#486d73;padding:0 0 10px}.payoff th,.payoff td{border:1px solid #c8d8d9;padding:15px 10px}.payoff th{background:#edf5f3;font-size:14px}.payoff td{font-size:21px}.payoff .your-payoff{font-weight:750;color:#125b60}.payoff th[scope=row]{text-align:left}.payoff-help{font-size:14px;color:#486d73}.original-question{margin:14px 0;color:#596d78;font-size:13px}.original-question summary{cursor:pointer}.original-question p{white-space:pre-wrap}@media(max-width:520px){body{margin:24px auto;padding:0 12px}main{padding:18px}.payoff th,.payoff td{padding:12px 6px}.payoff td{font-size:19px}}
 </style></head><body>
 <header><div class="eyebrow">Research session</div><h1 id="title">Your experiment</h1><div id="identity"></div></header>
 <main><div id="content" aria-live="polite">Connecting…</div><p id="error" role="alert"></p></main>
@@ -36,6 +37,21 @@ function updateClock(){
   if(button)button.disabled=busy||remaining===0;
 }
 function node(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n;}
+function payoffTable(q,field){
+  const p=q.payoff_table;node('legend',p.title,field);
+  node('p','Rows are your choice. Columns are '+p.column_label.toLowerCase()+"’s choice.",field).className='payoff-help';
+  const wrap=node('div',undefined,field);wrap.className='payoff-wrap';
+  const table=node('table',undefined,wrap);table.className='payoff';
+  node('caption',p.caption,table);
+  const head=node('thead',undefined,table),axis=node('tr',undefined,head);
+  const own=node('th',p.row_label,axis);own.rowSpan=2;own.scope='col';
+  const other=node('th',p.column_label,axis);other.colSpan=p.columns.length;other.scope='colgroup';
+  const labels=node('tr',undefined,head);for(const label of p.columns)node('th',label,labels).scope='col';
+  const body=node('tbody',undefined,table);
+  p.rows.forEach((label,r)=>{const row=node('tr',undefined,body);node('th',label,row).scope='row';p.cells[r].forEach(pair=>{const cell=node('td',undefined,row);cell.append('(');node('span',String(pair[0]),cell).className='your-payoff';cell.append(', '+pair[1]+')')})});
+  node('p','Each cell shows (your points, their points). Choose your action below.',field).className='payoff-help';
+  const details=node('details',undefined,field);details.className='original-question';node('summary','Full instructions and previous feedback',details);node('p',q.question_text,details);
+}
 async function api(path,options={}){
   const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-EDSL-Submit':'1'}});
   const data=await response.json();
@@ -82,7 +98,7 @@ function render(data){
     node('p',item.deadline.on_expiry==='skip'?'Unsubmitted answers are skipped when time expires.':'The experiment’s stated default action applies when time expires.',form).className='hint';
   }
   for(const q of item.questions){
-    const field=node('fieldset',undefined,form);node('legend',q.question_text,field);
+    const field=node('fieldset',undefined,form);if(q.payoff_table)payoffTable(q,field);else node('legend',q.question_text,field);
     const id='answer-'+q.question_name;
     if(q.question_type==='numerical'||q.question_type==='free_text'){
       const input=node(q.question_type==='numerical'?'input':'textarea',undefined,field);

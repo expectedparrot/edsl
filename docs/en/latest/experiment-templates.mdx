@@ -811,6 +811,27 @@ and matching logic require no experiment-specific Python. A new host must render
 the guided-practice metadata and preserve the coordinator's answer checks; this
 local UI has not been deployed to coopr.
 
+### Two-player payoff tables
+
+For games using a native two-player `payoff_matrix` outcome, create a presentation
+sidecar to display the public payoffs as a table:
+
+```bash
+ep orchestration matrix-presentation --file game.json --output game-ui.json
+ep orchestration serve --file game.json --output game-run --presentation game-ui.json
+```
+
+The table reads the serialized scoring matrix directly. Rows show the viewer's
+choices, columns show the other player's choices, and each cell lists the viewer's
+payoff first. Player two sees the transposed table with payoff pairs reversed.
+Current choices remain sealed; the display never reads either player's submission.
+The original instructions and previous feedback remain available below the table.
+
+To apply this presentation to an existing run, stop its host and restart with the
+same experiment file, run directory and port, adding `--resume --presentation
+game-ui.json`. Participant links and recorded progress are preserved. Supply the
+sidecar again on future restarts; the host archives it in `presentations/`.
+
 ### Asset-market trading desk
 
 The continuous asset market has an optional browser presentation with a two-sided

@@ -169,7 +169,13 @@ class LiveWorkflow:
             raise ValueError("retry_failed requires resume")
         experiment.validate()
         if presentation is not None:
-            from .market_presentation import validate_presentation
+            if (
+                isinstance(presentation, dict)
+                and presentation.get("renderer") == "payoff-matrix"
+            ):
+                from .matrix_presentation import validate_presentation
+            else:
+                from .market_presentation import validate_presentation
 
             validate_presentation(experiment, presentation)
         self.presentation = deepcopy(presentation)
@@ -417,9 +423,14 @@ class LiveWorkflow:
             ):
                 result["status"] = "completed"
             if self.presentation is not None:
-                from .market_presentation import attach_market
+                if self.presentation["renderer"] == "payoff-matrix":
+                    from .matrix_presentation import attach_tables
 
-                attach_market(self, result, own)
+                    attach_tables(self, result)
+                else:
+                    from .market_presentation import attach_market
+
+                    attach_market(self, result, own)
             return result
 
     def submit(self, participant, item_id, answers, *, observation_id=None):
@@ -676,7 +687,10 @@ def create_live_app(runtime: LiveWorkflow):
     from contextlib import asynccontextmanager
     from .live_html import PARTICIPANT_HTML
 
-    if runtime.presentation is not None:
+    if (
+        runtime.presentation is not None
+        and runtime.presentation["renderer"] == "asset-market"
+    ):
         from .market_html import MARKET_HTML
 
         PARTICIPANT_HTML = MARKET_HTML
