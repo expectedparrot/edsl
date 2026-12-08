@@ -50,7 +50,9 @@ def test_bargaining_resumes_after_lost_settlement_ack_and_starts_fresh_round(
     submit(run, "group-1-B", {"decision": "Reject"})
     submit(run, "group-1-B", {"offer": 30})
     response = task(run, "group-1-A")
-    frozen = deepcopy(response)
+    # Snapshot questions add browser-only display_text. Compare the complete
+    # persisted render with its own pre-failure value across recovery.
+    frozen = deepcopy(run.store.rendered_item(response["id"]))
     real_apply = run.backends["bargaining-ledger"].apply
 
     def lose_ack(operation):
@@ -67,10 +69,7 @@ def test_bargaining_resumes_after_lost_settlement_ack_and_starts_fresh_round(
     run = LiveWorkflow(experiment, tmp_path / "run", resume=True)
     try:
         assert state(run)["payoffs"] == {"A": 15, "B": 35}
-        assert (
-            run.store.rendered_item(response["id"])["survey"]["questions"]
-            == frozen["questions"]
-        )
+        assert run.store.rendered_item(response["id"]) == frozen
         submit(run, "group-1-A", {"acknowledge": "Continue"})
         submit(run, "group-1-B", {"acknowledge": "Continue"})
         assert state(run, "group-1/round-2")["factor_a"] == 1

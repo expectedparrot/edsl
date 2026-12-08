@@ -224,3 +224,29 @@ failed contracts before the valid response, confirming the form remains open.
 Current gaps: CLI authoring does not yet cover all state-machine, repeat-block,
 or timed-step capabilities of the runtime.
 Do not assume template coverage means incremental authoring coverage.
+
+## Verify exactly which own decisions were recalled
+
+Select history with repeated `author step --history SOURCE:QUESTION` flags.
+Selections recall only the recipient's own completed answers; unassigned or
+skipped source work contributes no history. Assert the resulting sequence with:
+
+```sh
+ep orchestration author case-history draft.json --case reject-then-accept \
+  --step counteroffer --participant B --entry respond decision '"Reject"'
+ep orchestration author case-history draft.json --case reject-then-accept \
+  --step first-offer --participant A --empty
+```
+
+Repeat `--entry SOURCE_STEP QUESTION ANSWER_JSON` in recall order. The expectation
+is exact: extra, missing, reordered or different recalled answers fail the
+rehearsal. Numeric 1 and 1.0 compare equal; boolean true does not equal 1.
+`--empty` explicitly expects no entries and cannot be combined with `--entry`.
+The target must complete; a skipped, unrendered target cannot satisfy `--empty`.
+Sources must be ancestor steps assigned to the recipient, with known questions.
+
+The check reads frozen opening history and compares source step, question name
+and answer. Runtime item IDs and rendered question text are excluded from this
+comparison; use `case-check --expect-text/--forbid-text` for rendered prose.
+Receipts report `history_checks`. This is an assertion about supplied context,
+not proof that an LLM uses or understands that context.

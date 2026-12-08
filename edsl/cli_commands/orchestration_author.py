@@ -283,6 +283,9 @@ def register_author_commands(parent):
     from .orchestration_author_batch import register_batch_command
 
     register_batch_command(author)
+    from .orchestration_author_history import register_history_checks
+
+    register_history_checks(author)
 
     @author.command("init")
     @click.option("--name", required=True)

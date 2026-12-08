@@ -312,6 +312,29 @@ def route_ai_players(experiment, *, count, model, service, parameters=None):
     )
 
 
+def history_projection(entries):
+    """Stable recalled decisions, omitting runtime IDs and rendered prose."""
+    return [
+        {key: entry[key] for key in ("source_step", "question_name", "answer")}
+        for entry in entries
+    ]
+
+
+def history_equal(actual, expected):
+    """JSON structural equality, allowing numeric coercion but not bool/int aliasing."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            history_equal(actual[key], expected[key]) for key in actual
+        )
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            history_equal(a, b) for a, b in zip(actual, expected)
+        )
+    return actual == expected
+
+
 def rehearse_template(template, case_name, output_dir, parameters=None):
     """Execute supplied decisions through live validation, without model calls."""
     from .live import LiveWorkflow
@@ -489,6 +512,23 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
                     f"{check['machine']}: expected {check['equals']!r}, "
                     f"got {views.get(check['machine'])!r}"
                 )
+        for check in case.get("expected_history", []):
+            recorded = SQLiteWorkflowStore.read_recorded_item(
+                Path(output_dir) / "workflow.sqlite",
+                run.instance_id,
+                check["step"],
+                check["participant"],
+            )
+            if recorded is None or recorded["status"] != "completed":
+                raise ValueError(
+                    f"History target did not complete: {check['step']}/{check['participant']}"
+                )
+            actual = history_projection(recorded.get("participant_history") or [])
+            if not history_equal(actual, check["entries"]):
+                raise ValueError(
+                    f"Incorrect opened history {check['step']}/{check['participant']}: "
+                    f"expected {check['entries']!r}, got {actual!r}"
+                )
         actual_derived = run.coordinator._evaluate_derived(run.instance_id)
         for name, fields in case.get("expected_derived", {}).items():
             for field, expected in fields.items():
@@ -518,6 +558,7 @@ def rehearse_template(template, case_name, output_dir, parameters=None):
             "state_checks": len(case.get("expected_state", [])),
             "view_checks": len(case.get("expected_views", [])),
             "event_checks": event_checks,
+            "history_checks": len(case.get("expected_history", [])),
             "model_calls": 0,
         }
         (Path(output_dir) / "rehearsal.json").write_text(

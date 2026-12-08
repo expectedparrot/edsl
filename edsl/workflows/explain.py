@@ -130,6 +130,15 @@ def explain_data(experiment):
                     }
                 ),
                 "history": [h.to_dict() for h in step.participant_history],
+                "history_recipients": {
+                    h.source_step: [
+                        a.name
+                        for a in experiment.agents
+                        if step.assignee.matches(a.traits)
+                        and workflow.step(h.source_step).assignee.matches(a.traits)
+                    ]
+                    for h in step.participant_history
+                },
                 "reads": step.to_dict()["reads"],
                 "writes": step.to_dict()["writes"],
                 "metadata": dict(step.metadata),
@@ -336,7 +345,21 @@ def graph(steps):
                 )
             )
         if step["history"]:
-            inputs.append(f"recall {len(step['history'])} own step(s)")
+            maximum = max(
+                (
+                    sum(
+                        person in recipients
+                        for recipients in step["history_recipients"].values()
+                    )
+                    for person in step["assigned"]
+                ),
+                default=0,
+            )
+            inputs.append(
+                f"recall ≤ {maximum} own step(s)"
+                if maximum
+                else "no applicable own history"
+            )
         values = ", ".join(step["value_inputs"])
         if values:
             state = ((state + "; ") if state != "—" else "") + "use " + values
@@ -715,10 +738,16 @@ def render_html(experiment):
         )
         if s["history"]:
             parts.append(
-                "<p><b>Explicit recall of earlier own work:</b></p><ul>"
+                "<p><b>Own-history selections:</b> Only completed source questions "
+                "belonging to the recipient are recalled; skipped work contributes no history.</p><ul>"
                 + "".join(
                     "<li>"
                     + text(h["source_step"] + " · " + ", ".join(h["questions"]))
+                    + " — applies to: "
+                    + text(
+                        ", ".join(s["history_recipients"][h["source_step"]])
+                        or "no assigned participant"
+                    )
                     + "</li>"
                     for h in s["history"]
                 )

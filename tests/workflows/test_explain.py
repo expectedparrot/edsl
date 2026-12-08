@@ -57,6 +57,51 @@ def test_shared_state_is_not_described_as_stateless():
     assert "Read declarations" in report and "Write declarations" in report
 
 
+def test_history_counts_respect_assignment_and_are_upper_bounds():
+    from edsl.workflows import ParticipantHistory
+
+    workflow = Workflow("Recall by recipient")
+    survey = Survey([QuestionFreeText(question_name="answer", question_text="Reply.")])
+    first = workflow.step("first", survey, assigned_to=role("A"))
+    second = workflow.step(
+        "second",
+        survey,
+        assigned_to=role("B"),
+        after=first,
+        participant_history=[ParticipantHistory("first", ("answer",))],
+    )
+    workflow.step(
+        "both",
+        survey,
+        after=second,
+        participant_history=[
+            ParticipantHistory("first", ("answer",)),
+            ParticipantHistory("second", ("answer",)),
+        ],
+    )
+    experiment = WorkflowExperiment(
+        workflow.compile(),
+        [],
+        [
+            Agent(name="Alice", traits={"role": "A"}),
+            Agent(name="Bob", traits={"role": "B"}),
+        ],
+        ExecutionPlan().bind(role("A"), human()).bind(role("B"), human()),
+    )
+    data = explain_data(experiment)
+    assert data["steps"][1]["history_recipients"] == {"first": []}
+    assert data["steps"][2]["history_recipients"] == {
+        "first": ["Alice"],
+        "second": ["Bob"],
+    }
+    html = render_html(experiment)
+    assert "no applicable own history" in html
+    assert "recall ≤ 1 own step(s)" in html
+    assert "recall ≤ 2 own step(s)" not in html
+    assert "applies to: no assigned participant" in html
+    assert "skipped work contributes no history" in html
+
+
 def test_one_sided_dynamic_bound_is_visible():
     from dataclasses import replace
 
