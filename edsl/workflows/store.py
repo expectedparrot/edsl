@@ -1232,6 +1232,13 @@ class SQLiteWorkflowStore:
             "participant_history": json.loads(history[0]["history"]) if history else [],
         }
 
+    def question_stems(self, item_id: str) -> dict[str, str]:
+        """Frozen current-question text before participant recall was appended."""
+        rows = self.rows(
+            "SELECT stems FROM workflow_item_stems WHERE work_item_id = ?", (item_id,)
+        )
+        return json.loads(rows[0]["stems"]) if rows else {}
+
     def item_answers(self, item_id: str) -> dict[str, Any] | None:
         rows = self.rows(
             "SELECT answers FROM workflow_submissions WHERE work_item_id = ?",

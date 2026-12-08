@@ -219,6 +219,16 @@ def attach_tables(runtime, result):
     from .rendering import WorkflowTemplateRenderer
 
     for item in result["items"]:
+        saved = runtime.store.rendered_item(item["id"])
+        stems = runtime.store.question_stems(item["id"])
+        if saved and saved.get("participant_history") and stems:
+            item["participant_history"] = [
+                {key: entry[key] for key in ("question_text", "answer")}
+                for entry in saved["participant_history"]
+            ]
+            for displayed in item["questions"]:
+                if displayed["question_name"] in stems:
+                    displayed["display_text"] = stems[displayed["question_name"]]
         feedback = runtime.presentation.get("feedback", {}).get(item["step"])
         decision_step = feedback["decision_step"] if feedback else item["step"]
         spec = runtime.presentation["steps"].get(decision_step)
@@ -299,3 +309,77 @@ def attach_tables(runtime, result):
                         for f in runtime.presentation.get("feedback", {}).values()
                     ),
                 }
+    _attach_progress(runtime, result)
+
+
+def _attach_progress(runtime, result):
+    """Sum each disclosed outcome once; never include an unreleased decision."""
+    participant = result["participant"]
+    agent = runtime.agents[participant]
+    own_items = {
+        i["step_name"]: i
+        for i in runtime.store.items(runtime.instance_id)
+        if i["participant_id"] == participant
+    }
+    _, submissions = runtime.store.render_history(runtime.instance_id)
+    rounds, seen = [], set()
+    peer_label = None
+    for step in runtime.experiment.workflow.steps:
+        spec = runtime.presentation.get("feedback", {}).get(step.name)
+        if spec is None or not step.assignee.matches(agent.traits):
+            continue
+        _feedback_binding(runtime.experiment, runtime.presentation, step.name, spec)
+        decision = runtime.presentation["steps"][spec["decision_step"]]
+        question, expression, players = _binding(
+            runtime.experiment, spec["decision_step"], decision
+        )
+        index = players.index(participant)
+        peer = runtime.agents[players[1 - index]]
+        peer_label = (
+            "LLM"
+            if runtime.experiment.execution_plan.resolve(peer.traits).kind == "llm"
+            else "Other player"
+        )
+        item = own_items.get(step.name)
+        if item is None or item["status"] not in {"ready", "in_progress", "completed"}:
+            continue
+        saved = runtime.store.rendered_item(item["id"])
+        if saved is None:
+            continue
+        outcome = (decision["outcome"], decision["field"])
+        if outcome in seen:
+            continue
+        choices = {
+            s["participant_id"]: s["answers"][question.question_name]
+            for source in _sources(expression.args[0])
+            for s in submissions.get(source, [])
+        }
+        if set(choices) != set(players):
+            continue
+        codes = expression.options["action_codes"]
+        values = expression.options["matrix"][
+            "".join(codes[choices[p]] for p in players)
+        ]
+        feedback_text = next(
+            q["question_text"]
+            for q in saved["survey"]["questions"]
+            if q.get("question_name") == spec["question"]
+        )
+        rounds.append(
+            {
+                "label": spec["title"],
+                "own_choice": choices[participant],
+                "peer_choice": choices[peer.name],
+                "own_payoff": values[index],
+                "peer_payoff": values[1 - index],
+                "feedback": feedback_text,
+            }
+        )
+        seen.add(outcome)
+    if peer_label is not None:
+        result["game_progress"] = {
+            "own_total": sum(r["own_payoff"] for r in rounds),
+            "peer_total": sum(r["peer_payoff"] for r in rounds),
+            "peer_label": peer_label,
+            "rounds": rounds,
+        }

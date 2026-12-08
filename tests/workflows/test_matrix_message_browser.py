@@ -38,7 +38,10 @@ def test_choice_and_message_form_releases_receiver_and_scores(tmp_path, width):
             page.get_by_role("table", name="Payoffs: (you, other player)").wait_for()
             assert run.snapshot("group-1-player-2")["items"] == []
             page.get_by_role("radio", name="Opera", exact=True).check()
-            page.get_by_role("textbox").fill("Please choose Opera with me. {{ 7 * 7 }}")
+            page.get_by_role("textbox").fill(
+                "Please choose Opera with me. {{ 7 * 7 }} "
+                + "A long message to test history scrolling. " * 60
+            )
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=str(tmp_path / "message-form.png"), full_page=True)
             page.get_by_role("button", name="Submit", exact=True).click()
@@ -55,6 +58,33 @@ def test_choice_and_message_form_releases_receiver_and_scores(tmp_path, width):
                 ["Opera", "Opera"]
             )
             playwright.expect(page.locator(".earned strong")).to_have_text(["3", "2"])
+            playwright.expect(page.locator(".own-total")).to_have_text("3")
+            playwright.expect(page.locator(".peer-total")).to_have_text("2")
+            other = run.snapshot("group-1-player-2")["items"][0]
+            run.submit("group-1-player-2", other["id"], {"acknowledge": "Continue"})
+            page.get_by_role("button", name="Continue", exact=True).click()
+            playwright.expect(page.get_by_role("textbox")).to_be_visible()
+            assert "Your previous experience:" not in page.locator("form").inner_text()
+            history = page.locator("#game-progress details")
+            assert not history.evaluate("d=>d.open")
+            history.locator("summary").click()
+            scroll = history.locator(".history-scroll")
+            assert scroll.evaluate(
+                "n=>n.clientHeight<=280 && n.scrollHeight>n.clientHeight"
+            )
+            scroll.evaluate("n=>n.scrollTop=80")
+            page.get_by_role("textbox").fill("Unsaved next-round draft")
+            page.wait_for_timeout(1700)
+            playwright.expect(page.get_by_role("textbox")).to_have_value(
+                "Unsaved next-round draft"
+            )
+            assert history.evaluate("d=>d.open")
+            assert scroll.evaluate("n=>n.scrollTop") == 80
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(tmp_path / "history-totals.png"), full_page=True)
+            page.reload()
+            playwright.expect(page.locator(".own-total")).to_have_text("3")
+            playwright.expect(page.locator(".peer-total")).to_have_text("2")
             assert not errors
             browser.close()
     finally:

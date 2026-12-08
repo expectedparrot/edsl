@@ -904,6 +904,15 @@ matrix renderer supports these separate decision steps and checks visibility of
 both sources before displaying the realized outcome. No game-specific callback is
 required. Rehearsals cover all four outcomes and literal template-like message text.
 
+Matrix-game pages display current question stems separately from recalled text,
+so message forms do not repeat the entire transcript. History is collapsed by
+default and scrolls within a fixed-height panel. This is browser presentation only:
+the saved survey and LLM prompts retain the configured recall. Full-feedback games
+also show both players' running point totals, computed once per outcome from
+feedback already released to the viewing participant. Totals remain available on
+waiting and completion screens and survive refresh or resume. Private-feedback
+treatments do not acquire opponent totals through this display.
+
 To apply this presentation to an existing run, stop its host and restart with the
 same experiment file, run directory and port, adding `--resume --presentation
 game-ui.json`. Participant links and recorded progress are preserved. Supply the

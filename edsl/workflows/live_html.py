@@ -23,13 +23,16 @@ button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap
 .matrix th:first-child{text-align:left;font-weight:400}.matrix thead th{background:#f3f6f7}
 .matrix label{display:block;padding:8px;cursor:pointer}.matrix input{margin:0}
 .payoff-wrap{overflow-x:auto;margin:12px 0 20px}.payoff{width:100%;border-collapse:collapse;text-align:center;font-size:16px}.payoff caption{text-align:left;font-size:14px;color:#486d73;padding:0 0 10px}.payoff th,.payoff td{border:1px solid #c8d8d9;padding:15px 10px}.payoff th{background:#edf5f3;font-size:14px}.payoff td{font-size:21px}.payoff .your-payoff{font-weight:750;color:#125b60}.payoff th[scope=row]{text-align:left}.payoff-help{font-size:14px;color:#486d73}.original-question{margin:14px 0;color:#596d78;font-size:13px}.original-question summary{cursor:pointer}.original-question p{white-space:pre-wrap}@media(max-width:520px){body{margin:24px auto;padding:0 12px}main{padding:18px}.payoff th,.payoff td{padding:12px 6px}.payoff td{font-size:19px}}
+.scoreboard{margin-top:22px}.scorebar{display:grid;grid-template-columns:1fr 1fr;gap:12px}.scorebox{background:#fff;border:1px solid #d7e0e4;border-radius:9px;padding:14px 18px}.scorebox:first-child{background:#edf5f3;border-color:#bdd7d2}.scorebox span{display:block;color:#486d73;font-size:13px}.scorebox strong{font-size:29px;line-height:1.3}.scorebox small{font-size:13px;color:#596d78;margin-left:7px}.score-caption{font-size:12px;color:#596d78;margin:8px 0 12px}.game-history{background:#fff;border:1px solid #d7e0e4;border-radius:8px;padding:12px 16px;font-size:14px}.game-history summary{cursor:pointer;font-weight:600}.history-scroll{max-height:280px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:0 8px 0 0;margin-top:12px}.history-entry{border-bottom:1px solid #dce5e8;padding:12px 0}.history-entry:first-child{padding-top:0}.history-entry:last-child{border:0}.history-entry h3{font-size:14px;margin:0 0 6px}.history-entry p{font-size:13px;color:#596d78;white-space:pre-wrap;margin:6px 0}.history-entry .history-scores{font-weight:600;color:#192b38}.original-question p{max-height:240px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding-right:6px}
 </style></head><body>
 <header><div class="eyebrow">Research session</div><h1 id="title">Your experiment</h1><div id="identity"></div></header>
+<section id="game-progress" class="scoreboard" aria-label="Running score and game history" hidden></section>
 <main><div id="content" aria-live="polite">Connecting…</div><p id="error" role="alert"></p></main>
 <p id="connection" role="status"></p>
 <script>
 const content=document.querySelector('#content'),error=document.querySelector('#error');
 let displayed=null,busy=false,observationId=null,generation=0,dueAt=null,serverOffset=0,releasing=false;
+let progressKey=null;
 function updateClock(){
   const clock=document.querySelector('#deadline');
   if(!clock||dueAt===null)return;
@@ -39,11 +42,35 @@ function updateClock(){
   if(button)button.disabled=busy||remaining===0;
 }
 function node(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n;}
+function questionText(q){return q.display_text??q.question_text;}
+function historyBox(parent,label){
+  const details=node('details',undefined,parent);details.className='game-history';node('summary',label,details);
+  const scroll=node('div',undefined,details);scroll.className='history-scroll';scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Game history');return {details,scroll};
+}
+function renderProgress(p){
+  const root=document.querySelector('#game-progress');
+  if(!p){root.hidden=true;progressKey=null;return;}
+  root.hidden=false;const key=JSON.stringify(p);if(progressKey===key)return;progressKey=key;
+  const wasOpen=root.querySelector('details')?.open||false,scrollTop=root.querySelector('.history-scroll')?.scrollTop||0;
+  root.replaceChildren();const bar=node('div',undefined,root);bar.className='scorebar';
+  for(const [label,total,cls] of [['Your total',p.own_total,'own-total'],[p.peer_label+' total',p.peer_total,'peer-total']]){
+    const box=node('div',undefined,bar);box.className='scorebox';node('span',label,box);node('strong',String(total),box).className=cls;node('small','points',box);
+  }
+  node('p',p.rounds.length+' completed '+(p.rounds.length===1?'round':'rounds'),root).className='score-caption';
+  const {details,scroll}=historyBox(root,'Game history ('+p.rounds.length+' '+(p.rounds.length===1?'round':'rounds')+')');details.open=wasOpen;
+  if(!p.rounds.length)node('p','Completed rounds will appear here.',scroll);
+  for(const r of p.rounds){const entry=node('article',undefined,scroll);entry.className='history-entry';node('h3',r.label,entry);node('p','You: '+r.own_choice+' · '+r.own_payoff+' points\n'+p.peer_label+': '+r.peer_choice+' · '+r.peer_payoff+' points',entry).className='history-scores';node('p',r.feedback,entry);}
+  scroll.scrollTop=scrollTop;
+}
+function renderRecall(entries){
+  const {scroll}=historyBox(content,'Previous decisions and feedback');
+  for(const r of entries){const entry=node('article',undefined,scroll);entry.className='history-entry';node('p',r.question_text,entry);node('p','Your answer: '+(typeof r.answer==='string'?r.answer:JSON.stringify(r.answer)),entry);}
+}
 function acknowledgement(q,form){
   // Format only the already-authorized, rendered feedback. No outcome is
   // inferred from a score and no additional participant data is requested.
-  const match=q.question_text.match(/^Round (\d+) results\. Your payoff is (-?\d+(?:\.\d+)?) tokens\.$/);
-  if(!match){const field=node('fieldset',undefined,form);field.className='acknowledgement';node('legend',q.question_text,field);return;}
+  const match=questionText(q).match(/^Round (\d+) results\. Your payoff is (-?\d+(?:\.\d+)?) tokens\.$/);
+  if(!match){const field=node('fieldset',undefined,form);field.className='acknowledgement';node('legend',questionText(q),field);return;}
   const section=node('section',undefined,form);section.className='round-result';
   const heading=node('h2','Round '+match[1]+' complete',section);heading.id='result-heading';section.setAttribute('aria-labelledby',heading.id);
   const summary=node('div',undefined,section);summary.className='payoff-summary';
@@ -84,7 +111,7 @@ function payoffTable(q,field){
   p.rows.forEach((label,r)=>{const row=node('tr',undefined,body);node('th',label,row).scope='row';p.cells[r].forEach(pair=>{const cell=node('td',undefined,row);cell.append('(');node('span',String(pair[0]),cell).className='your-payoff';cell.append(', '+pair[1]+')')})});
   node('p','Each cell shows (your points, their points). Choose your action below.',field).className='payoff-help';
   if(p.feedback_disclosure)node('p','After both players choose, you’ll see both choices and both payoffs.',field).className='payoff-help';
-  const details=node('details',undefined,field);details.className='original-question';node('summary','Full instructions and previous feedback',details);node('p',q.question_text,details);
+  const details=node('details',undefined,field);details.className='original-question';node('summary','Full instructions',details);node('p',questionText(q),details);
 }
 async function api(path,options={}){
   const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-EDSL-Submit':'1'}});
@@ -95,6 +122,7 @@ async function api(path,options={}){
 function render(data){
   document.querySelector('#title').textContent=data.title;
   document.querySelector('#identity').textContent='Participant: '+data.participant;
+  renderProgress(data.game_progress);
   const item=data.items[0];
   if(data.server_time)serverOffset=Date.parse(data.server_time)-Date.now();
   releasing=!item&&data.status==='running'&&!!data.next_release_at;
@@ -126,6 +154,7 @@ function render(data){
     node('div',item.observation.text,panel).id='observation-text';
     observationId=item.observation.id;
   }
+  if(!data.game_progress&&item.participant_history?.length)renderRecall(item.participant_history);
   const form=node('form',undefined,content),readers={};
   // A single Continue option is an acknowledgement, still submitted only
   // after an explicit click through the ordinary durable answer endpoint.
@@ -137,11 +166,11 @@ function render(data){
   }
   for(const q of item.questions){
     if(ack){if(item.matrix_feedback)outcomeFeedback(item.matrix_feedback,form);else acknowledgement(q,form);readers[q.question_name]=()=>q.question_options[0];continue;}
-    const field=node('fieldset',undefined,form);if(q.payoff_table)payoffTable(q,field);else node('legend',q.question_text,field);
+    const field=node('fieldset',undefined,form);if(q.payoff_table)payoffTable(q,field);else node('legend',questionText(q),field);
     const id='answer-'+q.question_name;
     if(q.question_type==='numerical'||q.question_type==='free_text'){
       const input=node(q.question_type==='numerical'?'input':'textarea',undefined,field);
-      input.id=id;input.name=q.question_name;input.required=true;input.setAttribute('aria-label',q.question_text);
+      input.id=id;input.name=q.question_name;input.required=true;input.setAttribute('aria-label',questionText(q));
       if(q.question_type==='numerical'){
         input.type='number';input.step='any';
         if(q.min_value!=null)input.min=q.min_value;if(q.max_value!=null)input.max=q.max_value;
