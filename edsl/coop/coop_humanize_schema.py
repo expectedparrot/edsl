@@ -1330,6 +1330,17 @@ class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the random question type (none).
+
+    Like compute, a random question is answered by the server (a draw between 0
+    and 1, no LLM) and never reaches a page, so it has no per-question options and
+    no ``submitting_indicator``.
+    """
+
+    pass
+
+
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
@@ -1412,6 +1423,7 @@ HumanizeQuestionSchema = Union[
     MultipleChoiceWithOtherHumanizeSchema,
     NumericalHumanizeSchema,
     NumericalRangeHumanizeSchema,
+    RandomHumanizeSchema,
     RankHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
@@ -1457,6 +1469,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
     "numerical_range": NumericalRangeHumanizeSchema,
+    "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
