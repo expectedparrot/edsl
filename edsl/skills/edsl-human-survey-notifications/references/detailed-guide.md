@@ -199,7 +199,7 @@ callback = handler.create_owner_response_callback(name="New response notificatio
 print(callback["callback_uuid"])
 ```
 
-For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent --when submission`. Choose `first_save` to trigger on the first matching saved answer before completion. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent", when="submission")`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
+For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 
 ### Send a transcript after each submission
 

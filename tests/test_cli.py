@@ -7497,8 +7497,14 @@ class TestHumanizeCli:
             result = CliRunner().invoke(cli_module.app, command)
             assert result.exit_code == 0, result.output
 
-    @pytest.mark.parametrize("when", ["first_save", "submission"])
-    def test_humanize_answer_callback(self, when, monkeypatch):
+    @pytest.mark.parametrize(
+        "type_args,callback_type",
+        [
+            ([], "human_survey.answer_matched"),
+            (["--type", "human_survey.response_submitted"], "human_survey.response_submitted"),
+        ],
+    )
+    def test_humanize_answer_callback(self, type_args, callback_type, monkeypatch):
         from edsl.coop import Coop
 
         requests = []
@@ -7513,13 +7519,13 @@ class TestHumanizeCli:
         monkeypatch.setattr(Coop, "_send_server_request", send)
         monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
         args = ["humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
-                "--question", "priority", "--equals", "urgent", "--when", when]
+                "--question", "priority", "--equals", "urgent", *type_args]
         result = CliRunner().invoke(cli_module.app, args)
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["data"]["callback_uuid"] == "callback-id"
-        assert requests[0]["callback_type"] == "human_survey.answer_matched"
+        assert requests[0]["callback_type"] == callback_type
         assert requests[0]["answer_condition"] == {
-            "question_name": "priority", "operator": "equals", "value": "urgent", "when": when,
+            "question_name": "priority", "operator": "equals", "value": "urgent",
         }
         assert requests[0]["routes"][0]["subtype"] == "owner"
         webhook = {"channel": "webhook", "subtype": "owner", "url": "https://alerts.example.org/triage"}
@@ -7533,6 +7539,12 @@ class TestHumanizeCli:
         assert [route["channel"] for route in requests[-1]["routes"]] == ["email", "webhook"]
         invalid = CliRunner().invoke(cli_module.app, args + ["--contains", "urgent"])
         assert invalid.exit_code == 2
+        wrong_type = CliRunner().invoke(cli_module.app, [
+            "humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+            "--type", "human_survey_respondent.completed",
+            "--question", "priority", "--equals", "urgent",
+        ])
+        assert wrong_type.exit_code == 2
         assert len(requests) == 3
 
     def test_humanize_callback_commands(self, tmp_path, monkeypatch):

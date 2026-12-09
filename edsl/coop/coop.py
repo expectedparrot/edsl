@@ -3673,8 +3673,10 @@ class Coop(CoopFunctionsMixin):
         """
         Create an event-triggered callback for a human survey.
 
-        For human_survey.answer_matched, supply an answer_condition. The default
-        route emails the survey owner, including for anonymous responses.
+        human_survey.answer_matched requires an answer_condition, and
+        human_survey.response_submitted accepts one (checked against the final
+        answers). With a condition, the default route emails the survey owner,
+        including for anonymous responses.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
@@ -3683,8 +3685,15 @@ class Coop(CoopFunctionsMixin):
         from .coop_humanize_notifications import AnswerCondition, serialize_routes
 
         payload: Dict[str, Any] = {"name": name, "callback_type": callback_type}
-        if (callback_type == "human_survey.answer_matched") != (answer_condition is not None):
-            raise ValueError("human_survey.answer_matched requires an answer_condition. Other callback types do not accept one.")
+        if callback_type == "human_survey.answer_matched" and answer_condition is None:
+            raise ValueError("human_survey.answer_matched requires an answer_condition.")
+        if answer_condition is not None and callback_type not in (
+            "human_survey.answer_matched", "human_survey.response_submitted"
+        ):
+            raise ValueError(
+                "answer_condition is only supported for human_survey.answer_matched "
+                "and human_survey.response_submitted."
+            )
         if answer_condition is not None:
             payload["answer_condition"] = AnswerCondition.model_validate(answer_condition).model_dump()
         if routes is not None:

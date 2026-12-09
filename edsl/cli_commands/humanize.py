@@ -2860,13 +2860,12 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
-    @click.option("--type", "callback_type", help="Callback event type. Inferred for answer conditions.")
+    @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
     @click.option("--callback-url", "--webhook-url", multiple=True, help="POST matching events to this HTTPS URL. Repeat for multiple destinations.")
     @click.option("--question", help="Question name for an answer callback.")
     @click.option("--equals", help="Match this exact answer.")
     @click.option("--contains", help="Match a list answer containing this exact member.")
     @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
-    @click.option("--when", type=click.Choice(["first_save", "submission"]), help="When to check the answer.")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
     @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
@@ -2878,7 +2877,7 @@ def register(humanize: click.Group) -> None:
         human_survey_uuid,
         name,
         callback_type,
-        callback_url, question, equals, contains, json_value, when,
+        callback_url, question, equals, contains, json_value,
         routes_path,
         max_fires,
         owner_email_template,
@@ -2892,20 +2891,22 @@ def register(humanize: click.Group) -> None:
             from edsl.coop import Coop
 
             condition_options = {}
-            match_requested = any(option is not None for option in (question, equals, contains, when))
+            match_requested = any(option is not None for option in (question, equals, contains))
             if match_requested or json_value or callback_type == "human_survey.answer_matched":
-                if callback_type not in (None, "human_survey.answer_matched"):
-                    _humanize_usage_error("Answer conditions require --type human_survey.answer_matched.")
-                if not question or not when or (equals is None) == (contains is None):
-                    _humanize_usage_error("Supply --question, --when, and exactly one of --equals or --contains.")
+                if callback_type not in (None, "human_survey.answer_matched", "human_survey.response_submitted"):
+                    _humanize_usage_error(
+                        "Answer conditions require --type human_survey.answer_matched "
+                        "or human_survey.response_submitted."
+                    )
+                if not question or (equals is None) == (contains is None):
+                    _humanize_usage_error("Supply --question and exactly one of --equals or --contains.")
                 from edsl.coop.coop_humanize_notifications import AnswerCondition
 
-                callback_type = "human_survey.answer_matched"
+                callback_type = callback_type or "human_survey.answer_matched"
                 raw = equals if equals is not None else contains
                 try:
                     condition = AnswerCondition(
                         question_name=question,
-                        when=when,
                         operator="equals" if equals is not None else "contains",
                         value=json.loads(raw) if json_value else raw,
                     )

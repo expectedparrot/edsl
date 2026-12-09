@@ -251,35 +251,46 @@ print(callback["callback_uuid"])
 
 ### Email the owner when an answer matches
 
-For a question named `priority`, this command emails the survey owner when the final answer is exactly `urgent`:
+For a question named `priority`, this command emails the survey owner the first time a respondent gives the answer `urgent`:
 
 ```bash
 ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
-  --question priority --equals urgent --when submission
+  --question priority --equals urgent
 ```
 
-Choose the timing for each callback:
+This creates a `human_survey.answer_matched` callback. It fires once per response, the first time an answer to the question matches. Later changes don't repeat or retract it, and the respondent doesn't need to finish the survey. An answer counts once the respondent continues past the page. With interaction recording enabled, a valid answer the respondent has entered but not yet submitted also counts.
 
-- `submission` checks the answers when the respondent finishes the survey. Changing `urgent` to `routine` before submitting prevents the alert.
-- `first_save` triggers on the first matching answer saved to the server, including a valid saved form draft when interaction recording is enabled. A saved page answer also qualifies. The respondent can leave the survey unfinished.
+To check the final answer instead, add a condition to a submission callback. It fires when the respondent finishes the survey, only if their final answer matches, so changing `urgent` to `routine` before submitting prevents the alert:
 
-Each callback fires at most once per response, including anonymous responses. Survey previews do not send alerts. The notification worker picks up queued alerts on its regular poll. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Urgent at submission" \
+  --type human_survey.response_submitted --question priority --equals urgent
+```
 
-In Python, the equivalent callback is:
+Every response whose final answer matches has also matched along the way, so an `answer_matched` callback and a submission callback with the same condition both fire for it. If you want one alert, create one callback.
+
+Each callback applies to anonymous responses too. Survey previews do not send alerts. Alerts for `answer_matched` can take up to about a minute to arrive. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
+
+In Python, the equivalent callbacks are:
 
 ```python
-handler.create_answer_callback(
-    name="Urgent response", question_name="priority", value="urgent", when="submission"
+from edsl.coop.coop_humanize_notifications import AnswerCondition
+
+handler.create_answer_callback(name="Urgent response", question_name="priority", value="urgent")
+handler.create_callback(
+    name="Urgent at submission",
+    callback_type="human_survey.response_submitted",
+    answer_condition=AnswerCondition(question_name="priority", value="urgent"),
 )
 ```
 
 ### POST a callback to your URL
 
-Supply a public HTTPS endpoint to receive a JSON event. This example sends the event when the final answer to `priority` equals `urgent`.
+Supply a public HTTPS endpoint to receive a JSON event. This example sends the event the first time a respondent answers `urgent` to `priority`.
 
 ```bash
 ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
-  --question priority --equals urgent --when submission \
+  --question priority --equals urgent \
   --callback-url "$CALLBACK_URL"
 ```
 
@@ -297,12 +308,11 @@ An answer match sends a body like this:
   "response_uuid": "a4c1103f-2678-4ab3-89ca-1c942d22c71a",
   "question_name": "priority",
   "operator": "equals",
-  "matched_value": "urgent",
-  "when": "submission"
+  "matched_value": "urgent"
 }
 ```
 
-The `text` field contains the callback name. For a list membership condition, `matched_value` is the matching member. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Coopr connects directly to the public HTTPS endpoint and treats redirects as failed deliveries.
+The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
 
 ### Send a transcript after each submission
 

@@ -37,11 +37,10 @@ NotificationTemplateName = Literal[
 
 
 class AnswerCondition(BaseModel):
-    """Match a scalar answer, or a member of a list answer, at the chosen time."""
+    """Match a scalar answer, or a member of a list answer, to one question."""
 
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     question_name: str = Field(min_length=1)
-    when: Literal["first_save", "submission"]
     operator: Literal["equals", "contains"] = "equals"
     value: str | int | float | bool
 
@@ -698,9 +697,11 @@ class HumanSurveyNotificationHandler:
         - ``"human_survey_respondent.response_submitted"`` — fires each time a
           respondent submits a response.
         - ``"human_survey.response_submitted"`` — fires on any submission,
-          including anonymous responses.
-        - ``"human_survey.answer_matched"`` — fires once per response when
-          the supplied answer condition matches.
+          including anonymous responses. With an ``answer_condition``, fires
+          only when the submitted final answer matches.
+        - ``"human_survey.answer_matched"`` — fires once per response, the
+          first time an answer to the question matches ``answer_condition``
+          (required). Later changes don't repeat or retract it.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
@@ -723,20 +724,23 @@ class HumanSurveyNotificationHandler:
         question_name: str,
         value: str | int | float | bool,
         *,
-        when: Literal["first_save", "submission"],
         operator: Literal["equals", "contains"] = "equals",
         callback_url: str | None = None,
         routes: Optional[List[CallbackRouteConfig]] = None,
         max_fires: Optional[int] = None,
     ) -> dict:
-        """Notify the supplied destinations once per match. Defaults to owner email."""
+        """Notify once per response, the first time an answer matches. Defaults to owner email.
+
+        To check the final answer at submission instead, use ``create_callback``
+        with ``"human_survey.response_submitted"`` and an ``answer_condition``.
+        """
         return self.create_callback(
             name=name,
             callback_type="human_survey.answer_matched",
             callback_url=callback_url,
             routes=routes,
             answer_condition=AnswerCondition(
-                question_name=question_name, value=value, when=when, operator=operator,
+                question_name=question_name, value=value, operator=operator,
             ),
             max_fires=max_fires,
         )
