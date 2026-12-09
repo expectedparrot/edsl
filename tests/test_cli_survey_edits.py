@@ -1,6 +1,7 @@
 """Edit real local packages through the same commands a coding agent runs."""
 
 import json
+import pytest
 
 from click.testing import CliRunner
 
@@ -506,6 +507,170 @@ def test_rename_preserves_jinja_test_names(tmp_path):
         Template(edited.get("detail").question_text).render(response={"answer": "OK"})
         == "OKTrue"
     )
+
+
+def test_rename_one_choice_preserves_independent_routes_and_pins(tmp_path):
+    source = tmp_path / "pickup.ep"
+    out = tmp_path / "spring.ep"
+    survey = Survey([
+        QuestionMultipleChoice(question_name=n, question_text=n,
+                               question_options=["Counter", "Locker", "Porch"])
+        for n in ("pickup", "returns", "follow")
+    ], questions_to_randomize=["pickup", "returns"],
+       options_to_pin={"pickup": ["Counter"], "returns": ["Locker"]})
+    survey.add_skip_rule("follow", "{{ pickup.answer }} in ['Café', 'Counter'] and {{ returns.answer }} != 'Counter'")
+    survey.git.save(source, sync_coop=False)
+    original = source.read_bytes()
+    receipt = invoke("surveys", "rename-option", source, "pickup", "Counter", "Staffed desk", "-o", out)
+    change = receipt["data"]["option_rename"]
+    assert change["updated_pin"] and len(change["updated_rules"]) == 1
+    rule = change["updated_rules"][0]
+    assert rule["expression"] == "{{ pickup.answer }} in ['Café', 'Staffed desk'] and {{ returns.answer }} != 'Counter'"
+    reopened = Survey.git.load(out, sync_coop=False)
+    assert reopened.options_to_pin == {"pickup": ["Staffed desk"], "returns": ["Locker"]}
+    assert reopened.questions_to_randomize == ["pickup", "returns"]
+    assert reopened.get("pickup").question_options == ["Staffed desk", "Locker", "Porch"]
+    assert reopened.get("returns").question_options == ["Counter", "Locker", "Porch"]
+    assert source.read_bytes() == original
+
+    previous = out.read_bytes()
+    error = invoke("surveys", "rename-option", source, "pickup", "Counter", "Porch",
+                   "-o", out, success=False)["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert out.read_bytes() == previous
+
+
+def test_rename_checkbox_membership_and_shared_chained_literal():
+    from edsl import QuestionCheckBox
+    from edsl.cli_commands.survey_edits import rename_option
+    import pytest
+
+    survey = Survey([
+        QuestionCheckBox(question_name="uses", question_text="Uses?", question_options=["Bus", "Bike"]),
+        QuestionFreeText(question_name="why", question_text="Why?"),
+    ], questions_to_randomize=["uses"], options_to_pin={"uses": ["Bus"]})
+    survey.add_skip_rule("why", "'Bus' not in {{ uses.answer }}")
+    revised, receipt = rename_option(survey, "uses", "Bus", "City bus")
+    assert receipt["updated_rules"][0]["expression"] == "'City bus' not in {{ uses.answer }}"
+    assert revised.options_to_pin["uses"] == ["City bus"]
+    assert survey.options_to_pin["uses"] == ["Bus"]
+
+    from edsl.cli_commands.routing_labels import rename_rule_label
+    with pytest.raises(ValueError, match="shared literal"):
+        rename_rule_label("{{ a.answer }} == 'Old' == {{ b.answer }}", "a", "multiple_choice", "Old", "New")
+
+
+def test_rename_option_handles_quoted_piping_but_leaves_computed_rules_for_review():
+    from edsl.cli_commands.survey_edits import rename_option
+
+    survey = Survey([
+        QuestionMultipleChoice(question_name="gate", question_text="Which?", question_options=["Counter", "Locker"]),
+        QuestionFreeText(question_name="one", question_text="First"),
+        QuestionFreeText(question_name="two", question_text="Second"),
+    ])
+    survey.add_skip_rule("one", "\"{{ gate.answer }}\" == 'Counter'")
+    computed = "{{ gate.answer }}.strip() == 'Counter'"
+    survey.add_skip_rule("two", computed)
+    _, receipt = rename_option(survey, "gate", "Counter", "Staffed desk")
+    assert receipt["updated_rules"][0]["expression"] == '\"{{ gate.answer }}\" == \'Staffed desk\''
+    assert [(r["question"], r["expression"]) for r in receipt["rules_to_review"]] == [("two", computed)]
+
+
+def test_rename_option_updates_conditions_without_rewriting_approved_copy(tmp_path):
+    from edsl import Instruction
+    from edsl.cli_commands.humanize_interviews import describe_survey_context
+
+    def choice(name):
+        return QuestionMultipleChoice(question_name=name, question_text=name, question_options=["Counter", "Locker"])
+
+    text = "{% if pickup['answer'] == 'Counter' %}Find Counter 4.{% else %}Use the locker.{% endif %}"
+    option = "{{ 'Get a slip' if pickup.answer in ['Counter', 'Lobby'] else 'Use the app' }}"
+    other = "{{ 'Counter' if returns.answer == 'Counter' else 'By post' }}"
+    survey = Survey([
+        choice("pickup"), choice("returns"),
+        Instruction(name="sign", text="{% if pickup.answer == 'Counter' %}Read the Counter 4 sign.{% endif %}"),
+        QuestionFreeText(question_name="signage", question_text=text),
+        QuestionMultipleChoice(question_name="method", question_text=other, question_options=[option, "Other"]),
+    ])
+    source, out = tmp_path / "old.ep", tmp_path / "new.ep"
+    survey.git.save(source, sync_coop=False)
+    receipt = invoke("surveys", "rename-option", source, "pickup", "Counter", "Desk", "-o", out)
+    change = receipt["data"]["option_rename"]
+    assert not change["wording_to_review"] and not receipt["warnings"]
+    assert {(f["item"], f["field"], f["line"]) for f in change["updated_wording"]} == {
+        ("sign", "text", 1),
+        ("signage", "question_text", 1),
+        ("method", "question_options[0]", 1),
+    }
+    stored = Survey.git.load(out, sync_coop=False)
+    assert stored["signage"].question_text == text.replace("== 'Counter'", "== 'Desk'")
+    assert stored.memory_plan.to_dict()["survey_question_texts"][2] == stored["signage"].question_text
+    assert stored["method"].question_text == other
+    wording, _ = describe_survey_context(stored, {}, {"pickup":"Desk", "returns":"Counter"})
+    assert wording["rendered_question_texts"]["signage"] == "Find Counter 4."
+
+
+def test_rename_option_wording_updates_simple_alias_and_warns_on_transformed_answers():
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    direct = {"question_name": "when", "question_text": "{% set picks = channels.answer %}{% if 'Call' in picks %}Call 4{% endif %}"}
+    independent = {**direct, "question_name":"other", "question_text":direct["question_text"].replace("channels.answer", "reminder.answer")}
+    transformed = {"question_name": "custom", "question_text": "{{ 'Call' in channels.answer|list }}"}
+    changes, pending = rename_option_wording([direct, independent, transformed], "channels", "Call", "Phone", checkbox=True)
+    assert changes == [{"item":"when", "field":"question_text", "line":1}]
+    assert pending == [{"item":"custom", "field":"question_text", "line":1, "reason":"answer_label_comparison"}]
+    assert "'Phone' in picks" in direct["question_text"] and "Call 4" in direct["question_text"]
+    assert "'Call' in picks" in independent["question_text"]
+
+
+def test_option_wording_preserves_literals_whitespace_and_local_bindings():
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    examples = [
+        ("quote", """{{ 'Counter' if x.answer == "Counter" else 'Counter' }}\n""", True),
+        ("same_line", """{{ x.answer == 'Counter' }} {{ y.answer == 'Counter' }}""", True),
+        ("markup", "{% raw %}{{ x.answer == 'Counter' }}{% endraw %}", False),
+        ("shadow", "{% for x in items %}{{ x.answer == 'Counter' }}{% endfor %}", False),
+        ("alias_shadow", "{% set a = x.answer %}{% for a in items %}{{ a == 'Counter' }}{% endfor %}", False),
+        ("chain", "{{ x.answer == 'Counter' == y.answer }}", False),
+        ("quoted", "{{ x.answer == 'Counter' }}", True),
+        ("broken", "{% if x.answer == 'Counter' %}", False),
+    ]
+    items = [{"question_name": name, "question_text": text} for name, text, _ in examples]
+    changes, pending = rename_option_wording(items, "x", "Counter", "Rae's café", checkbox=False)
+    assert {c["item"] for c in changes} == {name for name, _, must_change in examples if must_change}
+    assert {w["item"] for w in pending} >= {"shadow", "chain", "broken", "alias_shadow"}
+    for item, (_, original, must_change) in zip(items, examples):
+        if not must_change:
+            assert item["question_text"] == original
+    assert items[0]["question_text"].count("'Counter'") == 2 and items[0]["question_text"].endswith("\n")
+    assert "y.answer == 'Counter'" in items[1]["question_text"]
+
+
+@pytest.mark.parametrize("operand", ["picks|list", "picks[:2]", "picks.copy()"])
+def test_rename_option_warns_for_transformed_aliases(operand):
+    from edsl.cli_commands.option_wording import rename_option_wording
+
+    text = "{% set picks = channels.answer %}{{ 'Call' in " + operand + " }}"
+    item = {"question_name": "followup", "question_text": text}
+    changes, pending = rename_option_wording([item], "channels", "Call", "Phone", checkbox=True)
+    assert not changes and item["question_text"] == text
+    assert pending == [{"item": "followup", "field": "question_text", "line": 1,
+                        "reason": "possible_alias_comparison"}]
+
+
+def test_rename_option_warns_for_escaped_old_label_in_computed_rule():
+    from edsl.cli_commands.survey_edits import rename_option
+
+    old = "C:" + chr(92) + "Desk"
+    survey = Survey([
+        QuestionMultipleChoice(question_name="pickup", question_text="Where?", question_options=[old, "Other"]),
+        QuestionFreeText(question_name="followup", question_text="Why?"),
+    ])
+    expression = "{{ pickup.answer }}.strip() == " + repr(old)
+    survey.add_skip_rule("followup", expression)
+    _, receipt = rename_option(survey, "pickup", old, "Desk")
+    assert [entry["expression"] for entry in receipt["rules_to_review"]] == [expression]
 
 
 def test_bulk_rename_preserves_directional_references_and_original(tmp_path):
