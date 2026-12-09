@@ -177,7 +177,45 @@ class AnthropicService(InferenceServiceABC):
             }
 
             def __init__(self, *args, **kwargs):
+                budget_policy = kwargs.pop("thinking_budget_policy", None)
+                if budget_policy not in (None, "exact"):
+                    raise ValueError("Unsupported Anthropic thinking_budget_policy")
+                # Older serialized models recorded an unadjusted manual budget
+                # and clamped it only at request time. Their original explicit
+                # versus default provenance is unavailable; retain that behavior.
+                legacy_saved_model = (
+                    "model" in kwargs
+                    and "parameters" in kwargs
+                    and budget_policy is None
+                )
                 super().__init__(*args, **kwargs)
+                # Adapt only the default manual-thinking budget. Explicit user
+                # settings go to Anthropic unchanged, including invalid ones.
+                supplied = kwargs.get("parameters", kwargs)
+                if (
+                    ("thinking" not in supplied or legacy_saved_model)
+                    and isinstance(self.thinking, dict)
+                    and self.thinking.get("type") == "enabled"
+                    and self.thinking.get("budget_tokens", 0) >= self.max_tokens
+                ):
+                    safe_budget = self.max_tokens - 1
+                    self.thinking = (
+                        {**self.thinking, "budget_tokens": safe_budget}
+                        if safe_budget >= 1024
+                        else None
+                    )
+                    self.parameters = {**self.parameters, "thinking": self.thinking}
+
+            def to_dict(self, add_edsl_version=True):
+                data = super().to_dict(add_edsl_version=add_edsl_version)
+                if (
+                    isinstance(self.thinking, dict)
+                    and self.thinking.get("type") == "enabled"
+                ):
+                    # Outside provider parameters and response cache identity.
+                    # New explicit budgets remain exact after a round trip.
+                    data["thinking_budget_policy"] = "exact"
+                return data
 
             @report_errors_async
             async def async_execute_model_call(
@@ -264,10 +302,6 @@ class AnthropicService(InferenceServiceABC):
                                     "text": f"[Unsupported file '{filename}' of type '{file_entry.mime_type}'. File content cannot be processed.]",
                                 }
                             )
-                client = load_sdk("anthropic", cls._inference_service_).AsyncAnthropic(
-                    api_key=self.api_token
-                )
-
                 create_kwargs = dict(
                     model=model_name,
                     max_tokens=self.max_tokens,
@@ -280,16 +314,6 @@ class AnthropicService(InferenceServiceABC):
                         model_name, self.temperature
                     )
                 request_thinking = self.thinking
-                if (
-                    isinstance(request_thinking, dict)
-                    and request_thinking.get("type") == "enabled"
-                    and request_thinking.get("budget_tokens", 0) >= self.max_tokens
-                ):
-                    safe_budget = self.max_tokens - 1
-                    if safe_budget >= 1024:
-                        request_thinking = {**request_thinking, "budget_tokens": safe_budget}
-                    else:
-                        request_thinking = None
                 if request_thinking is not None:
                     create_kwargs["thinking"] = request_thinking
                     if (
@@ -308,7 +332,28 @@ class AnthropicService(InferenceServiceABC):
                 if tool_choice is not None:
                     create_kwargs["tool_choice"] = tool_choice
 
-                response = await client.messages.create(**create_kwargs)
+                # Stream every request: the SDK's nonstreaming allowance depends
+                # on model and token budget. Return only the complete Message,
+                # preserving thinking/signatures, tools, usage and stop metadata.
+                async with load_sdk("anthropic", cls._inference_service_).AsyncAnthropic(
+                    api_key=self.api_token, timeout=self._compute_timeout(files_list)
+                ) as client:
+                    async with client.messages.stream(**create_kwargs) as stream:
+                        completed = False
+                        async for event in stream:
+                            if event.type == "message_stop":
+                                completed = True
+                        if not completed:
+                            from ...language_models.exceptions import (
+                                LanguageModelBadResponseError,
+                            )
+
+                            raise LanguageModelBadResponseError(
+                                "Anthropic stream ended before message_stop; "
+                                "the partial response was not cached. Retrying "
+                                "may incur additional provider charges."
+                            )
+                        response = await stream.get_final_message()
                 # Server tool responses can include datetime metadata (for example,
                 # code-execution container expiry). Cache and Results payloads must
                 # remain JSON serializable, so normalize SDK values at the boundary.
