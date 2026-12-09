@@ -11,6 +11,7 @@ CallbackType = Literal[
     "human_survey_respondent.completed",
     "human_survey_respondent.response_submitted",
     "human_survey.response_submitted",
+    "human_survey.answer_matched",
 ]
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, TypeAdapter
@@ -25,13 +26,24 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 RespondentTemplateName = Literal["respondent_invitation", "respondent_transcript"]
-OwnerTemplateName = Literal["owner_response_received", "owner_transcript"]
+OwnerTemplateName = Literal["owner_response_received", "owner_transcript", "owner_answer_matched"]
 NotificationTemplateName = Literal[
     "respondent_invitation",
     "respondent_transcript",
     "owner_response_received",
     "owner_transcript",
+    "owner_answer_matched",
 ]
+
+
+class AnswerCondition(BaseModel):
+    """Match a scalar answer, or a member of a list answer, at the chosen time."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    question_name: str = Field(min_length=1)
+    when: Literal["first_save", "submission"]
+    operator: Literal["equals", "contains"] = "equals"
+    value: str | int | float | bool
 
 
 class InlineDeliveryTemplate(BaseModel):
@@ -191,13 +203,25 @@ RouteConfig = Annotated[
 ]
 
 
-def serialize_routes(routes: List) -> list[dict]:
+class WebhookRouteConfig(BaseModel):
+    """Send the callback event to this HTTPS endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+    channel: Literal["webhook"] = "webhook"
+    subtype: Literal["owner"] = "owner"
+    url: str = Field(min_length=1, max_length=8192, repr=False)
+
+
+CallbackRouteConfig = Union[RouteConfig, WebhookRouteConfig]
+
+
+def serialize_routes(routes: List, *, callback: bool = False) -> list[dict]:
     """Serialize route configs to JSON-compatible dicts for Coop API requests.
 
     Each item may be a ``RouteConfig`` model instance or a dict matching the
     server's route schema.  Values are validated before serialization.
     """
-    adapter = TypeAdapter(List[RouteConfig])
+    adapter = TypeAdapter(List[CallbackRouteConfig] if callback else List[RouteConfig])
     validated = adapter.validate_python(routes)
     return [route.model_dump(mode="json", exclude_none=True) for route in validated]
 
@@ -659,8 +683,11 @@ class HumanSurveyNotificationHandler:
         self,
         name: str,
         callback_type: CallbackType,
-        routes: Optional[List[RouteConfig]] = None,
+        routes: Optional[List[CallbackRouteConfig]] = None,
         max_fires: Optional[int] = None,
+        answer_condition: AnswerCondition | None = None,
+        *,
+        callback_url: str | None = None,
     ) -> dict:
         """Create an event-triggered callback for this human survey.
 
@@ -672,16 +699,45 @@ class HumanSurveyNotificationHandler:
           respondent submits a response.
         - ``"human_survey.response_submitted"`` — fires on any submission,
           including anonymous responses.
+        - ``"human_survey.answer_matched"`` — fires once per response when
+          the supplied answer condition matches.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
+        if callback_url is not None:
+            routes = [*(routes or []), WebhookRouteConfig(url=callback_url)]
         return self._coop.create_human_survey_callback(
             human_survey_uuid=self.human_survey_uuid,
             name=name,
             callback_type=callback_type,
             routes=routes,
+            max_fires=max_fires,
+            answer_condition=answer_condition,
+        )
+
+    def create_answer_callback(
+        self,
+        name: str,
+        question_name: str,
+        value: str | int | float | bool,
+        *,
+        when: Literal["first_save", "submission"],
+        operator: Literal["equals", "contains"] = "equals",
+        callback_url: str | None = None,
+        routes: Optional[List[CallbackRouteConfig]] = None,
+        max_fires: Optional[int] = None,
+    ) -> dict:
+        """Notify the supplied destinations once per match. Defaults to owner email."""
+        return self.create_callback(
+            name=name,
+            callback_type="human_survey.answer_matched",
+            callback_url=callback_url,
+            routes=routes,
+            answer_condition=AnswerCondition(
+                question_name=question_name, value=value, when=when, operator=operator,
+            ),
             max_fires=max_fires,
         )
 
@@ -796,7 +852,7 @@ class HumanSurveyNotificationHandler:
     def add_callback_route(
         self,
         callback_uuid: Union[str, UUID],
-        route_config: RouteConfig,
+        route_config: CallbackRouteConfig,
     ) -> dict:
         """Add a new route to an existing callback.
 

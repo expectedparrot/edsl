@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from ..surveys import Survey
     from ..results import Results
     from ..tasks import TaskHistory
+    from .coop_humanize_notifications import AnswerCondition
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
@@ -3667,22 +3668,27 @@ class Coop(CoopFunctionsMixin):
         callback_type: str,
         routes: Optional[List] = None,
         max_fires: Optional[int] = None,
+        answer_condition: Optional[Union[dict, "AnswerCondition"]] = None,
     ) -> dict:
         """
         Create an event-triggered callback for a human survey.
 
-        Only ``"human_survey_respondent.completed"`` is supported.
-        The survey must have an agent list with an email delivery channel configured.
+        For human_survey.answer_matched, supply an answer_condition. The default
+        route emails the survey owner, including for anonymous responses.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
-        from .coop_humanize_notifications import serialize_routes
+        from .coop_humanize_notifications import AnswerCondition, serialize_routes
 
         payload: Dict[str, Any] = {"name": name, "callback_type": callback_type}
+        if (callback_type == "human_survey.answer_matched") != (answer_condition is not None):
+            raise ValueError("human_survey.answer_matched requires an answer_condition. Other callback types do not accept one.")
+        if answer_condition is not None:
+            payload["answer_condition"] = AnswerCondition.model_validate(answer_condition).model_dump()
         if routes is not None:
-            payload["routes"] = serialize_routes(routes)
+            payload["routes"] = serialize_routes(routes, callback=True)
         if max_fires is not None:
             payload["max_fires"] = max_fires
         response = self._send_server_request(
