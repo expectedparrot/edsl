@@ -7528,7 +7528,7 @@ class TestHumanizeCli:
             "question_name": "priority", "operator": "equals", "value": "urgent",
         }
         assert requests[0]["routes"][0]["subtype"] == "owner"
-        webhook = {"channel": "webhook", "subtype": "owner", "url": "https://alerts.example.org/triage"}
+        webhook = {"channel": "webhook", "subtype": "endpoint", "url": "https://alerts.example.org/triage"}
         result = CliRunner().invoke(cli_module.app, args + ["--callback-url", webhook["url"]])
         assert result.exit_code == 0, result.output
         assert requests[-1]["routes"] == [webhook]

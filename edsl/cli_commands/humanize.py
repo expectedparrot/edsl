@@ -2928,7 +2928,7 @@ def register(humanize: click.Group) -> None:
             )
             if callback_url:
                 routes = list(routes or [])
-                routes.extend({"channel": "webhook", "subtype": "owner", "url": url} for url in callback_url)
+                routes.extend({"channel": "webhook", "subtype": "endpoint", "url": url} for url in callback_url)
 
             output(jsonable(Coop().create_human_survey_callback(
                 human_survey_uuid,
@@ -3038,7 +3038,7 @@ def register(humanize: click.Group) -> None:
             if callback_url is not None:
                 if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
                     _humanize_usage_error("Add one destination at a time with route-add.")
-                route = {"channel": "webhook", "subtype": "owner", "url": callback_url}
+                route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
             else:
                 route = _build_route_input(route_path, owner_email_template, respondent_email_template,
                                            template_file, respondent_filter_path, subject)

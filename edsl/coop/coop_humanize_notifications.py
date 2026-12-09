@@ -207,7 +207,7 @@ class WebhookRouteConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     channel: Literal["webhook"] = "webhook"
-    subtype: Literal["owner"] = "owner"
+    subtype: Literal["endpoint"] = "endpoint"
     url: str = Field(min_length=1, max_length=8192, repr=False)
 
 
