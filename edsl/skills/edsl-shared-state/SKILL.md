@@ -30,7 +30,7 @@ Use the [worked examples](references/examples.md) for a small Machine and a
 survey integration pattern. Fetch it with
 `ep skills show edsl-shared-state --reference references/examples.md`.
 
-The `ep` CLI can validate, inspect, and locally simulate serialized Machine JSON,
+The `ep` CLI can validate, inspect, simulate, and explore serialized Machine JSON,
 then inspect shared-state bindings in saved Results. It does not author a full
 Machine interactively or persist the `state simulate` dry run. See
 [shared-state CLI commands](references/cli.md).

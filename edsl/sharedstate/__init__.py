@@ -1,6 +1,8 @@
 """Declarative, scoped shared state for coordinated surveys."""
 
 from .exceptions import (
+    SharedStateAuthoringError,
+    StateCheckError,
     MachineValidationError,
     UnsupportedCapabilityError,
     CommandRejected,
@@ -93,6 +95,8 @@ from .dsl import (
 from .dsl_runtime import Runtime
 
 __all__ = [
+    "SharedStateAuthoringError",
+    "StateCheckError",
     "seeded_integer",
     "seeded_order",
     "decimal_units",

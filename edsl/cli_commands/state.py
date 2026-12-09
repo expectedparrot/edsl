@@ -36,7 +36,7 @@ def _load_machine(path: str):
 def register(app: click.Group, results: click.Group) -> None:
     @app.group("state")
     def state_group():
-        """Validate, inspect, and simulate serialized shared-state machines."""
+        """Validate, inspect, simulate, and explore shared-state machines."""
 
     @state_group.command("validate")
     @click.option(
@@ -101,6 +101,103 @@ def register(app: click.Group, results: click.Group) -> None:
             }
         )
 
+    @state_group.command("explore")
+    @click.option("--file", "file_path", required=True, help="Serialized Machine JSON.")
+    @click.option(
+        "--cases",
+        required=True,
+        help="JSON array of command calls or explicit close operations to try at every state.",
+    )
+    @click.option(
+        "--invariant", help="Boolean view that must hold in each reached state."
+    )
+    @click.option(
+        "--check-completion",
+        is_flag=True,
+        help="Check whether every reachable state has a path to completion.",
+    )
+    @click.option(
+        "--max-depth", default=12, type=click.IntRange(min=0), show_default=True
+    )
+    @click.option(
+        "--max-states", default=100, type=click.IntRange(min=1), show_default=True
+    )
+    @click.option(
+        "--max-transitions", default=1000, type=click.IntRange(min=1), show_default=True
+    )
+    @click.option(
+        "--diagram",
+        is_flag=True,
+        help="Include a Mermaid lifecycle diagram in the response.",
+    )
+    @click.option(
+        "--project",
+        multiple=True,
+        help="Group diagram nodes by this state JSON pointer. Repeatable.",
+    )
+    def state_explore(
+        file_path,
+        cases,
+        invariant,
+        check_completion,
+        max_depth,
+        max_states,
+        max_transitions,
+        diagram,
+        project,
+    ):
+        """Check reachable states for a finite set of command calls."""
+        from edsl.sharedstate.exploration import explore_machine
+        from edsl.sharedstate.lifecycle import lifecycle_diagram
+
+        machine = _load_machine(file_path)
+        calls = read_json_file(cases)
+        try:
+            report = explore_machine(
+                machine,
+                calls,
+                invariant=invariant,
+                check_completion=check_completion,
+                max_depth=max_depth,
+                max_states=max_states,
+                max_transitions=max_transitions,
+            )
+            if diagram or project:
+                report["diagram"] = lifecycle_diagram(report, project=project)
+            output(report)
+        except Exception as exc:
+            error(
+                "VALIDATION_ERROR",
+                f"Exploration failed: {exc}",
+                exit_code=EXIT_VALIDATION,
+            )
+
+    @state_group.command("playground")
+    @click.option("--file", "file_path", help="Open a serialized Machine JSON file, or - for stdin.")
+    @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port (default: an available port).")
+    @click.option("--open", "open_browser", is_flag=True, help="Open the explorer in the default browser.")
+    def state_playground(file_path, port, open_browser):
+        """Serve the interactive machine explorer on localhost until interrupted."""
+        import sys
+        import webbrowser
+        from edsl.sharedstate.playground import playground_server
+
+        machine = _load_machine(file_path) if file_path else None
+        try:
+            server = playground_server(machine, port=port)
+        except OSError as exc:
+            error("RUN_ERROR", str(exc), exit_code=EXIT_ERROR)
+        with server:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            output({"url": url})
+            sys.stdout.flush()
+            if open_browser:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
     @state_group.command("simulate")
     @click.option(
         "--file", "file_path", required=True, help="Serialized Machine JSON file."
@@ -109,9 +206,17 @@ def register(app: click.Group, results: click.Group) -> None:
         "--transitions",
         required=True,
         type=click.Path(),
-        help="JSON array of {command, inputs} transitions.",
+        help="JSON array of command calls or explicit close operations.",
     )
-    def state_simulate(file_path, transitions):
+    @click.option(
+        "--diagram", is_flag=True, help="Include a Mermaid diagram of this trace."
+    )
+    @click.option(
+        "--project",
+        multiple=True,
+        help="Group diagram nodes by this state JSON pointer. Repeatable.",
+    )
+    def state_simulate(file_path, transitions, diagram, project):
         """Run transitions against a machine locally and return each state/view."""
         machine = _load_machine(file_path)
         transition_data = read_json_file(transitions)
@@ -125,33 +230,24 @@ def register(app: click.Group, results: click.Group) -> None:
             )
 
         from edsl.sharedstate.dsl_runtime import Runtime
+        from edsl.sharedstate.exploration import execute_call, validate_call
 
         runtime = Runtime()
         try:
-            state = runtime.initial_state(machine)
+            initial = state = runtime.initial_state(machine)
+            closed = False
             steps = []
             for index, transition in enumerate(transition_data):
-                if not isinstance(transition, dict) or not isinstance(
-                    transition.get("command"), str
-                ):
+                try:
+                    validate_call(transition)
+                except ValueError as exc:
                     error(
                         "USAGE_ERROR",
-                        f"Transition {index} must contain a command string and inputs object.",
+                        f"Invalid transition {index}: {exc}",
                         exit_code=EXIT_USAGE,
                     )
-                inputs = transition.get("inputs", {})
-                if not isinstance(inputs, dict):
-                    error(
-                        "USAGE_ERROR",
-                        f"Transition {index} inputs must be an object.",
-                        exit_code=EXIT_USAGE,
-                    )
-                result = runtime.execute(
-                    machine,
-                    state,
-                    transition["command"],
-                    inputs,
-                    current=transition.get("current"),
+                result, closed = execute_call(
+                    runtime, machine, state, transition, closed=closed
                 )
                 state = result.state
                 steps.append(
@@ -159,20 +255,29 @@ def register(app: click.Group, results: click.Group) -> None:
                         "index": index,
                         "event": result.event,
                         "state": state,
+                        "closed": closed,
                         "view": runtime.render_view(
-                            machine, state, current=transition.get("current")
+                            machine,
+                            state,
+                            current=transition.get("current"),
+                            closed=closed,
                         ),
                         "complete": runtime.complete(machine, state),
                     }
                 )
-            output(
-                {
-                    "machine": machine.name,
-                    "initial_state": runtime.initial_state(machine),
-                    "steps": steps,
-                    "final_state": state,
-                }
-            )
+            data = {
+                "machine": machine.name,
+                "initial_state": initial,
+                "steps": steps,
+                "final_state": state,
+            }
+            if diagram or project:
+                from edsl.sharedstate.lifecycle import replay_diagram
+
+                data["diagram"] = replay_diagram(
+                    initial, transition_data, steps, project=project
+                )
+            output(data)
         except SystemExit:
             raise
         except Exception as exc:

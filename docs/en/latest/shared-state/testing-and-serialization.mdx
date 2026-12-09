@@ -140,3 +140,175 @@ snapshots with:
 ep results state --file results.ep
 ep results state --file results.ep --binding 0
 ```
+
+## Exploring reachable states
+
+To try a machine interactively in a browser, start the local playground.
+
+```bash
+ep state playground --open
+ep state playground --file machine.json --open
+```
+
+The first command opens the booking example. Run the first example call to hold
+the 9 am slot for A, then select the second call and run it to see why B cannot
+hold the same slot. Select **Start** in the history to try B first. Each step
+shows the changed fields, the participant view and the interpreter's receipt.
+Change **Participant context** and refresh the view to see what another respondent
+can read from the same state.
+
+Choose another example or load the JSON produced by `Machine.to_json()` in the
+browser. The explorer runs commands with the local EDSL interpreter and keeps
+each tab's history in memory. Keep the command running while you explore and
+press Ctrl-C to stop it. Omit `--open` to get the local URL in `data.url`.
+
+Use `ep state explore` to try each command case at every reachable state. The
+case file has the same format as the transition array above. For the poll, the
+two listed votes give four combinations of voters who have voted. Exploration
+tries both orders and repeated votes. Each case may also supply a `current`
+object for a command that reads respondent context.
+
+```bash
+ep state explore --file machine.json --cases transitions.json --diagram
+ep state simulate --file machine.json --transitions transitions.json --diagram
+```
+
+The first diagram covers the declared domain of command calls. The second
+shows one replay in file order. Both return Mermaid `stateDiagram-v2` source
+in `data.diagram`. Add `--project /votes/Amina` to group diagram nodes by
+Amina's vote. Nested map keys can be absent in the initial state. A missing
+key has its own label. Repeat `--project` for multiple fields. Exploration
+always checks the underlying full states.
+
+Read `data.coverage` before interpreting the graph. `exhausted` means every
+supplied case was tried from every reachable state. `truncated` means a limit
+prevented full coverage. The defaults are `--max-depth 12`, `--max-states 100`,
+and `--max-transitions 1000`. `execution_error` means a command, completion
+condition, invariant, or participant view raised an error. The explorer renders
+the view for each retained result state and caller context, including after a
+no-op. Inspect `limits_hit` for bounds reached.
+The search covers the supplied calls on a single machine. Backend finalization
+and the survey scheduler are outside that domain.
+
+To exercise explicit close effects, include `{"operation": "close"}` in the
+case file or replay trace. It takes no command inputs. Each occurrence models
+a fresh explicit close request. In a backend, redelivery with the same
+idempotency key reuses the original outcome. Automatic finalization also has
+its own completion check and once-per-target behavior.
+
+Read the node or replay step's `closed` flag alongside its stored fields.
+A successful close can leave all fields unchanged and still make
+`current("closed")` true in participant views. A rejected close rolls back
+its effects and preserves the previous flag. Machines can accept subsequent
+commands according to their own guards. Diagrams with explicit close cases
+label nodes as open or closed.
+
+`completion_reached` reports whether any retained state satisfied
+`complete_when`. The search continues from such states, as the machine may
+accept further commands. A `stuck` finding identifies an incomplete state
+where every supplied case leaves the state unchanged. For a mechanism designed
+to wait for external input, this can be expected.
+
+To check an invariant, define a Boolean machine view and pass its name with
+`--invariant VIEW`. It is evaluated on initialization and in every discovered
+state with empty participant context. Inspect `data.findings` even on CLI
+success. Each finding includes a shortest `trace` of concrete calls that you
+can save and pass to `ep state simulate --transitions`. An empty trace refers
+to the initial state.
+
+### Can every state still reach completion?
+
+Pass `--check-completion` for machines with a `complete_when` condition.
+On an exhausted graph, the explorer starts at all complete states and follows
+transitions backward. Any state it cannot reach in this backward search has
+lost every path to completion. One branch can lose that ability even when
+`completion_reached` is true and every incomplete state has an outgoing move.
+
+`completion_check` is `passed` when every state has a path, `failed` when
+some state has none, and `inconclusive` when bounds or evaluation errors
+prevent a verdict. A `no_completion_path` finding gives a shortest trace
+into the affected region and the indices of all affected states. A passing
+check establishes that a finishing sequence exists from each state. A caller
+can still choose to repeat other commands indefinitely.
+
+### Require a check when attaching a machine to a survey
+
+A `Machine` can carry a `checks` list. Each entry supplies a finite list of
+concrete calls and accepts the explorer's `invariant`, `check_completion`,
+`max_states`, `max_depth`, and `max_transitions` options. For example, the
+following declaration requires the seat allocation to respect capacity for
+both respondents, including retries and either arrival order.
+
+```python
+from dataclasses import replace
+from edsl import QuestionFreeText, Survey
+from edsl.examples.shared_state.exploration_faults import single_seat
+from edsl.sharedstate import SharedState, SharedStateMap, StateCheckError
+
+machine, cases, _ = single_seat(repaired=False)
+machine = replace(machine, checks=[{"cases": cases, "invariant": "within_capacity"}])
+seat = SharedStateMap(SharedState(seat=machine)).by("study").seat
+q = QuestionFreeText(question_name="request", question_text="Who wants the seat?")
+try:
+    survey = Survey([seat.read(), q, seat.claim(who=q.answer)])
+except StateCheckError as exc:
+    print(exc.status, exc.trace)  # failed, followed by the two claims
+```
+
+Constructing the survey checks each attached target once. Loading a saved survey
+checks it again. A `SharedStateAuthoringError` identifies binding errors such as
+unknown targets, bad literal command inputs, or references to answers unavailable
+at the anchored question. Respondent-dependent values are resolved at execution.
+A `StateCheckError` carries the check location, status, and shortest reproducing
+sequence when available. A truncated search raises the same exception with
+`status == "inconclusive"`. Automatic verification has a total budget of
+10,000 attempted transitions per target per verification. This bounds the
+work a saved declaration can trigger when a survey or schedule is opened.
+A waiting state alone is permitted. Use
+`check_completion=True` to require a finishing path in the declared case domain.
+
+Building or loading an interview schedule with `stop_when` or `finalize_when`
+rejects a missing or literal-false completion condition with `JobsValueError`.
+When the target has declared cases, the schedule also requires a finishing path
+from every reachable state using the combined set of calls. For multiple checks
+the completion search uses the largest declared budget for each limit, counting
+an omitted limit at its default. For machines without
+case declarations, dynamic completion conditions retain their runtime semantics.
+These checks describe the machine under the supplied cases. Actual survey routing,
+participant identities, and interview order can further restrict the calls made.
+
+### Reproduce eight fault injections
+
+```bash
+python -m edsl.examples.shared_state.exploration_faults
+```
+
+The example runs each flawed machine and its repair with the same cases,
+checks, and bounds. All sixteen definitions pass structural validation.
+
+| Machine | Calls that expose the flaw | How it is detected |
+| --- | --- | --- |
+| Single seat | A claims, then B claims | The capacity invariant fails when both claims are recorded. |
+| Payout | Settle the escrow | The conservation invariant finds ten credits missing after settlement. |
+| Voting quorum | A votes, then B votes | Every further vote is a no-op. Two voters cannot meet the required quorum of three. |
+| Manuscript review | Return the submission | Approval is reachable initially. After return, revision and resubmission lead back to each other with no path to approval. |
+| Reviewer dashboard | Allocate the final slot, then refresh as a reviewer | The command succeeds, but the reviewer's view divides by zero. |
+| Publication embargo | Close before approval | A successful close exposes an unreviewed result even though the stored fields stay the same. |
+| Award queue | Send two separate close requests | The second close consumes the alternate after the first close consumes the winner. |
+| Empty settlement | Close before the first claim | Settlement divides by zero. The repair rejects the close and rolls back the provisional settlement flag. |
+
+To try the review case separately, save its flawed definition and command cases.
+
+```python
+import json
+from pathlib import Path
+from edsl.examples.shared_state.exploration_faults import review
+
+machine, cases, _ = review(repaired=False)
+Path("review.json").write_text(machine.to_json())
+Path("cases.json").write_text(json.dumps(cases))
+```
+
+```bash
+ep state explore --file review.json --cases cases.json --check-completion
+```
