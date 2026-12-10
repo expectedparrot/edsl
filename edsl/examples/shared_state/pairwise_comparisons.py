@@ -37,6 +37,15 @@ def build_survey(
         state_id=state_id,
     )
     comparisons = states.by(current.agent.study_id).comparisons
+    survey = questionnaire(comparisons)
+    schedule = InterviewSchedule.grouped_round_robin(
+        "study_id", "turn", stop_when=comparisons.is_complete()
+    )
+    return survey, states, schedule
+
+
+def questionnaire(comparisons):
+    """Bind the questions to the supplied study scope."""
     gate = QuestionCompute(
         question_name="pairwise_gate",
         question_text="{{ 'open' if shared_state.comparisons.accepting else 'closed' }}",
@@ -58,10 +67,7 @@ def build_survey(
         ]
     )
     survey.add_stop_rule(gate, "{{ pairwise_gate.answer }} != 'open'")
-    schedule = InterviewSchedule.grouped_round_robin(
-        "study_id", "turn", stop_when=comparisons.is_complete()
-    )
-    return survey, states, schedule
+    return survey
 
 
 def demo_answer(self, question, scenario):

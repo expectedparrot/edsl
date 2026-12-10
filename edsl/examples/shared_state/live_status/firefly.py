@@ -23,12 +23,22 @@ from . import study_board
 
 
 def build_survey(*, state_id="firefly"):
-    question = QuestionDistribution(
-        "forecast",
+    return forecast_survey(
         "A lantern flashes gold or blue, independently each time, with a fixed chance "
         "of gold. In ten flashes you saw seven gold and three blue. What do you "
         "believe its chance of gold is? Spread your probability across the ten "
         "intervals from 0 to 1. Your curve will appear anonymously on the live chart.",
+        title="Chance of a gold flash",
+        machine_name="FireflyForecast",
+        state_id=state_id,
+    )
+
+
+def forecast_survey(prompt, *, title, machine_name, state_id):
+    """Collect equally weighted probability vectors on ten bins over [0, 1]."""
+    question = QuestionDistribution(
+        "forecast",
+        prompt,
         min_value=0,
         max_value=1,
         bucket_size=0.1,
@@ -52,7 +62,7 @@ def build_survey(*, state_id="firefly"):
     )
     total = reduce("sum", arg("forecast").values())
     machine = Machine(
-        name="FireflyForecast",
+        name=machine_name,
         constants={"bins": bins},
         fields={"forecasts": state_field(StateType.sequence(distribution), [])},
         commands={
@@ -70,7 +80,7 @@ def build_survey(*, state_id="firefly"):
         },
         view={
             "status": dashboard_table(
-                "Chance of a gold flash",
+                title,
                 columns={
                     "left": "From",
                     "right": "To",

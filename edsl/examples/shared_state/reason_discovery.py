@@ -25,6 +25,15 @@ def build_survey(*, state_id=None, seed_reasons=DEFAULT_SEEDS, patience=10):
         SharedState(discovery=build_machine(seed_reasons, patience)), state_id=state_id
     )
     discovery = states.by(current.agent.study_id).discovery
+    survey = questionnaire(discovery)
+    schedule = InterviewSchedule.grouped_round_robin(
+        "study_id", "turn", stop_when=discovery.is_complete()
+    )
+    return survey, states, schedule
+
+
+def questionnaire(discovery):
+    """Bind the questions to the supplied study scope."""
     gate = QuestionCompute(
         question_name="discovery_gate",
         question_text="{{ 'open' if shared_state.discovery.accepting else 'closed' }}",
@@ -54,10 +63,7 @@ def build_survey(*, state_id=None, seed_reasons=DEFAULT_SEEDS, patience=10):
     )
     survey.add_stop_rule(gate, "{{ discovery_gate.answer }} != 'open'")
     survey.add_skip_rule(other, "{{ reason.answer }} != 'Other'")
-    schedule = InterviewSchedule.grouped_round_robin(
-        "study_id", "turn", stop_when=discovery.is_complete()
-    )
-    return survey, states, schedule
+    return survey
 
 
 def demo_answer(self, question, scenario):
