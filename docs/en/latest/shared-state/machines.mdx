@@ -645,7 +645,47 @@ option and a count of complete ballots. Its table divides each sum by the ballot
 count and orders the options by increasing mean position. Until the first ballot,
 each mean is null. Equal means share the same score and are listed alphabetically.
 
-#### Open the standalone ranking page
+#### Reveal live results after submission
+
+Coopr can host a public page for a deployed survey's shared-state dashboard. Set
+`live_results_slug` to choose the path. For example, this makes the firefly
+forecast available at `/live/firefly-forecast` on the same EP server and adds
+**View live results** to the thank-you page after respondents submit.
+
+```python
+from edsl.examples.shared_state.live_status.firefly import build_survey
+
+survey, _ = build_survey()
+deployment = survey.humanize(live_results_slug="firefly-forecast")
+print(deployment["live_results_url"])
+```
+
+The equivalent CLI command is:
+
+```sh
+ep humanize create --survey survey.ep --live-results-slug firefly-forecast
+```
+
+Use `--show-live-results` alone (Python: `show_live_results=True`) to use the
+deployment UUID as the slug. A hosted page requires a declared dashboard table
+attached to a fixed shared-state scope. Anyone with the link can see the
+published views.
+
+To rename the page or turn it off for an existing deployment:
+
+```sh
+ep humanize schema set HUMAN_SURVEY_UUID --live-results-slug summer-forecast
+ep humanize schema set HUMAN_SURVEY_UUID --no-show-live-results
+```
+
+In Coopr, open **Schema → Survey settings → Live results link**, choose
+**Show EP-hosted live results after submission**, enter the optional slug, and
+choose **Save link**. Slugs are unique across published pages on that server.
+Use 1–80 lowercase letters, digits, or single hyphens between words. Renaming
+or disabling a page stops the previous URL from serving that survey's results.
+For a results page you host elsewhere, use `--completion-results-url URL`.
+
+#### Run the standalone ranking server locally
 
 Give the example's state map a stable ID and save the survey:
 
@@ -699,10 +739,14 @@ survey.save("museum.ep")
 ```
 
 ```sh
-ep humanize create --survey museum.ep --name "The disappearing fern"
+ep humanize create --survey museum.ep --name "The disappearing fern" --live-results-slug museum
 ```
 
-Configure Coopr's `scripts.serve_survey_views` with a JSON list. Replace the
+Open `data.live_results_url` from the creation receipt to see the hosted museum table.
+
+#### Run a local gallery of surveys
+
+To serve a directory of several deployments yourself, configure Coopr's `scripts.serve_survey_views` with a JSON list. Replace the
 sample UUID and respondent URL with the ones for your deployment. The default
 machine, view, and scope are `board`, `status`, and `study`. The examples use
 their module name as the state ID, with `tool-library` for the repair café.
@@ -733,39 +777,3 @@ For the firefly example, set `state_id` to `firefly` and add
 `"presentation": "distribution"` to its catalog entry. The plot uses each row’s
 `left` and `right` interval edges, ordered `individuals` probabilities, and
 `mean` from the machine view. Each submission contributes one complete curve.
-
-#### Reveal live results after submission
-
-Coopr can host a public page for a deployed survey's shared-state dashboard. Set
-`live_results_slug` to choose the path. For example, this makes the firefly
-forecast available at `/live/firefly-forecast` on the same EP server and adds
-**View live results** to the thank-you page after respondents submit.
-
-```python
-deployment = survey.humanize(live_results_slug="firefly-forecast")
-```
-
-The equivalent CLI command is:
-
-```sh
-ep humanize create --survey survey.ep --live-results-slug firefly-forecast
-```
-
-Use `--show-live-results` alone (Python: `show_live_results=True`) to use the
-deployment UUID as the slug. A hosted page requires a declared dashboard table
-attached to a fixed shared-state scope. Anyone with the link can see the
-published views.
-
-To rename the page or turn it off for an existing deployment:
-
-```sh
-ep humanize schema set HUMAN_SURVEY_UUID --live-results-slug summer-forecast
-ep humanize schema set HUMAN_SURVEY_UUID --no-show-live-results
-```
-
-In Coopr, open **Schema → Survey settings → Live results link**, choose
-**Show EP-hosted live results after submission**, enter the optional slug, and
-choose **Save link**. Slugs are unique across published pages on that server.
-Use 1–80 lowercase letters, digits, or single hyphens between words. Renaming
-or disabling a page stops the previous URL from serving that survey's results.
-For a results page you host elsewhere, use `--completion-results-url URL`.

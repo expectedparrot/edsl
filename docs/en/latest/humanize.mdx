@@ -94,6 +94,9 @@ info  # Contains the respondent link, admin link, and collection UUID.
 | `survey_alias` | str \| None | None | URL-friendly alias |
 | `survey_visibility` | str | `"private"` | `"private"`, `"public"`, or `"unlisted"` |
 | `humanize_schema` | dict \| None | None | Controls question settings and survey options, including requiring Expected Parrot sign-in — see [Humanize schema](/en/latest/humanize_schema) |
+| `show_live_results` | bool or None | None | Publish a standalone shared-state dashboard and link to it on the thank-you screen |
+| `live_results_slug` | str or None | None | Publish the dashboard at `/live/<slug>`. With `show_live_results=True` alone, EP uses the deployment UUID |
+| `completion_results_url` | str or None | None | Link to an existing HTTP or HTTPS page after submission |
 
 ### Return value
 
@@ -104,6 +107,7 @@ info  # Contains the respondent link, admin link, and collection UUID.
 | `uuid` | Human survey UUID — needed to fetch responses later |
 | `respondent_url` | Public link for respondents |
 | `admin_url` | Admin dashboard link |
+| `live_results_url` | Public results page when EP-hosted live results are enabled |
 | `name` | Survey name |
 | `n_complete` | Completed responses (0 at creation) |
 | `n_in_progress` | Responses started but not yet finished (0 at creation) |
@@ -114,6 +118,31 @@ info  # Contains the respondent link, admin link, and collection UUID.
 **Save the `uuid`** — you need it to retrieve responses.
 
 ---
+
+## Publish a live results page
+
+A respondent can submit a forecast and then open a chart that shows how it compares with everyone else's. This example collects ten probability masses on [0, 1]. Coopr draws one light line per forecast and a heavy line for their average. A visitor can click **Draw from the average** to sample from the pooled distribution.
+
+```python
+from edsl.examples.shared_state.live_status.firefly import build_survey
+
+survey, _ = build_survey()
+info = survey.humanize(live_results_slug="firefly-forecast")
+print(info["respondent_url"])     # Take the survey
+print(info["live_results_url"])   # View the public chart
+```
+
+Publishing requires a machine with a declared dashboard table attached to a fixed scope, such as `states.by("study")`. Anyone with the results URL can see its published views. **View live results** first appears for respondents on the thank-you screen after submission. To try the flow, use the respondent URL on a test deployment and submit a forecast.
+
+You can also publish from a saved survey, rename an existing deployment's page, or turn it off:
+
+```sh
+ep humanize create --survey forecast.ep --live-results-slug firefly-forecast
+ep humanize schema set HUMAN_SURVEY_UUID --live-results-slug summer-forecast
+ep humanize schema set HUMAN_SURVEY_UUID --no-show-live-results
+```
+
+For a generated URL use `--show-live-results` when creating the deployment. To edit it in Coopr, open **Schema → Survey settings → Live results link**. Renaming or disabling a page retires its previous link. For the view definition and other applications, see [computed views in Coopr](/en/latest/shared-state/machines#display-a-computed-view-in-coopr). The packaged walkthrough is available with `ep skills show edsl-human-survey-live-results`.
 
 ## Previewing before deployment
 

@@ -26,6 +26,8 @@ look like Python expressions. Pick a stable scope key for the participants who
 share state, and reuse the same serialized state map when resuming a run. See
 [survey execution and state provenance](references/survey-execution.md).
 
+To expose a machine view as a public survey dashboard, use `edsl:edsl-human-survey-live-results`. It covers fixed scopes, table columns, a pooled distribution chart, and the post-submission link.
+
 Use the [worked examples](references/examples.md) for a small Machine and a
 survey integration pattern. Fetch it with
 `ep skills show edsl-shared-state --reference references/examples.md`.
