@@ -20,6 +20,6 @@ For one local wording check, use `ep surveys check-wording survey.ep --answers '
 
 For copy sign-off across answer histories, run `ep surveys check-wording survey.ep --schema web.json --cases approved.json --output wording-check.csv`. The examples file has a `cases` list. Each entry has a unique `name`, sample `answers`, and an `expected` object mapping question names to exact approved wording. A mismatch writes the comparison report and exits with code 5. Use the same command after editing the survey.
 
-To publish a public live results URL and link to it on the thank-you screen, use `edsl:edsl-human-survey-live-results`.
+For assignments, reservations, and other state shared across human respondents, use `edsl:edsl-humanize-shared-state`. It covers deployment, the Coopr monitor, and optional public views.
 
 Related EDSL bundles: `edsl:edsl-human-survey-agent-access`, `edsl:edsl-human-survey-assistant`, `edsl:edsl-human-survey-css`, `edsl:edsl-human-survey-javascript`, `edsl:edsl-human-survey-notifications`, `edsl:edsl-human-survey-preview`, and `edsl:edsl-prolific`.

@@ -616,7 +616,7 @@ replay guarantees, and compatibility with existing market algorithms.
 
 ### Display a computed view in Coopr
 
-A machine can expose a read-only table in a human survey's **Shared state** dashboard.
+Once you [deploy a shared-state survey with Humanize](/en/latest/humanize#shared-state-with-humanize), Coopr runs the machine as respondents move through the survey. To display a read-only summary in the deployment's **Shared state** dashboard, declare a table view.
 Put `dashboard_table` in the machine's `view` mapping. Supply an ordered mapping of
 row keys to column labels, an expression that returns a list of row records, and
 optional summary metrics. Each scope gets its own table. For example, a machine

@@ -119,7 +119,23 @@ info  # Contains the respondent link, admin link, and collection UUID.
 
 ---
 
-## Publish a live results page
+## Shared state with Humanize
+
+Attach a shared-state machine when one participant's actions should influence another participant's survey. For example, the museum study assigns each arriving visitor the exhibit label that fewer people have seen. It reads the assignment into the quiz text and records the answer against that label. Counting starts separately from answers lets the researcher see which labels visitors saw even if they left before answering.
+
+```python
+from edsl.examples.shared_state.live_status.museum import build_survey
+
+survey, _ = build_survey()
+info = survey.humanize(human_survey_name="Museum label study")
+print(info["respondent_url"])
+```
+
+Coopr stores this survey's assignments and counts for the deployment. To rehearse, open two distinct attempts at the respondent URL on a fresh test deployment. One sees the Technical label and the other sees Story. Answer only one quiz, then open **Shared state** in the deployment dashboard. Each label should have one start, and only the answered label should have an answer. Previews have their own isolated state.
+
+The same pattern supports quotas, reservations, or group tallies. See [shared-state survey bindings](/en/latest/shared-state/scopes-and-surveys) for attaching reads and writes, or run `ep skills show edsl-humanize-shared-state` for the Humanize walkthrough.
+
+### Publish a live results page
 
 A respondent can submit a forecast and then open a chart that shows how it compares with everyone else's. This example collects ten probability masses on [0, 1]. Coopr draws one light line per forecast and a heavy line for their average. A visitor can click **Draw from the average** to sample from the pooled distribution.
 
@@ -142,7 +158,7 @@ ep humanize schema set HUMAN_SURVEY_UUID --live-results-slug summer-forecast
 ep humanize schema set HUMAN_SURVEY_UUID --no-show-live-results
 ```
 
-For a generated URL use `--show-live-results` when creating the deployment. To edit it in Coopr, open **Schema → Survey settings → Live results link**. Renaming or disabling a page retires its previous link. For the view definition and other applications, see [computed views in Coopr](/en/latest/shared-state/machines#display-a-computed-view-in-coopr). The packaged walkthrough is available with `ep skills show edsl-human-survey-live-results`.
+For a generated URL use `--show-live-results` when creating the deployment. To edit it in Coopr, open **Schema → Survey settings → Live results link**. Renaming or disabling a page retires its previous link. For the view definition and other applications, see [computed views in Coopr](/en/latest/shared-state/machines#display-a-computed-view-in-coopr). To read just the publishing instructions, run `ep skills show edsl-humanize-shared-state --reference references/publishing-live-results.md`.
 
 ## Previewing before deployment
 

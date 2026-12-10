@@ -26,7 +26,7 @@ look like Python expressions. Pick a stable scope key for the participants who
 share state, and reuse the same serialized state map when resuming a run. See
 [survey execution and state provenance](references/survey-execution.md).
 
-To expose a machine view as a public survey dashboard, use `edsl:edsl-human-survey-live-results`. It covers fixed scopes, table columns, a pooled distribution chart, and the post-submission link.
+To run the machine with human respondents, use `edsl:edsl-humanize-shared-state`. It covers when Coopr runs a state step, how to rehearse with two participants, and how to monitor or publish a view.
 
 Use the [worked examples](references/examples.md) for a small Machine and a
 survey integration pattern. Fetch it with

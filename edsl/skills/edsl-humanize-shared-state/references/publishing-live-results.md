@@ -1,19 +1,8 @@
----
-name: edsl-human-survey-live-results
-description: Publish a shared-state survey dashboard at an EP-hosted live results URL, choose or rename its slug, and show the link after submission. Use for public status tables, average ranks, and pooled forecast charts.
----
+# Publish live results after submission
 
-# Live results for human surveys
-
-A human survey deployment can publish a standalone page at `/live/<slug>`. Anyone with the URL can open it. The thank-you screen reveals the link to a browser respondent after submission. Use the owner's **Shared state** dashboard for monitoring when the study calls for an internal view.
-
-## Prepare the shared state
+Coopr can publish a standalone page at `/live/<slug>`. Anyone with the URL can open it. A browser respondent sees the link on the thank-you screen after submission.
 
 Declare each public table with `dashboard_table(...)` in the machine's `view` mapping. Attach the machine to the survey on a fixed scope such as `states.by("study")`. Coopr lists all dashboard tables from eligible bindings on the public page. Choose columns and metrics suitable for everyone with the URL, including any individual forecasts or write-in text. Each deployment reads its own committed state.
-
-Start from the [worked ranking and distribution examples](references/ranks-and-forecasts.md) to build a package and check the calculation locally. For other machine commands and scope bindings, see `edsl:edsl-shared-state`.
-
-## Publish and change the link
 
 For a new deployment, choose a slug or use `--show-live-results` alone to use the deployment UUID.
 
