@@ -3127,6 +3127,14 @@ class Coop(CoopFunctionsMixin):
             "scenario_list_uuid": response_json.get("scenario_list_uuid"),
         }
 
+    def create_human_survey_field_link(self, human_survey_uuid: Union[str, UUID]) -> dict:
+        """Get the offline fieldworker link for the deployed questionnaire version."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/field-link", method="POST"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def pause_human_survey(self, human_survey_uuid: Union[str, UUID]) -> dict:
         """
         Pause response collection for a human survey.

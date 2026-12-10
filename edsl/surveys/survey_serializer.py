@@ -135,7 +135,7 @@ class SurveySerializer:
             cn = d.get("edsl_class_name")
             if cn == "Instruction":
                 return Instruction
-            elif cn == "ChangeInstruction":
+            elif cn == "ChangeInstruction" or d.keys() == {"keep", "drop"}:
                 return ChangeInstruction
             elif cn == "QuestionDict":
                 from ..questions import QuestionDict

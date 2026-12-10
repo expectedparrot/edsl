@@ -391,6 +391,26 @@ edsl research-agent pull <session-uuid> --output ./session-copy
 
 Session listing returns one page at a time (50 by default, up to 200). Its response includes has_next and next_page so callers can request another page. Use files to list a session's files, download to save one file or a ZIP, and pull to extract the complete session (including chat_history.md) into a new local directory. Pull destinations must not already exist; extracted files and directories are private to your user.
 
+## Offline fieldwork
+
+Deploy the survey once with Humanize. Use the deployment UUID from the create receipt for both subsequent commands. Share `data.fieldworker_url` with interviewers. Completed interviews appear in the survey’s Responses tab after sync.
+
+```bash
+ep humanize create --survey survey.ep --name "Field interviews"
+ep humanize field-link HUMAN_SURVEY_UUID
+ep humanize responses HUMAN_SURVEY_UUID --output responses.ep
+```
+
+For file-based collection, export a compatible Survey as a single HTML file. Import the HTML with fieldworker archives to collect completed interviews into local Results.
+
+```bash
+ep surveys export-offline survey.ep -o survey.html
+ep surveys import-offline survey.html fieldworker-1.json fieldworker-2.json -o results.ep
+ep surveys offline-archive-schema
+```
+
+The fieldworker workflow, supported routing, and archive contract are described in [Offline surveys](en/latest/offline_surveys.mdx).
+
 ## Results
 
 Use `ep results check-survey pilot.ep web.ep --against approved.ep` to compare archived instruments in one call. The reference can be a Survey, Jobs, or Results file. If any definitions differ, the command returns exit 5 and identifies every comparison by its source path in `error.details`, including files that match. Check the scenario or recorded prompt separately when a question uses templated wording.
