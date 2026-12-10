@@ -644,3 +644,26 @@ The `edsl.examples.shared_state.average_ranks` survey uses one integer sum per
 option and a count of complete ballots. Its table divides each sum by the ballot
 count and orders the options by increasing mean position. Until the first ballot,
 each mean is null. Equal means share the same score and are listed alphabetically.
+
+#### Open the standalone ranking page
+
+Give the example's state map a stable ID and save the survey:
+
+```python
+from edsl.examples.shared_state.average_ranks import build_survey
+
+survey, _ = build_survey(state_id="neighborhood-priorities")
+survey.save("neighborhood-priorities.ep")
+```
+
+Publish the package with `ep humanize create --survey neighborhood-priorities.ep --name "Neighborhood priorities"`.
+Use the returned **human survey UUID** to start the ranking page from Coopr's
+`backend` directory, in the environment connected to that deployment's database:
+
+```sh
+python -m scripts.serve_average_ranks SURVEY_UUID
+```
+
+Open `http://localhost:54842/`. The page displays the projected ballot count and
+mean ranks and refreshes every five seconds. The listener is local to the machine
+running the command. If you chose a different state map ID, pass it with `--state-id`.
