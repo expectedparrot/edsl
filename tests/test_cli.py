@@ -4910,6 +4910,61 @@ class TestHumanizeCli:
         echoed = out["data"]["schema"]["survey"]["branding"]["logo"]["source"]
         assert echoed["asset_uuid"] == "mine"
 
+    def test_humanize_completion_results_url_controls(self, tmp_path, monkeypatch):
+        from edsl.surveys import Survey
+        import edsl.coop
+
+        survey_path = tmp_path / "survey.json"
+        survey_path.write_text(json.dumps(Survey.example().to_dict()))
+        base = tmp_path / "base.json"
+        base.write_text(json.dumps({"survey": {"login_required": True}}))
+        url = "http://localhost:54843/views/firefly"
+        received = []
+
+        class FakeCoop:
+            def create_human_survey(self, **kwargs):
+                received.append(kwargs["humanize_schema"])
+                return {"uuid": "survey-uuid"}
+
+            def patch_human_survey_humanize_schema(self, uuid, patch):
+                received.append(patch)
+                return {"humanize_schema": patch}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        runner = CliRunner()
+
+        def invoke(*args):
+            return runner.invoke(cli_module.app, ["humanize", *args])
+
+        created = invoke(
+            "create",
+            "--survey",
+            str(survey_path),
+            "--schema",
+            str(base),
+            "--completion-results-url",
+            url,
+        )
+        assert created.exit_code == 0, created.output
+        assert received.pop()["survey"] == {
+            "login_required": True,
+            "completion_results_url": url,
+        }
+        for flags, expected in [
+            (["--completion-results-url", url], url),
+            (["--clear-completion-results-url"], None),
+        ]:
+            saved = invoke("schema", "set", "survey-uuid", *flags)
+            assert saved.exit_code == 0, saved.output
+            assert received.pop()["survey"] == {"completion_results_url": expected}
+
+        for flags in [
+            ["--completion-results-url", "/relative"],
+            ["--completion-results-url", url, "--clear-completion-results-url"],
+        ]:
+            invalid = invoke("schema", "set", "survey-uuid", *flags)
+            assert invalid.exit_code == 2 and not received
+
     def test_humanize_schema_set_clear_logo(self, monkeypatch):
         import edsl.coop
 

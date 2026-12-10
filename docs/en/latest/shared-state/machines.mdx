@@ -736,17 +736,31 @@ For the firefly example, set `state_id` to `firefly` and add
 
 #### Reveal live results after submission
 
-Set `survey.completion_results_url` in the Humanize schema to put a **View live
-results** link on the respondent's thank-you page. The respondent can open the
-chart in a new tab after Coopr records the completed response. For the local
-firefly example, save this as `completion.json`:
+To show **View live results** on the thank-you page, pass a URL at deployment:
 
-```json
-{"survey": {"completion_results_url": "http://localhost:54843/views/firefly"}}
+```sh
+ep humanize create --survey survey.ep --completion-results-url http://localhost:54843/views/firefly
 ```
 
-Apply it to an existing deployment with
-`ep humanize schema patch HUMAN_SURVEY_UUID --schema completion.json`.
-For a new deployment, pass the same file to `ep humanize create --survey survey.ep --schema completion.json`.
+To change or remove the link on an existing deployment:
+
+```sh
+ep humanize schema set HUMAN_SURVEY_UUID --completion-results-url https://example.org/views/forecast
+ep humanize schema set HUMAN_SURVEY_UUID --clear-completion-results-url
+```
+
+In Python, you can pass the same setting when creating a human survey, or update
+it later using the deployment UUID:
+
+```python
+from edsl import Coop
+
+deployment = survey.humanize(completion_results_url="https://example.org/views/forecast")
+Coop().set_human_survey_completion_results_url(deployment["uuid"], None)
+```
+
+In the Coopr dashboard, open **Schema → Survey settings → Live results link**.
+Edit the URL and choose **Save link**. Clear it and save to turn it off.
+All three interfaces update `survey.completion_results_url` in the Humanize
+schema. A direct URL overrides that field when you also supply a schema file.
 Use an HTTPS URL reachable by your respondents when running outside localhost.
-Set the field to `null` to remove the link.

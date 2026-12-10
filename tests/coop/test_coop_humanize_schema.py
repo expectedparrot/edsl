@@ -1731,3 +1731,44 @@ def test_completion_results_url_round_trips_in_author_schema():
         HumanizeSchema.model_validate(
             {"survey": {"completion_results_url": "/relative"}}
         )
+
+
+def test_completion_link_python_controls(monkeypatch):
+    from edsl.coop import Coop
+
+    url = "https://example.org/live"
+    source = {"survey": {"login_required": True}, "questions": {}}
+    monkeypatch.setattr(
+        Coop,
+        "create_human_survey",
+        lambda self, *args, humanize_schema, **kwargs: {"schema": humanize_schema},
+    )
+    deployment = Survey.example().humanize(
+        humanize_schema=source, completion_results_url=url
+    )
+    assert deployment["schema"] == {
+        "survey": {"completion_results_url": url, "login_required": True},
+        "questions": {},
+    }
+    question = QuestionFreeText(
+        question_name="opinion", question_text="What do you think?"
+    )
+    from edsl import Jobs
+
+    for obj in (question, Jobs(survey=Survey([question]))):
+        assert (
+            obj.humanize(completion_results_url=url)["schema"]["survey"][
+                "completion_results_url"
+            ]
+            == url
+        )
+    assert "completion_results_url" not in source["survey"]
+    monkeypatch.setattr(
+        Coop, "patch_human_survey_humanize_schema", lambda self, uuid, patch: patch
+    )
+    for target in (url, None):
+        assert Coop().set_human_survey_completion_results_url(
+            "survey-uuid", target
+        ) == {"survey": {"completion_results_url": target}}
+    with pytest.raises(HumanizeSchemaValidationError):
+        Survey.example().humanize(completion_results_url="not-a-url")

@@ -1749,6 +1749,29 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
+def with_completion_results_url(schema: Optional[dict], url: Optional[str]) -> dict:
+    """Overlay the completion link without modifying the caller's Humanize settings."""
+    schema = {} if schema is None else schema
+    if not isinstance(schema, dict):
+        raise HumanizeSchemaValidationError(
+            "The Humanize schema must be a JSON object."
+        )
+    settings = schema.get("survey")
+    if settings is not None and not isinstance(settings, dict):
+        raise HumanizeSchemaValidationError(
+            "The survey settings must be a JSON object."
+        )
+    try:
+        link = SurveyHumanizeSchema(completion_results_url=url).model_dump(
+            exclude_unset=True
+        )
+    except ValidationError as exc:
+        raise HumanizeSchemaValidationError(
+            "The completion results URL must be an absolute HTTP or HTTPS URL."
+        ) from exc
+    return {**schema, "survey": {**(settings or {}), **link}}
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],

@@ -5964,6 +5964,16 @@ class Coop(CoopFunctionsMixin):
         self._resolve_server_response(response)
         return response.json().get("humanize_schema")
 
+    def set_human_survey_completion_results_url(
+        self, human_survey_uuid: Union[str, UUID], url: Optional[str]
+    ) -> dict:
+        """Set the thank-you page's live results link, or pass None to remove it."""
+        from .coop_humanize_schema import with_completion_results_url
+
+        return self.patch_human_survey_humanize_schema(
+            human_survey_uuid, with_completion_results_url(None, url)
+        )
+
     def patch_human_survey_humanize_schema(
         self,
         human_survey_uuid: Union[str, UUID],

@@ -1125,11 +1125,13 @@ class QuestionBase(
         survey_alias: Optional[str] = None,
         survey_visibility: Optional["VisibilityType"] = "private",
         humanize_schema: Optional[Dict[str, Any]] = None,
+        completion_results_url: Optional[str] = None,
     ) -> dict:
         """
         Turn a single question into a survey and send the survey to Coop.
 
         Then, create a project on Coop so you can share the survey with human respondents.
+        Pass completion_results_url to show a live results link after submission.
         """
         s = self.to_survey()
         human_survey_details = s.humanize(
@@ -1138,6 +1140,7 @@ class QuestionBase(
             survey_alias=survey_alias,
             survey_visibility=survey_visibility,
             humanize_schema=humanize_schema,
+            completion_results_url=completion_results_url,
         )
         return human_survey_details
 
