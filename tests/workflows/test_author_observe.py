@@ -265,3 +265,101 @@ def test_changing_state_cannot_be_embedded_in_frozen_questions(draft):
     assert result.exit_code == 5, result.output
     assert "frozen survey" in json.loads(result.output)["error"]["message"]
     assert path.read_bytes() == before
+
+
+def test_rehearsal_distinguishes_opening_and_submitted_views(draft, tmp_path):
+    runner, path = draft
+
+    def run(*args, code=0):
+        result = runner.invoke(app, [str(x) for x in args])
+        assert result.exit_code == code, result.output
+        return json.loads(result.output)
+
+    prefix = ("orchestration", "author")
+    run(
+        *prefix,
+        "observe",
+        path,
+        "--step",
+        "move",
+        "--target",
+        "ledger",
+        "--title",
+        "Current state",
+        "--text",
+        "Total {{ shared_state.ledger.total }}; own {{ shared_state.ledger.own }}",
+    )
+    for person, amount in [("A", 5), ("B", 2)]:
+        run(
+            *prefix,
+            "case-answer",
+            path,
+            "--case",
+            "changes",
+            "--step",
+            "move",
+            "--participant",
+            person,
+            "--answer-json",
+            f"amount={amount}",
+        )
+    for at, total in [("opening", 0), ("submission", 5)]:
+        run(
+            *prefix,
+            "case-view",
+            path,
+            "--case",
+            "changes",
+            "--step",
+            "move",
+            "--participant",
+            "B",
+            "--machine",
+            "ledger",
+            "--at",
+            at,
+            "--equals",
+            json.dumps({"total": total, "own": 23}),
+        )
+    result = run(*prefix, "rehearse", path, "--output", tmp_path / "success")
+    assert result["data"]["rehearsals"][0]["view_checks"] == 2
+    # A stale expectation and an extra hidden field must both fail.
+    data = json.loads(path.read_text())
+    for i, wrong in enumerate(
+        [{"total": 0, "own": 23}, {"total": 5, "own": 23, "other": 17}]
+    ):
+        data["cases"][0]["expected_views"][1]["equals"] = wrong
+        path.write_text(json.dumps(data))
+        result = run(
+            *prefix, "rehearse", path, "--output", tmp_path / f"wrong-{i}", code=5
+        )
+        assert "Incorrect submission view" in result["error"]["message"]
+
+
+def test_submission_check_requires_declared_observation(draft):
+    runner, path = draft
+    before = path.read_bytes()
+    result = runner.invoke(
+        app,
+        [
+            "orchestration",
+            "author",
+            "case-view",
+            str(path),
+            "--case",
+            "changes",
+            "--step",
+            "move",
+            "--participant",
+            "B",
+            "--machine",
+            "ledger",
+            "--at",
+            "submission",
+            "--equals",
+            "{}",
+        ],
+    )
+    assert result.exit_code == 5, result.output
+    assert "require a live observation" in json.loads(result.output)["error"]["message"]
+    assert path.read_bytes() == before

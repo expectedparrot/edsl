@@ -246,21 +246,37 @@ def register_state_commands(author):
     @click.option("--participant", required=True)
     @click.option("--machine", required=True)
     @click.option(
+        "--at",
+        type=click.Choice(["opening", "submission"]),
+        default="opening",
+        show_default=True,
+        help="Check the frozen opening view or the live observation recorded with the response.",
+    )
+    @click.option(
         "--equals",
         required=True,
-        help="Exact JSON object exposed by this machine when the decision opens. Extra fields fail the check.",
+        help="Exact JSON object exposed by this machine. Extra fields fail the check.",
     )
     @edit
-    def check_view(data, case, step, participant, machine, equals):
+    def check_view(data, case, step, participant, machine, at, equals):
         row = check_assigned(data, step, participant)
         if not any(read["target"] == machine for read in row.get("reads", [])):
             raise ValueError("The step must read the selected machine")
+        if at == "submission" and machine not in row.get("metadata", {}).get(
+            "live_observation", {}
+        ).get("targets", []):
+            raise ValueError(
+                "Submission views require a live observation of this machine"
+            )
         expected = json.loads(equals)
         if not isinstance(expected, dict):
             raise ValueError("The expected view must be a JSON object")
-        rehearsal_case(data, case).setdefault("expected_views", []).append(
-            dict(step=step, participant=participant, machine=machine, equals=expected)
+        check = dict(
+            step=step, participant=participant, machine=machine, equals=expected
         )
+        if at != "opening":
+            check["at"] = at
+        rehearsal_case(data, case).setdefault("expected_views", []).append(check)
 
     @author.command("case-event")
     @click.option("--case", required=True)

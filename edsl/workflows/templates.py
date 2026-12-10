@@ -564,14 +564,21 @@ def _rehearse_experiment(template, case_name, output_dir, experiment, case, cloc
                 run.instance_id,
                 check["step"],
                 check["participant"],
+                include_observation_state=check.get("at") == "submission",
             )
-            views = (recorded or {}).get("shared_state") or {}
+            at = check.get("at", "opening")
+            if at not in {"opening", "submission"}:
+                raise ValueError(f"Unknown view checkpoint: {at}")
+            source = recorded or {}
+            if at == "submission":
+                source = source.get("observation") or {}
+            views = source.get("shared_state") or {}
             if (
                 check["machine"] not in views
                 or views[check["machine"]] != check["equals"]
             ):
                 raise ValueError(
-                    f"Incorrect opened view {check['step']}/{check['participant']}."
+                    f"Incorrect {at} view {check['step']}/{check['participant']}."
                     f"{check['machine']}: expected {check['equals']!r}, "
                     f"got {views.get(check['machine'])!r}"
                 )

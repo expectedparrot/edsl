@@ -382,3 +382,19 @@ the observation used, while the state command applies against current state unde
 `latest_state`. It does not lock the market at an old quote. Machine guards must
 still enforce stock, cash, order validity and any limits on acceptance. Observation
 updates do not expose fields outside the machine's declared participant view.
+
+Check both the opening view and the observation recorded with an action:
+
+```sh
+ep orchestration author case-view draft.json --case crossing --step trade \
+  --participant buyer --machine ledger --equals '{"best_ask":null}'
+ep orchestration author case-view draft.json --case crossing --step trade \
+  --participant buyer --machine ledger --at submission --equals '{"best_ask":40}'
+```
+
+The default `--at opening` checks the frozen form context. `--at submission`
+requires a declared live observation and checks its exact participant view,
+including absence of additional fields. This is the snapshot backing the recorded
+display, not the state after the command or a guarantee that the market could not
+change between display and submission. Rehearsals observe immediately before each
+declared response; testing deliberately stale observations requires a live client.

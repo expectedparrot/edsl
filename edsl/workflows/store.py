@@ -43,7 +43,9 @@ class SQLiteWorkflowStore:
         self._initialize()
 
     @staticmethod
-    def read_recorded_item(path, instance_id, step_name, participant_id):
+    def read_recorded_item(
+        path, instance_id, step_name, participant_id, *, include_observation_state=False
+    ):
         """Read the stored render and committed answers together without initializing a run."""
         from contextlib import closing
 
@@ -79,14 +81,19 @@ class SQLiteWorkflowStore:
                 "SELECT 1 FROM sqlite_master WHERE name = 'workflow_submission_observations'"
             ).fetchone():
                 recorded = db.execute(
-                    "SELECT o.id, o.display FROM workflow_submission_observations s "
+                    "SELECT o.id, o.display, o.shared_state FROM workflow_submission_observations s "
                     "JOIN workflow_live_observations o ON o.id = s.observation_id "
                     "JOIN workflow_items i ON i.id = s.work_item_id "
                     "WHERE i.instance_id = ? AND i.step_name = ? AND i.participant_id = ?",
                     (instance_id, step_name, participant_id),
                 ).fetchone()
                 if recorded:
-                    observation = {"id": recorded[0], **json.loads(recorded[1])}
+                    observation = {
+                        "id": recorded[0],
+                        **json.loads(recorded[1]),
+                    }
+                    if include_observation_state:
+                        observation["shared_state"] = json.loads(recorded[2])
             if db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name = 'workflow_item_history'"
             ).fetchone():
