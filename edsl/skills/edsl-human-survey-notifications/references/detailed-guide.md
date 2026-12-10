@@ -1,6 +1,6 @@
 # Human Survey Notifications — Emailing Respondents via Coop
 
-**Prerequisite:** The survey must already be deployed via `.humanize()` with an `AgentList` attached (`survey.by(agents)`) whose traits include an email address, and a `delivery_map` mapping the email channel to that trait. See `edsl:edsl-human-survey` ("With agents") for deployment.
+To email respondents, deploy the survey via `.humanize()` with an `AgentList` attached (`survey.by(agents)`) whose traits include an email address, and a `delivery_map` mapping the email channel to that trait. Owner alerts also work on surveys deployed without an agent list. See `edsl:edsl-human-survey` ("With agents") for respondent email setup.
 
 `HumanSurveyNotificationHandler` manages the full email notification lifecycle for a human survey: triggered sends, scheduled campaigns, completion callbacks, and delivery monitoring.
 
@@ -198,6 +198,8 @@ callback = handler.create_callback(
 callback = handler.create_owner_response_callback(name="New response notification")
 print(callback["callback_uuid"])
 ```
+
+For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 
 ### Send a transcript after each submission
 

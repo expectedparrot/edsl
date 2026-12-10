@@ -49,6 +49,58 @@ def replace_question(survey, name, replacement):
     return type(survey).from_dict(data)
 
 
+def rename_option(survey, name, old, new):
+    """Change one fixed choice and its explicit pin and routing references."""
+    from copy import deepcopy
+    from .routing_labels import _static_text, rename_rule_label
+    from .option_wording import rename_option_wording
+
+    question = survey.get(name)
+    options = getattr(question, "question_options", None)
+    if (question.question_type not in ("multiple_choice", "yes_no", "checkbox")
+            or not isinstance(options, list) or not all(_static_text(option) for option in options)):
+        raise ValueError("Choose a multiple-choice, yes/no or checkbox question with fixed text options.")
+    if old not in options or new in options or not new.strip() or not _static_text(new):
+        raise ValueError("Use an existing option and a different, nonblank, fixed text label that is not already an option.")
+
+    data = deepcopy(survey.to_dict())
+    item = next(q for q in data["questions"] if q.get("question_name") == name)
+    item["question_options"] = [new if option == old else option for option in options]
+    pins = data.get("options_to_pin", {}).get(name, [])
+    pinned = old in pins
+    if pinned:
+        data["options_to_pin"][name] = [new if pin == old else pin for pin in pins]
+
+    changed = []
+    review = []
+    for rule in data["rule_collection"]["rules"]:
+        previous = rule["expression"]
+        updated = rename_rule_label(previous, name, question.question_type, old, new)
+        location = {"question": survey.question_names[rule["current_q"]],
+                    "phase": "before" if rule["before_rule"] else "after", "priority": rule["priority"]}
+        if updated != previous:
+            rule["expression"] = updated
+            changed.append({**location, "previous": previous, "expression": updated})
+        nodes = list(ast.walk(ast.parse(updated, mode="eval")))
+        references_question = name in rule.get("question_name_to_index", {}) or any(
+            isinstance(node, ast.Name) and node.id == name for node in nodes
+        )
+        if references_question and any(isinstance(node, ast.Constant) and node.value == old for node in nodes):
+            review.append({**location, "expression": updated})
+    wording, pending = rename_option_wording(data["questions"], name, old, new,
+                                            checkbox=question.question_type == "checkbox")
+    edited_texts = {entry["item"] for entry in wording if entry["field"] == "question_text"}
+    for q in data["questions"]:
+        if q.get("question_name") in edited_texts:
+            index = survey.question_name_to_index[q["question_name"]]
+            data["memory_plan"]["survey_question_texts"][index] = q["question_text"]
+    return type(survey).from_dict(data), {
+        "question": name, "old": old, "new": new, "updated_pin": pinned, "updated_rules": changed,
+        "rules_to_review": review,
+        "updated_wording": wording, "wording_to_review": pending,
+    }
+
+
 def set_groups(survey, groups):
     if not isinstance(groups, dict):
         raise ValueError(
@@ -202,6 +254,9 @@ def register(group):
     ):
         """Change selected fields while keeping the rest of the question and survey.
 
+        For a single fixed label, use rename-option to carry its pin and direct
+        skip-rule comparisons over to the new label.
+
         Run ep schema show --question-type TYPE to find the installed settings
         accepted by that question's constructor, including optional fields.
 
@@ -235,6 +290,44 @@ def register(group):
             return update_question(survey, name, fields)
 
         edit(survey_path, output, apply)
+
+    @group.command("rename-option", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=local_file)
+    @click.argument("question")
+    @click.argument("old")
+    @click.argument("new")
+    @click.option("--output", "-o", type=click.Path(dir_okay=False), help="Save a separate revision.")
+    def rename_option_cmd(survey_path, question, old, new, output):
+        """Rename one fixed text choice in its slot, its pin, and direct routing comparisons.
+
+        Simple Jinja wording comparisons, including membership in a checkbox
+        answer, follow the renamed label. Inspect updated_wording and any
+        wording_to_review entries. Rehearse rendered text with check-wording.
+        """
+        try:
+            survey, receipt = rename_option(_load_survey(survey_path, preview=True), question, old, new)
+            saved = _save_survey_edit(survey, output or survey_path)
+            if not raw_output_written(saved):
+                warnings = []
+                if receipt["rules_to_review"]:
+                    warnings.append({
+                        "code": "REVIEW_ROUTING_LABEL",
+                        "message": "Some rules that read this answer still contain the old label.",
+                        "suggestion": "Review data.option_rename.rules_to_review and rehearse the affected paths.",
+                    })
+                if receipt["wording_to_review"]:
+                    warnings.append({
+                        "code": "REVIEW_OPTION_WORDING",
+                        "message": "Respondent wording needs review after the option rename.",
+                        "suggestion": (
+                            "Inspect the fields in data.option_rename.wording_to_review. "
+                            "Check comparisons to the old label, including through local aliases. "
+                            "Preserve participant-facing text. Verify both answers with ep surveys check-wording SURVEY --answers JSON --expect QUESTION TEXT."
+                        ),
+                    })
+                _output_saved_survey(survey, saved, warnings=warnings, option_rename=receipt)
+        except Exception as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     @group.command("replace-question", cls=SurveyEditCommand)
     @click.argument("survey_path", type=local_file)
