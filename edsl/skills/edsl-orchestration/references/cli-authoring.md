@@ -359,3 +359,26 @@ timed task. If a participant first chose a payment scheme, also recall that own
 choice with `--history compensation:scheme`. A previous browser page or successful
 Ready submission does not by itself put those rules into a later model prompt.
 Verify actual saved prompts as well as the question text and participant views.
+
+## Observe changing state beside an open form
+
+Bind state reads before declaring a live observation:
+
+```sh
+ep orchestration author observe draft.json --step trade --target ledger \
+  --title 'Current market' --text-file market-observation.txt
+```
+
+`--text` accepts an inline template instead; use exactly one text source. The CLI
+copies file contents into the draft. Repeat `--target` for distinct, unambiguous
+read targets. Templates may use `shared_state` and `participant` only. Put changing
+state text in this panel, keeping the survey's questions/options stable; authoring
+rejects shared-state templates in those frozen questions.
+
+This uses the native version-1 observation contract. The browser refreshes the
+panel without replacing in-progress answers. Model questions receive the observed
+text too. Each displayed observation has an identity: the accepted response keeps
+the observation used, while the state command applies against current state under
+`latest_state`. It does not lock the market at an old quote. Machine guards must
+still enforce stock, cash, order validity and any limits on acceptance. Observation
+updates do not expose fields outside the machine's declared participant view.

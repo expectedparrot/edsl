@@ -352,6 +352,9 @@ def register_author_commands(parent):
     from .orchestration_author_timing import register_timing_commands
 
     register_timing_commands(author)
+    from .orchestration_author_observe import register_observation_commands
+
+    register_observation_commands(author)
 
     @author.command("init")
     @click.option("--name", required=True)
