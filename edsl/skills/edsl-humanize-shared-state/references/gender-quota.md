@@ -4,6 +4,17 @@ Recruit five respondents who select **Woman** and five who select **Man**. Ask a
 
 Here a place counts at **admission**. Someone who leaves after qualifying still occupies their place. The other answer options, **Another gender** and **Prefer not to answer**, end this particular study at the screener.
 
+## Use the packaged survey
+
+```python
+from edsl.examples.shared_state.live_status.recruitment import build_survey
+
+survey, states = build_survey()
+survey.save("gender-quota.ep")
+```
+
+The builder includes a dashboard table with admissions and the target for each stratum. To adapt it, the following blocks show how the machine and questionnaire fit together.
+
 ## Construct the quota machine
 
 Run the Python blocks in order. The machine keeps one admission per respondent ID. Deriving counts from that map makes a retry safe. The capacity check and the reservation belong in the same command so that two people competing for the last place cannot both get it.
@@ -11,7 +22,7 @@ Run the Python blocks in order. The machine keeps one admission per respondent I
 ```python
 from edsl.sharedstate import (
     Command, Machine, SharedState, SharedStateMap, StateType, arg, constant,
-    current, current_value, field, put, record, reduce, require, state_field, when,
+    current, current_value, dashboard_table, field, put, record, reduce, require, state_field, when,
 )
 
 limits = {"Woman": 5, "Man": 5}
@@ -48,6 +59,12 @@ machine = Machine(
     },
     complete_when=full,
     view={
+        "status": dashboard_table(
+            "Recruitment by stratum",
+            columns={"group": "Group", "filled": "Admitted", "target": "Target"},
+            rows=[record(group=label, filled=counts.get(label, 0), target=n)
+                  for label, n in limits.items()],
+        ),
         "accepting": ~full,
         "my_group": my_group,
         "counts": record(women=women, men=men),
