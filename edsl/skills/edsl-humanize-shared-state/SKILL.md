@@ -11,6 +11,8 @@ Use a shared-state machine when one person's survey activity should affect anoth
 
 [Screen for five women and five men](references/gender-quota.md) constructs a quota machine and a gender screener, attaches the admission decision to the survey, and rehearses what happens when two respondents compete for the final place.
 
+[Collect meeting availability](references/meeting-poll.md) shows how to paint availability on a day-by-time matrix, display earlier responses, and publish live counts for every slot.
+
 ## Attach the machine and deploy the survey
 
 The museum survey uses `states.by("study").board` so visitors in the same deployment share one set of counts. Before showing the quiz, `board.allocate(...)` assigns the less-shown label to the visitor, and `board.read()` makes the assigned text available to the question as `{{ shared_state.board.label }}`. After the visitor answers, `board.answer(..., choice=quiz.answer)` records the outcome for that label. A visitor who leaves at the quiz contributes a start but no answer.

@@ -1154,6 +1154,37 @@ class MatrixFormatTableSchema(HumanizeSchemaBase):
     type: Literal["table"] = "table"
 
 
+class MatrixPaintGrid(HumanizeSchemaBase):
+    """Map each row/column coordinate to its original matrix item."""
+
+    rows: list[str] = Field(min_length=1)
+    columns: list[str] = Field(min_length=1)
+    items: list[list[str]]
+
+    @model_validator(mode="after")
+    def check_grid(self):
+        for labels in (self.rows, self.columns):
+            if len(set(labels)) != len(labels) or any(
+                not label.strip() for label in labels
+            ):
+                raise ValueError("Axis labels must be distinct and nonempty.")
+        if len(self.items) != len(self.rows) or any(
+            len(row) != len(self.columns) for row in self.items
+        ):
+            raise ValueError("Supply one matrix item per grid coordinate.")
+        keys = [key for row in self.items for key in row]
+        if len(keys) != len(set(keys)) or any(not key.strip() for key in keys):
+            raise ValueError("Each grid cell needs its own nonempty matrix item.")
+        return self
+
+
+class MatrixFormatPaintSchema(HumanizeSchemaBase):
+    """Choose an option and paint it onto one or more matrix items."""
+
+    type: Literal["paint"] = "paint"
+    grid: Optional[MatrixPaintGrid] = None
+
+
 class MatrixFormatCarouselSchema(HumanizeSchemaBase):
     """One item at a time, its options listed beneath it, the respondent moving
     between items with the carousel's own controls.
@@ -1181,7 +1212,7 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema],
+    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatPaintSchema],
     Field(discriminator="type"),
 ]
 
@@ -1899,6 +1930,16 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if isinstance(validated_entry, MatrixHumanizeSchema) and isinstance(
+            validated_entry.format, MatrixFormatPaintSchema
+        ):
+            grid = validated_entry.format.grid
+            if grid and isinstance(q.question_items, list) and set(q.question_items) != {
+                key for row in grid.items for key in row
+            }:
+                raise HumanizeSchemaValidationError(
+                    f"{question_name}: paint grid items must match the question's matrix items."
+                )
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))

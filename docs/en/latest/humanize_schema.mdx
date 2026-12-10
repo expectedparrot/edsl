@@ -183,9 +183,26 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
   - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
-  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time). Default is `"table"`. Use `{"type": "table"}` or `{"type": "carousel"}`.
+  - **Matrix** (`matrix`) supports `"table"` (the default), `"carousel"` (one item at a time), and `"paint"`. In paint mode the respondent chooses a question option as a brush and drags across items to apply it. They can also tap a cell or focus it and press Space or Enter.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
+
+  <Expandable title="matrix paint layout">
+    Use `{"type": "paint"}` for a flat list. To put items on two axes, supply row and column labels and a rectangular array of item keys in display order. Each matrix item must appear exactly once. The choices come from the question’s own options. The answer still maps each item key to its selected value.
+
+    For example, a meeting poll can display times down the side and days across the top. Set the question’s `format` to the following object.
+
+    ```json
+    {
+      "type": "paint",
+      "grid": {
+        "rows": ["10 am", "2 pm"],
+        "columns": ["Tue", "Wed"],
+        "items": [["Tue 10 am", "Wed 10 am"], ["Tue 2 pm", "Wed 2 pm"]]
+      }
+    }
+    ```
+  </Expandable>
 
   <Expandable title="matrix carousel properties">
     <ParamField path="advance_on_select" type="boolean" default={true}>

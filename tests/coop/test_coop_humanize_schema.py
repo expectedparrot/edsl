@@ -1803,3 +1803,22 @@ def test_hosted_link_replaces_external_link_and_preserves_other_settings(monkeyp
     assert (
         with_completion_results_url(hosted, "https://example.org/results") == external
     )
+
+
+@pytest.mark.parametrize("cells", [[["b", "a"]], [["b"]], [["a", "a"]], [["a", "c"]]])
+def test_matrix_paint_grid_validates_item_identity_and_shape(cells):
+    from edsl import QuestionMatrix
+
+    question = QuestionMatrix(
+        question_name="ratings",
+        question_text="Rate each sample.",
+        question_items=["a", "b"],
+        question_options=[1, 2, 3],
+    )
+    grid = {"rows": ["Batch"], "columns": ["First", "Second"], "items": cells}
+    config = {"questions": {"ratings": {"format": {"type": "paint", "grid": grid}}}}
+    if cells == [["b", "a"]]:
+        validate_humanize_schema(Survey([question]), config)
+    else:
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(Survey([question]), config)

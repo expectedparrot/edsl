@@ -168,3 +168,82 @@ def test_firefly_pools_complete_distributions_by_bin():
         "mean": 0.5,
     }
     assert sum(row["mean"] for row in view["rows"]) == 1
+
+
+def test_meeting_poll_preserves_slots_and_other_participants_on_replacement():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.examples.shared_state.live_status import when_to_meet
+    from edsl.sharedstate import Machine
+
+    slots = ["Tuesday morning", "Wednesday afternoon"]
+    survey, states = when_to_meet.build_survey(slots)
+    survey = Survey.from_dict(json.loads(json.dumps(survey.to_dict())))
+    assert survey["availability"].question_type == "matrix"
+    assert survey["availability"].question_items == slots
+    validate_humanize_schema(survey, when_to_meet.humanize_schema())
+    machine = Machine.from_dict(
+        json.loads(json.dumps(states.definition.machines["board"].to_dict()))
+    )
+    runtime = default_runtime()
+    state = runtime.initial_state(machine)
+    for who, ballot in [
+        ("a", {"0": 1, "1": 2}),
+        ("b", dict(zip(slots, ["OK", "Possible"]))),
+        ("a", dict(zip(slots, ["No", "OK"]))),
+    ]:
+        state = runtime.execute(
+            machine,
+            state,
+            "respond",
+            {
+                "who": who,
+                "label": "Alex",
+                "answer": ballot,
+            },
+        ).state
+    view = runtime.render_view(machine, state)
+    assert view["status"]["metrics"] == {"Respondents": 2}
+    assert view["people"] == [
+        {"name": "Alex", "times": dict(zip(slots, ["No", "OK"]))},
+        {"name": "Alex", "times": dict(zip(slots, ["OK", "Possible"]))},
+    ]
+
+
+def test_meeting_grid_publishes_counts_at_their_coordinates():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.examples.shared_state.live_status.when_to_meet import build_grid_poll
+
+    survey, schema = build_grid_poll(
+        ["Mon", "Tue"], ["AM", "PM"], live_results_slug="meet"
+    )
+    survey = Survey.from_dict(json.loads(json.dumps(survey.to_dict())))
+    validate_humanize_schema(survey, schema)
+    assert schema["survey"] == {"show_live_results": True, "live_results_slug": "meet"}
+    assert schema["questions"]["availability"]["format"]["grid"]["items"] == [
+        ["Mon AM", "Tue AM"],
+        ["Mon PM", "Tue PM"],
+    ]
+    machine = survey._state_reads["availability"][0].definition.machines["board"]
+    runtime = default_runtime()
+    state = runtime.initial_state(machine)
+    empty = runtime.render_view(machine, state)["status"]
+    assert empty["metrics"] == {"Respondents": 0}
+    assert empty["rows"][0]["day_0"] == "0 OK · 0 Possible · 0 No"
+    ballot = {"Tue PM": "Possible", "Mon PM": "OK", "Tue AM": "No", "Mon AM": "OK"}
+    state = runtime.execute(
+        machine, state, "respond", {"who": "a", "label": "Sam", "answer": ballot}
+    ).state
+    status = runtime.render_view(machine, state)["status"]
+    assert status["metrics"] == {"Respondents": 1}
+    assert status["rows"] == [
+        {
+            "time": "AM",
+            "day_0": "1 OK · 0 Possible · 0 No",
+            "day_1": "0 OK · 0 Possible · 1 No",
+        },
+        {
+            "time": "PM",
+            "day_0": "1 OK · 0 Possible · 0 No",
+            "day_1": "0 OK · 1 Possible · 0 No",
+        },
+    ]
