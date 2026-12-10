@@ -28,6 +28,8 @@ share state, and reuse the same serialized state map when resuming a run. See
 
 To run the machine with human respondents, use `edsl:edsl-humanize-shared-state`. It covers when Coopr runs a state step, how to rehearse with two participants, and how to monitor or publish a view.
 
+For a complete quota machine and survey, including the gender screener and stop rules for five women and five men, run `ep skills show edsl-humanize-shared-state --reference references/gender-quota.md`.
+
 Use the [worked examples](references/examples.md) for a small Machine and a
 survey integration pattern. Fetch it with
 `ep skills show edsl-shared-state --reference references/examples.md`.

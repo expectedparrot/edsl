@@ -7,6 +7,10 @@ description: Use EDSL shared state with Humanize when human respondents share qu
 
 Use a shared-state machine when one person's survey activity should affect another person's experience. A museum can balance two exhibit labels as visitors arrive. A tool library can remove a reserved tool from the next borrower's choices. Both run as ordinary human surveys.
 
+## Worked use cases
+
+[Screen for five women and five men](references/gender-quota.md) constructs a quota machine and a gender screener, attaches the admission decision to the survey, and rehearses what happens when two respondents compete for the final place.
+
 ## Attach the machine and deploy the survey
 
 The museum survey uses `states.by("study").board` so visitors in the same deployment share one set of counts. Before showing the quiz, `board.allocate(...)` assigns the less-shown label to the visitor, and `board.read()` makes the assigned text available to the question as `{{ shared_state.board.label }}`. After the visitor answers, `board.answer(..., choice=quiz.answer)` records the outcome for that label. A visitor who leaves at the quiz contributes a start but no answer.
