@@ -736,31 +736,36 @@ For the firefly example, set `state_id` to `firefly` and add
 
 #### Reveal live results after submission
 
-To show **View live results** on the thank-you page, pass a URL at deployment:
-
-```sh
-ep humanize create --survey survey.ep --completion-results-url http://localhost:54843/views/firefly
-```
-
-To change or remove the link on an existing deployment:
-
-```sh
-ep humanize schema set HUMAN_SURVEY_UUID --completion-results-url https://example.org/views/forecast
-ep humanize schema set HUMAN_SURVEY_UUID --clear-completion-results-url
-```
-
-In Python, you can pass the same setting when creating a human survey, or update
-it later using the deployment UUID:
+Coopr can host a public page for a deployed survey's shared-state dashboard. Set
+`live_results_slug` to choose the path. For example, this makes the firefly
+forecast available at `/live/firefly-forecast` on the same EP server and adds
+**View live results** to the thank-you page after respondents submit.
 
 ```python
-from edsl import Coop
-
-deployment = survey.humanize(completion_results_url="https://example.org/views/forecast")
-Coop().set_human_survey_completion_results_url(deployment["uuid"], None)
+deployment = survey.humanize(live_results_slug="firefly-forecast")
 ```
 
-In the Coopr dashboard, open **Schema → Survey settings → Live results link**.
-Edit the URL and choose **Save link**. Clear it and save to turn it off.
-All three interfaces update `survey.completion_results_url` in the Humanize
-schema. A direct URL overrides that field when you also supply a schema file.
-Use an HTTPS URL reachable by your respondents when running outside localhost.
+The equivalent CLI command is:
+
+```sh
+ep humanize create --survey survey.ep --live-results-slug firefly-forecast
+```
+
+Use `--show-live-results` alone (Python: `show_live_results=True`) to use the
+deployment UUID as the slug. A hosted page requires a declared dashboard table
+attached to a fixed shared-state scope. Anyone with the link can see the
+published views.
+
+To rename the page or turn it off for an existing deployment:
+
+```sh
+ep humanize schema set HUMAN_SURVEY_UUID --live-results-slug summer-forecast
+ep humanize schema set HUMAN_SURVEY_UUID --no-show-live-results
+```
+
+In Coopr, open **Schema → Survey settings → Live results link**, choose
+**Show EP-hosted live results after submission**, enter the optional slug, and
+choose **Save link**. Slugs are unique across published pages on that server.
+Use 1–80 lowercase letters, digits, or single hyphens between words. Renaming
+or disabling a page stops the previous URL from serving that survey's results.
+For a results page you host elsewhere, use `--completion-results-url URL`.

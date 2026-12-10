@@ -3085,6 +3085,13 @@ class Coop(CoopFunctionsMixin):
             "name": response_json.get("name"),
             "uuid": response_json.get("uuid"),
             "admin_url": f"{self.url}/home/human-surveys/{response_json.get('uuid')}",
+            **(
+                {
+                    "live_results_url": f"{self.url.rstrip('/')}{response_json['live_results_path']}"
+                }
+                if response_json.get("live_results_path")
+                else {}
+            ),
             "respondent_url": respondent_url,
             "preview_url": self._get_preview_url(respondent_url),
             "is_active": response_json.get("is_active"),
@@ -5963,6 +5970,20 @@ class Coop(CoopFunctionsMixin):
         )
         self._resolve_server_response(response)
         return response.json().get("humanize_schema")
+
+    def set_human_survey_live_results(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        enabled: bool = True,
+        slug: Optional[str] = None,
+    ) -> dict:
+        """Publish, rename, or disable the deployment's EP-hosted results page."""
+        from .coop_humanize_schema import with_hosted_live_results
+
+        return self.patch_human_survey_humanize_schema(
+            human_survey_uuid, with_hosted_live_results(None, enabled, slug)
+        )
 
     def set_human_survey_completion_results_url(
         self, human_survey_uuid: Union[str, UUID], url: Optional[str]

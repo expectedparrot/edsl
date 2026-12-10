@@ -4958,7 +4958,23 @@ class TestHumanizeCli:
             assert saved.exit_code == 0, saved.output
             assert received.pop()["survey"] == {"completion_results_url": expected}
 
+        for flags, expected in [
+            (["--show-live-results"], {"show_live_results": True}),
+            (
+                ["--live-results-slug", "firefly-forecast"],
+                {"show_live_results": True, "live_results_slug": "firefly-forecast"},
+            ),
+            (["--no-show-live-results"], {"show_live_results": False}),
+        ]:
+            saved = invoke("schema", "set", "survey-uuid", *flags)
+            assert saved.exit_code == 0, saved.output
+            assert received.pop()["survey"] == expected
+
         for flags in [
+            ["--live-results-slug", "nested/path"],
+            ["--live-results-slug", "two--hyphens"],
+            ["--no-show-live-results", "--live-results-slug", "forecast"],
+            ["--show-live-results", "--completion-results-url", url],
             ["--completion-results-url", "/relative"],
             ["--completion-results-url", url, "--clear-completion-results-url"],
         ]:

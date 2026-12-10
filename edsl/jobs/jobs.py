@@ -3170,11 +3170,13 @@ class Jobs(MarkdownPreviewMixin, Base):
         humanize_schema: Optional[Dict[str, Any]] = None,
         delivery_map: Optional["DeliveryMap"] = None,
         completion_results_url: Optional[str] = None,
+        show_live_results: Optional[bool] = None,
+        live_results_slug: Optional[str] = None,
     ):
         """Send survey, scenarios, and agents to Coop.
 
         Then, create a project on Coop so you can share the survey with human respondents.
-        Pass completion_results_url to show a live results link after submission.
+        Pass show_live_results=True for an EP-hosted results page and live_results_slug to name it.
         """
         from edsl.coop import Coop
         from edsl.coop.exceptions import CoopValueError
@@ -3223,12 +3225,14 @@ class Jobs(MarkdownPreviewMixin, Base):
         else:
             agent_list = self.agents
 
-        if completion_results_url is not None:
-            from ..coop.coop_humanize_schema import with_completion_results_url
+        from ..coop.coop_humanize_schema import configure_completion_results
 
-            humanize_schema = with_completion_results_url(
-                humanize_schema, completion_results_url
-            )
+        humanize_schema = configure_completion_results(
+            humanize_schema,
+            show_live_results,
+            live_results_slug,
+            completion_results_url,
+        )
         c = Coop()
         human_survey_details = c.create_human_survey(
             survey=self.survey,

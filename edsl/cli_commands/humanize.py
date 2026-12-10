@@ -907,6 +907,16 @@ def register(humanize: click.Group) -> None:
     @click.option("--logo-position", "logo_position", default=None, type=click.Choice(["left", "center", "right"]), help="Where the logo sits in the banner. Omit to use the default.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @click.option(
+        "--show-live-results/--no-show-live-results",
+        default=None,
+        help="Publish or disable an EP-hosted results page linked after submission.",
+    )
+    @click.option(
+        "--live-results-slug",
+        metavar="SLUG",
+        help="Publish the results at /live/SLUG. Defaults to the deployment UUID.",
+    )
     @click.option("--completion-results-url", metavar="URL", help="Show this HTTP or HTTPS results link after submission.")
     @click.option("--clear-completion-results-url", is_flag=True, help="Remove the link from the thank-you page.")
     def humanize_schema_create(
@@ -943,6 +953,8 @@ def register(humanize: click.Group) -> None:
         back_button,
         no_back_past_questions,
         completion_results_url,
+        show_live_results,
+        live_results_slug,
         clear_completion_results_url,
     ):
         """Create or revise a local Humanize schema and validate it against the survey.
@@ -1001,6 +1013,8 @@ def register(humanize: click.Group) -> None:
                 logo_decorative=logo_decorative,
                 logo_position=logo_position,
                 clear_logo=False,
+                show_live_results=show_live_results,
+                live_results_slug=live_results_slug,
                 completion_results_url=completion_results_url,
                 clear_completion_results_url=clear_completion_results_url,
                 back_button=back_button,
@@ -1957,6 +1971,16 @@ def register(humanize: click.Group) -> None:
     @click.option("--clear-logo", "clear_logo", is_flag=True, default=False, help="Remove the survey's logo.")
     @click.option("--back-button", is_flag=True, default=False, help="Enable Back navigation for respondents.")
     @click.option("--no-back-past", "no_back_past_questions", multiple=True, help="Question name where Back to earlier questions becomes unavailable. Later questions can still return here.")
+    @click.option(
+        "--show-live-results/--no-show-live-results",
+        default=None,
+        help="Publish or disable an EP-hosted results page linked after submission.",
+    )
+    @click.option(
+        "--live-results-slug",
+        metavar="SLUG",
+        help="Publish the results at /live/SLUG. Defaults to the deployment UUID.",
+    )
     @click.option("--completion-results-url", metavar="URL", help="Show this HTTP or HTTPS results link after submission.")
     @click.option("--clear-completion-results-url", is_flag=True, help="Remove the link from the thank-you page.")
     def humanize_schema_set(
@@ -1992,6 +2016,8 @@ def register(humanize: click.Group) -> None:
         back_button,
         no_back_past_questions,
         completion_results_url,
+        show_live_results,
+        live_results_slug,
         clear_completion_results_url,
     ):
         """Patch a human survey schema from a file or direct CLI controls.
@@ -2030,6 +2056,7 @@ def register(humanize: click.Group) -> None:
             logo_decorative,
             logo_position,
             clear_logo,
+            show_live_results is not None or live_results_slug is not None,
             completion_results_url is not None,
             clear_completion_results_url,
             back_button,
@@ -2085,6 +2112,8 @@ def register(humanize: click.Group) -> None:
                 logo_decorative=logo_decorative,
                 logo_position=logo_position,
                 clear_logo=clear_logo,
+                show_live_results=show_live_results,
+                live_results_slug=live_results_slug,
                 completion_results_url=completion_results_url,
                 clear_completion_results_url=clear_completion_results_url,
                 back_button=back_button,
@@ -3119,6 +3148,16 @@ def register(humanize: click.Group) -> None:
     @click.option("--agent_list_alias", "--persona_list_alias", default=None, help="Alias for uploaded respondent list.")
     @click.option("--agent_list_visibility", "--persona_list_visibility", default="private", help="private, public, or unlisted.")
     @click.option("--delivery_map", "delivery_map_path", default=None, type=click.Path(exists=True), help="Delivery map JSON.")
+    @click.option(
+        "--show-live-results/--no-show-live-results",
+        default=None,
+        help="Publish or disable an EP-hosted results page linked after submission.",
+    )
+    @click.option(
+        "--live-results-slug",
+        metavar="SLUG",
+        help="Publish the results at /live/SLUG. Defaults to the deployment UUID.",
+    )
     @click.option("--completion-results-url", metavar="URL", help="Show this HTTP or HTTPS results link after submission.")
     def humanize_create(
         survey_path,
@@ -3139,6 +3178,8 @@ def register(humanize: click.Group) -> None:
         agent_list_visibility,
         delivery_map_path,
         completion_results_url,
+        show_live_results,
+        live_results_slug,
     ):
         """Create a human survey."""
         if bool(survey_path) == bool(jobs_path):
@@ -3171,6 +3212,12 @@ def register(humanize: click.Group) -> None:
             from edsl.coop import Coop
 
             humanize_schema_data = _read_json_or_gzip(schema_path) if schema_path else None
+            humanize_schema_data = _hosted_results_schema(
+                humanize_schema_data,
+                show_live_results,
+                live_results_slug,
+                completion_results_url is not None,
+            )
             if completion_results_url is not None:
                 humanize_schema_data = _completion_link_schema(humanize_schema_data, completion_results_url)
             delivery_map_data = _read_json_or_gzip(delivery_map_path) if delivery_map_path else None
@@ -3237,6 +3284,18 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    def _hosted_results_schema(schema, enabled, slug, has_external):
+        from edsl.coop.coop_humanize_schema import with_hosted_live_results
+        from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+        if (enabled is not None or slug is not None) and has_external:
+            _humanize_usage_error(
+                "Choose either hosted live results or a custom completion URL."
+            )
+        try:
+            return with_hosted_live_results(schema, enabled, slug)
+        except HumanizeSchemaValidationError as exc:
+            _humanize_usage_error(str(exc))
 
     def _completion_link_schema(schema, url):
         from edsl.coop.coop_humanize_schema import with_completion_results_url
@@ -3276,6 +3335,8 @@ def register(humanize: click.Group) -> None:
         logo_decorative=False,
         logo_position=None,
         clear_logo=False,
+        show_live_results=None,
+        live_results_slug=None,
         completion_results_url=None,
         clear_completion_results_url=False,
         back_button=False,
@@ -3284,40 +3345,52 @@ def register(humanize: click.Group) -> None:
         inline_questions=(),
     ) -> dict:
         schema = json.loads(json.dumps(base_schema or {}))
+        schema = _hosted_results_schema(
+            schema,
+            show_live_results,
+            live_results_slug,
+            completion_results_url is not None or clear_completion_results_url,
+        )
         if clear_completion_results_url and completion_results_url is not None:
             _humanize_usage_error("--completion-results-url and --clear-completion-results-url cannot be combined.")
         if completion_results_url is not None or clear_completion_results_url:
             schema = _completion_link_schema(schema, completion_results_url)
         questions = schema.get("questions", {})
-        if base_schema is None and survey is not None and not questions and not _has_humanize_schema_controls(
-            optional_questions,
-            required_questions,
-            format_specs,
-            slider_specs,
-            comment_specs,
-            exact_answer_specs,
-            interview_mode_specs,
-            voice_language_specs,
-            text_language_specs,
-            interviewer_name_specs,
-            end_message_specs,
-            end_policy_specs,
-            complete_message_specs,
-            checklist_item_specs,
-            hidden_checklist_questions,
-            visible_checklist_questions,
-            custom_css_path or append_css_paths or inline_questions,
-            javascript_specs,
-            clear_javascript_questions,
-            logo_asset,
-            logo_alt,
-            logo_decorative,
-            logo_position,
-            clear_logo,
-            completion_results_url is not None,
-            clear_completion_results_url,
-            back_button,
-            no_back_past_questions,
+        if (
+            base_schema is None
+            and survey is not None
+            and not questions
+            and not _has_humanize_schema_controls(
+                optional_questions,
+                required_questions,
+                format_specs,
+                slider_specs,
+                comment_specs,
+                exact_answer_specs,
+                interview_mode_specs,
+                voice_language_specs,
+                text_language_specs,
+                interviewer_name_specs,
+                end_message_specs,
+                end_policy_specs,
+                complete_message_specs,
+                checklist_item_specs,
+                hidden_checklist_questions,
+                visible_checklist_questions,
+                custom_css_path or append_css_paths or inline_questions,
+                javascript_specs,
+                clear_javascript_questions,
+                logo_asset,
+                logo_alt,
+                logo_decorative,
+                logo_position,
+                clear_logo,
+                show_live_results is not None or live_results_slug is not None,
+                completion_results_url is not None,
+                clear_completion_results_url,
+                back_button,
+                no_back_past_questions,
+            )
         ):
             for question_name in getattr(survey, "question_names", []):
                 questions[question_name] = {}

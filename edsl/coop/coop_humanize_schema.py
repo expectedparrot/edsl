@@ -388,6 +388,10 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
+    show_live_results: Optional[bool] = None
+    live_results_slug: Optional[str] = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$"
+    )
     completion_results_url: Optional[
         Annotated[HttpUrl, PlainSerializer(str, return_type=str)]
     ] = Field(
@@ -1749,6 +1753,51 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
+def configure_completion_results(schema, enabled, slug, url):
+    if url is not None:
+        if enabled is not None or slug is not None:
+            raise HumanizeSchemaValidationError(
+                "Choose either hosted live results or a custom completion URL."
+            )
+        return with_completion_results_url(schema, url)
+    return with_hosted_live_results(schema, enabled, slug)
+
+
+def with_hosted_live_results(
+    schema: Optional[dict],
+    show_live_results: Optional[bool],
+    live_results_slug: Optional[str] = None,
+) -> Optional[dict]:
+    """Configure EP's generated results page; a slug alone opts into publishing."""
+    if show_live_results is None and live_results_slug is None:
+        return schema
+    if show_live_results is False and live_results_slug is not None:
+        raise HumanizeSchemaValidationError(
+            "A live results slug requires live results to be enabled."
+        )
+    schema = {} if schema is None else schema
+    if not isinstance(schema, dict) or (
+        schema.get("survey") is not None and not isinstance(schema["survey"], dict)
+    ):
+        raise HumanizeSchemaValidationError(
+            "Expected a Humanize schema with survey settings."
+        )
+    patch = {
+        "show_live_results": True if show_live_results is None else show_live_results
+    }
+    if live_results_slug is not None:
+        patch["live_results_slug"] = live_results_slug
+    try:
+        SurveyHumanizeSchema.model_validate(patch)
+    except ValidationError as exc:
+        raise HumanizeSchemaValidationError(
+            "Use 1–80 lowercase letters, digits, or single hyphens for the live results slug."
+        ) from exc
+    settings = dict(schema.get("survey") or {})
+    settings.pop("completion_results_url", None)
+    return {**schema, "survey": {**settings, **patch}}
+
+
 def with_completion_results_url(schema: Optional[dict], url: Optional[str]) -> dict:
     """Overlay the completion link without modifying the caller's Humanize settings."""
     schema = {} if schema is None else schema
@@ -1769,7 +1818,10 @@ def with_completion_results_url(schema: Optional[dict], url: Optional[str]) -> d
         raise HumanizeSchemaValidationError(
             "The completion results URL must be an absolute HTTP or HTTPS URL."
         ) from exc
-    return {**schema, "survey": {**(settings or {}), **link}}
+    settings = dict(settings or {})
+    settings.pop("show_live_results", None)
+    settings.pop("live_results_slug", None)
+    return {**schema, "survey": {**settings, **link}}
 
 
 def validate_humanize_schema(

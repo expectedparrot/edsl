@@ -1772,3 +1772,34 @@ def test_completion_link_python_controls(monkeypatch):
         ) == {"survey": {"completion_results_url": target}}
     with pytest.raises(HumanizeSchemaValidationError):
         Survey.example().humanize(completion_results_url="not-a-url")
+
+
+def test_hosted_link_replaces_external_link_and_preserves_other_settings(monkeypatch):
+    from edsl.coop import Coop
+    from edsl.coop.coop_humanize_schema import with_completion_results_url
+
+    monkeypatch.setattr(
+        Coop,
+        "create_human_survey",
+        lambda self, *args, **kwargs: {"schema": kwargs["humanize_schema"]},
+    )
+    external = {
+        "survey": {
+            "login_required": True,
+            "completion_results_url": "https://example.org/results",
+        }
+    }
+    hosted = Survey.example().humanize(
+        humanize_schema=external, live_results_slug="firefly-forecast"
+    )["schema"]
+    assert hosted == {
+        "survey": {
+            "login_required": True,
+            "show_live_results": True,
+            "live_results_slug": "firefly-forecast",
+        }
+    }
+    assert hosted is not external
+    assert (
+        with_completion_results_url(hosted, "https://example.org/results") == external
+    )
