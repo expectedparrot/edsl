@@ -112,3 +112,24 @@ def test_join_followed_by_fork_remains_two_visible_junctions():
         row("d", ["fork"]),
     ]
     assert chain_groups(steps)[0] == [[s["name"]] for s in steps]
+
+
+def test_state_sources_use_portable_references_and_keep_definitions_once():
+    exp = load_template("continuous-asset-market").expand({"action_limit": 4})
+    original = exp.to_dict()
+    data = explain_data(exp)
+    assert data["state_definitions"] == original["workflow"]["state_definitions"]
+    for step, portable in zip(data["steps"], original["workflow"]["steps"]):
+        assert step["source"] == portable
+        assert step["reads"] == portable["reads"]
+        assert step["writes"] == portable["writes"]
+        for op in step["reads"] + step["writes"]:
+            assert set(op["definition"]) == {"$state_definition"}
+            assert op["definition"]["$state_definition"] in data["state_definitions"]
+    html = render_html(exp)
+    assert "Shared definitions referenced by $state_definition" in html
+    # Guard against re-embedding the complete machine for each operation.
+    import json
+
+    assert len(html.encode()) < 10 * len(json.dumps(original).encode())
+    assert exp.to_dict() == original

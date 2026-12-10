@@ -77,6 +77,10 @@ def reference(path):
 def explain_data(experiment):
     """Resolve declarative assignments, retaining unknown semantics as source data."""
     workflow = experiment.workflow
+    serialized = experiment.to_dict()
+    # Portable steps refer to shared definitions once. Runtime step.to_dict()
+    # expands every read/write definition and can inflate a report by 100x.
+    sources = {s["name"]: s for s in serialized["workflow"]["steps"]}
     participants = []
     for agent in experiment.agents:
         executor = experiment.execution_plan.resolve(agent.traits)
@@ -90,6 +94,7 @@ def explain_data(experiment):
         )
     steps = []
     for step in workflow.steps:
+        source = sources[step.name]
         survey = step.survey.to_dict()
         paths = list(template_references(survey))
         refs = sorted({reference(r) for r in paths})
@@ -149,19 +154,20 @@ def explain_data(experiment):
                     ]
                     for h in step.participant_history
                 },
-                "reads": step.to_dict()["reads"],
-                "writes": step.to_dict()["writes"],
+                "reads": source["reads"],
+                "writes": source["writes"],
                 "metadata": dict(step.metadata),
-                "source": step.to_dict(),
+                "source": source,
             }
         )
     return {
         "name": workflow.name,
-        "fingerprint": definition_fingerprint(experiment.to_dict()),
+        "fingerprint": definition_fingerprint(serialized),
         "participants": participants,
         "steps": steps,
         "derived": [d.to_dict() for d in workflow.derived_values],
         "states": [s.to_dict() for s in experiment.states],
+        "state_definitions": serialized["workflow"].get("state_definitions", {}),
         "repeats": [r.to_dict() for r in workflow.repeat_blocks],
         "pause_rules": [r.to_dict() for r in workflow.pause_rules],
         "metadata": experiment.metadata,
@@ -1080,6 +1086,13 @@ def render_html(experiment):
         parts.append("</article>")
         parts.append(
             detail("State map: " + str(state.get("state_id", "unnamed")), state)
+        )
+    if data["state_definitions"]:
+        parts.append(
+            detail(
+                "Shared definitions referenced by $state_definition",
+                data["state_definitions"],
+            )
         )
     parts.append(
         "<h2>Experiment metadata</h2>"

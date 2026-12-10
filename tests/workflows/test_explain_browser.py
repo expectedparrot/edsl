@@ -70,6 +70,17 @@ def test_offline_report_navigation(tmp_path, kind, width):
         overview = page.locator(".chain-overview")
         if overview.count():
             assert overview.bounding_box()["y"] < 450
+            region = page.get_by_role(
+                "region",
+                name="Workflow overview; scroll horizontally to see all assignments",
+            )
+            if width == 390:
+                region.focus()
+                page.keyboard.press("ArrowRight")
+                page.wait_for_function(
+                    "document.querySelector('.overview-scroll').scrollLeft > 0"
+                )
+                region.evaluate("node=>node.scrollLeft=0")
             assert not page.locator("#full-flow").evaluate("node=>node.open")
             page.screenshot(path=str(tmp_path / "chains.png"))
             from edsl.workflows.explain import explain_data

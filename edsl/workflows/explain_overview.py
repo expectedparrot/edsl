@@ -99,7 +99,7 @@ def render_overview(steps):
         top += max(occupied.values(), default=1) * (node_height + gap)
     width = max(1, len(lanes)) * lane_width
     parts = [
-        f'<div class="overview-scroll"><svg class="chain-overview" width="{width}" height="{top}" viewBox="0 0 {width} {top}" role="img" aria-label="Dependency overview with serial chains folded">',
+        f'<div class="overview-scroll" tabindex="0" role="region" aria-label="Workflow overview; scroll horizontally to see all assignments"><svg class="chain-overview" width="{width}" height="{top}" viewBox="0 0 {width} {top}" role="img" aria-label="Dependency overview with serial chains folded">',
         '<defs><marker id="overview-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10" fill="#52616b"/></marker></defs>',
     ]
 
