@@ -275,7 +275,7 @@ ep humanize callbacks create SURVEY_UUID --name "Urgent at submission" \
 
 Every response whose final answer matches has also matched along the way, so an `answer_matched` callback and a submission callback with the same condition both fire for it. If you want one alert, create one callback.
 
-Each callback applies to anonymous responses too. Survey previews do not send alerts. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
+A survey can have up to 20 callbacks. Each callback applies to anonymous responses too. Survey previews do not send alerts. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
 
 In Python, the equivalent callbacks are:
 
@@ -300,7 +300,7 @@ ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
   --callback-url "$CALLBACK_URL"
 ```
 
-The URL is the sole destination in this example. Add `--owner-email-template owner_answer_matched` to send both the webhook and owner email, or repeat `--callback-url` for more destinations. In Python, pass `callback_url=url` to `handler.create_answer_callback(...)`. The URL option also works with the existing submission and completion callback types.
+The URL is the sole destination in this example. Add `--owner-email-template owner_answer_matched` to send both the webhook and owner email, or repeat `--callback-url` for more destinations (up to three per callback). In Python, pass `callback_url=url` to `handler.create_answer_callback(...)`. The URL option also works with the existing submission and completion callback types.
 
 An answer match sends a body like this:
 
