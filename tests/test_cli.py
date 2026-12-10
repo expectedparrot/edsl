@@ -1782,6 +1782,9 @@ class TestCliSmokeFlows:
             total_count = 1
 
         class FakeCoop:
+            def __init__(self, *, interactive=True):
+                self.interactive = interactive
+
             def fetch_working_models(self):
                 return [
                     {
@@ -2889,6 +2892,9 @@ class TestSearch:
             total_count = 19
 
         class FakeCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **kwargs):
                 assert kwargs == {
                     "page": 2,
@@ -2956,6 +2962,9 @@ class TestSearch:
         import requests
 
         class OfflineCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **kwargs):
                 raise getattr(requests.exceptions, exc_name)("unreachable")
 
@@ -2984,6 +2993,9 @@ class TestSearch:
         expected = {"community": False, "page": 1, "page_size": 10, **kwargs}
 
         class FakeCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **params):
                 assert params == expected
                 return []
