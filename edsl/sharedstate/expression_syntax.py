@@ -68,6 +68,26 @@ OPERATORS = {
 
 AGGREGATES = {"sum": "sum", "mean": "mean", "maximum": "max"}
 
+# Direct operators have no Python function signature to enforce their arity.
+# Reject missing/ignored operands here instead of accepting a malformed machine
+# and failing only when a participant reaches the affected transition.
+OPERATOR_ARITIES = {
+    "get": (2, 3),
+    "at": (2, 2),
+    "values": (1, 1),
+    "length": (1, 1),
+    "contains": (2, 2),
+    "first": (2, 2),
+    "drop_first": (1, 1),
+    "append_value": (2, 2),
+    "remove_value": (2, 2),
+    "put_value": (3, 3),
+    "strip": (1, 1),
+    "casefold": (1, 1),
+    "minimum": (2, None),
+    "concat": (0, None),
+}
+
 
 def parse_expression(source, *, type_only=False):
     binary = {
@@ -167,6 +187,21 @@ def parse_expression(source, *, type_only=False):
             if name in allowed:
                 return allowed[name](*args, **kwargs)
             if not type_context and name in OPERATORS and not kwargs:
+                low, high = OPERATOR_ARITIES[name]
+                if len(args) < low or (high is not None and len(args) > high):
+                    count = (
+                        f"at least {low}"
+                        if high is None
+                        else str(low) if low == high else f"{low} or {high}"
+                    )
+                    hint = (
+                        "; use minimum(a, b) for scalars; maximum(sequence) takes a sequence"
+                        if name == "minimum"
+                        else ""
+                    )
+                    raise ValueError(
+                        f"{name} expects {count} positional arguments, got {len(args)}{hint}"
+                    )
                 if name == "get" and len(args) == 2:
                     args.append(None)
                 return dsl.expr(name, *args)

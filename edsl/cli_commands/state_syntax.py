@@ -44,10 +44,10 @@ POSITIONAL = {
     "strip": ("strip(text)", "Trim surrounding whitespace."),
     "casefold": ("casefold(text)", "Normalize text case."),
     "minimum": (
-        "minimum(a, b)",
-        "Minimum of two scalar values; maximum instead accepts a sequence.",
+        "minimum(a, b, ...)",
+        "Minimum of two or more scalar values; maximum instead accepts a sequence.",
     ),
-    "concat": ("concat(a, b)", "Concatenate two compatible values."),
+    "concat": ("concat(...)", "Concatenate the text representations of all arguments."),
 }
 EXAMPLES = {
     "get": 'get({"A":12},"A",0)',

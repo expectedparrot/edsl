@@ -261,3 +261,14 @@ Type bounds and numeric choices accept negative literals, for example
 runtime expressions remain invalid type bounds. `get(mapping,key)` is shorthand
 for `get(mapping,key,null)`; both serialize to the same native three-argument
 expression. Use an explicit default when a missing key should have another value.
+
+### Positional expression arguments
+
+`ep state syntax --name NAME` reports the installed signature. Direct positional
+operators now reject missing or extra arguments while authoring, before changing
+the saved machine. For example, `minimum([2,3])` fails with an argument error:
+write `minimum(2,3)` (two or more scalars). `maximum([2,3])` accepts one sequence.
+`get(mapping,key)` defaults to null; an explicit third argument supplies another
+default. `concat(...)` concatenates the text representations of its arguments.
+These checks validate call shape, not the type of every runtime value. Existing
+serialized native expressions retain their original runtime interpretation.
