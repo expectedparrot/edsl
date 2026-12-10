@@ -6,6 +6,19 @@ tags: [edsl, reference]
 
 # EDSL AgentList
 
+For a basic CSV import, use the column that identifies each person as the name:
+
+```bash
+ep agents create --from-csv people.csv --name-field respondent_id --output people.ep
+ep inspect people.ep --sample 5
+```
+
+Check the saved count, names (including leading zeros), and traits against the
+source. The name field is separate from traits. Use an appropriate sample size
+for the task; a small roster can be checked in full. This is local work and needs
+no model, job, or cloud discovery. Use `ep agents create --help` for other inputs
+or import controls.
+
 To revise one item in a saved list, run `ep agents edit-item agents.ep --index 0 --patch '{"traits":{"city":"Boston"}}'`. Use `--insert` to append or insert an item and `--remove --index N` to delete one. Add `--output revised.ep` to keep the original.
 
 For matched personas, use `ep agents variants panel.ep --name 007 --variant '{"name":"007-night","traits":{"shift":"night"}}' -o study.ep`. Repeat `--variant` in one command to append several copies of that same respondent. Each keeps all other stored traits, instructions, codebook, categories and presentation template. Use `--index` for unnamed respondents or duplicate names.

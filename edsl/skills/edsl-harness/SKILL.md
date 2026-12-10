@@ -1,122 +1,76 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Orientation for EDSL and Expected Parrot tasks, including surveys, simulated respondents, and response analysis. Find version-matched skills, research playbooks, and package guidance, and check cloud access.
 tags: [edsl, harness, routing]
 ---
 
-# EDSL harness guide
+# EDSL harness
 
-If a documented command is missing, run `ep info` in the same environment and check the installation paths and source revision. Use the group's `--help` to see the available commands.
+EDSL supports creating surveys, collecting responses from models and people,
+and analyzing results. Expected Parrot provides cloud execution and object
+sharing. The `ep` CLI exposes these capabilities and their documentation.
 
-Use this skill when the task involves EDSL APIs, EDSL CLI commands, or an
-Expected Parrot research package.
+## Find guidance
 
-When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
+The active installation bundles skills matched to its EDSL version:
 
-For study design, instrument review, or analysis of existing responses, start with
-`ep search "<decision or method>"`. Search before previewing rows if the method
-requires blind judgments. For a routine count, export, or question rename,
-go directly to the relevant CLI or skill.
-For counts of human respondents who logged a particular browser event, use
-`ep results event-summary --help` with the saved Results and full event downloads.
-For a custom report joining saved Results to other Results, CSVs, or JSON Lines event
-logs, use `ep results sql --help`. It can run a saved query and write the full
-report from the original files.
-
-Read the descriptions in `data.results` and follow the relevant `next_command`.
-A playbook can guide the design and a package can implement it. If both
-contribute to the decision, read both.
-Read a promising guide before recommending the approach, even for a plan alone.
-Open the material needed for the requested deliverable. Distinguish a plan
-from an executed study and base analysis on the evidence the researcher supplied.
-
-Search uses the researcher's configured sources (`ep search-sources`). If
-they name a hosted collection for this task, pass `--collection OWNER/ALIAS`
-for this search. If they supply a local catalog, read its descriptions and
-open the selected Markdown file relative to it. When remote discovery is
-unavailable, inspect the warnings and use the available local guidance.
-For implementation details, use `ep skills search "<operation>" --snippets`.
-Validate requested EDSL artifacts by reopening them and checking the requested behavior.
-
-For local edits to existing .ep files, start with the object's CLI commands (for surveys, `ep surveys --help`). Use their local edit and verification commands, and inspect the help for any companion browser settings.
-
-## Ask the researcher
-
-Ask when the answer would change the work. For example, if someone asks for
-help understanding why customers leave, ask whether they want a survey draft
-or help running the study from pilot through analysis. If they already asked
-for a specific edit, make it. Use a tool exposed in the current session for
-asking the user a question. Its name varies by harness. If no such tool is
-available in the current mode, ask in chat. Group questions the user can
-answer together. When one answer
-determines the next question, ask them in sequence. Wait for the answers
-before making decisions that depend on them.
-
-For a more involved brief, offer a tailored web questionnaire the researcher
-can complete on their own time. For example, ask whom they want to hear from,
-then show recruitment questions only if they choose human participants. If
-they choose the form, use `edsl:edsl-human-survey` to build and host it with
-`ep humanize create --survey brief.ep`. Give the researcher the respondent
-URL and keep the returned survey UUID. Once they finish, retrieve their
-answers with `ep humanize responses UUID --output brief-answers.ep`, read
-the completed response, and use it to continue the study. Keep those design
-decisions separate from the participant responses the study will collect.
-
-## Find the right EDSL guidance
-
-Use the installed `ep` CLI. For a simple survey, start with
-`ep skills show edsl-surveys --reference SKILL.md`. When the right skill is
-unclear, use `ep skills search "<task topic>" --snippets` and retrieve the
-matching skill's `SKILL.md`. Read additional references by relative path
-when the task calls for them. Parse the JSON status, data, and warnings.
-
-Do not locate skill files by resolving `edsl.__file__` or constructing paths
-under `site-packages`. Those paths are package internals and can bypass the
-catalog for the active `ep` environment. The CLI returns the skills bundled
-with that installed EDSL version. If a relevant skill is missing, check the
-installed version and use that version's CLI help and documentation rather
-than guessing command flags.
-
-A project with `.ep-workflow/` has a saved approval history. Use `ep workflow status` to inspect sign-offs and `ep workflow audit-files` to compare the present files with the active receipts. Add `--csv review.csv` for a handoff. The audit returns all file findings, including on a mismatch, without rerunning the study.
-
-For durable EDSL objects and source conventions, use `edsl:edsl-study-files`.
-For question construction, use `edsl:edsl-surveys`; for a CLI or API edge case,
-use `edsl:edsl-quirks`. Search the catalog for other topics instead of loading
-every skill into the conversation.
-
-## Expected Parrot authentication
-
-Before an operation that needs Expected Parrot cloud access, run
-`ep auth status` and inspect `data.authenticated`. If no key is configured,
-run `ep auth login`, complete its browser flow, then check the status again.
-Do not print, copy into prompts, or expose API keys. Local EDSL work does not
-require cloud authentication.
-
-## Organize new EDSL work
-
-First inspect the current project and follow its existing structure. Do not
-move or replace existing files just to match a template. For a new, small EDSL
-study, keep object construction in separate readable files, for example:
-
-```text
-study/
-  study_survey.py
-  study_agent_list.py       # when the study needs agents
-  study_scenario_list.py    # when the study needs scenarios
-  study_model_list.py       # when a reusable model panel is useful
-  results/
-  analysis/
-  writeup/
+```bash
+ep skills search "<task topic>" --snippets
+ep skills show <skill-name> --reference SKILL.md
+ep skills show <skill-name> --reference <relative-path>
 ```
 
-Use only the components the study needs. Keep model execution out of module
-import side effects, validate inputs before running, and save durable objects
-in supported `.ep` packages. Load `edsl:edsl-study-files` for the exact source
-and CLI conventions.
+For common tasks, go directly to the relevant entrypoint:
 
-## Find an Expected Parrot package
+| Task | Skill |
+| --- | --- |
+| Create or edit a questionnaire | `edsl-surveys` |
+| Ask a model or run a saved job | `edsl-run` |
+| Import a respondent CSV | `edsl-agent-lists` |
+| Create a human survey link | `edsl-human-survey` |
+| Summarize or export saved responses | `edsl-results` |
 
-The directory includes tools such as Green for conjoint studies and Roth for stable matching. Search by the method even if the researcher does not know a project name. Use the package guide to identify required inputs and decisions. After installation, run its `installed_guide_command`. In a study workspace, use `installed_next_command` when present and follow the package’s recommendation. If your CLI version predates package search, check the [Expected Parrot package directory](https://github.com/expectedparrot/directory).
+Load only the relevant entrypoint and the references needed for this task.
+Omitting `--reference` retrieves the entire bundle. Search when the task does
+not fit a known skill. Responses include
+`reference_commands` for linked resources. `ep --help`, `ep <command> --help`,
+and `ep info` describe the installed commands and version. Use targeted help
+for unresolved syntax and `info` for diagnostics; they are not startup checks.
+Once installed guidance provides the needed command, perform the operation
+and reopen its output to verify the requested behavior.
 
-Follow package-specific guidance alongside the relevant `edsl:` skills. Keep
-EDSL object construction and execution aligned with the installed EDSL version.
+For research methods, playbooks, and specialized packages:
+
+```bash
+ep search "<research question or method>"
+```
+
+Results in `data.results` include descriptions and a `next_command` for more
+guidance. `ep search-sources` shows the configured discovery sources.
+Research methods and workflows are covered by those task-specific guides.
+
+CLI responses default to JSON: inspect `status`, `data`, and `warnings`;
+failures include an `error` with diagnostic information.
+Help and explicitly requested raw output such as `--markdown` or `--csv` are
+text: check the exit code before consuming them instead of parsing as JSON.
+
+For study design, research discovery, project layout, and existing approval
+histories, read [research and project guidance](references/research-and-project-guidance.md).
+If a documented command is missing, use `ep info` to compare the active entry
+point, interpreter, package directory, and source revision with the expected installation.
+
+## Check Expected Parrot access
+
+Before cloud operations, check credentials and connectivity:
+
+```bash
+ep auth status
+ep check
+```
+
+`auth status` reports whether a key is configured in `data.authenticated`.
+`check` verifies access to the configured server; on success,
+`data.checks.reachable` and `data.checks.authenticated` are true.
+If login is needed, `ep auth login` starts the browser login flow. Recheck
+access afterward. Never expose API keys. Local object work does not require
+cloud authentication.

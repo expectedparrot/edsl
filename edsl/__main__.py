@@ -432,7 +432,7 @@ def humanize(ctx):
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
-      ep humanize preview <humanize_uuid>
+      ep humanize preview --survey survey.ep
     """
     if ctx.invoked_subcommand is None:
         _output({

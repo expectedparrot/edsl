@@ -6,6 +6,23 @@ tags: [edsl, reference]
 
 # EDSL humanized surveys
 
+For a basic respondent link from a saved survey, use this short path after
+checking cloud access with `ep auth status` and `ep check`:
+
+```bash
+ep humanize schema create --survey survey.ep --optional comments --output humanize.json
+ep humanize create --survey survey.ep --schema humanize.json --name "Feedback"
+ep humanize status UUID
+```
+
+Use the actual question name in `--optional`, and omit schema customization if
+none was requested. Schema creation validates the local configuration. Read the
+returned UUID and respondent, preview, and management URLs from the JSON receipt.
+Use `ep humanize schema get UUID` to verify deployed settings. For a preview of a
+local draft, use `ep humanize preview --survey survey.ep --schema humanize.json`;
+it takes a local file, not a deployed survey UUID. A deployed survey's preview
+link is available from its receipt. Creating a survey does not send invitations.
+
 `Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.
 
 Before fielding, run `ep humanize schema validate --survey survey.ep --schema humanize.json`. Compare `data.layout.pages` with the page boundaries the researcher requested and inspect `data.layout.pages[].assistant` for page-wide chat and later context, and `data.layout.assistant` for survey-wide answer filling. If the brief specifies the questions on each screen, assert them with `--expect-page consent --expect-page flavor,texture --expect-page comments`. For a total alone, use `--expect-page-count 3`. A mismatch returns the observed layout and exits with code 5. Use `runway check survey.ep --schema humanize.json --json` for local preview coverage.
