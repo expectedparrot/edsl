@@ -8,7 +8,7 @@ from edsl.examples.shared_state.machine_primitives.reason_discovery import (
 )
 from edsl.examples.shared_state.reason_discovery import questionnaire
 from edsl.sharedstate import dashboard_table, field, local, map_sequence, record, reduce
-from . import study_board
+from edsl.sharedstate import SharedState, SharedStateMap
 
 
 def build_survey(
@@ -33,12 +33,14 @@ def build_survey(
             "Consecutive familiar reasons": field("quiet_streak"),
         },
     )
-    states, board = study_board(
-        replace(base, view={**base.view, "status": status}), state_id
-    )
-    survey = questionnaire(board)
-    survey["other_reason"].question_text = (
-        "What other reason led you to choose this product? Your wording becomes an option for "
-        "later customers and can appear on the live results page. Leave out names and account details."
+    machine = replace(base, view={**base.view, "status": status})
+    states = SharedStateMap(SharedState(discovery=machine), state_id=state_id)
+    board = states.by("study").discovery
+    survey = questionnaire(
+        board,
+        write_in_prompt=(
+            "What other reason led you to choose this product? Your wording becomes an option for "
+            "later customers and can appear on the live results page. Leave out names and account details."
+        ),
     )
     return survey, states

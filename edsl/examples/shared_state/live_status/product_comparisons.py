@@ -16,7 +16,7 @@ from edsl.sharedstate import (
     reduce,
 )
 
-from . import study_board
+from edsl.sharedstate import SharedState, SharedStateMap
 
 SERVICES = (
     "Pickup lockers",
@@ -48,7 +48,7 @@ def build_survey(*, items=SERVICES, budget=24, state_id="shipping-services"):
         ),
         metrics={"Comparisons": field("comparisons"), "Target": constant("budget")},
     )
-    states, board = study_board(
-        replace(base, view={**base.view, "status": status}), state_id
-    )
+    machine = replace(base, view={**base.view, "status": status})
+    states = SharedStateMap(SharedState(comparisons=machine), state_id=state_id)
+    board = states.by("study").comparisons
     return questionnaire(board), states

@@ -32,7 +32,7 @@ def build_survey(*, state_id=None, seed_reasons=DEFAULT_SEEDS, patience=10):
     return survey, states, schedule
 
 
-def questionnaire(discovery):
+def questionnaire(discovery, *, write_in_prompt="What was your other reason for choosing this product?"):
     """Bind the questions to the supplied study scope."""
     gate = QuestionCompute(
         question_name="discovery_gate",
@@ -45,7 +45,7 @@ def questionnaire(discovery):
     )
     other = QuestionFreeText(
         question_name="other_reason",
-        question_text="What was your other reason for choosing this product?",
+        question_text=write_in_prompt,
     )
     survey = Survey(
         [
