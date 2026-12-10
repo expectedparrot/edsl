@@ -150,6 +150,10 @@ def register(app: click.Group) -> None:
 
     register_explain_command(orchestration_group)
 
+    from .orchestration_context import register_context_command
+
+    register_context_command(orchestration_group)
+
     @orchestration_group.command("start")
     @click.option(
         "--file", "file_path", required=True, help="Workflow experiment JSON file."

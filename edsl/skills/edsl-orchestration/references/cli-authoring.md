@@ -405,3 +405,24 @@ For example, `answer("trade", "action") != "Finish"` can control a subsequent
 step. These compile to ordinary serialized expressions; they do not run Python.
 Use explicit conjunctions such as `0 <= x and x < 10` instead of chained comparisons
 (substitute a declared `answer(...)` or other supported expression for `x`).
+
+## Inspect model context before a run
+
+```sh
+ep orchestration context --file experiment.json
+ep orchestration context --file experiment.json --step offer
+```
+
+The JSON report distinguishes each question's declared survey memory, the step's
+own participant history, state reads and live observation targets. Later questions
+without earlier-question memory appear in `review_items`. These are advisory:
+independent questions or explicit piping can be intentional. The command does not
+render participant-specific prompts or call a model, and a state read alone does
+not expose every field in that read to each model call.
+
+For a wage question that needs the instructions and education displayed with an
+earlier offer question, use `ep surveys set-memory offer.ep --target wage=offer`
+before attaching the survey to the draft. Rebuild, inspect context again, and
+verify actual saved model prompts for the relevant state and participant. A human
+seeing both questions on one page does not imply that the second model call sees
+the first question or answer.
