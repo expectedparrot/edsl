@@ -667,3 +667,63 @@ python -m scripts.serve_average_ranks SURVEY_UUID
 Open `http://localhost:54842/`. The page displays the projected ballot count and
 mean ranks and refreshes every five seconds. The listener is local to the machine
 running the command. If you chose a different state map ID, pass it with `--state-id`.
+
+#### Try a survey with a live status URL
+
+Each module below builds a complete human survey. Its `board` machine serves a
+named `status` table for the `study` scope. Respondents share one board within
+a deployment. Deploying the same survey again starts a separate board.
+
+| Module in `edsl.examples.shared_state.live_status` | What changes for respondents | What the status page shows |
+| --- | --- | --- |
+| `observatory` | Each observer classifies a practice light curve. A split keeps the target open. Two matching reports remove it from subsequent menus. | Both vote counts and the verdict for each target. |
+| `radio` | A listener writes in a sound or endorses an earlier title. Leading and trailing whitespace and capitalization are ignored when combining ballots. | The first spelling of each title, ranked by support, and the total listeners counted. |
+| `museum` | Opening a survey assigns the less-shown exhibit label, with Technical first on ties. Returning to the same attempt preserves the label. | Starts, answers, and correct answers per label. The percentage uses answered quizzes as its denominator. |
+| `tool_library` | Picking a tool holds it. The borrower confirms or releases it. A borrower who loses a race gets one more choice if tools remain. | Available, on hold, or reserved for each tool. A hold lasts until an explicit decision, including if the borrower leaves. |
+| `mural` | Each pledge adds one to three hours. The person who reaches eight hours and subsequent volunteers can choose a crew. | Pledged hours, the opening threshold, and volunteers per crew. |
+
+These examples use Coopr's respondent identity where a command needs an owner
+or a single vote. Anonymous attempts count separately. The observatory's status
+page reveals earlier judgments, so keep it among coordinators for blinded tasks.
+The radio example publishes the submitted titles on its board. The museum balances
+starts deterministically, including visits that end before the quiz is submitted.
+
+To try the museum example, save its survey and create a human deployment:
+
+```python
+from edsl.examples.shared_state.live_status.museum import build_survey
+
+survey, states = build_survey()
+survey.save("museum.ep")
+```
+
+```sh
+ep humanize create --survey museum.ep --name "The disappearing fern"
+```
+
+Configure Coopr's `scripts.serve_survey_views` with a JSON list. Replace the
+sample UUID and respondent URL with the ones for your deployment. The default
+machine, view, and scope are `board`, `status`, and `study`. The examples use
+their module name as the state ID, with `tool-library` for the repair café.
+
+```json
+[
+  {
+    "slug": "museum",
+    "title": "The disappearing fern",
+    "description": "Which exhibit label helps visitors understand a cyanotype?",
+    "survey_uuid": "00000000-0000-0000-0000-000000000001",
+    "state_id": "museum",
+    "respondent_url": "http://localhost:3000/respond/human-surveys/00000000-0000-0000-0000-000000000001"
+  }
+]
+```
+
+From Coopr's `backend` directory, using the database for that deployment, run
+`python -m scripts.serve_survey_views catalog.json`. Open
+`http://localhost:54843/` for the directory or
+`http://localhost:54843/views/museum` for the standalone status page. Add
+entries to the same list to serve several surveys. To show the Python next to a
+survey's links, include the author-selected source text in its `source_code`
+field. Status pages display only the selected table's columns and metrics. A
+deployment that has yet to initialize its state displays a waiting message.
