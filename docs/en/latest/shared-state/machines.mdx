@@ -613,3 +613,34 @@ are serialized expressions that require interpreter support.
 The [randomization and money chapter](/en/latest/shared-state/randomization-and-money)
 specifies their arguments, byte protocol, rounding modes, resource limits,
 replay guarantees, and compatibility with existing market algorithms.
+
+### Display a computed view in Coopr
+
+A machine can expose a read-only table in a human survey's **Shared state** dashboard.
+Put `dashboard_table` in the machine's `view` mapping. Supply an ordered mapping of
+row keys to column labels, an expression that returns a list of row records, and
+optional summary metrics. Each scope gets its own table. For example, a machine
+with integer fields `accepted` and `rejected` can define this view:
+
+```python
+from edsl.sharedstate import dashboard_table, field, record
+
+view = {
+    "decisions": dashboard_table(
+        "Decisions",
+        columns={"decision": "Decision", "count": "Count"},
+        rows=[
+            record(decision="Accepted", count=field("accepted")),
+            record(decision="Rejected", count=field("rejected")),
+        ],
+        metrics={"Total decisions": field("accepted") + field("rejected")},
+    )
+}
+```
+
+Use state fields and constants for these projections. The same table is available on
+ordinary machine reads, so include only values appropriate for survey readers.
+The `edsl.examples.shared_state.average_ranks` survey uses one integer sum per
+option and a count of complete ballots. Its table divides each sum by the ballot
+count and orders the options by increasing mean position. Until the first ballot,
+each mean is null. Equal means share the same score and are listed alphabetically.

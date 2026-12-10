@@ -92,6 +92,7 @@ from .dsl import (
     when,
 )
 
+from .dashboard import dashboard_table
 from .dsl_runtime import Runtime
 
 __all__ = [
@@ -144,6 +145,7 @@ __all__ = [
     "ObservedState",
     "Machine",
     "Runtime",
+    "dashboard_table",
     "Command",
     "Effect",
     "Expr",
