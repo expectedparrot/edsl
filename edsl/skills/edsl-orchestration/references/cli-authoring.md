@@ -476,3 +476,56 @@ browser shows an explicit short label and expandable instructions, initially ope
 unless `--collapsed` is specified. Keep essential current information visible:
 for example role, private value, period and action number. This changes presentation
 and salience, so record it when comparing experimental treatments.
+
+## Repeat construction commands without Python
+
+`author batch --commands commands.jsonl --receipts build/receipts` runs local
+argument arrays in one process and saves each command's JSON result. A JSONL entry
+can also be a bounded construction block:
+
+```json
+{"repeat":"round","over":{"range":[1,4]},"commands":[["surveys","create","--question-type","numerical","--question-name","choice","--question-text","Round @{round.value}. Choose an amount.","--output","@{out}/round-@{round.value}.ep"]]}
+```
+
+```bash
+ep orchestration author batch --commands commands.jsonl \
+  --define 'out="build/demo"' --expand-only build/expanded.jsonl
+ep orchestration author batch --commands build/expanded.jsonl \
+  --receipts build/receipts
+```
+
+Create `build/demo` beforehand. `--expand-only` writes a new file and executes no
+commands; it cannot be combined with receipts or `--check-only`. `--check-only`
+checks expansion and the local-command allowlist without writing files. Neither
+mode validates every command's flags, file contents or runtime semantics; execution
+still applies ordinary native validation. Construction stops at the first failure,
+with earlier successful edits preserved. Use a fresh build directory after fixing
+an error; batches are not atomic and do not provide resume.
+
+Ranges are integer `[start, stop)`; `over` also accepts a nonempty JSON list, or
+`{"binding":"rounds"}` to use a list supplied by `--define 'rounds=[1,2,3]'`.
+Every iteration binds `round.value`, one-based `round.index`, `round.previous`
+(null in the first iteration), and Boolean `round.first` / `round.last`. Lists may
+contain records: `@{round.value.price}` selects a record field. Nested repeats use
+distinct binding names. Expansion is bounded to 100,000 visited entries and 16
+nested blocks; nothing executes until the selected expansion passes preflight.
+
+For a first-round step without a dependency, use a construction conditional:
+
+```json
+{"if":"round.first","then":[["orchestration","author","step","@{draft}","--name","r@{round.value}","--participant","Player1","--survey","@{out}/choice.ep"]],"else":[["orchestration","author","step","@{draft}","--name","r@{round.value}","--participant","Player1","--survey","@{out}/choice.ep","--after","r@{round.previous}"]]}
+```
+
+Place that entry inside the repeat's `commands`. The `if` value must name a Boolean
+binding; only its selected branch expands. There are no arbitrary expressions,
+file includes, environment reads or code evaluation. Substitution is a single pass:
+strings stay literal, other values become JSON text, and `@@{name}` escapes a
+literal placeholder when bindings are active. Jinja `{{ participant.name }}` is
+untouched. Legacy flat argument arrays without bindings are unchanged.
+
+This repeats *construction*. It materializes ordinary workflow steps, dependencies,
+scopes, conditions and histories in the saved experiment. It does not add a runtime
+loop, infer prior-round memory, or change stop/timeout conditions. Use normal
+`author step --when`, state guards and explicit dependencies for those decisions.
+Inspect the expanded commands, validate the experiment and rehearse the resulting
+paths. Existing runtime `RepeatBlock` metadata is a separate authoring capability.

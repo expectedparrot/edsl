@@ -11,25 +11,25 @@ import click
 from edsl.cli_shared import output, error, EXIT_USAGE, EXIT_VALIDATION
 
 
-def read_commands(path):
-    commands = []
+def read_commands(path, bindings=None):
+    from .construction_plan import expand
+
+    nodes = []
     for line_number, line in enumerate(
         path.read_text(encoding="utf-8").splitlines(), 1
     ):
         if not line.strip():
             continue
         try:
-            argv = json.loads(line)
+            node = json.loads(line)
+            json.dumps(node, allow_nan=False)
+            nodes.append(node)
         except ValueError as exc:
-            raise ValueError(f"Line {line_number}: invalid JSON") from exc
-        if (
-            not isinstance(argv, list)
-            or not argv
-            or any(type(v) is not str for v in argv)
-        ):
-            raise ValueError(
-                f"Line {line_number}: use a JSON array of CLI argument strings"
-            )
+            raise ValueError(f"Line {line_number}: invalid or non-finite JSON") from exc
+    if not nodes:
+        raise ValueError("The command file is empty")
+    commands = []
+    for argv, source in expand(nodes, bindings):
         allowed = (
             (
                 len(argv) >= 2
@@ -78,7 +78,7 @@ def read_commands(path):
         )
         if not allowed or "--help" in argv:
             raise ValueError(
-                f"Line {line_number}: use a local state, survey or experiment construction command; nested batches and help are not supported"
+                f"{source}: use a local state, survey or experiment construction command; nested batches and help are not supported"
             )
         commands.append(argv)
     if not commands:
@@ -148,7 +148,7 @@ def register_batch_command(author):
         "--commands",
         required=True,
         type=click.Path(exists=True, dir_okay=False, path_type=Path),
-        help="JSON Lines: one array of ep arguments per line, without the ep executable.",
+        help="JSON Lines: ep argument arrays or bounded repeat/conditional construction blocks.",
     )
     @click.option(
         "--receipts",
@@ -160,8 +160,19 @@ def register_batch_command(author):
         is_flag=True,
         help="Check command-list shape and supported prefixes without executing or writing files.",
     )
+    @click.option(
+        "--define",
+        "bindings",
+        multiple=True,
+        help="NAME=JSON construction binding; repeat for more names.",
+    )
+    @click.option(
+        "--expand-only",
+        type=click.Path(path_type=Path),
+        help="Write expanded argument arrays to a new JSONL file without executing commands.",
+    )
     @click.pass_context
-    def batch(ctx, commands, receipts, check_only):
+    def batch(ctx, commands, receipts, check_only, bindings, expand_only):
         """Execute local construction in one process; stop at the first failure.
 
         Paths resolve from the current working directory. Commands retain their
@@ -169,7 +180,22 @@ def register_batch_command(author):
         this is not a transaction or a resume mechanism. Use a fresh build path.
         """
         try:
-            argv_list = read_commands(commands)
+            from .construction_plan import definitions
+
+            if expand_only is not None and (receipts is not None or check_only):
+                raise ValueError("Use --expand-only without --receipts or --check-only")
+            argv_list = read_commands(commands, definitions(bindings))
+            if expand_only is not None:
+                with expand_only.open("x", encoding="utf-8") as stream:
+                    stream.write("".join(json.dumps(argv) + "\n" for argv in argv_list))
+                output(
+                    {
+                        "command_count": len(argv_list),
+                        "executed": False,
+                        "expanded_commands": str(expand_only),
+                    }
+                )
+                return
             if check_only:
                 output({"command_count": len(argv_list), "executed": False})
                 return
