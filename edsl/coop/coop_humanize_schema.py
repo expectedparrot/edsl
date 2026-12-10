@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     PlainSerializer,
     StrictBool,
     StringConstraints,
@@ -387,6 +388,12 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
+    completion_results_url: Optional[
+        Annotated[HttpUrl, PlainSerializer(str, return_type=str)]
+    ] = Field(
+        default=None,
+        description="Live results link on the thank-you page after a respondent submits.",
+    )
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
     login_required: bool = False

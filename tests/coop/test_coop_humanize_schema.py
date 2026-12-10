@@ -1719,3 +1719,15 @@ def test_describe_assistant_page_permissions_and_stale_override_names():
     assert all(
         "assistant" not in p for p in describe_humanize_layout(survey, schema)["pages"]
     )
+
+
+def test_completion_results_url_round_trips_in_author_schema():
+    url = "http://localhost:54843/views/firefly"
+    config = {"survey": {"completion_results_url": url}}
+    assert (
+        HumanizeSchema.model_validate(config).model_dump(exclude_unset=True) == config
+    )
+    with pytest.raises(ValidationError):
+        HumanizeSchema.model_validate(
+            {"survey": {"completion_results_url": "/relative"}}
+        )

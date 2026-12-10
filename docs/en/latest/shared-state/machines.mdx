@@ -733,3 +733,20 @@ For the firefly example, set `state_id` to `firefly` and add
 `"presentation": "distribution"` to its catalog entry. The plot uses each row’s
 `left` and `right` interval edges, ordered `individuals` probabilities, and
 `mean` from the machine view. Each submission contributes one complete curve.
+
+#### Reveal live results after submission
+
+Set `survey.completion_results_url` in the Humanize schema to put a **View live
+results** link on the respondent's thank-you page. The respondent can open the
+chart in a new tab after Coopr records the completed response. For the local
+firefly example, save this as `completion.json`:
+
+```json
+{"survey": {"completion_results_url": "http://localhost:54843/views/firefly"}}
+```
+
+Apply it to an existing deployment with
+`ep humanize schema patch HUMAN_SURVEY_UUID --schema completion.json`.
+For a new deployment, pass the same file to `ep humanize create --survey survey.ep --schema completion.json`.
+Use an HTTPS URL reachable by your respondents when running outside localhost.
+Set the field to `null` to remove the link.
