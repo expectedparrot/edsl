@@ -5,7 +5,8 @@ never draw or seed differently. Sampling comes first; the block orders and the
 shuffles inside blocks then arrange the questions that are left.
 
 Scale directions and answer-choice shuffles aren't drawn here: they change
-how one question looks, never which questions are asked.
+how one question looks, never which questions are asked. Answer choices are
+drawn in option_draw.py.
 """
 
 import hashlib

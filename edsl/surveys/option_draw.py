@@ -1,0 +1,182 @@
+"""Draw the order of one respondent's answer choices.
+
+The runner and Humanize both call these, so a model run and a human survey never
+draw or record answer choices differently. Three kinds of draw:
+
+- A fixed option list in ``questions_to_randomize`` is shuffled up front
+  (``draw_option_permutations``). Only the order is kept; there is no seed.
+- A list that isn't known until the interview runs (a template or a
+  ``{"from", "add"}`` list), and any question with ``option_sample_size``, gets
+  a seed up front (``draw_deferred_options``). Once its options are resolved,
+  ``replay_option_draw`` shuffles or samples them from that seed.
+- A linear scale in the scale-direction policy is shown forward or reversed
+  (``draw_scale_directions``), each from its own seed; ``present_scale`` puts
+  its options in that direction.
+
+All use the global generator by default, as the runner always has, so
+``random.seed()`` makes a run repeatable.
+"""
+
+import random
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict, TypeVar
+
+if TYPE_CHECKING:
+    from ..questions import QuestionBase
+
+T = TypeVar("T")
+ScaleDirection = Literal["forward", "reverse"]
+
+
+class _OptionDraw(TypedDict):
+    """Persisted draw parameters for an option list resolved at interview time."""
+
+    seed: int
+    pin_options: list
+
+
+class OptionRandomization(_OptionDraw, total=False):
+    sample_size: int
+
+
+class Sampler(Protocol):
+    """What a shuffle draws from: a ``random.Random``, or the ``random`` module itself."""
+
+    def sample(self, population: Sequence[T], k: int) -> list[T]: ...
+
+
+class SeedSource(Protocol):
+    """What seeds are drawn from: a ``random.Random``, or the ``random`` module itself."""
+
+    def getrandbits(self, k: int, /) -> int: ...
+
+
+def shuffle_pinned(
+    items: Sequence[T], pinned_values: Collection[Any], rng: Sampler
+) -> list[T]:
+    """``items`` shuffled by ``rng``, with each value in ``pinned_values`` kept in place."""
+    pinned = {i: value for i, value in enumerate(items) if value in pinned_values}
+    movable = rng.sample(
+        [value for value in items if value not in pinned_values],
+        len(items) - len(pinned),
+    )
+    result: list[Any] = [None] * len(items)
+    for index, value in pinned.items():
+        result[index] = value
+    movable_iter = iter(movable)
+    return [next(movable_iter) if value is None else value for value in result]
+
+
+def draw_option_permutations(
+    questions: Iterable["QuestionBase"],
+    questions_to_randomize: Collection[str],
+    options_to_pin: Mapping[str, list] | None = None,
+) -> dict[str, list]:
+    """The shuffled order of each fixed option list to randomize, by question name.
+
+    ``questions`` are the survey's questions being asked. A list with fewer than two
+    options, or one that isn't a list yet, is left out.
+    """
+    if not questions_to_randomize:
+        return {}
+
+    permutations: dict[str, list] = {}
+    for question in questions:
+        name = question.question_name
+        if name not in questions_to_randomize:
+            continue
+        options = getattr(question, "question_options", None)
+        if options and isinstance(options, list) and len(options) > 1:
+            permutations[name] = shuffle_pinned(
+                options, (options_to_pin or {}).get(name, []), random
+            )
+    return permutations
+
+
+def draw_deferred_options(
+    questions: Iterable["QuestionBase"],
+    questions_to_randomize: Collection[str],
+    option_sample_sizes: Mapping[str, int],
+    options_to_pin: Mapping[str, list] | None = None,
+) -> dict[str, OptionRandomization]:
+    """The seed of each draw made once options are resolved, by question name.
+
+    A question with an option sample size samples ``sample_size`` choices; one
+    to randomize whose options are a template or a ``{"from", "add"}`` list is
+    shuffled, keeping ``pin_options`` in place. ``questions_to_randomize``
+    should already leave out the questions that sample.
+    """
+    draws: dict[str, OptionRandomization] = {}
+    for question in questions:
+        name = question.question_name
+        if name in option_sample_sizes:
+            draws[name] = {
+                "seed": random.getrandbits(64),
+                "pin_options": [],
+                "sample_size": option_sample_sizes[name],
+            }
+        elif name in questions_to_randomize and isinstance(
+            question.to_dict().get("question_options"), (str, dict)
+        ):
+            draws[name] = {
+                "seed": random.getrandbits(64),
+                "pin_options": list((options_to_pin or {}).get(name, [])),
+            }
+    return draws
+
+
+def replay_option_draw(
+    name: str, options: Any, draw: OptionRandomization, *, strict: bool = True
+) -> Any:
+    """A question's resolved ``options`` as its deferred ``draw`` presents them.
+
+    ``options`` is whatever resolution produced; only a list can be drawn.
+
+    With ``strict=False``, options that can't be drawn come back unchanged for a
+    shuffle and as None for a sample, instead of raising.
+    """
+    if not isinstance(options, list):
+        if strict:
+            raise ValueError(
+                f"Randomized options for question {name!r} must resolve to a list; "
+                f"got {type(options).__name__}."
+            )
+        return None if "sample_size" in draw else options
+    rng = random.Random(draw["seed"])
+    if "sample_size" in draw:
+        from ..questions.exceptions import QuestionValueError
+
+        size = draw["sample_size"]
+        if len(set(map(str, options))) != len(options):
+            if strict:
+                raise QuestionValueError(f"{name!r} needs a pool of unique choices.")
+            return None
+        if size > len(options):
+            if strict:
+                raise QuestionValueError(
+                    f"{name!r} needs {size} choices but its pool contains {len(options)}."
+                )
+            return None
+        return rng.sample(options, size)
+    return shuffle_pinned(options, draw["pin_options"], rng)
+
+
+def draw_scale_directions(
+    question_names: Iterable[str], rng: SeedSource = random
+) -> dict[str, tuple[int, ScaleDirection]]:
+    """Each scale's seed and the direction it draws, by question name.
+
+    Forward or reverse with even odds: ``random.Random(seed).choice(("forward",
+    "reverse"))``, so the seed reproduces the direction.
+    """
+    directions: dict[str, tuple[int, ScaleDirection]] = {}
+    for name in question_names:
+        seed = rng.getrandbits(64)
+        direction: ScaleDirection = random.Random(seed).choice(("forward", "reverse"))
+        directions[name] = (seed, direction)
+    return directions
+
+
+def present_scale(options: Sequence[T], direction: ScaleDirection) -> list[T]:
+    """A scale's options in the order ``direction`` shows them."""
+    return list(options) if direction == "forward" else list(reversed(options))

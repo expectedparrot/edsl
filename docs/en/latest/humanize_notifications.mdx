@@ -249,6 +249,110 @@ callback = handler.create_owner_response_callback(name="New response notificatio
 print(callback["callback_uuid"])
 ```
 
+### Email the owner when an answer matches
+
+For a question named `priority`, this command emails the survey owner the first time a respondent gives the answer `urgent`:
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
+  --question priority --equals urgent
+```
+
+This creates a `human_survey.answer_matched` callback. It fires once per response, the first time a recorded answer to the question matches, and the respondent doesn't need to finish the survey. An answer is recorded when:
+
+- the respondent's page is saved with it, for example when they continue past the page (`page_save`);
+- with the [survey assistant](/en/latest/humanize_assistant) on, the respondent enters a valid answer on the page, before continuing (`answer_edit`);
+- a background question produces it (`background_question_completion`).
+
+Later changes don't repeat or retract the alert. Alerts can take up to about a minute to arrive. Webhook events include the `matched_on` value shown in parentheses.
+
+To check the final answer instead, add a condition to a submission callback. It fires when the respondent finishes the survey, only if their final answer matches, so changing `urgent` to `routine` before submitting prevents the alert:
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Urgent at submission" \
+  --type human_survey.response_submitted --question priority --equals urgent
+```
+
+Every response whose final answer matches has also matched along the way, so an `answer_matched` callback and a submission callback with the same condition both fire for it. If you want one alert, create one callback.
+
+A survey can have up to 20 callbacks. Each callback applies to anonymous responses too. Survey previews do not send alerts. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
+
+In Python, the equivalent callbacks are:
+
+```python
+from edsl.coop.coop_humanize_notifications import AnswerCondition
+
+handler.create_answer_callback(name="Urgent response", question_name="priority", value="urgent")
+handler.create_callback(
+    name="Urgent at submission",
+    callback_type="human_survey.response_submitted",
+    answer_condition=AnswerCondition(question_name="priority", value="urgent"),
+)
+```
+
+### POST a callback to your URL
+
+Supply a public HTTPS endpoint to receive a JSON event. This example sends the event the first time a respondent answers `urgent` to `priority`.
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
+  --question priority --equals urgent \
+  --callback-url "$CALLBACK_URL"
+```
+
+The URL is the sole destination in this example. Add `--owner-email-template owner_answer_matched` to send both the webhook and owner email, or repeat `--callback-url` for more destinations (up to three per callback). In Python, pass `callback_url=url` to `handler.create_answer_callback(...)`. The URL option also works with the existing submission and completion callback types.
+
+An answer match sends a body like this:
+
+```json
+{
+  "event_id": "f71605ed-781a-4317-9db2-b08dd2410150",
+  "event_type": "human_survey.answer_matched",
+  "text": "Urgent response",
+  "survey_uuid": "81ac9fd7-fc64-47d6-81f1-c56d93e3754b",
+  "callback_uuid": "4fecc934-34ab-49d3-bb01-f0f44d23faef",
+  "response_uuid": "a4c1103f-2678-4ab3-89ca-1c942d22c71a",
+  "question_name": "priority",
+  "operator": "equals",
+  "matched_value": "urgent",
+  "matched_on": "page_save"
+}
+```
+
+The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. `matched_on` says how the matching answer was recorded (see [Email the owner when an answer matches](#email-the-owner-when-an-answer-matches)). None of its values means the answer is final: to act on final answers, add the condition to a `human_survey.response_submitted` callback instead. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
+
+#### Verify webhook signatures (optional)
+
+Every webhook request is signed using the [Standard Webhooks](https://www.standardwebhooks.com/) format, so your receiver can confirm that it came from Expected Parrot. Checking the signature is optional: receivers that ignore it keep working.
+
+Each request carries three headers:
+
+- `webhook-id`: the event's `event_id`.
+- `webhook-timestamp`: when the request was sent, in Unix seconds.
+- `webhook-signature`: `v1,` followed by a base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`.
+
+To find the signing secret, open the survey's callbacks in the Expected Parrot web app, select the callback, and choose **Reveal** or **Copy** next to **Signing secret** on its webhook destination. Each destination has its own secret. The secret starts with `whsec_` and is not returned by EDSL or the API. Choose **Regenerate** to replace it. Alerts already on their way are signed with the old secret.
+
+Any Standard Webhooks library can check the headers. Otherwise, compare against the raw request body before parsing it:
+
+```python
+import base64, hashlib, hmac, time
+
+def verify(secret: str, headers: dict, body: bytes, tolerance: int = 300) -> bool:
+    msg_id = headers["webhook-id"]
+    timestamp = headers["webhook-timestamp"]
+    if abs(time.time() - int(timestamp)) > tolerance:
+        return False  # too old or too far ahead: possibly replayed
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    signed = f"{msg_id}.{timestamp}.".encode() + body
+    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+    return any(
+        hmac.compare_digest(expected, sig.split(",", 1)[1])
+        for sig in headers["webhook-signature"].split()
+        if sig.startswith("v1,")
+    )
+```
+
 ### Send a transcript after each submission
 
 Use `create_transcript_callback` to automatically email a transcript each time a response is submitted. Pass `recipient` to control who receives it:

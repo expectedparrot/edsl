@@ -11,7 +11,9 @@ Defines the core domain objects:
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, TypedDict
+from typing import Any
+
+from ..surveys.option_draw import OptionRandomization
 import uuid
 
 
@@ -257,17 +259,6 @@ class JobStatus:
 # =============================================================================
 # Interview Definition & Status
 # =============================================================================
-
-
-class _OptionDraw(TypedDict):
-    """Persisted draw parameters for an option list resolved at interview time."""
-
-    seed: int
-    pin_options: list
-
-
-class OptionRandomization(_OptionDraw, total=False):
-    sample_size: int
 
 
 @dataclass
