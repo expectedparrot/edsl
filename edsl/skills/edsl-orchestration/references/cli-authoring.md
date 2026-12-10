@@ -398,3 +398,10 @@ including absence of additional fields. This is the snapshot backing the recorde
 display, not the state after the command or a guarantee that the market could not
 change between display and submission. Rehearsals observe immediately before each
 declared response; testing deliberately stale observations requires a live client.
+
+Workflow expressions accept `==`, `!=`, `<`, `<=`, `>` and `>=`, plus `not`,
+`and` and `or`. Boolean operators return booleans and short-circuit their operands.
+For example, `answer("trade", "action") != "Finish"` can control a subsequent
+step. These compile to ordinary serialized expressions; they do not run Python.
+Use explicit conjunctions such as `0 <= x and x < 10` instead of chained comparisons
+(substitute a declared `answer(...)` or other supported expression for `x`).

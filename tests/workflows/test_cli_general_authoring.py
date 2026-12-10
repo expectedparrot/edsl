@@ -1284,3 +1284,45 @@ def test_case_answer_rejects_empty_required_text_atomically(cli, tmp_path):
     )
     result = cli("author", "rehearse", draft, "--output", tmp_path / "run")
     assert result["data"]["rehearsals"][0]["completed_items"] == 2
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ("2 != 3", True),
+        ("2 != 2", False),
+        ("2 < 3", True),
+        ("2 < 2", False),
+        ("3 > 2", True),
+        ("2 > 2", False),
+        ("not true", False),
+        ("not false", True),
+        ("true and false or true", True),
+        ("not (true or false)", False),
+        ("false and 1/0 > 0", False),
+        ("true or 1/0 > 0", True),
+        ("true and true and false", False),
+        ("false or false or true", True),
+    ],
+)
+def test_boolean_syntax_runs_as_serializable_lazy_expressions(source, expected):
+    from edsl.workflows.coordinator import WorkflowCoordinator
+    from edsl.workflows.definition import WorkflowExpression
+    from edsl.workflows.expression_syntax import format_expression
+
+    expression = parse_expression(source)
+    restored = WorkflowExpression.from_dict(expression.to_dict())
+    assert restored == expression
+    assert parse_expression(format_expression(expression)) == expression
+    # Constants need no store; use the actual runtime evaluator, including its
+    # lazy if_else branches (the division by zero must never execute).
+    runtime = object.__new__(WorkflowCoordinator)
+    assert runtime._evaluate_expression("test", restored) is expected
+
+
+def test_boolean_syntax_preserves_all_source_dependencies():
+    source = 'answer("a","choice") != "Finish" and (answer("b","bid") > 3 or answer("c","bid") < 2)'
+    assert parse_expression(source).dependencies == {"a", "b", "c"}
+    # Chained comparisons remain unsupported; require explicit conjunctions.
+    with pytest.raises(ValueError):
+        parse_expression("1 < 2 < 3")

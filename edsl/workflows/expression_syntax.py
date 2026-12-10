@@ -92,6 +92,8 @@ def format_expression(expression):
 
 
 def parse_expression(text):
+    yes, no = E("literal", (True,)), E("literal", (False,))
+
     def strings(nodes, count):
         if len(nodes) != count or any(
             not isinstance(n, ast.Constant) or not isinstance(n.value, str)
@@ -143,6 +145,22 @@ def parse_expression(text):
             ):
                 return E("literal", (-node.operand.value,))
             return E("subtract", (0, convert(node.operand, mapped)))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return E("if_else", (convert(node.operand, mapped), no, yes))
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+            # Compile short-circuit Boolean conditions to existing data operators.
+            result = E("if_else", (convert(node.values[-1], mapped), yes, no))
+            for value in reversed(node.values[:-1]):
+                test = convert(value, mapped)
+                result = E(
+                    "if_else",
+                    (
+                        (test, result, no)
+                        if isinstance(node.op, ast.And)
+                        else (test, yes, result)
+                    ),
+                )
+            return result
         binary = {
             ast.Add: "add",
             ast.Sub: "subtract",
@@ -155,6 +173,17 @@ def parse_expression(text):
                 (convert(node.left, mapped), convert(node.right, mapped)),
             )
         comparisons = {ast.Eq: "equals", ast.LtE: "at_most", ast.GtE: "at_least"}
+        negated = {ast.NotEq: "equals", ast.Lt: "at_least", ast.Gt: "at_most"}
+        if (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and type(node.ops[0]) in negated
+        ):
+            comparison = E(
+                negated[type(node.ops[0])],
+                (convert(node.left, mapped), convert(node.comparators[0], mapped)),
+            )
+            return E("if_else", (comparison, no, yes))
         if (
             isinstance(node, ast.Compare)
             and len(node.ops) == 1
