@@ -75,13 +75,39 @@ For question construction, use `edsl:edsl-surveys`; for a CLI or API edge case,
 use `edsl:edsl-quirks`. Search the catalog for other topics instead of loading
 every skill into the conversation.
 
-## Expected Parrot authentication
+## Expected Parrot cloud access
 
 Before an operation that needs Expected Parrot cloud access, run
-`ep auth status` and inspect `data.authenticated`. If no key is configured,
-run `ep auth login`, complete its browser flow, then check the status again.
+`ep auth status`. Its `data.authenticated` can mean only that a key is
+configured; it is not proof that the server accepted the key or is reachable.
+If no key is configured, run `ep auth login` when network access is available,
+complete its browser flow, then check again. A key supplied through the
+environment does not require a local `.env` file.
 Do not print, copy into prompts, or expose API keys. Local EDSL work does not
 require cloud authentication.
+
+When a cloud command fails, distinguish connection failures from credential
+rejection before suggesting a fix. Use `ep check --timeout 10` in the same
+execution environment; inspect its reported configuration source and
+`checks.reachable` and `checks.authenticated` (in `error.details` on failure).
+Confirm the check uses the same configuration as the failed command.
+
+- For DNS, connection, or timeout errors, inspect the agent session's network
+  and sandbox permissions first. If network access is disabled, say so and
+  explicitly suggest enabling network access for the session. Use a permitted
+  network approval mechanism when available; otherwise explain the setting
+  the user needs to change. Do not bypass restrictions. If access is enabled,
+  investigate the configured host, DNS, proxy, or service availability.
+- For an explicit credential rejection from the server, investigate the key
+  or login. A connection failure alone is not evidence of an invalid key;
+  replacing it or adding `.env` will not restore blocked network access.
+- A successful browser or HTTP-tool request does not establish that the
+  process running `ep` has the same network access.
+
+After access is restored, retry the original CLI operation. For a create or
+submit request whose outcome is uncertain, check remote state first to avoid
+duplicates. While access remains blocked, finish useful local work and state
+what has and has not been published or run.
 
 ## Organize new EDSL work
 
