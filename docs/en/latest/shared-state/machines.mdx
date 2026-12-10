@@ -680,6 +680,7 @@ a deployment. Deploying the same survey again starts a separate board.
 | `radio` | A listener writes in a sound or endorses an earlier title. Leading and trailing whitespace and capitalization are ignored when combining ballots. | The first spelling of each title, ranked by support, and the total listeners counted. |
 | `museum` | Opening a survey assigns the less-shown exhibit label, with Technical first on ties. Returning to the same attempt preserves the label. | Starts, answers, and correct answers per label. The percentage uses answered quizzes as its denominator. |
 | `tool_library` | Picking a tool holds it. The borrower confirms or releases it. A borrower who loses a race gets one more choice if tools remain. | Available, on hold, or reserved for each tool. A hold lasts until an explicit decision, including if the borrower leaves. |
+| `firefly` | Each respondent paints a probability distribution over the lantern’s chance of flashing gold, using ten equal bins on [0, 1]. | A light step line per forecast and a heavy line for their equally weighted bin-by-bin mean. |
 | `mural` | Each pledge adds one to three hours. The person who reaches eight hours and subsequent volunteers can choose a crew. | Pledged hours, the opening threshold, and volunteers per crew. |
 
 These examples use Coopr's respondent identity where a command needs an owner
@@ -727,3 +728,8 @@ entries to the same list to serve several surveys. To show the Python next to a
 survey's links, include the author-selected source text in its `source_code`
 field. Status pages display only the selected table's columns and metrics. A
 deployment that has yet to initialize its state displays a waiting message.
+
+For the firefly example, set `state_id` to `firefly` and add
+`"presentation": "distribution"` to its catalog entry. The plot uses each row’s
+`left` and `right` interval edges, ordered `individuals` probabilities, and
+`mean` from the machine view. Each submission contributes one complete curve.

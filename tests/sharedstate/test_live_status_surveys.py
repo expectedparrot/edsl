@@ -133,3 +133,38 @@ def test_eighth_pledged_hour_opens_the_crew_question():
     board.apply("join", role="Painting")
     assert board.view()["status"]["metrics"]["Pledged hours"] == 8
     assert {"crew": "Painting", "people": 1} in board.view()["status"]["rows"]
+
+
+def test_firefly_pools_complete_distributions_by_bin():
+    from edsl.examples.shared_state.live_status import firefly
+
+    survey, _ = firefly.build_survey()
+    question = Survey.from_dict(survey.to_dict()).questions[0]
+    assert question.question_type == "distribution"
+    assert (question.min_value, question.max_value) == (0, 1)
+    keys = question.answer_keys
+    board = Board(firefly)
+    assert all(row["mean"] is None for row in board.view()["status"]["rows"])
+    assert (
+        board.apply("submit", forecast=dict.fromkeys(keys, 0))["reason_code"]
+        == "mass_must_sum_to_one"
+    )
+    # Opposite ends of the unit interval preserve both peaks in the group mean.
+    for endpoint in (keys[0], keys[-1]):
+        ballot = {key: float(key == endpoint) for key in reversed(keys)}
+        board.apply("submit", forecast=ballot)
+    view = board.view()["status"]
+    assert view["metrics"] == {"Forecasts": 2}
+    assert view["rows"][0] == {
+        "left": 0,
+        "right": 0.1,
+        "individuals": [1, 0],
+        "mean": 0.5,
+    }
+    assert view["rows"][-1] == {
+        "left": 0.9,
+        "right": 1,
+        "individuals": [0, 1],
+        "mean": 0.5,
+    }
+    assert sum(row["mean"] for row in view["rows"]) == 1
