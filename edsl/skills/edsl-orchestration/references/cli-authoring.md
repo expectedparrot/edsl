@@ -426,3 +426,16 @@ before attaching the survey to the draft. Rebuild, inspect context again, and
 verify actual saved model prompts for the relevant state and participant. A human
 seeing both questions on one page does not imply that the second model call sees
 the first question or answer.
+
+## Read a large workflow
+
+`ep orchestration explain --file experiment.json --output walkthrough.html`
+adds a compact overview when a large dependency graph has enough serial chains
+to fold. Chains preserve exact assignments; forks and joins remain visible.
+A chain is a structural shortcut, not a claim that its questions, conditions or
+state effects are identical. Levels describe prerequisites, not elapsed time.
+
+Select a chain to list its members, then select a member to inspect its full
+question, condition and state operations. Expand **Complete decision and state
+ledger** for every original node and dependency. Small or uncompressible graphs
+keep the ordinary ledger. Reports remain offline and do not change definitions.

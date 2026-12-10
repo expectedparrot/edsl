@@ -21,6 +21,8 @@ pytestmark = pytest.mark.skipif(
         "choice-table",
         "wide-table",
         "repeated-state",
+        "long-market",
+        "long-auction",
     ],
 )
 @pytest.mark.parametrize("width", [1280, 390])
@@ -37,8 +39,14 @@ def test_offline_report_navigation(tmp_path, kind, width):
                 "choice-table": "risk-mpl",
                 "wide-table": "multi-unit-auction",
                 "repeated-state": "belief-elicitation",
+                "long-market": "continuous-asset-market",
+                "long-auction": "continuous-double-auction",
             }[kind]
-        ).expand({"groups": 2, "rounds": 3} if kind == "repeated-state" else {})
+        ).expand(
+            {"groups": 2, "rounds": 3}
+            if kind == "repeated-state"
+            else {"action_limit": 20} if kind == "long-auction" else {}
+        )
     )
     path = tmp_path / "report.html"
     path.write_text(render_html(exp))
@@ -58,8 +66,32 @@ def test_offline_report_navigation(tmp_path, kind, width):
         )
         page.goto(path.as_uri())
         assert page.locator(".step").count() == len(exp.workflow.steps)
-        # The mechanism is visible on the opening screen, before any detail.
-        assert page.locator(".flow").bounding_box()["y"] < 450
+        # Large workflows expose dependencies before the expanded ledger.
+        overview = page.locator(".chain-overview")
+        if overview.count():
+            assert overview.bounding_box()["y"] < 450
+            assert not page.locator("#full-flow").evaluate("node=>node.open")
+            page.screenshot(path=str(tmp_path / "chains.png"))
+            from edsl.workflows.explain import explain_data
+            from edsl.workflows.explain_overview import chain_groups
+
+            groups, edges = chain_groups(explain_data(exp)["steps"])
+            assert page.locator(".overview-edge").count() == len(edges)
+            for i, names in enumerate(groups):
+                link = page.locator(".chain-link").nth(i)
+                link.click()
+                members = page.locator("#inspect-body .chain-step-link")
+                assert members.count() == len(names)
+                pw.expect(members.last).to_contain_text(names[-1])
+                members.last.click()
+                pw.expect(page.locator("#inspect-title")).to_contain_text(names[-1])
+                pw.expect(page.locator("#inspect-body .question").first).to_be_visible()
+                page.keyboard.press("Escape")
+                pw.expect(link).to_be_focused()
+            page.locator("#full-flow > summary").click()
+        else:
+            # The mechanism is visible on the opening screen, before any detail.
+            assert page.locator(".flow").bounding_box()["y"] < 450
         # Mechanism constants may wrap on mobile; the map still starts in the
         # upper half of the 900px viewport.
         assert page.locator(".flow-link").count() == len(exp.workflow.steps)

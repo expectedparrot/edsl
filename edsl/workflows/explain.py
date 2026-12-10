@@ -722,7 +722,10 @@ def constants_summary(states):
 
 
 def render_html(experiment):
+    from .explain_overview import render_overview
+
     data = explain_data(experiment)
+    overview = render_overview(data["steps"])
     parts = [
         HEAD,
         "<header><h1>"
@@ -741,10 +744,23 @@ def render_html(experiment):
     parts.append(constants_summary(data["states"]))
     parts.append(
         '<section id="flow"><h2>Workflow map</h2><p class="legend"><span>→ completed</span> <span>⇢ settled, including skipped</span> <span>Columns group identical assignments. Select a node to inspect.</span></p>'
+        + (
+            '<p class="map-note">Serial chains with the same assigned participants are folded. '
+            "Chains can contain different conditions and effects; they are not inferred rounds. "
+            "Vertical levels follow prerequisites, not time or synchronized execution. Select a chain to see every step.</p>"
+            + overview
+            + '<details id="full-flow"><summary>Complete decision and state ledger · '
+            + str(len(data["steps"]))
+            + " steps</summary>"
+            if overview
+            else ""
+        )
         + '<div class="flow">'
         + graph(data["steps"])
         + "</div>"
-        + '<p class="map-note">Arrows are prerequisites, not observed choices. Rows follow definition order; unconnected steps may run concurrently. A false condition skips a step; skipped prerequisites can propagate skips to later steps.</p></section>'
+        + '<p class="map-note">Arrows are prerequisites, not observed choices. Ledger rows follow definition order; unconnected steps may run concurrently. A false condition skips a step; skipped prerequisites can propagate skips to later steps.</p>'
+        + ("</details>" if overview else "")
+        + "</section>"
         + '<aside id="inspector" hidden role="dialog" aria-modal="false" aria-labelledby="inspect-title"><div class="inspector-heading"><h2 id="inspect-title"></h2><button id="close-inspector" aria-label="Close step inspector">×</button></div><div id="inspect-body"></div></aside>'
     )
     if data["repeats"] or data["pause_rules"]:
@@ -1084,6 +1100,7 @@ def render_html(experiment):
 
 HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Experiment definition</title><style>
 *{box-sizing:border-box}body{margin:0;background:#fff;color:#242b30;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1600px;margin:auto;padding:22px 28px}h1{font-size:23px;line-height:1.25;font-weight:600;letter-spacing:-.025em;margin:0 0 5px}h2{font-size:16px;font-weight:650;margin:24px 0 8px}h3{font-size:14px;margin:15px 0 5px}h4{font-size:13px;margin:6px 0}p{margin:6px 0}a{color:#225f7b;text-underline-offset:3px}.document-meta,.muted,.map-note{color:#657078}.document-meta{font-size:12px}nav{display:flex;gap:20px;flex-wrap:wrap;font-size:12px;padding:8px 0;border-bottom:1px solid #bfc6ca}nav a{text-decoration:none}.constants{font-size:12px;padding:9px 0;border-bottom:1px solid #e3e6e8}.constants b{margin-right:12px}#flow h2{margin-top:14px}.legend{display:flex;gap:20px;flex-wrap:wrap;font-size:11px;color:#59636a;margin-bottom:10px}.map-note{font-size:11px;max-width:1100px;margin-top:8px}.flow{overflow:auto;width:100%;border-bottom:1px solid #bfc6ca}.flow svg{display:block;max-width:100%;height:auto;min-width:1000px;font-family:inherit}.lane-rule{stroke:#e1e5e8;stroke-dasharray:2 4}.row-rule{stroke:#edf0f1}.dependency{fill:none;stroke:#52616b;stroke-width:1.3}.dependency.settled_after{stroke-dasharray:4 3}.dependency.active{stroke:#006b91;stroke-width:2.5}.node{fill:#fff;stroke:#8b969d;stroke-width:1}.flow-link:hover .node,.flow-link:focus .node,.flow-link.selected .node{fill:#eef6f8;stroke:#006b91;stroke-width:2}.diagram-text{font-size:12px;fill:#364149}.node-label{font-size:11px;fill:#213d4b;font-weight:550}.row-number{font-size:11px;fill:#7e898f;font-variant-numeric:tabular-nums}.lane-label{font-size:11px;fill:#242b30;font-weight:600}.column-label{font-size:10px;letter-spacing:.6px;fill:#657078}.step{border-top:1px solid #d9dfe2;scroll-margin-top:20px}.step:last-of-type{border-bottom:1px solid #d9dfe2}.step>summary{padding:8px 4px}.step[open]>summary{background:#f3f6f7}.step-body{padding:4px 14px 16px;max-width:1100px}.number{font-variant-numeric:tabular-nums;display:inline-block;color:#657078;min-width:24px}.step summary .muted{font-size:12px;font-weight:400;margin-left:14px}details{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:550;padding:5px 0}.source{font-size:12px;color:#52616b}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f7f8;padding:10px;font:11px/1.5 ui-monospace,monospace;max-height:360px;overflow:auto}.card{border-top:1px solid #d9dfe2;padding:8px 0;min-width:0;margin:8px 0}.card h3{margin-top:0}dl{display:grid;grid-template-columns:150px 1fr;gap:4px}dt{font-weight:550}dd{margin:0}.question{border-left:2px solid #b2c3ca;padding:2px 12px;margin:10px 0}.verbatim{white-space:pre-wrap;overflow-wrap:anywhere}.choice-table-scroll{max-width:100%;overflow:auto;margin:8px 0}.choice-table{table-layout:auto}.choice-table caption{text-align:left;color:#657078;margin-bottom:4px}.choice-table th:not(:first-child),.choice-table td{text-align:center;min-width:36px;white-space:nowrap}.choice-table th[scope=row]{font-weight:400;min-width:150px}.choice-table th:first-child{position:sticky;left:0;background:#fff}.choice-table thead th:first-child{background:#f6f7f8}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}input,button{font:inherit;padding:5px 9px;border:1px solid #bcc6cb;border-radius:2px;background:white;color:#263e49}button{cursor:pointer}button:hover{background:#eef3f5}#match-count{font-size:11px;color:#657078}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border-bottom:1px solid #d9dfe2;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{font-weight:600}thead{background:#f6f7f8}.roster th:first-child{width:24%}.roster th:nth-child(2){width:25%}footer{border-top:1px solid #bfc6ca;margin-top:24px;padding-top:10px;font-size:11px;color:#657078}code{font:11px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}#inspector{position:fixed;right:18px;top:18px;bottom:18px;width:min(510px,calc(100vw - 24px));overflow:auto;background:white;border:1px solid #8b969d;box-shadow:0 5px 25px #0002;z-index:10;padding:0 18px 18px}.inspector-heading{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:8px;background:white;border-bottom:1px solid #bfc6ca;padding:10px 0}.inspector-heading h2{margin:0;font-size:15px}#close-inspector{font-size:20px;border:0;line-height:1}#inspect-body .step-body{padding:0}#inspect-body dl{grid-template-columns:120px 1fr}[hidden]{display:none!important}@media(max-width:600px){main{padding:16px 12px}h1{font-size:21px}.legend{gap:5px 12px}.flow svg{max-width:none}dl{grid-template-columns:1fr}dd{margin-bottom:4px}.controls>*{max-width:100%}input{max-width:100%}.step summary .muted{display:block;margin-left:24px}nav{gap:12px}.roster{table-layout:auto}.roster th:first-child,.roster th:nth-child(2){width:auto}}@media print{.controls,#inspector{display:none}.flow,pre{max-height:none;overflow:visible}.flow svg{min-width:0}main{padding:0}details.step{break-inside:avoid}}
+.overview-scroll{overflow:auto;max-width:100%;border-bottom:1px solid #bfc6ca}.chain-overview{display:block;font-family:inherit}.overview-edge{fill:none;stroke:#52616b;stroke-width:1.3}.overview-edge.settled_after{stroke-dasharray:4 3}.overview-edge.active{stroke:#006b91;stroke-width:2.5}.chain-link:hover .node,.chain-link:focus .node,.chain-link.selected .node{fill:#eef6f8;stroke:#006b91;stroke-width:2}.chain-members{list-style:none;padding:0}.chain-members li{padding:5px 0;border-bottom:1px solid #edf0f1}#full-flow>summary{margin-top:8px;font-size:12px}
 </style></head><body><main>"""
 
 SCRIPT = """<script>
@@ -1096,12 +1113,24 @@ const inspector=document.querySelector('#inspector');let lastLink;
 function closeInspector(){inspector.hidden=true;if(lastLink)lastLink.focus();}
 document.querySelector('#close-inspector').onclick=closeInspector;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!inspector.hidden)closeInspector();});
-for(const link of document.querySelectorAll('.flow-link'))link.addEventListener('click',e=>{
- e.preventDefault();search.value='';filter();const step=document.getElementById(link.dataset.step);step.open=true;
- document.querySelectorAll('.flow-link').forEach(a=>a.classList.toggle('selected',a===link));
+function inspectStep(link){
+ search.value='';filter();const step=document.getElementById(link.dataset.step);step.open=true;
+ document.querySelectorAll('.flow-link').forEach(a=>a.classList.toggle('selected',a.dataset.step===link.dataset.step));
  document.querySelectorAll('.dependency').forEach(p=>p.classList.toggle('active',p.dataset.from===link.dataset.step||p.dataset.to===link.dataset.step));
  document.querySelector('#inspect-title').textContent=step.querySelector('summary').textContent;
  document.querySelector('#inspect-body').replaceChildren(step.querySelector('.step-body').cloneNode(true));
+ inspector.hidden=false;if(!link.classList.contains('chain-step-link'))lastLink=link;
+ document.querySelector('#close-inspector').focus();
+}
+document.addEventListener('click',e=>{
+ const stepLink=e.target.closest('.flow-link,.chain-step-link');
+ if(stepLink){e.preventDefault();inspectStep(stepLink);return;}
+ const link=e.target.closest('.chain-link');if(!link)return;
+ e.preventDefault();const chain=document.getElementById(link.dataset.chain);
+ document.querySelectorAll('.chain-link').forEach(a=>a.classList.toggle('selected',a===link));
+ document.querySelectorAll('.overview-edge').forEach(p=>p.classList.toggle('active',p.dataset.from===link.dataset.chain||p.dataset.to===link.dataset.chain));
+ document.querySelector('#inspect-title').textContent=chain.dataset.title;
+ document.querySelector('#inspect-body').replaceChildren(chain.content.cloneNode(true));
  inspector.hidden=false;lastLink=link;document.querySelector('#close-inspector').focus();
 });
 </script>"""
