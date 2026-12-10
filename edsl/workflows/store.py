@@ -15,13 +15,25 @@ from edsl._data_contracts import canonical_data, definition_fingerprint
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    from .rehearsal_clock import now
+
+    return now().isoformat()
 
 
 @lru_cache(maxsize=8)
 def _definition_fingerprint(encoded: str) -> str:
     """Reuse validation only for identical serialized definitions, never identity."""
     return definition_fingerprint(json.loads(encoded))
+
+
+@lru_cache(maxsize=8)
+def _upgraded_workflow_fingerprint(encoded: str) -> str:
+    """Compare older inline documents with the current shared-definition form."""
+    from .definition import HumanWorkflow
+
+    return definition_fingerprint(
+        HumanWorkflow.from_dict(json.loads(encoded)).to_dict()
+    )
 
 
 class SQLiteWorkflowStore:
@@ -31,26 +43,85 @@ class SQLiteWorkflowStore:
         self._initialize()
 
     @staticmethod
-    def read_recorded_item(path, instance_id, step_name, participant_id):
+    def read_recorded_item(
+        path, instance_id, step_name, participant_id, *, include_observation_state=False
+    ):
         """Read the stored render and committed answers together without initializing a run."""
         from contextlib import closing
 
         uri = Path(path).resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             row = db.execute(
-                """SELECT i.status, r.survey, s.answers FROM workflow_items AS i
+                """SELECT i.status, r.survey, s.answers, r.shared_state FROM workflow_items AS i
                    LEFT JOIN workflow_item_renders AS r ON r.work_item_id = i.id
                    LEFT JOIN workflow_submissions AS s ON s.work_item_id = i.id
                    WHERE i.instance_id = ? AND i.step_name = ? AND i.participant_id = ?""",
                 (instance_id, step_name, participant_id),
             ).fetchone()
+            history = []
+            observation = None
+            deadline = None
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'workflow_deadlines'"
+            ).fetchone():
+                recorded = db.execute(
+                    "SELECT d.due_at, d.config, a.kind FROM workflow_items i "
+                    "JOIN workflow_deadlines d ON d.work_item_id = i.id "
+                    "LEFT JOIN workflow_deadline_actions a ON a.work_item_id = i.id "
+                    "WHERE i.instance_id = ? AND i.step_name = ? AND i.participant_id = ?",
+                    (instance_id, step_name, participant_id),
+                ).fetchone()
+                if recorded:
+                    deadline = {
+                        "due_at": recorded[0],
+                        "on_expiry": json.loads(recorded[1])["on_expiry"],
+                        "expiry_action": recorded[2],
+                    }
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'workflow_submission_observations'"
+            ).fetchone():
+                recorded = db.execute(
+                    "SELECT o.id, o.display, o.shared_state FROM workflow_submission_observations s "
+                    "JOIN workflow_live_observations o ON o.id = s.observation_id "
+                    "JOIN workflow_items i ON i.id = s.work_item_id "
+                    "WHERE i.instance_id = ? AND i.step_name = ? AND i.participant_id = ?",
+                    (instance_id, step_name, participant_id),
+                ).fetchone()
+                if recorded:
+                    observation = {
+                        "id": recorded[0],
+                        **json.loads(recorded[1]),
+                    }
+                    if include_observation_state:
+                        observation["shared_state"] = json.loads(recorded[2])
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'workflow_item_history'"
+            ).fetchone():
+                recorded = db.execute(
+                    "SELECT h.history FROM workflow_item_history h JOIN workflow_items i "
+                    "ON i.id = h.work_item_id WHERE i.instance_id = ? "
+                    "AND i.step_name = ? AND i.participant_id = ?",
+                    (instance_id, step_name, participant_id),
+                ).fetchone()
+                history = json.loads(recorded[0]) if recorded else []
         if row is None:
             return None
-        status, survey, answers = row
+        status, survey, answers, shared_state = row
         return {
             "status": status,
             "survey": json.loads(survey) if survey is not None else None,
             "answers": json.loads(answers) if answers is not None else None,
+            "participant_history": history,
+            "shared_state": (
+                json.loads(shared_state) if shared_state is not None else None
+            ),
+            **({"observation": observation} if observation is not None else {}),
+            **({"deadline": deadline} if deadline is not None else {}),
+            **(
+                {"response_source": "timeout"}
+                if deadline is not None and deadline["expiry_action"] == "answer"
+                else {}
+            ),
         }
 
     def connect(self) -> sqlite3.Connection:
@@ -108,6 +179,41 @@ class SQLiteWorkflowStore:
                     work_item_id TEXT PRIMARY KEY, survey TEXT NOT NULL,
                     shared_state TEXT NOT NULL, state_versions TEXT NOT NULL,
                     rendered_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_item_history (
+                    work_item_id TEXT PRIMARY KEY, history TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_item_stems (
+                    work_item_id TEXT PRIMARY KEY, stems TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_live_observations (
+                    id TEXT PRIMARY KEY, work_item_id TEXT NOT NULL,
+                    display TEXT NOT NULL, shared_state TEXT NOT NULL,
+                    state_versions TEXT NOT NULL, observed_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_submission_observations (
+                    work_item_id TEXT PRIMARY KEY, observation_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_clock_starts (
+                    instance_id TEXT NOT NULL, step_name TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    PRIMARY KEY(instance_id, step_name)
+                );
+                CREATE TABLE IF NOT EXISTS workflow_deadlines (
+                    work_item_id TEXT PRIMARY KEY, due_at TEXT NOT NULL,
+                    config TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS workflow_releases (
+                    work_item_id TEXT PRIMARY KEY, ready_at TEXT NOT NULL,
+                    config TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS workflow_releases_ready
+                    ON workflow_releases(ready_at);
+                CREATE INDEX IF NOT EXISTS workflow_deadlines_due
+                    ON workflow_deadlines(due_at);
+                CREATE TABLE IF NOT EXISTS workflow_deadline_actions (
+                    work_item_id TEXT PRIMARY KEY, kind TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS workflow_attempts (
                     id TEXT PRIMARY KEY, work_item_id TEXT NOT NULL,
@@ -185,8 +291,15 @@ class SQLiteWorkflowStore:
     def assert_definition(
         self, instance_id: str, definition: Mapping[str, Any]
     ) -> None:
-        _, stored = self._checked_definition(instance_id)
+        encoded, stored = self._checked_definition(instance_id)
         if stored != _definition_fingerprint(canonical_data(definition)):
+            if definition.get("version") == 5 and json.loads(encoded).get(
+                "version"
+            ) in {1, 2, 3, 4}:
+                if _upgraded_workflow_fingerprint(encoded) == _definition_fingerprint(
+                    canonical_data(definition)
+                ):
+                    return
             raise ValueError(
                 "workflow definition changed; start a new instance or explicitly migrate the stored definition"
             )
@@ -323,7 +436,7 @@ class SQLiteWorkflowStore:
         )
         return json.loads(rows[0]["definition"]) if rows else None
 
-    def make_ready(self, item_id: str) -> bool:
+    def make_ready(self, item_id: str, *, deadline=None) -> bool:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             item = db.execute(
@@ -336,6 +449,37 @@ class SQLiteWorkflowStore:
             ):
                 db.rollback()
                 return False
+            if deadline is not None:
+                anchor = deadline.get("anchor_step")
+                if anchor is None:
+                    db.execute(
+                        "INSERT OR IGNORE INTO workflow_clock_starts VALUES (?, ?, ?)",
+                        (item["instance_id"], item["step_name"], _now()),
+                    )
+                    started = db.execute(
+                        "SELECT started_at FROM workflow_clock_starts WHERE instance_id = ? AND step_name = ?",
+                        (item["instance_id"], item["step_name"]),
+                    ).fetchone()["started_at"]
+                else:
+                    rows = db.execute(
+                        "SELECT status, completed_at FROM workflow_items WHERE instance_id = ? AND step_name = ?",
+                        (item["instance_id"], anchor),
+                    ).fetchall()
+                    if not rows or any(
+                        row["status"] not in ("completed", "skipped", "superseded")
+                        or row["completed_at"] is None
+                        for row in rows
+                    ):
+                        raise ValueError("Deadline anchor has not settled")
+                    started = max(row["completed_at"] for row in rows)
+                due = (
+                    datetime.fromisoformat(started)
+                    + timedelta(seconds=deadline["seconds"])
+                ).isoformat()
+                db.execute(
+                    "INSERT OR IGNORE INTO workflow_deadlines VALUES (?, ?, ?)",
+                    (item_id, due, json.dumps(deadline, allow_nan=False)),
+                )
             db.execute(
                 "UPDATE workflow_items SET status = 'ready' WHERE id = ?", (item_id,)
             )
@@ -362,7 +506,14 @@ class SQLiteWorkflowStore:
             db.commit()
             return True
 
-    def skip(self, item_id: str, *, reason: str, superseded: bool = False) -> bool:
+    def skip(
+        self,
+        item_id: str,
+        *,
+        reason: str,
+        superseded: bool = False,
+        deadline_expired: bool = False,
+    ) -> bool:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             item = db.execute(
@@ -375,6 +526,19 @@ class SQLiteWorkflowStore:
             ):
                 db.rollback()
                 return False
+            if deadline_expired:
+                deadline = db.execute(
+                    "SELECT due_at, config FROM workflow_deadlines WHERE work_item_id = ?",
+                    (item_id,),
+                ).fetchone()
+                if (
+                    deadline is None
+                    or deadline["due_at"] > _now()
+                    or json.loads(deadline["config"])["on_expiry"] != "skip"
+                ):
+                    db.rollback()
+                    return False
+                self._record_deadline_action(db, item, "skip")
             db.execute(
                 "UPDATE workflow_items SET status = ?, completed_at = ? WHERE id = ?",
                 ("superseded" if superseded else "skipped", _now(), item_id),
@@ -396,6 +560,102 @@ class SQLiteWorkflowStore:
             )
             db.commit()
             return True
+
+    @staticmethod
+    def now():
+        return _now()
+
+    def release_ready(self, item_id, config):
+        """Pin the absolute release once dependencies settle; return whether due."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            saved = db.execute(
+                "SELECT ready_at FROM workflow_releases WHERE work_item_id = ?",
+                (item_id,),
+            ).fetchone()
+            if saved:
+                return saved["ready_at"] <= _now()
+            item = db.execute(
+                "SELECT instance_id FROM workflow_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            anchor = db.execute(
+                "SELECT status, completed_at FROM workflow_items WHERE instance_id = ? AND step_name = ?",
+                (item["instance_id"], config["anchor_step"]),
+            ).fetchall()
+            if not anchor or any(
+                row["status"] not in {"completed", "skipped", "superseded"}
+                or row["completed_at"] is None
+                for row in anchor
+            ):
+                raise ValueError("Release anchor has not settled")
+            start = max(row["completed_at"] for row in anchor)
+            ready_at = (
+                datetime.fromisoformat(start) + timedelta(seconds=config["seconds"])
+            ).isoformat()
+            db.execute(
+                "INSERT INTO workflow_releases VALUES (?, ?, ?)",
+                (item_id, ready_at, json.dumps(config, allow_nan=False)),
+            )
+            self._event(
+                db,
+                item["instance_id"],
+                "work_item.release_scheduled",
+                {"work_item_id": item_id, "ready_at": ready_at},
+            )
+            db.commit()
+            return ready_at <= _now()
+
+    def waiting_releases(self, instance_id, *, due=False):
+        return self.rows(
+            "SELECT i.id, i.participant_id, r.ready_at FROM workflow_items i "
+            "JOIN workflow_releases r ON r.work_item_id = i.id "
+            "WHERE i.instance_id = ? AND i.status = 'blocked' "
+            + ("AND r.ready_at <= ? " if due else "")
+            + "ORDER BY r.ready_at, i.id",
+            (instance_id, _now()) if due else (instance_id,),
+        )
+
+    def deadline(self, item_id):
+        rows = self.rows(
+            "SELECT * FROM workflow_deadlines WHERE work_item_id = ?", (item_id,)
+        )
+        return (
+            {"due_at": rows[0]["due_at"], **json.loads(rows[0]["config"])}
+            if rows
+            else None
+        )
+
+    def deadline_action(self, item_id):
+        rows = self.rows(
+            "SELECT kind FROM workflow_deadline_actions WHERE work_item_id = ?",
+            (item_id,),
+        )
+        return rows[0]["kind"] if rows else None
+
+    def due_items(self, instance_id):
+        return self.rows(
+            "SELECT i.* FROM workflow_items i JOIN workflow_deadlines d ON d.work_item_id = i.id "
+            "WHERE i.instance_id = ? AND d.due_at <= ? AND i.status IN ('ready', 'in_progress') "
+            "ORDER BY d.due_at, i.id",
+            (instance_id, _now()),
+        )
+
+    def _record_deadline_action(self, db, item, kind):
+        db.execute(
+            "INSERT INTO workflow_deadline_actions VALUES (?, ?, ?)",
+            (item["id"], kind, _now()),
+        )
+        db.execute(
+            "UPDATE workflow_attempts SET status = 'abandoned', error_kind = 'deadline_expired', finished_at = ? "
+            "WHERE work_item_id = ? AND status = 'running'",
+            (_now(), item["id"]),
+        )
+        self._event(
+            db,
+            item["instance_id"],
+            "work_item.deadline_expired",
+            {"work_item_id": item["id"], "action": kind},
+        )
 
     def step_answers(self, instance_id: str, step_name: str) -> list[dict[str, Any]]:
         return [
@@ -451,6 +711,68 @@ class SQLiteWorkflowStore:
                 for item, answer in submitted
             ]
         return answers, submissions
+
+    def participant_history(self, instance_id, participant_id, selections):
+        """Project only selected, committed experiences belonging to this recipient.
+
+        Raw state, other participants, unselected questions and incomplete work
+        never enter the projection. Recorded text is copied, never re-rendered.
+        """
+        history = []
+        for selection in selections:
+            rows = self.rows(
+                "SELECT i.id, r.survey, s.answers, b.stems FROM workflow_items i "
+                "JOIN workflow_item_renders r ON r.work_item_id = i.id "
+                "JOIN workflow_submissions s ON s.work_item_id = i.id "
+                "LEFT JOIN workflow_item_stems b ON b.work_item_id = i.id "
+                "WHERE i.instance_id = ? AND i.participant_id = ? "
+                "AND i.step_name = ? AND i.status = 'completed'",
+                (instance_id, participant_id, selection.source_step),
+            )
+            if not rows:
+                continue
+            row = rows[0]
+            questions = {
+                q["question_name"]: q
+                for q in json.loads(row["survey"])["questions"]
+                if "question_name" in q
+            }
+            answers = json.loads(row["answers"])
+            stems = json.loads(row["stems"]) if row["stems"] is not None else {}
+            observation = self.submission_observation(row["id"])
+            prefix = ""
+            if observation is not None:
+                display = observation["display"]
+                prefix = display["title"] + "\n" + display["text"] + "\n\n"
+                if self.deadline_action(row["id"]) == "answer":
+                    prefix = (
+                        "Automatic timeout context (server observation):\n" + prefix
+                    )
+            for name in selection.questions:
+                if name not in answers:
+                    continue  # A routed/skipped question was not answered.
+                question = questions[name]
+                history.append(
+                    {
+                        "source_step": selection.source_step,
+                        "source_item_id": row["id"],
+                        "question_name": name,
+                        "question_text": prefix
+                        + stems.get(name, question["question_text"]),
+                        "answer": answers[name],
+                        **(
+                            {"response_source": "timeout"}
+                            if self.deadline_action(row["id"]) == "answer"
+                            else {}
+                        ),
+                        **(
+                            {"question_options": question["question_options"]}
+                            if "question_options" in question
+                            else {}
+                        ),
+                    }
+                )
+        return history
 
     def pending_outbox(self, instance_id: str | None = None) -> list[sqlite3.Row]:
         return self.rows(
@@ -731,6 +1053,64 @@ class SQLiteWorkflowStore:
                 )
         return changed
 
+    def retry_failed_items(self, instance_id, item_ids, *, max_attempts=3):
+        """Explicit operator recovery; never replace accepted answers or effects."""
+        item_ids = tuple(dict.fromkeys(item_ids))
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item_id in item_ids:
+                item = db.execute(
+                    "SELECT * FROM workflow_items WHERE id = ?", (item_id,)
+                ).fetchone()
+                if (
+                    item is None
+                    or item["instance_id"] != instance_id
+                    or item["status"] != "failed"
+                ):
+                    raise ValueError(
+                        "Only failed items from this instance can be retried"
+                    )
+                if db.execute(
+                    "SELECT 1 FROM workflow_submission_intents WHERE work_item_id = ?",
+                    (item_id,),
+                ).fetchone():
+                    raise ValueError(
+                        "Recover accepted submission effects instead of retrying"
+                    )
+                count = db.execute(
+                    "SELECT COUNT(*) FROM workflow_attempts WHERE work_item_id = ?",
+                    (item_id,),
+                ).fetchone()[0]
+                if count >= max_attempts:
+                    raise ValueError("Retry attempts exhausted")
+            for item_id in item_ids:
+                db.execute(
+                    "UPDATE workflow_items SET status = 'ready', completed_at = NULL WHERE id = ?",
+                    (item_id,),
+                )
+                self._event(
+                    db,
+                    instance_id,
+                    "work_item.retry_scheduled",
+                    {
+                        "work_item_id": item_id,
+                        "reason": "operator requested failed executor retry",
+                    },
+                )
+            if (
+                item_ids
+                and not db.execute(
+                    "SELECT 1 FROM workflow_items WHERE instance_id = ? AND status = 'failed'",
+                    (instance_id,),
+                ).fetchone()
+            ):
+                db.execute(
+                    "UPDATE workflow_instances SET status = 'running', completed_at = NULL WHERE id = ? AND status = 'failed'",
+                    (instance_id,),
+                )
+            db.commit()
+        return list(item_ids)
+
     def fail_item(self, item_id: str, *, reason: str) -> bool:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -792,6 +1172,15 @@ class SQLiteWorkflowStore:
                         error_message="attempt lease expired before completion",
                     )
             if len(attempts) >= max_attempts:
+                if (
+                    attempts[-1]["error_kind"] == "invalid_answer"
+                    and self.deadline(item["id"]) is not None
+                    and self.submission_intent(item["id"]) is None
+                ):
+                    # Bounded live-model retries are exhausted, but the
+                    # declared expiry policy still owns this pending item.
+                    # Recovery must not stop that clock or the other actors.
+                    continue
                 self.fail_item(item["id"], reason="retry attempts exhausted")
                 continue
             self.retry_item(item["id"], reason="resuming abandoned work item")
@@ -805,9 +1194,12 @@ class SQLiteWorkflowStore:
         survey: Mapping[str, Any],
         shared_state: Mapping[str, Any],
         state_versions: Mapping[str, int],
+        participant_history: Iterable[Mapping[str, Any]] = (),
+        question_stems: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         with self.connect() as db:
-            db.execute(
+            db.execute("BEGIN IMMEDIATE")
+            inserted = db.execute(
                 """
                 INSERT INTO workflow_item_renders
                     (work_item_id, survey, shared_state, state_versions, rendered_at)
@@ -822,6 +1214,15 @@ class SQLiteWorkflowStore:
                     _now(),
                 ),
             )
+            if inserted.rowcount:
+                db.execute(
+                    "INSERT INTO workflow_item_stems (work_item_id, stems) VALUES (?, ?)",
+                    (item_id, json.dumps(dict(question_stems or {}), allow_nan=False)),
+                )
+                db.execute(
+                    "INSERT INTO workflow_item_history (work_item_id, history) VALUES (?, ?)",
+                    (item_id, json.dumps(list(participant_history), allow_nan=False)),
+                )
         return self.rendered_item(item_id)
 
     def rendered_item(self, item_id: str) -> dict[str, Any] | None:
@@ -831,12 +1232,24 @@ class SQLiteWorkflowStore:
         if not rows:
             return None
         row = rows[0]
+        history = self.rows(
+            "SELECT history FROM workflow_item_history WHERE work_item_id = ?",
+            (item_id,),
+        )
         return {
             "survey": json.loads(row["survey"]),
             "shared_state": json.loads(row["shared_state"]),
             "state_versions": json.loads(row["state_versions"]),
             "rendered_at": row["rendered_at"],
+            "participant_history": json.loads(history[0]["history"]) if history else [],
         }
+
+    def question_stems(self, item_id: str) -> dict[str, str]:
+        """Frozen current-question text before participant recall was appended."""
+        rows = self.rows(
+            "SELECT stems FROM workflow_item_stems WHERE work_item_id = ?", (item_id,)
+        )
+        return json.loads(rows[0]["stems"]) if rows else {}
 
     def item_answers(self, item_id: str) -> dict[str, Any] | None:
         rows = self.rows(
@@ -844,6 +1257,46 @@ class SQLiteWorkflowStore:
             (item_id,),
         )
         return json.loads(rows[0]["answers"]) if rows else None
+
+    def record_observation(self, item_id, *, display, shared_state, state_versions):
+        # Identity depends only on the offered text, not hidden state changes.
+        # Reusing an identical display preserves its original supporting snapshot.
+        identifier = definition_fingerprint({"item": item_id, "display": display})
+        with self.connect() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO workflow_live_observations VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    identifier,
+                    item_id,
+                    canonical_data(display),
+                    canonical_data(shared_state),
+                    canonical_data(state_versions),
+                    _now(),
+                ),
+            )
+        return self.observation(item_id, identifier)
+
+    def observation(self, item_id, identifier):
+        rows = self.rows(
+            "SELECT * FROM workflow_live_observations WHERE id = ? AND work_item_id = ?",
+            (identifier, item_id),
+        )
+        if not rows:
+            raise ValueError("Unknown observation for this work item")
+        row = dict(rows[0])
+        return {
+            **row,
+            "display": json.loads(row["display"]),
+            "shared_state": json.loads(row["shared_state"]),
+            "state_versions": json.loads(row["state_versions"]),
+        }
+
+    def submission_observation(self, item_id):
+        rows = self.rows(
+            "SELECT observation_id FROM workflow_submission_observations WHERE work_item_id = ?",
+            (item_id,),
+        )
+        return self.observation(item_id, rows[0]["observation_id"]) if rows else None
 
     def complete(
         self, item_id: str, answers: Mapping[str, Any], idempotency_key: str
@@ -949,6 +1402,8 @@ class SQLiteWorkflowStore:
         *,
         attempt_id: str | None,
         operations: Iterable[Mapping[str, Any]],
+        observation_id: str | None = None,
+        deadline_expired: bool = False,
     ) -> bool:
         """Accept one immutable response and its effects before any external write.
 
@@ -966,14 +1421,29 @@ class SQLiteWorkflowStore:
             ).fetchone()
             if item is None:
                 raise KeyError(f"unknown work item {item_id!r}")
+            if (
+                observation_id is not None
+                and db.execute(
+                    "SELECT 1 FROM workflow_live_observations WHERE id = ? AND work_item_id = ?",
+                    (observation_id, item_id),
+                ).fetchone()
+                is None
+            ):
+                raise ValueError("Unknown observation for this work item")
             accepted = db.execute(
                 "SELECT idempotency_key, answers FROM workflow_submission_intents WHERE work_item_id = ?",
                 (item_id,),
             ).fetchone()
             if accepted is not None:
+                observed = db.execute(
+                    "SELECT observation_id FROM workflow_submission_observations WHERE work_item_id = ?",
+                    (item_id,),
+                ).fetchone()
                 if (
                     accepted["idempotency_key"] != idempotency_key
                     or canonical_data(json.loads(accepted["answers"])) != encoded
+                    or (observed["observation_id"] if observed else None)
+                    != observation_id
                 ):
                     raise ValueError(
                         "work item already has different content; its accepted submission is immutable"
@@ -1005,6 +1475,21 @@ class SQLiteWorkflowStore:
             ).fetchone()
             if instance["status"] != "running":
                 raise ValueError("workflow instance is not running")
+            deadline = db.execute(
+                "SELECT due_at, config FROM workflow_deadlines WHERE work_item_id = ?",
+                (item_id,),
+            ).fetchone()
+            expired = deadline is not None and deadline["due_at"] <= _now()
+            if deadline_expired:
+                if (
+                    not expired
+                    or json.loads(deadline["config"])["on_expiry"] != "answer"
+                    or attempt_id is not None
+                ):
+                    raise ValueError("No answer deadline is due for this work item")
+                self._record_deadline_action(db, item, "answer")
+            elif expired:
+                raise ValueError("This work item's deadline has expired")
             if attempt_id is not None:
                 attempt = db.execute(
                     "SELECT * FROM workflow_attempts WHERE id = ?", (attempt_id,)
@@ -1027,6 +1512,11 @@ class SQLiteWorkflowStore:
                 "INSERT INTO workflow_submission_intents VALUES (?, ?, ?, ?, ?)",
                 (item_id, idempotency_key, encoded, attempt_id, _now()),
             )
+            if observation_id is not None:
+                db.execute(
+                    "INSERT INTO workflow_submission_observations VALUES (?, ?)",
+                    (item_id, observation_id),
+                )
             for position, operation in enumerate(effects):
                 db.execute(
                     "INSERT INTO workflow_effects VALUES (?, ?, ?, 0)",

@@ -78,6 +78,7 @@ class WorkflowExpression:
             "argmin_by",
             "literal",
             "submission_value",
+            "submission_participant",
             "map_submissions",
             "seeded_uniform",
             "seeded_integer",
@@ -87,6 +88,8 @@ class WorkflowExpression:
             "map_joined_submissions",
             "parameter",
             "get_item",
+            "length",
+            "contains",
         }
         if self.op not in allowed:
             raise ValueError(f"unsupported workflow expression operator {self.op!r}")
@@ -96,6 +99,7 @@ class WorkflowExpression:
             "derived_ref",
             "step_submissions",
             "submission_value",
+            "submission_participant",
             "joined_value",
             "parameter",
         }
@@ -112,6 +116,7 @@ class WorkflowExpression:
             "payoff_matrix",
             "literal",
             "lookup",
+            "length",
         }
         if self.op == "join_submissions":
             check_arity(self.op, self.args, 1)
@@ -661,11 +666,38 @@ class Quorum(CompletionPolicy):
         return {"type": "quorum", "count": self.count}
 
 
+@dataclass(frozen=True)
+class FirstMatchingAnswer(CompletionPolicy):
+    """Finish on a matching completed response, or after everyone responds.
+
+    A nonmatching response does not exclude remaining participants. Once a
+    response matches, uncommitted work is superseded using the normal quorum
+    lifecycle; already committing work must finish before successors run.
+    """
+
+    question_name: str
+    equals: Any
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.question_name, str) or not self.question_name.strip():
+            raise ValueError("first-matching-answer requires a question name")
+        validate_data(self.equals, path="completion matching value")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": "first_matching_answer",
+            "question_name": self.question_name,
+            "equals": self.equals,
+        }
+
+
 def completion_from_dict(data: Mapping[str, Any] | None) -> CompletionPolicy:
     if data is None or data.get("type") == "all_assigned":
         return AllAssigned()
     if data.get("type") == "quorum":
         return Quorum(data["count"])
+    if data.get("type") == "first_matching_answer":
+        return FirstMatchingAnswer(data["question_name"], data["equals"])
     raise ValueError(f"unsupported completion policy {data.get('type')!r}")
 
 
@@ -734,6 +766,38 @@ class ParticipantSubmissionView:
 
 
 @dataclass(frozen=True)
+class ParticipantHistory:
+    """Recall selected questions from the recipient's own completed work only."""
+
+    source_step: str
+    questions: tuple[str, ...]
+
+    def __post_init__(self):
+        if not isinstance(self.source_step, str) or not self.source_step.strip():
+            raise ValueError("participant history requires a source step")
+        if (
+            isinstance(self.questions, str)
+            or not self.questions
+            or any(not isinstance(q, str) or not q.strip() for q in self.questions)
+        ):
+            raise ValueError("participant history requires explicit question names")
+        if len(set(self.questions)) != len(self.questions):
+            raise ValueError("participant history question names must be unique")
+        object.__setattr__(self, "questions", tuple(self.questions))
+
+    def to_dict(self):
+        return {"source_step": self.source_step, "questions": list(self.questions)}
+
+    @classmethod
+    def from_dict(cls, data):
+        if set(data) != {"source_step", "questions"}:
+            raise ValueError(
+                "participant history accepts only source_step and questions"
+            )
+        return cls(data["source_step"], data["questions"])
+
+
+@dataclass(frozen=True)
 class HumanStep:
     """A survey task that becomes ready after all named predecessor steps finish."""
 
@@ -752,10 +816,18 @@ class HumanStep:
     answer_bounds: Mapping[
         str, tuple[WorkflowExpression | None, WorkflowExpression | None]
     ] = field(default_factory=dict)
+    participant_history: tuple[ParticipantHistory, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("workflow step name must be non-empty")
+        if (
+            isinstance(self.completion, FirstMatchingAnswer)
+            and self.completion.question_name not in self.survey.question_names
+        ):
+            raise ValueError(
+                "first-matching-answer completion references an unknown question"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -786,6 +858,12 @@ class HumanStep:
                 ]
                 for name, (low, high) in self.answer_bounds.items()
             },
+            # Preserve fingerprints of existing experiments without history.
+            **(
+                {"participant_history": [h.to_dict() for h in self.participant_history]}
+                if self.participant_history
+                else {}
+            ),
         }
 
     @classmethod
@@ -824,6 +902,10 @@ class HumanStep:
                 )
                 for name, bounds in data.get("answer_bounds", {}).items()
             },
+            participant_history=tuple(
+                ParticipantHistory.from_dict(h)
+                for h in data.get("participant_history", ())
+            ),
         )
 
 
@@ -915,12 +997,103 @@ class HumanWorkflow:
                         )
             known_derived[derived.name] = derived
         known: set[str] = set()
+        ancestors: dict[str, set[str]] = {}
         for step in self.steps:
+            optional = step.metadata.get("optional_text_questions", [])
+            text_names = {
+                q.question_name
+                for q in step.survey.questions
+                if q.question_type == "free_text"
+            }
+            if (
+                not isinstance(optional, list)
+                or any(not isinstance(n, str) for n in optional)
+                or len(set(optional)) != len(optional)
+                or set(optional) - text_names
+            ):
+                raise ValueError(
+                    "optional_text_questions must list distinct free-text question names"
+                )
+            for data in step.metadata.get("response_contracts", ()):
+                from .structured import structured_contract_from_dict
+
+                contract = structured_contract_from_dict(data)
+                if hasattr(contract, "validate_survey"):
+                    contract.validate_survey(step.survey)
+            if "view_tables" in step.metadata:
+                from .observation_tables import validate_view_tables
+
+                validate_view_tables(step)
+            if "question_presentation" in step.metadata:
+                from .question_presentation import validate_question_presentation
+
+                validate_question_presentation(step)
+            if "live_observation" in step.metadata:
+                from .observations import validate_live_observation
+
+                validate_live_observation(step)
+            if "humanize_schema" in step.metadata:
+                from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+                validate_humanize_schema(step.survey, step.metadata["humanize_schema"])
             missing = (set(step.after) | set(step.settled_after)) - known
             if missing:
                 raise ValueError(
                     f"step {step.name!r} depends on unknown or later steps: {sorted(missing)}"
                 )
+            predecessors = set((*step.after, *step.settled_after))
+            ancestors[step.name] = predecessors | {
+                ancestor
+                for predecessor in predecessors
+                for ancestor in ancestors[predecessor]
+            }
+            if "deadline" in step.metadata:
+                from .deadlines import deadline_config
+
+                deadline = deadline_config(step)
+                if deadline["on_expiry"] == "answer":
+                    from .structured import validate_text_requirements
+
+                    validate_text_requirements(
+                        step.survey, deadline["answers"], optional
+                    )
+                if (
+                    deadline.get("anchor_step") is not None
+                    and deadline["anchor_step"] not in ancestors[step.name]
+                ):
+                    raise ValueError("Deadline anchor_step must name an ancestor step")
+            if "not_before" in step.metadata:
+                from .deadlines import release_config, deadline_config
+
+                release = release_config(step)
+                if release["anchor_step"] not in ancestors[step.name]:
+                    raise ValueError(
+                        "not_before anchor_step must name an ancestor step"
+                    )
+                deadline = deadline_config(step)
+                if (
+                    deadline
+                    and deadline.get("anchor_step") == release["anchor_step"]
+                    and deadline["seconds"] <= release["seconds"]
+                ):
+                    raise ValueError(
+                        "The deadline must follow not_before when they share an anchor"
+                    )
+            history_sources = [h.source_step for h in step.participant_history]
+            if len(history_sources) != len(set(history_sources)):
+                raise ValueError("participant history source steps must be unique")
+            for history in step.participant_history:
+                if history.source_step not in ancestors[step.name]:
+                    raise ValueError(
+                        "participant history must reference an ancestor step"
+                    )
+                source_questions = set(
+                    self.step(history.source_step).survey.question_names
+                )
+                if set(history.questions) - source_questions:
+                    raise ValueError(
+                        "participant history references an unknown question"
+                    )
             view_names = [view.name for view in step.participant_submission_views]
             if len(view_names) != len(set(view_names)):
                 raise ValueError(
@@ -1031,10 +1204,24 @@ class HumanWorkflow:
     def step(self, name: str) -> HumanStep:
         return next(step for step in self.steps if step.name == name)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, inline=False) -> dict[str, Any]:
+        from edsl.sharedstate.serialization import writing_definitions
+
+        with writing_definitions(inline=inline) as table:
+            result = self._serialized_body()
+        if table.definitions:
+            result["version"] = 5
+            result["state_definitions"] = table.definitions
+        return result
+
+    def _serialized_body(self) -> dict[str, Any]:
         return {
             "type": "human_workflow",
-            "version": 3 if self.pause_rules else 2,
+            "version": (
+                4
+                if any(step.participant_history for step in self.steps)
+                else (3 if self.pause_rules else 2)
+            ),
             "name": self.name,
             "steps": [step.to_dict() for step in self.steps],
             "metadata": dict(self.metadata),
@@ -1051,13 +1238,35 @@ class HumanWorkflow:
     def from_dict(cls, data: Mapping[str, Any]) -> "HumanWorkflow":
         from .pause import PauseRule
 
-        if data.get("type") != "human_workflow" or data.get("version") not in {1, 2, 3}:
+        if data.get("type") != "human_workflow" or data.get("version") not in {
+            1,
+            2,
+            3,
+            4,
+            5,
+        }:
             raise ValueError("unsupported human workflow serialization")
-        return cls(
-            data["name"],
-            [HumanStep.from_dict(step) for step in data["steps"]],
-            data.get("metadata", {}),
-            [DerivedValue.from_dict(item) for item in data.get("derived_values", ())],
-            [RepeatBlock.from_dict(item) for item in data.get("repeat_blocks", ())],
-            [PauseRule.from_dict(item) for item in data.get("pause_rules", ())],
-        )
+        if data.get("version") not in {4, 5} and any(
+            s.get("participant_history") for s in data["steps"]
+        ):
+            raise ValueError(
+                "participant history requires workflow serialization version 4"
+            )
+        from edsl.sharedstate.serialization import reading_definitions
+
+        if data.get("version") != 5 and "state_definitions" in data:
+            raise ValueError("shared definition tables require workflow version 5")
+        if data.get("version") == 5 and "state_definitions" not in data:
+            raise ValueError("workflow version 5 requires state_definitions")
+        with reading_definitions(data.get("state_definitions", {})):
+            return cls(
+                data["name"],
+                [HumanStep.from_dict(step) for step in data["steps"]],
+                data.get("metadata", {}),
+                [
+                    DerivedValue.from_dict(item)
+                    for item in data.get("derived_values", ())
+                ],
+                [RepeatBlock.from_dict(item) for item in data.get("repeat_blocks", ())],
+                [PauseRule.from_dict(item) for item in data.get("pause_rules", ())],
+            )

@@ -1,0 +1,1824 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "allais",
+  "description": "Allais common-consequence choices",
+  "family": "Individual choice",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "seed": {
+      "type": "string",
+      "default": "allais-demo",
+      "description": "Public replay seed; replace with a private study seed before fieldwork."
+    },
+    "low": {
+      "type": "integer",
+      "default": 100,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "high": {
+      "type": "integer",
+      "default": 500,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://www.fondationmauriceallais.org/leconomiste/risque/"
+  ],
+  "information_policy": "One independent participant per group. Draws and settlement are unavailable until the complete decision is submitted. Repeated rounds recall only own prior choices and feedback.",
+  "limitations": [
+    "Deterministic seeded pseudorandom replay, not a physical or cryptographically committed lottery. Public demo seeds must be replaced with private study seeds. The full experiment definition is investigator-only, not a participant handout. Tokens are recorded, not disbursed.",
+    "Scaled common-consequence lotteries with a random-question payment rule, not a replication of the original hypothetical-stakes questionnaire. The payment rule introduces a compound lottery; no independence or rationality diagnosis is inferred from responses."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Allais common-consequence choices",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "first",
+                          "question_text": "Round ${r}. A pays ${low} for certain. B pays ${high} with probability 10%, zero with probability 1%, and ${low} with probability 89%. Submit both choices together. After submission, one of the two questions is selected with equal probability for payment, independently of the outcome draw. Only that question pays. Every round is settled separately in tokens; no money is disbursed. A uniform integer draw from 1 through 100 implements B: 1-10 high, 11 zero, 12-100 low. Choose A or B.",
+                          "question_options": [
+                            "A",
+                            "B"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        },
+                        {
+                          "question_name": "second",
+                          "question_text": "Round ${r}. C pays ${low} with probability 11% and zero with probability 89%. D pays ${high} with probability 10% and zero with probability 90%. The uniform integer outcome draw implements C: 1-11 low, otherwise zero; D: 1-10 high, otherwise zero. Choose C or D.",
+                          "question_options": [
+                            "C",
+                            "D"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "first",
+                          "second"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r}. A pays ${low} for certain. B pays ${high} with probability 10%, zero with probability 1%, and ${low} with probability 89%. Submit both choices together. After submission, one of the two questions is selected with equal probability for payment, independently of the outcome draw. Only that question pays. Every round is settled separately in tokens; no money is disbursed. A uniform integer draw from 1 through 100 implements B: 1-10 high, 11 zero, 12-100 low. Choose A or B.",
+                          "Round ${r}. C pays ${low} with probability 11% and zero with probability 89%. D pays ${high} with probability 10% and zero with probability 90%. The uniform integer outcome draw implements C: 1-11 low, otherwise zero; D: 1-10 high, otherwise zero. Choose C or D."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "first": 0,
+                          "second": 1
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          },
+                          {
+                            "current_q": 1,
+                            "expression": "True",
+                            "next_q": 2,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 2
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "first",
+                            "second"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Selected question: {{ workflow.derived['g${g}-r${r}-outcome']['selected_question'] }}. Selected choice: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Draw: {{ workflow.derived['g${g}-r${r}-outcome']['draw'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Selected question: {{ workflow.derived['g${g}-r${r}-outcome']['selected_question'] }}. Selected choice: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Draw: {{ workflow.derived['g${g}-r${r}-outcome']['draw'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "selected_question": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          2
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-payment-question",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "selected_choice": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "seeded_integer",
+                                "args": [
+                                  1,
+                                  2
+                                ],
+                                "options": {
+                                  "key": "g${g}-r${r}-payment-question",
+                                  "dependencies": [
+                                    "g${g}-r${r}-choose"
+                                  ]
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  1
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "first"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "second"
+                            }
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "draw": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          100
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-outcome-draw",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "player": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "seeded_integer",
+                                        "args": [
+                                          1,
+                                          2
+                                        ],
+                                        "options": {
+                                          "key": "g${g}-r${r}-payment-question",
+                                          "dependencies": [
+                                            "g${g}-r${r}-choose"
+                                          ]
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          1
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "first"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "second"
+                                    }
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "A"
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "low"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "if_else",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "equals",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              2
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-payment-question",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              1
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_answer",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "first"
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_answer",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "second"
+                                        }
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      "B"
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "at_most",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "seeded_integer",
+                                        "args": [
+                                          1,
+                                          100
+                                        ],
+                                        "options": {
+                                          "key": "g${g}-r${r}-outcome-draw",
+                                          "dependencies": [
+                                            "g${g}-r${r}-choose"
+                                          ]
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          10
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      {
+                                        "$param": "high"
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "equals",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              100
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-outcome-draw",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              11
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          0
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "low"
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "if_else",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "equals",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "if_else",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "equals",
+                                            "args": [
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "seeded_integer",
+                                                "args": [
+                                                  1,
+                                                  2
+                                                ],
+                                                "options": {
+                                                  "key": "g${g}-r${r}-payment-question",
+                                                  "dependencies": [
+                                                    "g${g}-r${r}-choose"
+                                                  ]
+                                                }
+                                              },
+                                              {
+                                                "type": "workflow_expression",
+                                                "op": "literal",
+                                                "args": [
+                                                  1
+                                                ],
+                                                "options": {}
+                                              }
+                                            ],
+                                            "options": {}
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_answer",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "first"
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "step_answer",
+                                            "args": [],
+                                            "options": {
+                                              "step_name": "g${g}-r${r}-choose",
+                                              "question_name": "second"
+                                            }
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          "C"
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "at_most",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              100
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-outcome-draw",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              11
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "low"
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          0
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "if_else",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "at_most",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              100
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-outcome-draw",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              10
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          {
+                                            "$param": "high"
+                                          }
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          0
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "player"
+            },
+            "name": "group-${g}-player",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": {
+        "$param": "seed"
+      },
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "ac",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: C.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "C",
+          "draw": 80,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "ad",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 80,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "bc",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: C.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "C",
+          "draw": 80,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "bd",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 80,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "b-high",
+      "parameters": {
+        "seed": "b-high-case-268"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Selected choice: B.",
+            "Draw: 10.",
+            "Your payoff is 500 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "B",
+          "draw": 10,
+          "player": 500
+        }
+      }
+    },
+    {
+      "name": "b-zero",
+      "parameters": {
+        "seed": "b-zero-case-815"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Selected choice: B.",
+            "Draw: 11.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "B",
+          "draw": 11,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "b-low",
+      "parameters": {
+        "seed": "b-low-case-223"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 1.",
+            "Selected choice: B.",
+            "Draw: 12.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "B",
+          "draw": 12,
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "c-boundary",
+      "parameters": {
+        "seed": "c-boundary-case-52"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: C.",
+            "Draw: 11.",
+            "Your payoff is 100 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "C",
+          "draw": 11,
+          "player": 100
+        }
+      }
+    },
+    {
+      "name": "c-zero",
+      "parameters": {
+        "seed": "c-zero-case-62"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: C.",
+            "Draw: 12.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "C",
+          "draw": 12,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "d-high",
+      "parameters": {
+        "seed": "d-high-case-51"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 10.",
+            "Your payoff is 500 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 10,
+          "player": 500
+        }
+      }
+    },
+    {
+      "name": "d-zero",
+      "parameters": {
+        "seed": "d-zero-case-194"
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 11.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 11,
+          "player": 0
+        }
+      }
+    },
+    {
+      "name": "scaled-independent-rounds",
+      "parameters": {
+        "groups": 2,
+        "rounds": 2,
+        "low": 200,
+        "high": 900
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "B",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "first": "B",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "first": "B",
+            "second": "D"
+          }
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 89.",
+            "Your payoff is 0 tokens."
+          ]
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected question: 1.",
+            "Selected choice: B.",
+            "Draw: 88.",
+            "Your payoff is 200 tokens."
+          ]
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Round 2."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: D.",
+            "Draw: 9.",
+            "Your payoff is 900 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 80,
+          "player": 0
+        },
+        "g1-r2-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 89,
+          "player": 0
+        },
+        "g2-r1-outcome": {
+          "selected_question": 1,
+          "selected_choice": "B",
+          "draw": 88,
+          "player": 200
+        },
+        "g2-r2-outcome": {
+          "selected_question": 2,
+          "selected_choice": "D",
+          "draw": 9,
+          "player": 900
+        }
+      }
+    },
+    {
+      "name": "zero-awards",
+      "parameters": {
+        "low": 0,
+        "high": 0
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Round 1."
+          ],
+          "excludes": [
+            "Selected question:",
+            "Random price:",
+            "Drawn color:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected question: 2.",
+            "Selected choice: C.",
+            "Draw: 80.",
+            "Your payoff is 0 tokens."
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_question": 2,
+          "selected_choice": "C",
+          "draw": 80,
+          "player": 0
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "C",
+            "second": "C"
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A"
+          }
+        },
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "first": "A",
+            "second": "C",
+            "extra": 1
+          }
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_least",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "high"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "low"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "High outcome must be at least low outcome."
+    }
+  ]
+}

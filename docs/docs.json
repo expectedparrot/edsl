@@ -123,6 +123,7 @@
             "group": "Workflow manual",
             "pages": [
               "en/latest/workflows",
+              "en/latest/experiment-templates",
               "en/latest/workflows/lifecycle-and-assignment",
               "en/latest/workflows/references-and-conditions",
               "en/latest/workflows/derived-values",
