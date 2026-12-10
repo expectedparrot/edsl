@@ -247,3 +247,25 @@ def test_meeting_grid_publishes_counts_at_their_coordinates():
             "day_1": "0 OK · 1 Possible · 0 No",
         },
     ]
+
+
+def test_meeting_grid_can_publish_display_names_without_respondent_ids():
+    from edsl.examples.shared_state.live_status.when_to_meet import build_grid_poll
+
+    survey, _ = build_grid_poll(["Tue", "Wed"], ["AM", "PM"], publish_respondents=True)
+    assert "Anyone with the link" in survey["display_name"].question_text
+    machine = survey._state_reads["availability"][0].definition.machines["board"]
+    runtime = default_runtime()
+    state = runtime.initial_state(machine)
+    slots = {"Tue AM": "OK", "Tue PM": "Possible", "Wed AM": "No", "Wed PM": "OK"}
+    state = runtime.execute(
+        machine,
+        state,
+        "respond",
+        {"who": "private-id", "label": "Reviewer", "answer": slots},
+    ).state
+    status = runtime.render_view(machine, state)["status"]
+    assert list(slots) == [col["label"] for col in status["columns"][1:]]
+    assert list(status["rows"][0].values()) == ["Reviewer", *slots.values()]
+    assert "private-id" not in json.dumps(status)
+    assert status["choice_matrix"]["negative"] == "No"

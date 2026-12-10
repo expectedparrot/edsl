@@ -53,7 +53,14 @@ def build_survey(slots=DEFAULT_SLOTS, *, state_id="when-to-meet"):
     return _build_survey(slots, state_id=state_id, grid=None)
 
 
-def build_grid_poll(days, times, *, live_results_slug=None, state_id="when-to-meet"):
+def build_grid_poll(
+    days,
+    times,
+    *,
+    live_results_slug=None,
+    publish_respondents=False,
+    state_id="when-to-meet",
+):
     """Return the survey and matching Humanize schema for a days-by-times poll."""
     axes = []
     for labels in (days, times):
@@ -73,7 +80,10 @@ def build_grid_poll(days, times, *, live_results_slug=None, state_id="when-to-me
     items = [[f"{day} {time}" for day in days] for time in times]
     grid = {"rows": times, "columns": days, "items": items}
     survey, _ = _build_survey(
-        [slot for row in items for slot in row], state_id=state_id, grid=grid
+        [slot for row in items for slot in row],
+        state_id=state_id,
+        grid=grid,
+        publish_respondents=publish_respondents,
     )
     schema = humanize_schema(grid)
     if live_results_slug is not None:
@@ -84,7 +94,7 @@ def build_grid_poll(days, times, *, live_results_slug=None, state_id="when-to-me
     return survey, schema
 
 
-def _build_survey(slots, *, state_id, grid):
+def _build_survey(slots, *, state_id, grid, publish_respondents=False):
     """Return the survey and state map for an ordered set of unique slot labels."""
     if isinstance(slots, str):
         raise SharedStateAuthoringError(
@@ -103,7 +113,9 @@ def _build_survey(slots, *, state_id, grid):
     name = QuestionFreeText(
         question_name="display_name",
         question_text=(
-            "What name should appear on the meeting poll? Other respondents will see "
+            "What display name should appear on the live results page? Anyone with the link can see your display name and availability."
+            if publish_respondents
+            else "What name should appear on the meeting poll? Other respondents will see "
             "this name and the times you select."
         ),
     )
@@ -127,7 +139,20 @@ def _build_survey(slots, *, state_id, grid):
             ),
         )
 
-    if grid:
+    if publish_respondents:
+        # Keep each day’s proposed times together in the comparison table.
+        ordered_slots = [slot for day in zip(*grid["items"]) for slot in day]
+        fields = {f"slot_{i}": slot for i, slot in enumerate(ordered_slots)}
+        columns = {"name": "Respondent", **fields}
+        rows = map_sequence(
+            people,
+            item="person",
+            value_expr=record(
+                name=person.get("name"),
+                **{key: person.get("times").get(slot) for key, slot in fields.items()},
+            ),
+        )
+    elif grid:
         columns = {
             "time": "Time",
             **{f"day_{i}": day for i, day in enumerate(grid["columns"])},
@@ -203,6 +228,16 @@ def _build_survey(slots, *, state_id, grid):
                 columns=columns,
                 rows=rows,
                 metrics={"Respondents": people.length()},
+                choice_matrix=(
+                    {
+                        "positive": "OK",
+                        "tentative": "Possible",
+                        "negative": "No",
+                        "best_label": "Best meeting time",
+                    }
+                    if publish_respondents
+                    else None
+                ),
             ),
         },
     )
