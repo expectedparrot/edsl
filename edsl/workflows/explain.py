@@ -664,13 +664,34 @@ def constants_summary(states):
         summary = "<div><b>" + text(name) + "</b> "
         if len(instances) > 1:
             summary += str(len(instances)) + " instances · "
-        summary += (
-            " · ".join(
-                text(key) + " = <code>" + text(compact(value)) + "</code>"
-                for key, value in shared.items()
+        # A roster or unit book can be much larger than the workflow itself.
+        # Keep small settings visible; retain all larger values one click away.
+        inline = {
+            key: value
+            for key, value in shared.items()
+            if not isinstance(value, (dict, list)) and len(compact(value)) <= 80
+        }
+        structured = {key: value for key, value in shared.items() if key not in inline}
+        summary += " · ".join(
+            text(key) + " = <code>" + text(compact(value)) + "</code>"
+            for key, value in inline.items()
+        ) or ("" if structured else "No common constants")
+        if structured:
+            summary += (
+                '<details class="constant-data"><summary>Parameter data: '
+                + text(", ".join(structured))
+                + '</summary><table><thead><tr><th scope="col">Parameter</th>'
+                '<th scope="col">Value</th></tr></thead><tbody>'
+                + "".join(
+                    '<tr><th scope="row">'
+                    + text(key)
+                    + "</th><td><pre>"
+                    + text(json.dumps(value, ensure_ascii=False, indent=2))
+                    + "</pre></td></tr>"
+                    for key, value in structured.items()
+                )
+                + "</tbody></table></details>"
             )
-            or "No common constants"
-        )
         if varying:
             summary += (
                 '<details class="constant-variants"><summary>Values varying by instance: '
