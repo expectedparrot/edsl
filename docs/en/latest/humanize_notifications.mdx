@@ -321,6 +321,38 @@ An answer match sends a body like this:
 
 The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. `matched_on` says how the matching answer was recorded (see [Email the owner when an answer matches](#email-the-owner-when-an-answer-matches)). None of its values means the answer is final: to act on final answers, add the condition to a `human_survey.response_submitted` callback instead. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
 
+#### Verify webhook signatures (optional)
+
+Every webhook request is signed using the [Standard Webhooks](https://www.standardwebhooks.com/) format, so your receiver can confirm that it came from Expected Parrot. Checking the signature is optional: receivers that ignore it keep working.
+
+Each request carries three headers:
+
+- `webhook-id`: the event's `event_id`.
+- `webhook-timestamp`: when the request was sent, in Unix seconds.
+- `webhook-signature`: `v1,` followed by a base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`.
+
+To find the signing secret, open the survey's callbacks in the Expected Parrot web app, select the callback, and choose **Reveal** or **Copy** next to **Signing secret** on its webhook destination. Each destination has its own secret. The secret starts with `whsec_` and is not returned by EDSL or the API. Choose **Regenerate** to replace it. Alerts already on their way are signed with the old secret.
+
+Any Standard Webhooks library can check the headers. Otherwise, compare against the raw request body before parsing it:
+
+```python
+import base64, hashlib, hmac, time
+
+def verify(secret: str, headers: dict, body: bytes, tolerance: int = 300) -> bool:
+    msg_id = headers["webhook-id"]
+    timestamp = headers["webhook-timestamp"]
+    if abs(time.time() - int(timestamp)) > tolerance:
+        return False  # too old or too far ahead: possibly replayed
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    signed = f"{msg_id}.{timestamp}.".encode() + body
+    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
+    return any(
+        hmac.compare_digest(expected, sig.split(",", 1)[1])
+        for sig in headers["webhook-signature"].split()
+        if sig.startswith("v1,")
+    )
+```
+
 ### Send a transcript after each submission
 
 Use `create_transcript_callback` to automatically email a transcript each time a response is submitted. Pass `recipient` to control who receives it:
