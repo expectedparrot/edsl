@@ -120,7 +120,15 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
             )
             b.unroute("**/api/state")
             playwright.expect(b.get_by_role("spinbutton")).to_have_count(0)
-            assert "Public total: 7" in b.locator("legend").inner_text()
+            # Recall is rendered in the collapsible history panel, separately
+            # from the current acknowledgement's question legend.
+            history = b.locator("details.game-history")
+            playwright.expect(history).to_have_count(1)
+            assert not history.evaluate("element => element.open")
+            history.locator("summary").click()
+            playwright.expect(history).to_contain_text("Public total: 7")
+            playwright.expect(history).not_to_contain_text("Public total: 9")
+            playwright.expect(b.locator("legend")).to_have_text("Continue.")
             for page in [a, b]:
                 page.get_by_role("button", name="Continue", exact=True).click()
                 playwright.expect(
