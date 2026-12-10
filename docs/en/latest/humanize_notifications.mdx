@@ -258,7 +258,13 @@ ep humanize callbacks create SURVEY_UUID --name "Urgent response" \
   --question priority --equals urgent
 ```
 
-This creates a `human_survey.answer_matched` callback. It fires once per response, the first time an answer to the question matches. Later changes don't repeat or retract it, and the respondent doesn't need to finish the survey. An answer counts once the respondent continues past the page. With interaction recording enabled, a valid answer the respondent has entered but not yet submitted also counts.
+This creates a `human_survey.answer_matched` callback. It fires once per response, the first time a recorded answer to the question matches, and the respondent doesn't need to finish the survey. An answer is recorded when:
+
+- the respondent's page is saved with it, for example when they continue past the page (`page_save`);
+- with interaction recording enabled, the respondent enters a valid answer on the page, before continuing (`answer_edit`);
+- a background question produces it (`background_question_completion`).
+
+Later changes don't repeat or retract the alert. Alerts can take up to about a minute to arrive. Webhook events include the `matched_on` value shown in parentheses.
 
 To check the final answer instead, add a condition to a submission callback. It fires when the respondent finishes the survey, only if their final answer matches, so changing `urgent` to `routine` before submitting prevents the alert:
 
@@ -269,7 +275,7 @@ ep humanize callbacks create SURVEY_UUID --name "Urgent at submission" \
 
 Every response whose final answer matches has also matched along the way, so an `answer_matched` callback and a submission callback with the same condition both fire for it. If you want one alert, create one callback.
 
-Each callback applies to anonymous responses too. Survey previews do not send alerts. Alerts for `answer_matched` can take up to about a minute to arrive. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
+Each callback applies to anonymous responses too. Survey previews do not send alerts. String comparisons are exact and case-sensitive. Use `--contains urgent` for a checkbox or other list answer. For a numeric or boolean value, use `--json-value` with `--equals` or `--contains`.
 
 In Python, the equivalent callbacks are:
 
@@ -308,11 +314,12 @@ An answer match sends a body like this:
   "response_uuid": "a4c1103f-2678-4ab3-89ca-1c942d22c71a",
   "question_name": "priority",
   "operator": "equals",
-  "matched_value": "urgent"
+  "matched_value": "urgent",
+  "matched_on": "page_save"
 }
 ```
 
-The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
+The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. `matched_on` says how the matching answer was recorded (see [Email the owner when an answer matches](#email-the-owner-when-an-answer-matches)). None of its values means the answer is final: to act on final answers, add the condition to a `human_survey.response_submitted` callback instead. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
 
 ### Send a transcript after each submission
 
