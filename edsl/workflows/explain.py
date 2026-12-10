@@ -911,6 +911,62 @@ def render_html(experiment):
                     + "</p>"
                 )
             parts.append(detail("Complete question definition", q) + "</article>")
+        if s["metadata"].get("question_presentation"):
+            parts.append(
+                "<h3>Browser instructions</h3><ul>"
+                + "".join(
+                    "<li>"
+                    + text(name + ": " + spec["label"] + " · " + spec["details_title"])
+                    + (
+                        " (initially collapsed)"
+                        if spec["collapsed"]
+                        else " (initially open)"
+                    )
+                    + "</li>"
+                    for name, spec in s["metadata"]["question_presentation"].items()
+                )
+                + "</ul><p>The full question text remains in model prompts.</p>"
+            )
+        tables = s["metadata"].get(
+            "view_tables", s["metadata"].get("live_observation", {}).get("tables", [])
+        )
+        if tables:
+            parts.append(
+                "<h3>Participant tables</h3><p>"
+                + (
+                    "Live observation; the accepted display is recorded."
+                    if "live_observation" in s["metadata"]
+                    else "Frozen when this step opens; the same cells enter model prompts and recall."
+                )
+                + "</p>"
+            )
+            for spec in tables:
+                columns = spec.get("fields", spec.get("columns", []))
+                parts.append(
+                    "<h4>"
+                    + text(spec["title"])
+                    + "</h4><p>Source: <code>"
+                    + text(
+                        spec["target"] + ("." + spec["rows"] if "rows" in spec else "")
+                    )
+                    + "</code>"
+                    + (" · initially collapsed" if spec.get("collapsed") else "")
+                    + (
+                        " · appended rows announced; latest row shown on reconnect"
+                        if spec.get("announce_new_rows")
+                        else ""
+                    )
+                    + "</p><table><thead><tr><th>Label</th><th>Field</th></tr></thead><tbody>"
+                    + "".join(
+                        "<tr><td>"
+                        + text(c["label"])
+                        + "</td><td><code>"
+                        + text(c["field"])
+                        + "</code></td></tr>"
+                        for c in columns
+                    )
+                    + "</tbody></table>"
+                )
         parts.append("<h3>Inputs referenced in question templates</h3>")
         parts.append(
             "<ul>"

@@ -439,3 +439,40 @@ Select a chain to list its members, then select a member to inspect its full
 question, condition and state operations. Expand **Complete decision and state
 ledger** for every original node and dependency. Small or uncompressible graphs
 keep the ordinary ledger. Reports remain offline and do not change definitions.
+
+## Participant tables and shorter control labels
+
+Build tables from fields already present in a step's participant view. Use
+`view-table` for frozen decision/feedback information, or `observe-table` after
+`observe` for a recorded live panel. The two modes cannot be mixed on one step.
+
+```bash
+ep orchestration author observe-table draft.json --step trade --name account --title "Your account" --target ledger --field 'cash=Cash (tokens)' --field 'inventory=Units'
+ep orchestration author observe-table draft.json --step trade --name asks --title "Open asks" --target ledger --rows asks --column id=Order --column price=Price --empty-text "No asks"
+ep orchestration author observe-table draft.json --step trade --name own-trades --title "Your trades" --target ledger --rows your_trades --column side=Action --column price=Price --announce-new-rows --collapsed
+ep orchestration author view-table draft.json --step feedback --name account --title "Your account" --target ledger --field cash=Cash --field inventory=Units
+ep orchestration author question-display draft.json --step trade --question action --label "Order type" --details-title "Trading rules" --collapsed
+```
+
+Fields and column labels are literal strings. `--rows` names a sequence in the
+view; `--column '.=Price'` displays scalar rows. Top-level fields outside the
+participant view are rejected at authoring/build time; row shapes must also be
+valid when the view is evaluated. Tables do not access raw state or other actors.
+
+The exact displayed cells enter model prompts and saved participant recall.
+Frozen tables use the opening snapshot. Live tables use the observation retained
+with the accepted submission. Neither display reserves a quote or changes how a
+command applies to current state. Live updates retain form input and focus.
+
+`--collapsed` places optional table detail below decision controls. Full cells are
+still supplied to models. Use `--announce-new-rows` for append-only chronological
+records, with the same table name across successive decisions. The browser reports
+appended rows; on reconnect it labels the last row as the latest recorded entry.
+An empty/reset list clears the prior notice. Announcements are presentation of the
+recorded rows, not a separate economic event or proof of payment delivery.
+
+`question-display` preserves the full original question and model prompt. The
+browser shows an explicit short label and expandable instructions, initially open
+unless `--collapsed` is specified. Keep essential current information visible:
+for example role, private value, period and action number. This changes presentation
+and salience, so record it when comparing experimental treatments.

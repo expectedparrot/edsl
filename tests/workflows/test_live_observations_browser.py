@@ -16,13 +16,51 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
+@pytest.mark.parametrize("tables", [False, True])
+def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path, tables):
     playwright = pytest.importorskip("playwright.sync_api")
     from test_live_observations import observation_experiment
     from edsl.workflows.store import SQLiteWorkflowStore
 
     definition = tmp_path / "experiment.json"
-    observation_experiment().save(definition)
+    if tables:
+        from test_live_observations import CONFIG
+        from test_observation_tables import TABLE
+        from edsl.workflows.experiment import WorkflowExperiment
+
+        from copy import deepcopy
+        from edsl.sharedstate import field as F
+
+        entries = {
+            "name": "actions",
+            "title": "Public actions",
+            "target": "ledger",
+            "rows": "entries",
+            "columns": [{"field": ".", "label": "Amount"}],
+            "empty_text": "No actions",
+            "announce_new_rows": True,
+        }
+        raw = observation_experiment({**CONFIG, "tables": [TABLE]}).to_dict()
+        for definition_data in [
+            raw["states"][0]["definition"],
+            *raw["workflow"]["state_definitions"].values(),
+        ]:
+            definition_data["machines"]["ledger"]["view"]["entries"] = (
+                F("moves").values().to_dict()
+            )
+        raw["workflow"]["steps"][0]["metadata"]["live_observation"]["tables"].append(
+            entries
+        )
+        recall = raw["workflow"]["steps"][1]
+        recall["reads"] = deepcopy(raw["workflow"]["steps"][0]["reads"])
+        recall["reads"][0]["step_id"] = "recall-read"
+        recall["metadata"]["view_tables"] = [TABLE, entries]
+        raw["workflow"]["steps"][0]["metadata"]["question_presentation"] = {
+            "amount": {"label": "Amount", "details_title": "Rules", "collapsed": True}
+        }
+        WorkflowExperiment.from_dict(raw).save(definition)
+    else:
+        observation_experiment().save(definition)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -76,6 +114,20 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
                 playwright.expect(page.locator("#observation-text")).to_contain_text(
                     "Public total: 0"
                 )
+            if tables:
+                for page, private in [(a, "17"), (b, "23")]:
+                    table = page.get_by_role("region", name="Your account", exact=True)
+                    playwright.expect(table).to_contain_text("Own value")
+                    playwright.expect(table).to_contain_text(private)
+                    assert table.locator("script").count() == 0
+                    rules = page.locator("details.question-instructions")
+                    assert not rules.evaluate("e=>e.open")
+                    rules.locator("summary").click()
+                    playwright.expect(rules).to_contain_text(
+                        "Choose an amount from 0 to 10."
+                    )
+                    rules.locator("summary").click()
+                    playwright.expect(page.locator("legend")).to_have_text("Amount")
             b.get_by_role("spinbutton").fill("2")
             b.get_by_role("spinbutton").focus()
             old_b = b.evaluate("fetch('/api/state').then(r=>r.json())")["items"][0]
@@ -87,6 +139,18 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
             )
             playwright.expect(b.get_by_role("spinbutton")).to_have_value("2")
             playwright.expect(b.get_by_role("spinbutton")).to_be_focused()
+            if tables:
+                playwright.expect(
+                    b.locator("#observation-tables tbody tr").first
+                ).to_have_text("Public total7")
+                playwright.expect(
+                    b.locator("#observation-tables tbody tr").nth(1)
+                ).to_have_text("Own value23")
+            if tables:
+                playwright.expect(b.locator("#observation-updates")).to_have_text(
+                    "Public actions: Amount: 7"
+                )
+                playwright.expect(b.locator(".new-observation-row")).to_have_count(1)
             assert b.locator("#observation script").count() == 0
             assert "{{ 2 + 2 }}" in b.locator("#observation-text").inner_text()
             status = b.evaluate(
@@ -120,6 +184,16 @@ def test_live_panel_updates_without_losing_input_and_survives_restart(tmp_path):
             )
             b.unroute("**/api/state")
             playwright.expect(b.get_by_role("spinbutton")).to_have_count(0)
+            if tables:
+                # The next page uses a frozen table, while history retains the
+                # exact live table used for the preceding decision.
+                playwright.expect(
+                    b.locator("#observation-tables tbody tr").first
+                ).to_have_text("Public total9")
+                playwright.expect(b.locator("#observation-updates")).to_have_text(
+                    "Public actions: Amount: 2"
+                )
+                playwright.expect(b.locator(".new-observation-row")).to_have_count(1)
             # Recall is rendered in the collapsible history panel, separately
             # from the current acknowledgement's question legend.
             history = b.locator("details.game-history")

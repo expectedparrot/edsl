@@ -887,6 +887,14 @@ class WorkflowCoordinator:
                 raise ValueError(
                     f"Dynamic bounds for {name} have an empty feasible range"
                 )
+        if step.metadata.get("view_tables"):
+            from .observation_tables import render_tables, tables_text
+
+            prefix = (
+                tables_text(render_tables(step.metadata["view_tables"], views)) + "\n\n"
+            )
+            for question in questions.values():
+                question["question_text"] = prefix + question["question_text"]
         # Save each question's own rendered stem before adding recalled context.
         # Otherwise explicit multi-turn recall recursively duplicates old history.
         question_stems = {name: q["question_text"] for name, q in questions.items()}
@@ -990,9 +998,17 @@ class WorkflowCoordinator:
         text = WorkflowTemplateRenderer().render_string(
             config["text"], {"shared_state": views, "participant": traits}
         )
+        display = {"title": config["title"], "text": text}
+        if config.get("tables"):
+            from .observation_tables import render_tables, tables_text
+
+            tables = render_tables(config["tables"], views)
+            display.update(
+                prose=text, tables=tables, text=text + "\n\n" + tables_text(tables)
+            )
         return self.store.record_observation(
             item_id,
-            display={"title": config["title"], "text": text},
+            display=display,
             shared_state=views,
             state_versions=versions,
         )

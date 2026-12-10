@@ -5,7 +5,7 @@ from jinja2 import Environment, meta
 
 def validate_live_observation(step):
     config = step.metadata.get("live_observation")
-    if not isinstance(config, dict) or set(config) != {
+    if not isinstance(config, dict) or set(config) - {"tables"} != {
         "version",
         "targets",
         "title",
@@ -36,6 +36,11 @@ def validate_live_observation(step):
         for k in ("title", "text")
     ):
         raise ValueError("live_observation title and text must be nonempty strings")
+    if "tables" in config:
+        from .observation_tables import validate_tables, validate_table_reads
+
+        validate_tables(config["tables"], targets)
+        validate_table_reads(config["tables"], step.reads)
     env = Environment()
     env.filters["verbatim"] = lambda x: x
     if meta.find_undeclared_variables(env.parse(config["text"])) - {

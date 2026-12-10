@@ -1020,6 +1020,14 @@ class HumanWorkflow:
                 contract = structured_contract_from_dict(data)
                 if hasattr(contract, "validate_survey"):
                     contract.validate_survey(step.survey)
+            if "view_tables" in step.metadata:
+                from .observation_tables import validate_view_tables
+
+                validate_view_tables(step)
+            if "question_presentation" in step.metadata:
+                from .question_presentation import validate_question_presentation
+
+                validate_question_presentation(step)
             if "live_observation" in step.metadata:
                 from .observations import validate_live_observation
 

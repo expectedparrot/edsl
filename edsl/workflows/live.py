@@ -425,11 +425,35 @@ class LiveWorkflow:
                                 question["display_text"] = stems[
                                     question["question_name"]
                                 ]
+                        tables = self.experiment.workflow.step(
+                            item["step_name"]
+                        ).metadata.get("view_tables")
+                        if tables:
+                            from .observation_tables import render_tables, tables_text
+
+                            visible["view_tables"] = render_tables(
+                                tables, saved["shared_state"]
+                            )
+                            prefix = tables_text(visible["view_tables"]) + "\n\n"
+                            for question in visible["questions"]:
+                                display = question.get(
+                                    "display_text", question["question_text"]
+                                )
+                                if not display.startswith(prefix):
+                                    raise ValueError(
+                                        "Saved question is missing its frozen table context"
+                                    )
+                                question["display_text"] = display[len(prefix) :]
                         optional = self.experiment.workflow.step(
                             item["step_name"]
                         ).metadata.get("optional_text_questions", [])
                         if optional:
                             visible["optional_text_questions"] = list(optional)
+                        presentation = self.experiment.workflow.step(
+                            item["step_name"]
+                        ).metadata.get("question_presentation")
+                        if presentation:
+                            visible["question_presentation"] = deepcopy(presentation)
                         card = self.experiment.workflow.step(
                             item["step_name"]
                         ).metadata.get("practice_card")
