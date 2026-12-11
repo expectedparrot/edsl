@@ -1706,6 +1706,22 @@ def test_option_sampling_is_allowed_for_humanize():
     assert with_native_question_defaults(survey, None) is None
 
 
+def test_an_attention_check_cannot_sit_on_a_sampled_question():
+    attention_check = {"custom_validation": {"select_exact_answer": "B"}}
+    sampled = QuestionMultipleChoice(
+        "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+    )
+    with pytest.raises(HumanizeSchemaValidationError, match="may leave out"):
+        validate_humanize_schema(
+            Survey([sampled]), {"questions": {"pick": attention_check}}
+        )
+
+    # Either one alone is fine.
+    validate_humanize_schema(Survey([sampled]), {"questions": {"pick": {}}})
+    whole = QuestionMultipleChoice("pick", "Which one?", ["A", "B", "C", "D"])
+    validate_humanize_schema(Survey([whole]), {"questions": {"pick": attention_check}})
+
+
 def test_describe_assistant_page_permissions_and_stale_override_names():
     from edsl import QuestionFreeText, QuestionInterview, Survey
     from edsl.instructions import Instruction
