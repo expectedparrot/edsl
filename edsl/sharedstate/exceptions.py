@@ -9,6 +9,10 @@ class SharedStateAuthoringError(EDSLBaseException, SharedStateError):
     doc_page = "shared-state/testing-and-serialization"
 
 
+class StateStepDecodeError(SharedStateAuthoringError, ValueError):
+    """A saved survey state step could not be decoded."""
+
+
 class StateCheckError(SharedStateAuthoringError):
     """A declared shared-state property could not be verified."""
 

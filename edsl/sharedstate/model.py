@@ -14,7 +14,7 @@ from uuid import uuid4
 from edsl._data_contracts import canonical_data
 
 from .dsl import Machine
-from .exceptions import SharedStateAuthoringError
+from .exceptions import SharedStateAuthoringError, StateStepDecodeError
 from .refs import AnswerRef, ContextRef
 
 
@@ -573,7 +573,7 @@ def restore_survey_steps(questions, state_steps):
             except SharedStateAuthoringError:
                 raise
             except (ValueError, KeyError, AttributeError, TypeError) as exc:
-                raise SharedStateAuthoringError(
+                raise StateStepDecodeError(
                     f"Question {name!r}: invalid {phase} step: {exc}"
                 ) from exc
             yield step
