@@ -22,6 +22,7 @@ def treatment_rows(node, writers, *, scenario_rows=False):
     if not scenario_rows and node.randomizer.evenly is not False:
         raise ValueError("even presentation requires allocation across interviews")
     rows = []
+    literal_types = (None, "String", "Nominal") if scenario_rows else (None, "String")
     for child in node.children:
         if (
             child.type != "embedded_data"
@@ -36,9 +37,10 @@ def treatment_rows(node, writers, *, scenario_rows=False):
             name, value = field.get("Field"), field.get("Value")
             if not isinstance(name, str) or not name or name in row:
                 raise ValueError("missing or repeated field in arm")
-            if field.get("Type") not in (None, "Custom") or field.get(
-                "VariableType"
-            ) not in (None, "String"):
+            if (
+                field.get("Type") not in (None, "Custom")
+                or field.get("VariableType") not in literal_types
+            ):
                 raise ValueError("field type requires translation")
             if not isinstance(value, str) or not value or value.strip() != value:
                 raise ValueError("field value is not a nonempty literal string")

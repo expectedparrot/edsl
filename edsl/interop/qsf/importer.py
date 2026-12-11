@@ -8,7 +8,7 @@ import json
 import re
 import warnings
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -875,6 +875,20 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if self.scenario_list is not None and "${e://Field/" in q.raw_text:
+            keys = self.scenario_list[0]
+
+            def render_scenario_field(match):
+                name = match.group(1)
+                return (
+                    "{{ scenario[" + repr(name) + "] }}" if name in keys else match[0]
+                )
+
+            text = re.sub(
+                r"\$\{e://Field/([^{}]+)\}", render_scenario_field, q.raw_text
+            )
+            q = replace(q, raw_text=text)
+            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if "${" in content:
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
