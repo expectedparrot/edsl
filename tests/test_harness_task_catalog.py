@@ -12,6 +12,19 @@ import pytest
 
 TRIALS = Path(__file__).resolve().parents[1] / "harnesses" / "trials"
 EXAMPLES = {
+    "assigned-notice-renamed": [
+        ["agents", "create", "--from-csv", "panel.csv", "-o", "people.ep"],
+        ["scenarios", "create", "--from-csv", "delivery.csv", "-o", "notices.ep"],
+        ["surveys", "create", "--question-type", "linear_scale", "--question-name", "rating",
+         "--question-text", "Rate this notice: {{ scenario.notice_text }}",
+         "--option-json", "1", "--option-json", "2", "--option-json", "3", "--option-json", "4",
+         "--option-json", "5", "-o", "clarity.ep"],
+        ["jobs", "build", "--survey", "clarity.ep", "--agents", "people.ep", "--scenarios", "notices.ep",
+         "--models", "test-model.ep", "--match-agents-scenarios", "panel_code", "recipient_code", "-o", "assigned.ep"],
+        ["run", "assigned.ep", "--local", "-o", "ratings.ep"],
+        ["results", "export", "ratings.ep", "--field", "agent.panel_code", "panel_code",
+         "--field", "scenario.notice_code", "notice_code", "--field", "answer.rating", "rating", "-o", "ratings.csv"],
+    ],
     "assigned-notice": [
         ["agents", "create", "--from-csv", "roster.csv", "-o", "people.ep"],
         ["scenarios", "create", "--from-csv", "assignments.csv", "-o", "notices.ep"],

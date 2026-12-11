@@ -92,6 +92,23 @@ def keep_failed_outputs(work, destination, names):
     return kept
 
 
+def interview_count_checks(calls, work):
+    """Record exposure in command help separately from use on an actual command."""
+    shown, attempted = set(), set()
+    for call in calls:
+        args = call["argv"][1:]
+        command = command_path(args)
+        if command not in {"jobs build", "run"}:
+            continue
+        if "--help" in args:
+            output = work / Path(call["stdout_file"]).name
+            if call["exit_code"] == 0 and output.is_file() and "--expect-interviews" in output.read_text(errors="replace"):
+                shown.add(command)
+        elif any(arg.partition("=")[0] == "--expect-interviews" for arg in args):
+            attempted.add(command)
+    return {"shown_in_help": sorted(shown), "attempted": sorted(attempted)}
+
+
 def trial(case, fixtures, timeout, models, suite, output_root=None, output_names=()):
     harness, task, repetition = case
     with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
@@ -141,6 +158,8 @@ def trial(case, fixtures, timeout, models, suite, output_root=None, output_names
                     discovery=metrics["discovery_calls"],
                     operations=[command_path(call["argv"][1:]) for call in calls],
                     failed_commands=failures, error_codes=[failure["code"] for failure in failures])
+        if suite is assigned_notice:
+            result["interview_count_check"] = interview_count_checks(calls, work)
         if not passed and output_names:
             result["kept_outputs"] = keep_failed_outputs(
                 work, output_root / harness / task / str(repetition), output_names)
