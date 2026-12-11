@@ -707,3 +707,32 @@ def test_mc_write_in_checks_in_strict_import(selector, settings, checks):
             report.as_survey(strict=True)
     else:
         report.as_survey(strict=True)
+
+
+@pytest.mark.parametrize("places, valid, invalid", [(0, "2.00", "2.01"), (2, "2.50", "2.501")])
+def test_imported_numeric_precision_survives_package(tmp_path, places, valid, invalid):
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
+    data = instrument()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Validation"] = {
+        "Settings": {
+            "Type": "ContentType",
+            "ContentType": "ValidNumber",
+            "ValidNumber": {"Min": "-3", "Max": "4", "NumDecimals": str(places)},
+        }
+    }
+    report = import_qsf(data)
+    path = tmp_path / "numeric.ep"
+    report.as_survey(strict=True).save(str(path))
+    question = Survey.load(str(path)).questions[1]
+    assert (
+        question.question_type,
+        question.min_value,
+        question.max_value,
+        question.max_decimal_places,
+    ) == ("numerical", -3, 4, places)
+    assert question._validate_answer({"answer": valid})["answer"] == float(valid)
+    for answer in [invalid, "Final answer: 2.00000000000000001", "5"]:
+        with pytest.raises(QuestionAnswerValidationError):
+            question._validate_answer({"answer": answer})

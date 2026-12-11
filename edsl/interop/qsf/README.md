@@ -74,6 +74,26 @@ not partially change its policy or pages. These findings retain source IDs and
 settings. A draft may include alternatives in source order without allocation;
 use `--strict` to prevent saving it with unresolved findings.
 
+### Human verification
+
+When a referenced block contains a Qualtrics CAPTCHA, the import report records the
+source question ID, selector, and block location. The CLI writes the report and
+returns exit code 5 before exporting a survey. `Survey.from_qsf` also raises in
+both import modes. Use `import_qsf` to inspect the partial mapping. For standard V2 and Captcha selectors the report includes a survey message at the
+source location and a companion `humanize_schema` that enables Cloudflare Turnstile.
+Review the source wording and routing before sending the pair to a Turnstile-enabled
+Coopr deployment. Require a complete schema before publishing:
+
+```python
+report = import_qsf("study.qsf")
+if report.humanize_schema is None:
+    raise ValueError("Translate the outstanding CAPTCHA findings before publishing")
+report.survey.humanize(humanize_schema=report.humanize_schema)
+```
+
+Legacy selectors, custom validation, and scripted challenges require manual translation.
+The import report keeps these source IDs and settings for review.
+
 ### Balanced one-of-N blocks through shared state
 
 ```bash

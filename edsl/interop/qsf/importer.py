@@ -16,7 +16,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
-from .questions import convert_item, display, labels, make_name
+from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
@@ -50,7 +50,40 @@ class QSFImportResult:
 
     checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
 
+    @property
+    def captcha_ids(self):
+        """Source questions requiring human verification in a referenced block."""
+        return list(
+            dict.fromkeys(
+                d.source_id
+                for d in self.diagnostics
+                if d.category == "human_verification"
+            )
+        )
+
+    @property
+    def humanize_schema(self):
+        """Human-only settings for source CAPTCHA items mapped to survey messages."""
+        protected = set(self.captcha_ids)
+        if any(
+            row["qid"] in protected and not row["edsl_names"] for row in self.questions
+        ):
+            return None
+        return {
+            "questions": {
+                name: {"human_verification": "turnstile"}
+                for row in self.questions
+                if row["qid"] in protected
+                for name in row["edsl_names"]
+            }
+        }
+
     def as_survey(self, strict=False):
+        if self.captcha_ids:
+            raise ValueError(
+                f"CAPTCHA requires human verification at {', '.join(self.captcha_ids)}. "
+                "Use import_qsf to inspect the source and partial mapping."
+            )
         if self.diagnostics:
             findings = "; ".join(
                 f"{d.source_id} {d.feature}: {d.message}" for d in self.diagnostics[:4]
@@ -649,6 +682,27 @@ class _Compiler:
                 )
 
     def question(self, q, raw):
+        if raw.get("QuestionType") == "Captcha":
+            supported = (
+                raw.get("Selector") in {"V2", "Captcha"}
+                and not raw.get("QuestionJS")
+                and raw.get("Validation") in (None, "None", {})
+            )
+            outcome = (
+                "The humanize_schema in the report configures Turnstile on the mapped message."
+                if supported
+                else "This CAPTCHA variant requires manual translation."
+            )
+            self.diagnostics.append(
+                QSFDiagnostic(
+                    q.id,
+                    "Captcha",
+                    f"Qualtrics CAPTCHA ({raw.get('Selector') or 'unspecified'}). {outcome}",
+                    category="human_verification",
+                )
+            )
+            if not supported:
+                return []
         shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",
@@ -700,7 +754,16 @@ class _Compiler:
                 "Review the source reminder and the option to continue without answering",
             )
         elif q.validation and (
-            q.validation.force_response or q.validation.type not in (None, "None")
+            q.validation.force_response
+            or (
+                q.validation.type not in (None, "None")
+                and not (
+                    has_numeric_validation(raw, q.validation.raw)
+                    and not q.validation.raw.keys() - {
+                        "Type", "ContentType", "ValidNumber", "ForceResponse", "ForceResponseType"
+                    }
+                )
+            )
         ):
             self.report(
                 q.id, "Validation", "review input constraints and required responses"

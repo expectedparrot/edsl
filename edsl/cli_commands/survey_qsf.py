@@ -154,6 +154,7 @@ def import_qsf_command(
         "format": "edsl-qsf-import-report-v1",
         "source": report.source.to_dict(),
         "survey": report.survey.to_dict(),
+        "humanize_schema": report.humanize_schema,
         "questions": report.questions,
         "diagnostics": [asdict(item) for item in report.diagnostics],
         "rankings": {name: asdict(item) for name, item in report.rankings.items()},
@@ -174,6 +175,14 @@ def import_qsf_command(
     except (OSError, TypeError, ValueError) as exc:
         error("QSF_REPORT_WRITE_ERROR", str(exc), exit_code=EXIT_ERROR)
 
+    if report.captcha_ids:
+        error(
+            "QSF_HUMAN_VERIFICATION_REQUIRED",
+            f"CAPTCHA requires human verification at {', '.join(report.captcha_ids)}.",
+            suggestion="Inspect the source settings and question locations in the saved report.",
+            details=[summary],
+            exit_code=EXIT_VALIDATION,
+        )
     if strict and review_required:
         error(
             "QSF_REVIEW_REQUIRED",

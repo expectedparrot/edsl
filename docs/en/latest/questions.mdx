@@ -155,6 +155,8 @@ choose fewer or more from the listed options. Saving and reopening a survey
 retains this setting for each question. `ep surveys questions survey.ep` shows
 the flag alongside the saved selection limits.
 
+A numerical question can constrain both the range and the number of fractional digits. For example, `QuestionNumerical(question_name="price", question_text="Price in dollars?", min_value=0, max_decimal_places=2)` accepts `0.29` and rejects `0.291`. Set `max_decimal_places=0` for whole numbers. Native results store numeric values, so trailing zeros have no effect on the answer.
+
 Use `checkbox_matrix` when respondents may select multiple options independently in each row:
 
 ```python
