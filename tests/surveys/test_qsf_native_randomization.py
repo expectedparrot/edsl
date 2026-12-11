@@ -304,3 +304,99 @@ def test_strict_cli_saves_supported_native_policy(tmp_path, sample):
     assert report["assignments"][0]["kind"] == (
         "question_order" if sample else "block_order"
     )
+
+
+@pytest.mark.parametrize("field_type", ["String", "Nominal"])
+def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("followup",),))
+    data["SurveyElements"][0]["Payload"][
+        "QuestionText"
+    ] = "Name something ${e://Field/color}."
+    root = data["SurveyElements"][-1]["Payload"]
+    rows = [{"arm": "01", "color": "red"}, {"arm": "02", "color": "blue"}]
+    children = [
+        {
+            "Type": "EmbeddedData",
+            "EmbeddedData": [
+                {"Field": k, "Value": v, "VariableType": field_type}
+                for k, v in row.items()
+            ],
+        }
+        for row in rows
+    ]
+    draw = randomizer(children, SubSet=1, EvenPresentation=True)
+    (block,) = root["Flow"]
+    branch = {
+        "Type": "Branch",
+        "FlowID": "FL_gate",
+        "Flow": [block],
+        "BranchLogic": {
+            "Type": "BooleanExpression",
+            "0": {
+                "Type": "If",
+                "0": {
+                    "Type": "Expression",
+                    "LogicType": "EmbeddedField",
+                    "LeftOperand": "arm",
+                    "Operator": "EqualTo",
+                    "RightOperand": "01",
+                },
+            },
+        },
+    }
+    root["Flow"] = [draw, branch]
+    report = import_qsf(data)
+    assert [dict(row) for row in report.scenario_list] == rows
+    question = report.survey["followup"]
+    assert question.question_text == "Name something {{ scenario['color'] }}."
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    assert report.scenario_list_method == "balanced"
+    with pytest.raises(ValueError, match="attached ScenarioList"):
+        report.as_survey()
+    results = (
+        report.survey.by(ScenarioList.from_dict(report.scenario_list.to_dict()))
+        .by(Model("test", canned_response="yes"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=True,
+        )
+    )
+    assert [
+        (r.answer["qsf_arm"], r.answer["qsf_color"], r.answer.get("followup"))
+        for r in results
+    ] == [("01", "red", "yes"), ("02", "blue", None)]
+    assert "Name something red." in results[0]["prompt"]["followup_user_prompt"].text
+    qsf = tmp_path / "source.qsf"
+    qsf.write_text(json.dumps(data))
+    destination = tmp_path / "survey.ep"
+    run = CliRunner().invoke(
+        app, ["surveys", "import-qsf", str(qsf), "--output", str(destination)]
+    )
+    assert run.exit_code == 0, run.output
+    saved = json.loads((tmp_path / "survey.ep.qsf-report.json").read_text())
+    assert saved["scenario_list_method"] == "balanced"
+    assert [dict(row) for row in ScenarioList.from_dict(saved["scenario_list"])] == rows
+    data["SurveyElements"][0]["Payload"][
+        "QuestionText"
+    ] = "Unknown ${e://Field/external}."
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+    data["SurveyElements"][0]["Payload"]["DataExportTag"] = "color"
+    colliding = import_qsf(data)
+    assert colliding.questions[0]["edsl_names"] == ["color_2"]
+    assert (
+        colliding.survey.by(colliding.scenario_list).scenarios
+        == colliding.scenario_list
+    )
+    children[0]["EmbeddedData"][0]["VariableType"] = "MultiValueNominal"
+    assert import_qsf(data).scenario_list is None
+    children[0]["EmbeddedData"][0]["VariableType"] = field_type
+    root["Flow"] = [block, draw, branch]
+    assert import_qsf(data).scenario_list is None
+    root["Flow"] = [draw, branch]
+    children[0]["EmbeddedData"][0]["Value"] = "${q://QID1/ChoiceGroup/SelectedChoices}"
+    assert import_qsf(data).scenario_list is None

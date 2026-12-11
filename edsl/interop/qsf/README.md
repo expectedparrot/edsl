@@ -74,6 +74,21 @@ not partially change its policy or pages. These findings retain source IDs and
 settings. A draft may include alternatives in source order without allocation;
 use `--strict` to prevent saving it with unresolved findings.
 
+### Qualtrics page timing
+
+A Timing item belongs to its source page. The import report lists each placement
+in `page_timers`, with the source QID, export tag, block, flow and page number.
+For a mapped placement, `timer` identifies the EDSL question group, the selected
+metrics and their source choice IDs. It preserves minimum and maximum durations,
+clock visibility, and a single page-submit-below-threshold exit to end of survey.
+
+Use the companion `humanize_schema` with the imported survey to collect these
+measurements in a browser. It requires the EDSL Humanize page timer schema and a
+Coopr deployment that implements it. A standalone EDSL model run has no browser
+timing measurements. An unresolved placement has a `reason` and the report's
+companion schema is `None`; resolve the source layout or controls before deployment.
+Unplaced timing definitions do not create a page.
+
 ### Human verification
 
 When a referenced block contains a Qualtrics CAPTCHA, the import report records the

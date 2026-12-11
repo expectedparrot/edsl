@@ -8,14 +8,16 @@ import json
 import re
 import warnings
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
-from ...scenarios import FileStore
+from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
+from .logic import boolean_expression
+from .timing import bind_timers
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
@@ -50,6 +52,11 @@ class QSFImportResult:
 
     checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
 
+    page_timers: list[dict] = field(default_factory=list)
+
+    scenario_list: ScenarioList | None = None
+    scenario_list_method: str | None = None
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -63,13 +70,15 @@ class QSFImportResult:
 
     @property
     def humanize_schema(self):
-        """Human-only settings for source CAPTCHA items mapped to survey messages."""
+        """Humanize settings for imported verification steps and page timers."""
         protected = set(self.captcha_ids)
         if any(
             row["qid"] in protected and not row["edsl_names"] for row in self.questions
         ):
             return None
-        return {
+        if any("reason" in record for record in self.page_timers):
+            return None
+        schema = {
             "questions": {
                 name: {"human_verification": "turnstile"}
                 for row in self.questions
@@ -78,7 +87,20 @@ class QSFImportResult:
             }
         }
 
+        if self.page_timers:
+            schema["survey"] = {
+                "presentation": "group",
+                "page_timers": [r["timer"] for r in self.page_timers],
+            }
+        return schema
+
     def as_survey(self, strict=False):
+        if self.scenario_list is not None:
+            raise ValueError(
+                "This QSF requires an attached ScenarioList. Use import_qsf(source), "
+                "then report.survey.by(report.scenario_list). For Humanize, use "
+                "scenario_list_method=report.scenario_list_method."
+            )
         if self.captcha_ids:
             raise ValueError(
                 f"CAPTCHA requires human verification at {', '.join(self.captcha_ids)}. "
@@ -150,6 +172,8 @@ class _Compiler:
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.allocation_gates = []
+        self.scenario_list = None
+        self.scenario_window = None
         self.rankings = {}
         self.checkboxes = {}
         self.shuffled_questions = []
@@ -219,10 +243,8 @@ class _Compiler:
             install_block_skips(
                 survey, block, rows, end, repeated, eligibility, skip_audit
             )
-            for skip in skip_audit:
-                skips.append(dict(flow_id=flow_id, **skip))
-                if skip["status"] == "review":
-                    self.report(skip["qid"] or flow_id, "SkipLogic", skip["reason"])
+            skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
+
         # Block and explicit page-break windows are disjoint. Check rendering
         # dependencies once for all windows before registering native groups.
         dag = survey.rendering_dag() if self.pages else {}
@@ -240,7 +262,39 @@ class _Compiler:
             else:
                 group = make_name(block.name, block.id, self.names)
                 survey.question_groups[group] = (page_start, page_end - 1)
+        # An allocation runs before its arms. A background-only group executes
+        # even when neither adjacent source page is eligible to be displayed.
+        for name, _ in self.allocation_gates:
+            index = survey.question_names.index(name)
+            group = make_name(f"{name}_page", name, self.names)
+            survey.question_groups[group] = (index, index)
+        if self.scenario_window is not None:
+            group = make_name("qsf_scenario_fields", "fields", self.names)
+            survey.question_groups[group] = self.scenario_window
         survey = self.install_randomization(survey)
+        timers = bind_timers(
+            survey, self.occurrences, self.raw, self.source.options.raw
+        )
+        cutoffs = {
+            (r["flow_id"], r["qid"])
+            for r in timers
+            if "end_if_submit_before_seconds" in r.get("timer", {})
+        }
+        for skip in skips:
+            if (skip["flow_id"], skip["qid"]) in cutoffs:
+                skip.update(
+                    status="humanize",
+                    reason="Measured on page submission",
+                    destination="ENDOFSURVEY",
+                )
+            elif skip["status"] == "review":
+                self.report(skip["qid"] or skip["flow_id"], "SkipLogic", skip["reason"])
+        for record in timers:
+            self.report(
+                record["qid"],
+                "Timing",
+                record.get("reason", "Requires the companion Humanize page timer"),
+            )
         return QSFImportResult(
             self.source,
             survey,
@@ -250,6 +304,9 @@ class _Compiler:
             checkboxes=self.checkboxes,
             assignments=self.assignments,
             skips=skips,
+            page_timers=timers,
+            scenario_list=self.scenario_list,
+            scenario_list_method="balanced" if self.scenario_list is not None else None,
         )
 
     def install_randomization(self, survey):
@@ -312,21 +369,9 @@ class _Compiler:
         return survey
 
     def condition(self, logic):
-        if (
-            not isinstance(logic, dict)
-            or logic.get("Type") != "BooleanExpression"
-            or set(logic) - {"Type", "0", "inPage"}
-        ):
-            return None
-        group = logic.get("0", {})
-        if (
-            logic.get("inPage") not in (None, False, "false", "False")
-            or not isinstance(group, dict)
-            or set(group) != {"0", "Type"}
-            or group["Type"] != "If"
-        ):
-            return None
-        test = group["0"]
+        return boolean_expression(logic, self.condition_test)
+
+    def condition_test(self, test):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
@@ -356,7 +401,11 @@ class _Compiler:
         if node.type == "randomizer":
             if self.randomizer(node, guard, uncertain):
                 return
-            uncertain = True
+            uncertain = uncertain or (
+                "Unresolved evenly presented flow randomizer"
+                if node.randomizer.evenly
+                else "Unresolved flow randomizer"
+            )
         elif node.type == "branch":
             expr = self.condition(node.branch_logic)
             if expr:
@@ -367,7 +416,7 @@ class _Compiler:
                     "BranchLogic",
                     "untranslated predicate; children included in the draft",
                 )
-                uncertain = True
+                uncertain = uncertain or "Untranslated branch predicate"
         elif node.type in ("block", "standard"):
             self.block(node, guard, uncertain)
         elif node.type == "end_survey":
@@ -386,13 +435,66 @@ class _Compiler:
                 node.raw.get("Type") or "Flow",
                 "flow action requires translation",
             )
-            uncertain = True
+            uncertain = uncertain or "Untranslated enclosing flow action"
         for child in node.children:
             self.visit(child, guard, uncertain)
+
+    def attach_initial_scenarios(self, node):
+        # Sampling occurs when the attempt opens. Only an unconditional root
+        # draw preceded by passive recipient declarations can move there.
+        for prior in self.source.flow.children:
+            if prior is node:
+                break
+            if (
+                prior.type != "embedded_data"
+                or prior.children
+                or any(
+                    not isinstance(f, dict)
+                    or f.get("Type") != "Recipient"
+                    or f.get("Value") is not None
+                    for f in prior.raw.get("EmbeddedData") or []
+                )
+            ):
+                return False
+        else:
+            return False
+        if node.raw.get("BranchLogic") or self.scenario_list is not None:
+            return False
+        try:
+            rows = treatment_rows(node, self.writers, scenario_rows=True)
+        except ValueError:
+            return False
+        # EDSL Jobs require distinct scenario keys and question names. Keep the
+        # source field names intact and let the crosswalk identify renamed items.
+        self.names.update(rows[0])
+        self.scenario_list = ScenarioList([Scenario(row) for row in rows])
+        start = len(self.items)
+        for field in rows[0]:
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text="{{ scenario[" + repr(field) + "] }}",
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, {row[field] for row in rows}
+        self.scenario_window = start, len(self.items) - 1
+        self.assignments.append(
+            dict(
+                kind="scenario_list",
+                flow_id=node.id,
+                method="balanced",
+                fields={key: self.fields[key][0] for key in rows[0]},
+            )
+        )
+        return True
 
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
         if policy.evenly is True and policy.present == 1:
+            if not (guard or uncertain) and self.attach_initial_scenarios(node):
+                return True
             if self.allocation_scope is None:
                 self.report(
                     node.id,
@@ -578,7 +680,7 @@ class _Compiler:
             draw = question_draw(block)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
-            uncertain = True
+            uncertain = uncertain or "Unresolved within-block question order"
         for key in (
             "Looping",
             "LoopingOptions",
@@ -586,7 +688,7 @@ class _Compiler:
         ):
             if options.get(key) not in (None, False, "false", "None", {}, []):
                 self.report(block.id, key, "block behavior requires review")
-                uncertain = True
+                uncertain = uncertain or f"Untranslated block option {key}"
         block_start = len(self.items)
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
@@ -628,9 +730,9 @@ class _Compiler:
                 )
             if uncertain or display_unknown:
                 eligibility[qid] = (
-                    "enclosing eligibility, display, loop or ordering requires review"
+                    uncertain or "Untranslated question display predicate"
                 )
-            items = self.question(q, raw)
+            items = [] if raw.get("QuestionType") == "Timing" else self.question(q, raw)
             for item in items:
                 self.items.append(item)
                 if current_guard:
@@ -776,6 +878,20 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if self.scenario_list is not None and "${e://Field/" in q.raw_text:
+            keys = self.scenario_list[0]
+
+            def render_scenario_field(match):
+                name = match.group(1)
+                return (
+                    "{{ scenario[" + repr(name) + "] }}" if name in keys else match[0]
+                )
+
+            text = re.sub(
+                r"\$\{e://Field/([^{}]+)\}", render_scenario_field, q.raw_text
+            )
+            q = replace(q, raw_text=text)
+            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if "${" in content:
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
