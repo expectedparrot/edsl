@@ -468,6 +468,12 @@ def test_numerical_decimal_limit_validates_original_value_and_round_trips():
     for invalid in ("0.29000000000000001", "0.001", "2.501", "NaN"):
         with pytest.raises(ValidationError):
             response(answer=invalid)
+    validator = restored.response_validator
+    assert validator.fix({"answer": "Price is 42"})["answer"] == 42
+    assert validator.fix({"answer": "Price is 0.29"})["answer"] == 0.29
+    repaired = validator.fix({"answer": "Price is 0.29000000000000001"})
+    with pytest.raises(ValidationError):
+        response(**repaired)
     assert "1e-2" in restored.question_html_content
     legacy = q.to_dict()
     del legacy["max_decimal_places"]
