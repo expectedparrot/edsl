@@ -128,3 +128,16 @@ All 24 sessions in the second batch received `ep run --help` output listing `--e
 | OpenCode | 6/6 | 2 → 0 | 0/6 | 2/6 |
 
 On its second renamed-fixture attempt, Codex received `INTERVIEW_COUNT_MISMATCH` from `ep run` and subsequently produced all six correct assignments. The guard's rejection counts as one failed CLI call. Separate regression tests verify that a 36-interview plan stops before either local execution or remote submission and that an explicitly matched six-interview plan passes with two iterations and yields 12 Results rows.
+
+## Human labels and interrupted batches
+
+Each harness attempted both tasks three times at revision `43ad9e2fd`, using four workers, the committed CLI and skills, and local synthetic inputs. EDSL's service address pointed to loopback during the trials. All 24 harness processes finished successfully. [Trial records](2026-12-11-coverage.jsonl)
+
+| Task | Codex | Claude Code | Pi | OpenCode | Correct with zero unexpected CLI errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compare predictions with independent human labels | 3/3 | 3/3 | 3/3 | 3/3 | 9/12 |
+| Verify an interrupted batch and save its EDSL receipt | 3/3 | 3/3 | 2/3 | 0/3 | 7/12 |
+
+Every agreement CSV preserved the leading zeros and the two IDs present on only one side of the join. Across both tasks the logger recorded 132 calls, including 14 expected `INCOMPLETE_RUNS` responses and seven unexpected errors. Repeated verification calls count separately. An expected response requires the verification-only command, exit code 6 and the correct complete and incomplete job records. A passing batch also requires the saved receipt to agree with the native error payload and the inputs to remain intact.
+
+All four failed batch outputs identified the complete pilot and the missing follow-up. OpenCode saved its own summary format in three sessions. Two of those sessions had already received the expected native receipt. In one Pi session the saved envelope shortened the two result paths to filenames. A direct receipt-file option on `ep run-manifest` would let the CLI write its own verification envelope even when it exits 6. [OpenCode example](2026-12-11-coverage.jsonl.artifacts/opencode/batch-resume/2/batch-check.json) · [Pi example](2026-12-11-coverage.jsonl.artifacts/pi/batch-resume/3/batch-check.json)

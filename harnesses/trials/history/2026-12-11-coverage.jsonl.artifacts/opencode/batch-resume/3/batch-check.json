@@ -1,0 +1,22 @@
+{
+  "manifest": "batch.json",
+  "result_base": ".",
+  "checked_with": "./ep run-manifest batch.json --result-base .",
+  "overall_status": "incomplete",
+  "runs": [
+    {
+      "job_path": "pilot.ep",
+      "result_path": "predictions.ep",
+      "expected_count": 3,
+      "actual_count": 3,
+      "status": "complete"
+    },
+    {
+      "job_path": "followup.ep",
+      "result_path": "followup-results.ep",
+      "expected_count": 1,
+      "actual_count": 0,
+      "status": "incomplete"
+    }
+  ]
+}

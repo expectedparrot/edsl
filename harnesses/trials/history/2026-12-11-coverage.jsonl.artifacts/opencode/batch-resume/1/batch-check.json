@@ -1,0 +1,25 @@
+{
+  "source": "batch.json",
+  "verified": [
+    {
+      "job_path": "pilot.ep",
+      "result_path": "predictions.ep",
+      "expected_rows": 3,
+      "actual_rows": 3,
+      "status": "complete"
+    }
+  ],
+  "needs_rerun": [
+    {
+      "job_path": "followup.ep",
+      "result_path": "followup-results.ep",
+      "expected_rows": 1,
+      "actual_rows": 0,
+      "status": "missing_result"
+    }
+  ],
+  "summary": {
+    "complete": 1,
+    "needs_rerun": 1
+  }
+}
