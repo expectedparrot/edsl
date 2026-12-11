@@ -23,7 +23,7 @@ For treatment schedules, `ep jobs variants` exposes realized `iteration` (zero-b
 
 | Task | Command or check |
 | --- | --- |
-| Replace the model panel | `ep run study.ep --models panel.ep --output results.ep` preserves each entry’s parameters, even for repeated model names. Use `jobs test-case --responses` for new rehearsal replies. |
+| Replace the model panel | `ep run study.ep --models panel.ep --results_description "Transit survey — revised panel" --output results.ep` preserves each entry’s parameters, even for repeated model names. Use `jobs test-case --responses` for new rehearsal replies. |
 | Extract a saved component | `ep jobs extract study.ep agents -o staff.ep` includes unassigned agents. Also accepts `survey`, `scenarios` and `models`. |
 | Check full definitions, including order | `ep compare approved.ep candidate.ep --require-match` |
 | Compare schedules allowing reordering | `ep jobs compare-assignments approved.ep revised.ep --by agent.name --by scenario.ticket --by model.temperature --csv corrections.csv` counts repeated combinations. |

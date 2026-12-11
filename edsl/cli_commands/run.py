@@ -54,7 +54,7 @@ def register(app: click.Group) -> None:
     @click.option("--task-timeout", default=None, type=click.IntRange(min=1), help="Maximum seconds for each remotely executed interview.")
     @click.option("--remote_inference_description", default=None, help="Description for the remote job.")
     @click.option("--remote_inference_results_visibility", default="private", type=click.Choice(["private", "public", "unlisted"]), help="Visibility for remote results.")
-    @click.option("--results_description", default=None, help="Description for the remote results object.")
+    @click.option("--results_description", default=None, help="Display name for the remote Results object. Defaults to 'Untitled results'.")
     @click.option("--fresh", is_flag=True, default=False, help="Ignore cache.")
     @click.option("--n", "-n", "iterations", default=1, type=int, show_default=True, help="Number of iterations per question/scenario/agent/model combination.")
     @click.option("--expect-interviews", type=click.IntRange(min=0),

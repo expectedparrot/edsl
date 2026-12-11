@@ -1,13 +1,15 @@
 ---
 name: edsl-run
-description: Ask an AI model a question or run a prepared EDSL survey or Jobs package, save results, and retrieve the completed answers.
+description: Ask an AI model a question, run an EDSL survey or Jobs package, retrieve answers, or resume a batch of saved jobs with missing results.
 tags: [edsl, execution]
 ---
 
 # Run a question or saved job
 
+For every remote run, pass `--results_description` with a meaningful name for the Results object. Use the study title and include the wave, model or variant when it distinguishes runs. In Python use `job.run(results_description="Transit survey — pilot")`. `--remote_inference_description` labels the queued job and `--output` sets the local filename.
+
 ```bash
-ep run --question "What is the capital of France?" --model MODEL_ID --output results.ep
+ep run --question "What is the capital of France?" --model MODEL_ID --results_description "Geography check — MODEL_ID" --output results.ep
 ep results select --file results.ep --column 'answer.*' --column model.model
 ```
 
@@ -15,9 +17,19 @@ If choosing a model, `ep models --text --sort input-price --limit 5` returns IDs
 
 ```bash
 ep validate --file jobs.ep
-ep run jobs.ep --output results.ep
+ep run jobs.ep --results_description "Transit survey — pilot" --output results.ep
 ```
 
 Component flags replace the matching part of a saved job. For a known study size, add `--expect-interviews N` to check the final plan per iteration before inference. `--local` selects the local runner. Hosted models still call their providers. Estimate a large run with `ep jobs cost jobs.ep`.
 
-`ep run jobs.ep --background` returns a UUID. Use `ep jobs status UUID` and `ep jobs results UUID --output results.ep`, or submit with `--background --wait --output results.ep`. Check the existing job before resubmitting after a failure.
+`ep run jobs.ep --background --results_description "Transit survey — wave 2"` returns a UUID. Use `ep jobs status UUID` and `ep jobs results UUID --output results.ep`, or add `--wait --output results.ep` at submission. Check the existing job before resubmitting after a failure.
+
+## Resume a batch of saved jobs
+
+To check a batch for incomplete jobs, use `ep run-manifest batch.json`. Give each run a distinct `results_description` before adding `--execute` to run only jobs with missing or incomplete results.
+
+```json
+{"runs":[{"job_path":"jobs/pilot.ep","result_path":"results/pilot.ep","prediction_count":12,"results_description":"Transit survey — pilot"}]}
+```
+
+Run from the project directory. Relative job paths use the working directory. Relative result paths use the working directory or `--result-base`. Verification compares saved Results row counts with the expected counts. An `INCOMPLETE_RUNS` receipt lists every job in `error.details` and submits none. With `--execute`, complete packages are reused and each incomplete job runs again, preserving any partial package.
