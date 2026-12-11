@@ -3384,7 +3384,7 @@ class JobService:
                     # A skipped question has no displayed sample to reconstruct.
                     q_options = None
                     if (
-                        "sample_size" not in option_randomizations.get(q_name, {})
+                        option_randomizations.get(q_name, {}).get("sample_size") is None
                         or q_name in answer_by_name
                     ):
                         q_options = self._resolve_interview_options(
@@ -3522,7 +3522,7 @@ class JobService:
                             "randomized_scale_direction",
                         ),
                         (
-                            "sample_size" in option_randomizations.get(name, {}),
+                            option_randomizations.get(name, {}).get("sample_size") is not None,
                             "sampled_options",
                         ),
                         (name in matrix_row_orders, "randomized_matrix_row_order"),
@@ -4168,7 +4168,7 @@ class JobService:
             permutations.get(name, question_data.get("question_options")),
             answer_dict,
             scenario,
-            require_base=draw is not None and "sample_size" in draw,
+            require_base=draw is not None and draw.get("sample_size") is not None,
         )
         if draw is None:
             return options
