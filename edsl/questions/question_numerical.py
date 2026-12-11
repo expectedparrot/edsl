@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import Any, Optional, Union
 import re
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+from math import ceil, floor
 from pydantic import BaseModel, model_validator, ValidationError
 
 from . import markdown_layout as md
@@ -9,7 +12,7 @@ from .question_base import QuestionBase
 from .descriptors import NumericalOrNoneDescriptor
 from .decorators import inject_exception
 from .response_validator_abc import ResponseValidatorABC
-from .exceptions import QuestionAnswerValidationError
+from .exceptions import QuestionAnswerValidationError, QuestionCreationValidationError
 
 
 class NumericalResponse(BaseModel):
@@ -55,6 +58,7 @@ def create_numeric_response(
     min_value: Optional[float] = None,
     max_value: Optional[float] = None,
     permissive=False,
+    max_decimal_places: Optional[int] = None,
 ):
     """Create a constrained numerical response model with range validation.
 
@@ -90,6 +94,31 @@ def create_numeric_response(
 
     class ConstrainedNumericResponse(NumericalResponse):
         """Numerical response model with added range constraints."""
+
+        @model_validator(mode="before")
+        @classmethod
+        def validate_precision(cls, response):
+            if (
+                max_decimal_places is None
+                or not isinstance(response, dict)
+                or "answer" not in response
+            ):
+                return response
+            try:
+                number = Decimal(str(response["answer"]))
+            except InvalidOperation:
+                return response  # The numerical field handles non-numeric inputs.
+            if not number.is_finite():
+                raise ValueError("Answer must be finite")
+            _, digits, exponent = number.as_tuple()
+            # Check before coercion to float. Zeros beyond the allowed places
+            # have no effect on the numeric value (e.g. "2.500" equals 2.5).
+            first_excess = max(0, len(digits) + exponent + max_decimal_places)
+            if any(digits[first_excess:]):
+                raise ValueError(
+                    f"Answer must have at most {max_decimal_places} decimal places"
+                )
+            return response
 
         @model_validator(mode="after")
         def validate_range_constraints(self):
@@ -290,26 +319,21 @@ class NumericalResponseValidator(ResponseValidatorABC):
 
         solution = candidates[0]
         self._pending_answer_source = "repaired"
-        fixed_response["answer"] = solution
+        fixed_response["answer"] = str(solution)
         fixed_response["answer_source"] = self._pending_answer_source
 
         if verbose:
             print("Proposed solution is: ", solution)
         return fixed_response
 
-    def _extract_repair_candidates(self, text: str) -> list[float | int]:
-        """Extract a single unambiguous number from an answer field."""
+    def _extract_repair_candidates(self, text: str) -> list[Decimal]:
+        """Extract unambiguous numbers without rounding before validation."""
 
-        def parse_number(match: re.Match) -> float | int:
-            captured_number = (
-                match.group(1) if match.re.groups else match.group(0)
-            )
-            number_text = captured_number.replace(",", "")
-            if "." not in number_text and "e" not in number_text.lower():
-                return int(number_text)
-            return float(number_text)
+        def parse_number(match: re.Match) -> Decimal:
+            captured = match.group(1) if match.re.groups else match.group(0)
+            return Decimal(captured.replace(",", ""))
 
-        def unique_numbers(matches: list[re.Match]) -> list[float | int]:
+        def unique_numbers(matches: list[re.Match]) -> list[Decimal]:
             values = []
             for match in matches:
                 value = parse_number(match)
@@ -317,7 +341,7 @@ class NumericalResponseValidator(ResponseValidatorABC):
                     values.append(value)
             return values
 
-        def marker_numbers(pattern: re.Pattern) -> list[float | int]:
+        def marker_numbers(pattern: re.Pattern) -> list[Decimal]:
             values = []
             for match in pattern.finditer(text):
                 line_end = text.find("\n", match.end())
@@ -408,6 +432,7 @@ class QuestionNumerical(QuestionBase):
         question_presentation: Optional[str] = None,
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
+        max_decimal_places: Optional[int] = None,
     ):
         """
         Initialize a new numerical question.
@@ -418,10 +443,11 @@ class QuestionNumerical(QuestionBase):
             question_text: The actual text of the question to be asked.
             min_value: Optional minimum value for the answer (inclusive).
             max_value: Optional maximum value for the answer (inclusive).
+            max_decimal_places: Maximum fractional digits in the numeric value. Zero requires a whole number.
             include_comment: Whether to allow comments with the answer.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
-            permissive: If True, ignore min/max constraints during validation.
+            permissive: If True, ignore range and fractional-digit constraints during validation.
 
         Examples:
             >>> q = QuestionNumerical(
@@ -444,11 +470,27 @@ class QuestionNumerical(QuestionBase):
         self.question_text = question_text
         self.min_value = min_value
         self.max_value = max_value
+        self.max_decimal_places = max_decimal_places
 
         self.include_comment = include_comment
         self.question_presentation = question_presentation
         self.answering_instructions = answering_instructions
         self.permissive = permissive
+
+    @property
+    def max_decimal_places(self):
+        return getattr(self, "_max_decimal_places", None)
+
+    @max_decimal_places.setter
+    def max_decimal_places(self, value):
+        if value is None:
+            self.__dict__.pop("_max_decimal_places", None)
+        elif type(value) is int and value >= 0:
+            self._max_decimal_places = value
+        else:
+            raise QuestionCreationValidationError(
+                "max_decimal_places must be a nonnegative integer or None"
+            )
 
     def create_response_model(self):
         """
@@ -466,7 +508,9 @@ class QuestionNumerical(QuestionBase):
             >>> model(answer=45).answer
             45
         """
-        return create_numeric_response(self.min_value, self.max_value, self.permissive)
+        return create_numeric_response(
+            self.min_value, self.max_value, self.permissive, self.max_decimal_places
+        )
 
     def _simulate_answer(self, human_readable: bool = False) -> dict:
         """
@@ -491,6 +535,29 @@ class QuestionNumerical(QuestionBase):
         min_val = self.min_value if self.min_value is not None else 0
         max_val = self.max_value if self.max_value is not None else 100
 
+        if self.max_decimal_places is not None:
+            if self.min_value is None:
+                min_val = min(min_val, max_val - 100)
+            if self.max_value is None:
+                max_val = max(max_val, min_val + 100)
+            # Sampling integer grid points enforces both bounds even when the
+            # authored endpoints do not align with the requested precision.
+            bounds = [Decimal(str(v)) for v in (min_val, max_val)]
+            places = min(
+                self.max_decimal_places,
+                max(6, *(-v.as_tuple().exponent for v in bounds)),
+            )
+            scale = 10**places
+            first = ceil(Fraction(bounds[0]) * scale)
+            last = floor(Fraction(bounds[1]) * scale)
+            if first > last:
+                raise QuestionCreationValidationError(
+                    "No number within the bounds meets max_decimal_places"
+                )
+            point = randint(first, last)
+            value = point // scale if point % scale == 0 else point / scale
+            return {"answer": value, "comment": None, "generated_tokens": None}
+
         # Generate a value within the constraints
         if isinstance(min_val, int) and isinstance(max_val, int):
             value = randint(int(min_val), int(max_val))
@@ -504,7 +571,10 @@ class QuestionNumerical(QuestionBase):
     ################
 
     def _markdown_answer(self, view):
-        return "Enter a number" + md.bounds(self.min_value, self.max_value) + "."
+        text = "Enter a number" + md.bounds(self.min_value, self.max_value)
+        if self.max_decimal_places is not None:
+            text += f" with at most {self.max_decimal_places} decimal places"
+        return text + "."
 
     @property
     def question_html_content(self) -> str:
@@ -523,10 +593,17 @@ class QuestionNumerical(QuestionBase):
         question_html_content = Template(
             """
         <div>
-        <input type="number" id="{{ question_name }}" name="{{ question_name }}">
+        <input type="number" id="{{ question_name }}" name="{{ question_name }}"{% if step %} step="{{ step }}"{% endif %}>
         </div>
         """
-        ).render(question_name=self.question_name)
+        ).render(
+            question_name=self.question_name,
+            step=(
+                None
+                if self.max_decimal_places is None
+                else f"1e-{self.max_decimal_places}"
+            ),
+        )
         return question_html_content
 
     ################

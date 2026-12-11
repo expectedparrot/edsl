@@ -16,7 +16,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
-from .questions import convert_item, display, labels, make_name
+from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
@@ -700,7 +700,16 @@ class _Compiler:
                 "Review the source reminder and the option to continue without answering",
             )
         elif q.validation and (
-            q.validation.force_response or q.validation.type not in (None, "None")
+            q.validation.force_response
+            or (
+                q.validation.type not in (None, "None")
+                and not (
+                    has_numeric_validation(raw, q.validation.raw)
+                    and not q.validation.raw.keys() - {
+                        "Type", "ContentType", "ValidNumber", "ForceResponse", "ForceResponseType"
+                    }
+                )
+            )
         ):
             self.report(
                 q.id, "Validation", "review input constraints and required responses"

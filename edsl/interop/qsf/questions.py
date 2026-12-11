@@ -1,6 +1,7 @@
 """Translate Qualtrics question definitions to native EDSL questions."""
 
 import re
+from decimal import Decimal, InvalidOperation
 from html import unescape
 from collections import Counter
 
@@ -77,6 +78,33 @@ def labels(choices):
         f"{text} [{c.id}]".strip() if not text or counts[text] > 1 else text
         for c, text in zip(choices, texts)
     ]
+
+
+def has_numeric_validation(raw, validation):
+    return (
+        raw.get("QuestionType") == "TE"
+        and raw.get("Selector") == "SL"
+        and validation.get("Type") == "ContentType"
+        and validation.get("ContentType") == "ValidNumber"
+    )
+
+
+def source_number(value):
+    """Read a finite literal without rounding a source threshold or bound."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError("expected a literal numeric value")
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("expected a literal numeric value") from exc
+    if not number.is_finite() or number.adjusted() > 308:
+        raise ValueError("unsupported numeric magnitude")
+    if number == number.to_integral_value():
+        return int(number)
+    result = float(number)
+    if Decimal(str(result)) != number:
+        raise ValueError("numeric literal would lose precision")
+    return result
 
 
 def convert_item(q, raw, name, notes, *, option_sample_size=None):
@@ -290,6 +318,49 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 **kwargs,
             )
         ]
+    if has_numeric_validation(raw, validation):
+        config = validation.get("ValidNumber") or {}
+        try:
+            if not isinstance(config, dict):
+                raise ValueError("unexpected number validation settings")
+            if config.keys() - {"Min", "Max", "NumDecimals"}:
+                notes.append("Additional source number settings require review")
+            bounds = {
+                key: source_number(config[source])
+                for key, source in (("min_value", "Min"), ("max_value", "Max"))
+                if config.get(source) not in ("", None)
+            }
+            if len(bounds) == 2 and bounds["min_value"] > bounds["max_value"]:
+                raise ValueError("minimum exceeds maximum")
+        except ValueError as exc:
+            notes.append(
+                f"Numeric validation requires review ({exc}). Source field retained as text"
+            )
+        else:
+            precision = config.get("NumDecimals")
+            if precision not in (None, ""):
+                if str(precision).isascii() and str(precision).isdecimal():
+                    try:
+                        bounds["max_decimal_places"] = int(precision)
+                    except ValueError:
+                        notes.append(
+                            "Source decimal-place limit exceeds supported integer parsing"
+                        )
+                    if bounds.get("max_decimal_places", 0) > 15:
+                        notes.append(
+                            "Source permits fractional precision beyond native floating-point storage"
+                        )
+                else:
+                    notes.append(
+                        f"Unrecognized source decimal-place setting {precision!r}"
+                    )
+            return [
+                QuestionNumerical(
+                    question_name=name,
+                    question_text=prompt or "Enter a number.",
+                    **bounds,
+                )
+            ]
     if q.type == "text":
         return [
             QuestionFreeText(

@@ -2,6 +2,7 @@ import pytest
 
 from edsl.questions.exceptions import (
     QuestionAnswerValidationError,
+    QuestionCreationValidationError,
 )
 from edsl.questions import QuestionBase
 from edsl.questions import QuestionNumerical  # , main
@@ -448,3 +449,62 @@ def test_test_QuestionNumerical_extras():
     except AssertionError:
         # breakpoint()
         pass
+
+
+def test_numerical_decimal_limit_validates_original_value_and_round_trips():
+    from pydantic import ValidationError
+
+    q = QuestionNumerical(
+        question_name="price",
+        question_text="Price?",
+        min_value=0,
+        max_value=50,
+        max_decimal_places=2,
+    )
+    restored = QuestionNumerical.from_dict(q.to_dict())
+    response = restored.create_response_model()
+    for valid in (0, 0.29, "2.5000", "5e-2", 50):
+        response(answer=valid)
+    for invalid in ("0.29000000000000001", "0.001", "2.501", "NaN"):
+        with pytest.raises(ValidationError):
+            response(answer=invalid)
+    assert "1e-2" in restored.question_html_content
+    legacy = q.to_dict()
+    del legacy["max_decimal_places"]
+    assert QuestionNumerical.from_dict(legacy).max_decimal_places is None
+    for invalid_limit in (-1, True, 2.5):
+        with pytest.raises(
+            QuestionCreationValidationError, match="nonnegative integer"
+        ):
+            QuestionNumerical(
+                question_name="price",
+                question_text="Price?",
+                max_decimal_places=invalid_limit,
+            )
+
+
+def test_numerical_simulation_respects_decimal_grid_and_bounds():
+    q = QuestionNumerical(
+        question_name="x",
+        question_text="Enter a value",
+        min_value=-0.26,
+        max_value=-0.195,
+        max_decimal_places=1,
+    )
+    assert q._simulate_answer()["answer"] == -0.2
+    q = QuestionNumerical(
+        question_name="x",
+        question_text="Enter a value",
+        min_value=0.2,
+        max_value=1.2,
+        max_decimal_places=0,
+    )
+    assert q._simulate_answer()["answer"] == 1
+    with pytest.raises(QuestionCreationValidationError, match="No number within"):
+        QuestionNumerical(
+            question_name="x",
+            question_text="Enter a value",
+            min_value=0.1,
+            max_value=0.2,
+            max_decimal_places=0,
+        )._simulate_answer()
