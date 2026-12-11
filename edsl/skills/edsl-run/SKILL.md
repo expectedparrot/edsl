@@ -18,6 +18,6 @@ ep validate --file jobs.ep
 ep run jobs.ep --output results.ep
 ```
 
-Component flags replace the matching part of a saved job. `--local` selects the local runner. Hosted models still call their providers. Estimate a large run with `ep jobs cost jobs.ep`.
+Component flags replace the matching part of a saved job. For a known study size, add `--expect-interviews N` to check the final plan per iteration before inference. `--local` selects the local runner. Hosted models still call their providers. Estimate a large run with `ep jobs cost jobs.ep`.
 
 `ep run jobs.ep --background` returns a UUID. Use `ep jobs status UUID` and `ep jobs results UUID --output results.ep`, or submit with `--background --wait --output results.ep`. Check the existing job before resubmitting after a failure.

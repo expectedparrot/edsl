@@ -10,7 +10,7 @@ from typing import Optional
 
 import click
 
-from edsl.cli_commands.jobs import _wait_for_remote_job
+from edsl.cli_commands.jobs import _wait_for_remote_job, checked_assignment_summary
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -57,6 +57,8 @@ def register(app: click.Group) -> None:
     @click.option("--results_description", default=None, help="Description for the remote results object.")
     @click.option("--fresh", is_flag=True, default=False, help="Ignore cache.")
     @click.option("--n", "-n", "iterations", default=1, type=int, show_default=True, help="Number of iterations per question/scenario/agent/model combination.")
+    @click.option("--expect-interviews", type=click.IntRange(min=0),
+                  help="Require this many planned interviews per iteration after component overrides, before inference.")
     @click.option("--local", is_flag=True, default=False, help="Run EDSL on this machine. Hosted models still call their providers.")
     @click.option("--allow-partial", is_flag=True, default=False, help="Save and return usable partial remote results.")
     @click.option("--max-concurrency", default=None, type=click.IntRange(min=1), help="Maximum concurrent local interviews.")
@@ -68,7 +70,7 @@ def register(app: click.Group) -> None:
             model_list, model, service, base_url, api_key_env, qtype, options, name, progress, background,
             wait, poll_interval, timeout, task_timeout, remote_inference_description,
             remote_inference_results_visibility, results_description, fresh,
-            iterations, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
+            iterations, expect_interviews, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
         """Run question(s) and get results.
 
         Use --models FILE to replace the saved job's panel for this run. A
@@ -81,7 +83,7 @@ def register(app: click.Group) -> None:
           ep run --question "What is 2+2?" --model gpt-4o --output results.ep
           ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
           ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents people.csv --scenarios items.csv --models readers.ep --local -o ratings.ep
-          ep run study.ep --models readers.ep --local --output rehearsal.ep
+          ep run study.ep --models readers.ep --expect-interviews 12 --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
           ep run --jobs jobs.ep --background --wait --timeout 600 --output results.ep
@@ -217,6 +219,12 @@ def register(app: click.Group) -> None:
 
         from .jobs import scenario_field_warnings
 
+        if expect_interviews is not None:
+            try:
+                checked_assignment_summary(job, expect_interviews)
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Cannot determine the planned interview count: {exc}",
+                      exit_code=EXIT_VALIDATION)
         envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT

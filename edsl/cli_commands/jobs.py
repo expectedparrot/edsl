@@ -37,6 +37,33 @@ JOB_COMPONENTS = {
 }
 
 
+def checked_assignment_summary(job, expected, *, matching=None):
+    plan = job.assignment_summary()
+    if matching is not None:
+        plan["matching"] = matching
+    if expected is None:
+        return plan
+    # A filtered job normally defers evaluating its filter until execution.
+    if plan["interviews_per_iteration"] is None:
+        plan["interviews_per_iteration"] = len(job)
+    planned = plan["interviews_per_iteration"]
+    if expected != planned:
+        suggestion = "Check the assignment plan and the number of models."
+        if plan["assignment_mode"] == "cross":
+            suggestion = (
+                "Each agent is paired with every scenario. For assigned rows, use ep jobs build "
+                "with --match-agents-scenarios AGENT_FIELD SCENARIO_FIELD "
+                "(e.g. respondent_id respondent_id). For rows already aligned by position, "
+                "use --pair-agents-scenarios."
+            )
+        elif matching is not None:
+            suggestion = "Each matched scenario is scheduled once per model. Check the scenario and model counts."
+        error("INTERVIEW_COUNT_MISMATCH",
+              f"Expected {expected} interviews per iteration, but this job plans {planned}.",
+              suggestion=suggestion, details=[plan], exit_code=EXIT_VALIDATION)
+    return plan
+
+
 def scenario_field_warnings(job):
     """Report scenario columns without a direct reference in authored survey templates."""
     fields = job.scenarios.parameters
@@ -198,23 +225,12 @@ def register(jobs_group: click.Group) -> None:
                         exit_code=EXIT_VALIDATION,
                     )
                 job.zip_assign()
-            match_summary = {}
+            matching = None
             if match_agents_scenarios:
                 from .job_matching import match_scenario_owners
 
-                match_summary["matching"] = match_scenario_owners(job, match_agents_scenarios)
-            plan = job.assignment_summary()
-            if expect_interviews is not None and expect_interviews != plan["interviews_per_iteration"]:
-                error(
-                    "INTERVIEW_COUNT_MISMATCH",
-                    f"Expected {expect_interviews} interviews per iteration, but this job plans {len(job)}.",
-                    suggestion=(
-                        "Each matched scenario is scheduled once per model. Check the scenario and model counts."
-                        if match_agents_scenarios else
-                        "Check component counts. For aligned rows use --pair-agents-scenarios. For designated owners use --match-agents-scenarios AGENT_FIELD SCENARIO_FIELD."
-                    ),
-                    details=[{**plan, **match_summary}], exit_code=EXIT_VALIDATION,
-                )
+                matching = match_scenario_owners(job, match_agents_scenarios)
+            plan = checked_assignment_summary(job, expect_interviews, matching=matching)
             saved = save_edsl_object(job, output_path, object_type="Jobs")
             if raw_output_written(saved):
                 return
@@ -222,7 +238,6 @@ def register(jobs_group: click.Group) -> None:
                 {
                     "object_type": "Jobs",
                     **plan,
-                    **match_summary,
                     "question_count": len(survey.questions),
                     "question_names": list(survey.question_names),
                     "agent_count": len(agents) if agents is not None else 0,
