@@ -1,7 +1,7 @@
-"""Draw the order of one respondent's answer choices.
+"""Draw the order of one respondent's answer choices and matrix rows.
 
 The runner and Humanize both call these, so a model run and a human survey never
-draw or record answer choices differently. Three kinds of draw:
+draw or record that order differently. Four kinds of draw:
 
 - A fixed option list in ``questions_to_randomize`` is shuffled up front
   (``draw_option_permutations``). Only the order is kept; there is no seed.
@@ -12,6 +12,9 @@ draw or record answer choices differently. Three kinds of draw:
 - A linear scale in the scale-direction policy is shown forward or reversed
   (``draw_scale_directions``), each from its own seed; ``present_scale`` puts
   its options in that direction.
+- A matrix with ``randomize_items`` gets a seed up front (``draw_row_seeds``).
+  Once its rows are resolved, ``shuffle_pinned`` shuffles them from that seed,
+  keeping ``items_to_pin`` in place.
 
 All use the global generator by default, as the runner always has, so
 ``random.seed()`` makes a run repeatable.
@@ -180,3 +183,16 @@ def draw_scale_directions(
 def present_scale(options: Sequence[T], direction: ScaleDirection) -> list[T]:
     """A scale's options in the order ``direction`` shows them."""
     return list(options) if direction == "forward" else list(reversed(options))
+
+
+def draw_row_seeds(questions: Iterable["QuestionBase"]) -> dict[str, int]:
+    """A row seed for each matrix with ``randomize_items``, by question name.
+
+    ``questions`` are the survey's questions being asked. The rows are shuffled
+    once resolved: ``shuffle_pinned(items, items_to_pin, random.Random(seed))``.
+    """
+    return {
+        question.question_name: random.getrandbits(64)
+        for question in questions
+        if question.to_dict().get("randomize_items")
+    }

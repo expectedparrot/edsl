@@ -56,6 +56,7 @@ from ..surveys.dag.execution import execution_dependencies
 from ..surveys.option_draw import (
     draw_deferred_options,
     draw_option_permutations,
+    draw_row_seeds,
     draw_scale_directions,
     present_scale,
     replay_option_draw,
@@ -884,11 +885,7 @@ class JobService:
                         question_option_permutations[name] = present_scale(
                             questions_by_name[name].question_options, direction
                         )
-                question_item_randomization_seeds = {
-                    self._get_question_name(question): random.getrandbits(64)
-                    for question in interview_questions
-                    if self._to_dict(question).get("randomize_items")
-                }
+                question_item_randomization_seeds = draw_row_seeds(interview_questions)
                 # Whole-list templates cannot be permuted until their inputs exist.
                 # Persist the draw now so rendering/retries/validation use one order.
                 question_option_randomizations = draw_deferred_options(
