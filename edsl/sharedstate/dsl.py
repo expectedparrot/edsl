@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field as dc_field, fields
 import json
 from typing import Any
@@ -407,6 +408,7 @@ class Machine:
     complete_when: Expr | None = None
     close_effects: tuple[Effect, ...] = ()
     algorithms: tuple[str, ...] = ()
+    checks: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()
 
     def show_diagram(
         self,
@@ -445,7 +447,10 @@ class Machine:
         check_capabilities(self, manifest)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": 1, **encode(asdict(self))}
+        data = encode(asdict(self))
+        if isinstance(self.checks, (tuple, list)) and not self.checks:
+            del data["checks"]  # Preserve the fingerprints of existing machines.
+        return {"version": 1, **data}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True)
@@ -497,6 +502,7 @@ class Machine:
                 for item in data.get("close_effects", [])
             ),
             algorithms=tuple(data["algorithms"]),
+            checks=deepcopy(data.get("checks", ())),
         )
 
     @classmethod
@@ -533,6 +539,50 @@ class Machine:
         from .dsl_runtime import DSLValidationError, Runtime
 
         validate_data(self.to_dict(), path=self.name)
+        if not isinstance(self.checks, (list, tuple)):
+            raise MachineValidationError(
+                self.name, "$.checks", "expected a list of checks"
+            )
+        for index, check in enumerate(self.checks):
+            allowed = {
+                "cases",
+                "invariant",
+                "check_completion",
+                "max_depth",
+                "max_states",
+                "max_transitions",
+            }
+            if (
+                not isinstance(check, dict)
+                or set(check) - allowed
+                or not isinstance(check.get("cases"), list)
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}]",
+                    "expected cases and supported exploration options",
+                )
+            if (
+                "check_completion" in check
+                and type(check["check_completion"]) is not bool
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].check_completion",
+                    "expected a Boolean",
+                )
+            if "invariant" in check and (
+                not isinstance(check["invariant"], str)
+                or check["invariant"] not in self.view
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].invariant",
+                    "expected a named machine view",
+                )
+            for key, lower in (("max_depth", 0), ("max_states", 1), ("max_transitions", 1)):
+                if key in check and (type(check[key]) is not int or check[key] < lower):
+                    raise MachineValidationError(self.name, f"$.checks[{index}].{key}", f"expected an integer >= {lower}")
 
         from .capabilities import EXPRESSION_OPERATORS, REDUCERS
         from .portable import ARITIES, validate_options

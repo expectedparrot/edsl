@@ -17,6 +17,39 @@ class InterviewSchedule:
     reveal: str | None = None
     finalize_when: Any | None = None
 
+    def __post_init__(self):
+        from .exceptions import JobsValueError
+        from ..sharedstate import SharedState, StateCondition
+        from ..sharedstate.exploration import verify_declared_checks
+
+        checked = set()
+        for name in ("stop_when", "finalize_when"):
+            condition = getattr(self, name)
+            if condition is None:
+                continue
+            if (
+                not isinstance(condition, StateCondition)
+                or not isinstance(condition.definition, SharedState)
+                or not isinstance(condition.target, str)
+            ):
+                raise JobsValueError(
+                    f"{name} requires a scoped machine's is_complete() condition"
+                )
+            machine = condition.definition.machines.get(condition.target)
+            if machine is None or machine.complete_when is None:
+                raise JobsValueError(
+                    f"{name}: {condition.target!r} has no completion condition"
+                )
+            if machine.complete_when is False:
+                raise JobsValueError(
+                    f"{name}: {condition.target!r} cannot complete because complete_when is False"
+                )
+            if id(machine) not in checked:
+                verify_declared_checks(
+                    machine, f"{name} for {condition.target!r}", require_completion=True
+                )
+                checked.add(id(machine))
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize every behavior-bearing part of the schedule."""
         return {

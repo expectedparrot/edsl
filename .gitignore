@@ -53,6 +53,9 @@ probable_junk/
 *.ep/
 *.zip
 # exceptions
+!edsl/sharedstate/playground.html
+!artifacts/shared-state-uml-gallery.html
+!artifacts/survey-state-applications.html
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
 !.vscode/settings.json

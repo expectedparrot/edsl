@@ -1234,7 +1234,13 @@ class Survey(Base):
 
     def _process_raw_questions(self, questions: Optional[List["QuestionType"]]) -> list:
         """Process the raw questions passed to the survey."""
-        from ..sharedstate.model import StateRead, StateWrite
+        from ..sharedstate.model import (
+            SharedState,
+            StateRead,
+            StateWrite,
+            validate_step_binding,
+        )
+        from ..sharedstate.exploration import verify_declared_checks
         from ..sharedstate.exceptions import SharedStateAuthoringError
         from ..questions import QuestionBase
 
@@ -1247,8 +1253,22 @@ class Survey(Base):
         known_questions = set()
 
         def register_step(step):
+            if not isinstance(step.definition, SharedState) or not all(
+                isinstance(value, str) and value
+                for value in (step.state_id, step.target, step.step_id)
+            ):
+                raise SharedStateAuthoringError(
+                    "A state step requires a SharedState definition and nonempty state_id, target, and step_id"
+                )
+            if isinstance(step, StateWrite) and not isinstance(step.command, str):
+                raise SharedStateAuthoringError(
+                    f"{step.target!r}: expected a command name"
+                )
             previous = state_definitions.setdefault(step.state_id, step.definition)
-            if previous.to_dict() != step.definition.to_dict():
+            if (
+                previous is not step.definition
+                and previous.to_dict() != step.definition.to_dict()
+            ):
                 raise SharedStateAuthoringError(
                     f"state_id {step.state_id!r} is used with conflicting definitions"
                 )
@@ -1258,17 +1278,17 @@ class Survey(Base):
                 )
             step_ids.add(step.step_id)
 
-        def answer_refs(value):
-            from ..sharedstate.refs import AnswerRef
+        checked = set()
 
-            if isinstance(value, AnswerRef):
-                yield value
-            elif isinstance(value, dict):
-                for nested in value.values():
-                    yield from answer_refs(nested)
-            elif isinstance(value, (list, tuple)):
-                for nested in value:
-                    yield from answer_refs(nested)
+        def check_binding(step, anchor):
+            validate_step_binding(step, anchor, known_questions)
+            key = (step.state_id, step.target)
+            if key not in checked:
+                verify_declared_checks(
+                    step.definition.machines[step.target],
+                    f"Question {anchor!r}, machine {step.target!r}",
+                )
+                checked.add(key)
 
         for item in questions or []:
             if isinstance(item, StateRead):
@@ -1277,39 +1297,16 @@ class Survey(Base):
                 continue
             if isinstance(item, StateWrite):
                 register_step(item)
-                machine = item.definition.machines[item.target]
-                command = machine.commands.get(item.command)
+                machine = item.definition.machines.get(item.target)
+                command = machine.commands.get(item.command) if machine else None
                 if command is not None and command.timing == "before_question":
-                    unavailable = sorted(
-                        {
-                            ref.question_name
-                            for ref in answer_refs(item.inputs)
-                            if ref.question_name not in known_questions
-                        }
-                    )
-                    if unavailable:
-                        raise SharedStateAuthoringError(
-                            "before-question state write references unavailable "
-                            f"answers {unavailable}"
-                        )
                     pending_before_writes.append(item)
                     continue
                 if preceding_question is None:
                     raise SharedStateAuthoringError(
-                        "a state write must follow a question"
+                        f"{item.target}.{item.command}: a state write must follow a question"
                     )
-                unavailable = sorted(
-                    {
-                        ref.question_name
-                        for ref in answer_refs(item.inputs)
-                        if ref.question_name not in known_questions
-                    }
-                )
-                if unavailable:
-                    raise SharedStateAuthoringError(
-                        f"state write after {preceding_question!r} references "
-                        f"unavailable answers {unavailable}"
-                    )
+                check_binding(item, preceding_question)
                 state_writes.setdefault(preceding_question, []).append(item)
                 continue
             ordinary.append(item)
@@ -1326,6 +1323,8 @@ class Survey(Base):
                         f"that are not available earlier in the survey: {unavailable_stem_reads}"
                     )
                 preceding_question = item.question_name
+                for step in (*pending_before_writes, *pending_reads):
+                    check_binding(step, preceding_question)
                 known_questions.add(preceding_question)
                 if pending_before_writes:
                     state_before_writes.setdefault(preceding_question, []).extend(
@@ -1718,28 +1717,10 @@ class Survey(Base):
             questions.append(cls_type.from_dict(q_dict))
 
         state_data = data.get("state_steps")
-        if state_data:
-            from ..sharedstate.model import step_from_dict
+        if state_data is not None:
+            from ..sharedstate.model import restore_survey_steps
 
-            rebuilt = []
-            for question in questions:
-                question_name = getattr(question, "question_name", "")
-                rebuilt.extend(
-                    step_from_dict(item)
-                    for item in state_data.get("before_writes", {}).get(
-                        question_name, []
-                    )
-                )
-                rebuilt.extend(
-                    step_from_dict(item)
-                    for item in state_data.get("reads", {}).get(question_name, [])
-                )
-                rebuilt.append(question)
-                rebuilt.extend(
-                    step_from_dict(item)
-                    for item in state_data.get("writes", {}).get(question_name, [])
-                )
-            questions = rebuilt
+            questions = restore_survey_steps(questions, state_data)
 
         # Deserialize the memory plan
         memory_plan = MemoryPlan.from_dict(data["memory_plan"])

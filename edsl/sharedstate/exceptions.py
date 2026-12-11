@@ -1,9 +1,31 @@
+from edsl.base.base_exception import BaseException as EDSLBaseException
+
+
 class SharedStateError(Exception):
     """Base class for shared-state authoring and runtime errors."""
 
 
-class SharedStateAuthoringError(SharedStateError):
-    pass
+class SharedStateAuthoringError(EDSLBaseException, SharedStateError):
+    doc_page = "shared-state/testing-and-serialization"
+
+
+class StateStepDecodeError(SharedStateAuthoringError, ValueError):
+    """A saved survey state step could not be decoded."""
+
+
+class StateCheckError(SharedStateAuthoringError):
+    """A declared shared-state property could not be verified."""
+
+    def __init__(self, location, status, reason, *, trace=None):
+        import json
+
+        self.location = location
+        self.status = status
+        self.trace = trace
+        message = f"{location}: {status}: {reason}"
+        if trace is not None:
+            message += f". Shortest reproducing sequence: {json.dumps(trace)}"
+        super().__init__(message)
 
 
 class SharedStateResolutionError(SharedStateError):
