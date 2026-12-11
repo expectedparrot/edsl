@@ -6,7 +6,6 @@ import json
 import sys
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import Optional
 
 import click
@@ -14,34 +13,16 @@ import click
 from edsl.cli_commands.jobs import _wait_for_remote_job
 from edsl.cli_shared import (
     EXIT_ERROR,
-    EXIT_NOT_FOUND,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
     jsonable,
     load_any_object,
+    load_list_input,
     output,
     raw_output_written,
     save_results,
 )
-
-
-def _load_run_list(target, list_class):
-    path = Path(target)
-    if path.suffix.lower() != ".csv" or path.is_dir() or "://" in target:
-        return load_any_object(target, expected_object_type=list_class.__name__)
-    if not path.is_file():
-        error("FILE_NOT_FOUND", f"CSV file not found: {target}", exit_code=EXIT_NOT_FOUND)
-
-    from .csv_inspection import CSVRecordError, report_csv_error
-
-    try:
-        items = list_class.from_source("csv", target, validate_rows=True)
-    except CSVRecordError as exc:
-        report_csv_error(exc, target)
-    if not items:
-        error("INVALID_CSV", f"No data rows in {target}.", exit_code=EXIT_VALIDATION)
-    return items
 
 
 def register(app: click.Group) -> None:
@@ -181,14 +162,14 @@ def register(app: click.Group) -> None:
         # dependencies, filters, and assignment metadata survive the override.
         try:
             if agent_list:
-                agents_obj = _load_run_list(agent_list, AgentListClass)
+                agents_obj = load_list_input(agent_list, AgentListClass, require_csv_rows=True)
                 if not isinstance(agents_obj, AgentListClass):
                     raise TypeError(
                         f"--agent_list requires AgentList, got {type(agents_obj).__name__}"
                     )
                 job.agents = agents_obj
             if scenario_list:
-                scenarios_obj = _load_run_list(scenario_list, ScenarioListClass)
+                scenarios_obj = load_list_input(scenario_list, ScenarioListClass, require_csv_rows=True)
                 if not isinstance(scenarios_obj, ScenarioListClass):
                     raise TypeError(
                         "--scenario_list requires ScenarioList, "
