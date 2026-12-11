@@ -72,10 +72,12 @@ class SurveyEditCommand(LocalEditCommand):
 
 
 def register(surveys_group: click.Group) -> None:
+    from .survey_draft_review import review_draft
     from .survey_diff import survey_diff
     from .survey_history_search import find_revisions
 
     surveys_group.add_command(survey_diff)
+    surveys_group.add_command(review_draft)
     surveys_group.add_command(find_revisions)
 
     from .survey_answers import check_answers, menu_contract_guidance, response_schema

@@ -8,12 +8,14 @@ tags: [edsl, harness, routing]
 
 Run `ep skills show NAME --reference SKILL.md` for the matching task.
 
-| Task | Skill |
+| Task | Skill or command |
 | --- | --- |
 | Create or edit a questionnaire | `edsl-surveys` |
+| Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
+| Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
 | Summarize or export saved responses | `edsl-results` |
 
 For other operations use `ep skills search "<task topic>" --snippets`. Follow `reference_commands` for a specific reference. Omitting `--reference` loads the whole bundle. For research methods and companion packages, use `ep search "<research decision>"` and follow `data.results[].next_command`.

@@ -394,6 +394,9 @@ def _results_input(*, check_exists=True):
 
 
 def register(results_group: click.Group) -> None:
+    from .results_rake import rake
+
+    results_group.add_command(rake)
     from .results_rate import results_rate
 
     results_group.add_command(results_rate)
