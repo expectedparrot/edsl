@@ -214,7 +214,7 @@ def register(app: click.Group) -> None:
         return {"value": str(value)}
 
 
-    def _remote_identifier(target: str) -> str:
+    def _remote_identifier(target: str, *, missing_info_hint: str | None = None) -> str:
         """Resolve a UUID/URL/owner-alias or a local .ep package to a remote identifier."""
         path = Path(target)
         if path.exists():
@@ -231,7 +231,7 @@ def register(app: click.Group) -> None:
                 error(
                     "NO_COOP_INFO",
                     f"No coop_info.json found for package: {target}",
-                    suggestion="Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
+                    suggestion=missing_info_hint or "Use 'ep clone <owner>/<alias>' or 'ep push <path.ep>' first.",
                     exit_code=EXIT_VALIDATION,
                 )
             return obj.git._coop_identifier(coop_info)
@@ -552,11 +552,14 @@ objects that have no package format, such as prompts. Other regular files
     @app.command("metadata")
     @click.argument("target")
     def metadata(target):
-        """Get metadata for a remote object or local .ep package."""
+        """Get remote metadata by identifier or linked .ep package. Use ep inspect for local contents."""
         try:
             from edsl.coop import Coop
 
-            identifier = _remote_identifier(target)
+            identifier = _remote_identifier(
+                target,
+                missing_info_hint=f"Inspect the local package with {shlex.join(['ep', 'inspect', '--', target])}.",
+            )
             output(jsonable(Coop().get_metadata(identifier)))
         except SystemExit:
             raise

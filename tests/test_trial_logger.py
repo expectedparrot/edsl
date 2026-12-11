@@ -37,3 +37,29 @@ def test_rejects_credential_arguments_without_persisting(monkeypatch, tmp_path, 
     assert logger.main(["auth", "login", "--api_key=sample-secret"]) == 2
     assert list(tmp_path.iterdir()) == []
     assert "sample-secret" not in capsys.readouterr().err
+
+
+def test_trial_summary_counts_starts_before_successful_work(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "harnesses/trials/summarize.py"
+    log = tmp_path / "commands.jsonl"
+    calls = [
+        (2, ["agents", "create"], 2),
+        (1, ["agents", "create", "--help"], 0),
+        (4, ["inspect", "panel.ep"], 0),
+        (3, ["personas", "create"], 0),
+    ]
+    log.write_text("".join(json.dumps({
+        "argv": ["ep", *args], "exit_code": code,
+        "started_at": f"2026-12-10T00:00:0{second}+00:00",
+    }) + "\n" for second, args, code in calls))
+    import sys
+    cmd = [sys.executable, str(script), str(log), "--task-command", "agents create"]
+    missing = json.loads(subprocess.check_output(cmd))
+    assert missing["calls_before_task"] is None and missing["seconds_to_task"] is None
+    summary = json.loads(subprocess.check_output([
+        *cmd, "--task-command", "personas create", "--session-start", "2026-12-10T00:00:00+00:00",
+    ]))
+    assert summary == {
+        "cli_calls": 4, "failed_calls": 1, "discovery_calls": 1,
+        "calls_before_task": 2, "seconds_to_task": 3.0, "time_origin": "session_start",
+    }

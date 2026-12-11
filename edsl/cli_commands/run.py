@@ -47,7 +47,7 @@ def register(app: click.Group) -> None:
     @click.option("--name", default=None, help="Question name.")
     @click.option("--progress/--no_progress", default=False, help="Show progress bar on stderr.")
     @click.option("--background", is_flag=True, default=False, help="Submit remote job and return immediately.")
-    @click.option("--wait", is_flag=True, default=False, help="With --background, poll until the remote job reaches a terminal status.")
+    @click.option("--wait", is_flag=True, default=False, help="Poll a --background job. Foreground runs already wait for results.")
     @click.option("--poll_interval", default=10.0, type=float, help="Seconds between status checks with --wait.")
     @click.option("--timeout", default=None, type=float, help="Maximum seconds to wait with --wait.")
     @click.option("--task-timeout", default=None, type=click.IntRange(min=1), help="Maximum seconds for each remotely executed interview.")
@@ -101,6 +101,7 @@ def register(app: click.Group) -> None:
             error("USAGE_ERROR", "--service, --base-url, and --api-key-env require --model.", exit_code=EXIT_USAGE)
         if wait and not background:
             error("USAGE_ERROR", "--wait requires --background.",
+                   suggestion="Omit --wait and use --output FILE to save results when the run finishes. For a background job, use --background --wait.",
                    exit_code=EXIT_USAGE)
         if poll_interval <= 0:
             error("USAGE_ERROR", "--poll_interval must be greater than 0.",
