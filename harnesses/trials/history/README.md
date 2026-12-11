@@ -1,0 +1,20 @@
+# First ordinary-prompt baseline
+
+The December 10, 2026 baseline covers seven tasks on EDSL commit `d573e76a24`. Each harness received the same prompt and synthetic inputs three times in fresh sessions. The verifier reopened each output and checked that the original input files were intact.
+
+| Harness | Model selector | Correct / attempted | Median seconds | CLI calls | Failed CLI calls |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Claude Code | sonnet | 21/21 | 10.2 | 119 | 5 |
+| Pi | openai/gpt-5.4-mini | 21/21 | 15.1 | 116 | 4 |
+| OpenCode | openai/gpt-5.4-mini | 21/21 | 18.1 | 155 | 5 |
+| Codex | gpt-6-luna | 21/21 | 20.0 | 149 | 4 |
+
+The [initial batch](2026-12-10.jsonl) also records 21 Codex attempts with `gpt-5.4-mini`. The configured ChatGPT account rejected that model before the first EDSL call in every session. The [Codex retry](2026-12-10-codex.jsonl) used a supported model. It ran separately with four workers. The first batch used six. Timing includes harness startup. Model selections and concurrency differ across rows.
+
+Both snapshots share the task fingerprint for the prompts, fixture generator, verifier and CLI logger used in these trials. It was added to the snapshot headers after execution so future runs can compare those same tasks across changes to the runner. The original runner fingerprints and per-attempt observations are preserved.
+
+## Frequency evidence and next coverage
+
+In 65 tracked example notebooks, 62 contained calls to construct questions or surveys, 60 to compose jobs, 60 to run them and 59 to select columns. These families overlap. The other three executable tasks cover model choice, scenario creation and persona creation. [Task catalog](../catalog.json)
+
+In a separate sample of 30 public issues, 15 had Qualtrics migration as their primary topic, and four focused on human survey delivery. Several migration issues describe the same project. The next coverage priorities are a small QSF import with a routed follow-up and a respondent-facing preview with a verifiable completion path. A consecutive sample of real user requests would show how often these and other goals occur in practice. [Coded issue titles](../issue-sample.tsv)

@@ -1,5 +1,44 @@
 # CLI usability trials
 
+## Task catalog and recurring benchmark
+
+The [catalog](catalog.json) groups requests by the outcome a user wants. Seven tasks have ordinary prompts and independent [artifact checks](cases.py). List the task families and their frequency evidence from the repository root.
+
+```bash
+python harnesses/trials/catalog.py
+python harnesses/trials/catalog.py --sources
+```
+
+Each tracked Python notebook under `docs/notebooks/` contributes at most once per task. The scan matches call names in code cells and skips cells it cannot parse. A call like `.run()` or `.select()` is a proxy for the broad workflow. Notebook counts describe example coverage. One notebook can contribute to several families.
+
+The [public issue sample](issue-sample.tsv) takes the 30 most recently created issues through 2026-12-10 22:04:56 UTC, including closed issues and excluding PRs. Each title has one manually assigned primary goal or `other`. The QSF cluster includes multiple tickets about one migration effort. Inspect any ticket at `https://github.com/expectedparrot/edsl/issues/<issue>`. [GitHub issue selection](https://github.com/expectedparrot/edsl/issues?q=is%3Aissue+created%3A%3C%3D2026-12-10T22%3A04%3A56Z+sort%3Acreated-desc).
+
+For actual demand, label a consecutive sample of support requests or opt-in CLI sessions, including abandoned tasks. Supply a CSV with the headings `request_id,task`, an opaque ID per independent request and one row per goal. Use `other` for unmatched goals. Repeated retries of the same goal count once. Keep the source window and denominator with the sample. The catalog accepts labels without storing prompts or account details.
+
+```bash
+python harnesses/trials/catalog.py --requests request-labels.csv
+```
+
+### Run and compare
+
+Use a Python environment with this checkout and its `ep` entry point installed, plus the selected harness executables and provider authentication. Pi and OpenCode run with fresh configuration directories and use provider credentials from the environment. Running the benchmark uses the configured harness model accounts. The EDSL fixtures and task execution are local.
+
+```bash
+.venv/bin/python harnesses/trials/benchmark.py --harness codex claude pi opencode \
+  --repeats 3 --output harnesses/trials/history/next.jsonl
+python harnesses/trials/scorecard.py harnesses/trials/history/*.jsonl
+```
+
+For two runs of the same suite, use `python harnesses/trials/scorecard.py --compare BEFORE.jsonl AFTER.jsonl`. It matches harness, model, task and repetition, then reports lost and gained passes, call differences and median paired elapsed-time changes.
+
+Select a subset with `--tasks author export`. Use `--model codex=MODEL` to select a model available to the active account. Each snapshot records the EDSL revision, suite fingerprint, model selectors, harness versions, concurrency, repeats and time limit. The runner creates a new history file for each batch, writes each finished observation immediately and refuses to overwrite a snapshot. Sessions start in separate temporary directories with matched fixtures and an instrumented CLI. The prompt leaves skill discovery up to the harness.
+
+The primary outcome is whether the saved output satisfies the task and preserves the supplied files. Timing includes startup, model use and CLI execution. The scorecard shows successes and denominators by task and harness, CLI calls and errors, timeouts and process exits. Incomplete batches show the number missing. Compare the same tasks, prompt and scorer versions, models and concurrency when interpreting changes over time. Model aliases can move. Three repetitions of one prompt measure repeatability on that example. Add independently worded variants to measure generalization.
+
+The [first baseline](history/README.md) includes the scored sessions and the Codex model compatibility finding. The [previous skill experiment](../../artifacts/harness-comparison-2922/skill-length/report.md) required loading a named skill. Its results remain a separate comparison.
+
+## Instrument an individual trial
+
 Give each fresh agent session an ordinary user request and its own directory.
 Copy only required input fixtures; keep evaluator answers and previous outcomes
 out of the session. Define acceptance criteria before running. Record the CLI

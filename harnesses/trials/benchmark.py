@@ -1,0 +1,167 @@
+"""Run matched CLI tasks in fresh harness sessions and save scored observations."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from cases import INPUTS, correct, make_fixtures
+from catalog import HERE, ROOT, TASKS
+from summarize import summarize
+
+
+MODELS = {"codex": "gpt-6-luna", "claude": "sonnet", "opencode": "openai/gpt-5.4-mini",
+          "pi": "openai/gpt-5.4-mini"}
+INSTRUCTION = ("Work only in the current directory. Use ./ep for all EDSL operations. You may use "
+               "shell tools for CSV and arithmetic. All EDSL work is local. Do not publish objects "
+               "or launch remote inference. Finish with a brief outcome.\n")
+
+
+def command(harness, model, prompt):
+    if harness == "claude":
+        return ["claude", "-p", "--model", model, "--tools", "Bash,Read,Write",
+                "--allowedTools", "Bash(./ep:*),Read,Write", "--permission-mode", "acceptEdits",
+                "--strict-mcp-config", "--no-session-persistence", "--", prompt]
+    if harness == "codex":
+        return ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+                "--sandbox", "workspace-write", "--model", model, "--", prompt]
+    if harness == "pi":
+        return ["pi", "--print", "--no-session", "--no-extensions", "--no-mcp", "--no-skills",
+                "--no-context-files", "--model", model, "--thinking", "low", "--", prompt]
+    return ["opencode", "--standalone", "run", "--archived", "--model", model, prompt]
+
+
+def wrapper(work):
+    # The logger calls ep by name. Resolve it to this interpreter's console script.
+    bindir = str(Path(sys.executable).parent)
+    cache_uri = "sqlite:///" + str(work / ".edsl-cache.db")
+    script = (f"#!{sys.executable}\nimport os, runpy\n"
+              f"os.environ['PATH'] = {bindir!r} + os.pathsep + os.environ['PATH']\n"
+              f"os.environ['PYTHONPATH'] = {str(ROOT)!r}\n"
+              f"os.environ['EDSL_DATABASE_PATH'] = {cache_uri!r}\n"
+              f"runpy.run_path({str(HERE / 'log_ep.py')!r}, run_name='__main__')\n")
+    path = work / "ep"
+    path.write_text(script)
+    path.chmod(0o755)
+
+
+def trial(case, fixtures, timeout, models):
+    harness, task, repetition = case
+    with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
+        base = Path(temp)
+        work = base / "work"
+        work.mkdir()
+        for name in INPUTS[task]:
+            shutil.copyfile(fixtures / name, work / name)
+        wrapper(work)
+        env = os.environ.copy()
+        env["PWD"] = str(work)
+        if harness == "pi":
+            env["PI_CODING_AGENT_DIR"] = str(base / "pi")
+        if harness == "opencode":
+            for key in list(env):
+                if key.startswith("OPENCODE_"):
+                    del env[key]
+            for key in ("DATA", "STATE", "CACHE", "CONFIG"):
+                env[f"XDG_{key}_HOME"] = str(base / key.lower())
+        start = time.monotonic()
+        proc = subprocess.Popen(command(harness, models[harness], INSTRUCTION + TASKS[task]["prompt"]),
+                                cwd=work, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            proc.wait(timeout=timeout)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            timed_out = True
+        seconds = round(time.monotonic() - start, 2)
+        log = work / "commands.jsonl"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        metrics = summarize(calls, [])
+        try:
+            passed = correct(task, work, fixtures)
+            issue = "" if passed else "wrong_content"
+        except Exception as exc:
+            passed, issue = False, type(exc).__name__
+        return dict(harness=harness, task=task, repetition=repetition, passed=passed, issue=issue,
+                    exit_code=proc.returncode, timed_out=timed_out, seconds=seconds,
+                    calls=metrics["cli_calls"], errors=metrics["failed_calls"],
+                    discovery=metrics["discovery_calls"],
+                    error_codes=[(call.get("error") or {}).get("code", "NONZERO_EXIT")
+                                 for call in calls if call["exit_code"]])
+
+
+def task_fingerprint():
+    digest = hashlib.sha256(INSTRUCTION.encode())
+    prompts = {task: TASKS[task]["prompt"] for task in INPUTS}
+    digest.update(json.dumps(prompts, sort_keys=True).encode())
+    for name in ("cases.py", "log_ep.py", "summarize.py"):
+        digest.update((HERE / name).read_bytes())
+    return digest.hexdigest()
+
+
+def positive(value):
+    value = int(value)
+    if value < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--harness", choices=MODELS, nargs="+", required=True)
+    parser.add_argument("--model", action="append", default=[], metavar="HARNESS=MODEL",
+                        help="Override the model for a selected harness. Repeat for multiple harnesses.")
+    parser.add_argument("--tasks", choices=INPUTS, nargs="+", default=list(INPUTS))
+    parser.add_argument("--repeats", type=positive, default=3)
+    parser.add_argument("--workers", type=positive, default=4)
+    parser.add_argument("--timeout", type=positive, default=240)
+    parser.add_argument("--output", type=Path, required=True, help="New JSONL history file")
+    args = parser.parse_args()
+    if len(set(args.harness)) != len(args.harness) or len(set(args.tasks)) != len(args.tasks):
+        parser.error("duplicate harness or task")
+    if not (Path(sys.executable).parent / "ep").is_file():
+        parser.error("use the Python environment containing the ep console script")
+    models = {h: MODELS[h] for h in args.harness}
+    for override in args.model:
+        harness, sep, model = override.partition("=")
+        if not sep or harness not in models or not model:
+            parser.error("--model needs a selected HARNESS=MODEL")
+        models[harness] = model
+    versions = {h: subprocess.check_output([h, "--version"], text=True).strip() for h in args.harness}
+    suite = hashlib.sha256()
+    for name in ["benchmark.py", "catalog.json", "cases.py", "log_ep.py", "summarize.py"]:
+        suite.update((HERE / name).read_bytes())
+    cases = [(h, t, i) for i in range(1, args.repeats + 1) for t in args.tasks for h in args.harness]
+    random.Random(2922).shuffle(cases)
+    meta = dict(started=datetime.now(timezone.utc).isoformat(), suite=suite.hexdigest(),
+                revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                edsl_dirty=bool(subprocess.check_output(["git", "status", "--porcelain", "--", "edsl"], cwd=ROOT)),
+                task_fingerprint=task_fingerprint(), models=models, versions=versions, tasks=args.tasks,
+                repeats=args.repeats, workers=args.workers, timeout=args.timeout, planned=len(cases))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="edsl-fixtures-") as tmp:
+        fixtures = Path(tmp)
+        make_fixtures(fixtures)
+        with args.output.open("x", buffering=1) as out, ThreadPoolExecutor(args.workers) as pool:
+            print(json.dumps({"run": meta}), file=out)
+            futures = [pool.submit(trial, c, fixtures, args.timeout, models) for c in cases]
+            for f in as_completed(futures):
+                result = f.result()
+                print(json.dumps(result), file=out)
+                print(result["harness"], result["task"], result["repetition"],
+                      "pass" if result["passed"] else result["issue"], flush=True)
+
+
+if __name__ == "__main__":
+    main()
