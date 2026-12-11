@@ -47,12 +47,23 @@ from edsl.cli_shared import (
     help="Opt into shared-state balanced one-of-N block allocation for this study. Requires stable agent.respondent_id traits; counts reservations, starting at zero.",
 )
 @click.option(
+    "--include-archived-questions",
+    is_flag=True,
+    help="Include a separate native bank for source questions outside the live flow in the JSON report.",
+)
+@click.option(
     "--strict",
     is_flag=True,
     help="Save the report but refuse a draft with any review findings.",
 )
 def import_qsf_command(
-    source, output_path, report_path, encoding, strict, allocation_scope
+    source,
+    output_path,
+    report_path,
+    encoding,
+    strict,
+    allocation_scope,
+    include_archived_questions,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
@@ -110,7 +121,10 @@ def import_qsf_command(
         )
     try:
         report = import_qsf(
-            source, encoding=encoding, allocation_scope=allocation_scope
+            source,
+            encoding=encoding,
+            allocation_scope=allocation_scope,
+            include_archived_questions=include_archived_questions,
         )
     except FileNotFoundError as exc:
         error("FILE_NOT_FOUND", str(exc), exit_code=EXIT_NOT_FOUND)
@@ -140,10 +154,13 @@ def import_qsf_command(
             exit_code=EXIT_VALIDATION,
         )
 
-    review_required = bool(report.diagnostics)
+    diagnostic_count = len(report.diagnostics)
+    if report.archived_questions is not None:
+        diagnostic_count += len(report.archived_questions.diagnostics)
+    review_required = bool(diagnostic_count)
     summary = {
         "question_count": len(report.survey.questions),
-        "diagnostic_count": len(report.diagnostics),
+        "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "allocations": [
             a for a in report.assignments if a.get("kind") == "balanced_allocation"
@@ -170,6 +187,16 @@ def import_qsf_command(
         "skips": report.skips,
         "requires_review": review_required,
     }
+    if report.archived_questions is not None:
+        archive = report.archived_questions
+        document["archived_questions"] = {
+            "survey": archive.survey.to_dict(),
+            "humanize_schema": archive.humanize_schema,
+            "questions": archive.questions,
+            "diagnostics": [asdict(item) for item in archive.diagnostics],
+            "rankings": {k: asdict(v) for k, v in archive.rankings.items()},
+            "checkboxes": {k: asdict(v) for k, v in archive.checkboxes.items()},
+        }
     if report.scenario_list is not None:
         document.update(
             scenario_list=report.scenario_list.to_dict(),
@@ -220,7 +247,7 @@ def import_qsf_command(
         warnings.append(
             {
                 "code": "QSF_REVIEW_REQUIRED",
-                "message": f"Draft saved with {len(report.diagnostics)} review findings. Read the report before using it.",
+                "message": f"Draft saved with {diagnostic_count} review findings. Read the report before using it.",
                 "report_path": str(report_path),
             }
         )

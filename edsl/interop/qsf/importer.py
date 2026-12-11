@@ -7,7 +7,7 @@ import copy
 import json
 import re
 import warnings
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -38,6 +38,38 @@ class QSFImportWarning(UserWarning):
     """A draft survey was produced with source features that need review."""
 
 
+def _verification_schema(questions, protected):
+    if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
+        return None
+    return {
+        "questions": {
+            name: {"human_verification": "turnstile"}
+            for row in questions
+            if row["qid"] in protected
+            for name in row["edsl_names"]
+        }
+    }
+
+
+@dataclass
+class QSFArchivedQuestions:
+    """Native definitions outside the live flow, with their source locations."""
+
+    survey: Survey
+    questions: list[dict]
+    diagnostics: list[QSFDiagnostic]
+    rankings: dict[str, RankColumns]
+    checkboxes: dict[str, CheckboxChoices]
+
+    @property
+    def humanize_schema(self):
+        """Verification settings confined to the archive when fielded on its own."""
+        protected = {
+            row["qid"] for row in self.questions if row["source_type"] == "Captcha"
+        }
+        return _verification_schema(self.questions, protected)
+
+
 @dataclass
 class QSFImportResult:
     """The draft survey, normalized source, source-to-question map, and known losses."""
@@ -56,6 +88,7 @@ class QSFImportResult:
 
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
+    archived_questions: QSFArchivedQuestions | None = None
 
     @property
     def captcha_ids(self):
@@ -71,21 +104,9 @@ class QSFImportResult:
     @property
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
-        protected = set(self.captcha_ids)
-        if any(
-            row["qid"] in protected and not row["edsl_names"] for row in self.questions
-        ):
+        schema = _verification_schema(self.questions, set(self.captcha_ids))
+        if schema is None or any("reason" in record for record in self.page_timers):
             return None
-        if any("reason" in record for record in self.page_timers):
-            return None
-        schema = {
-            "questions": {
-                name: {"human_verification": "turnstile"}
-                for row in self.questions
-                if row["qid"] in protected
-                for name in row["edsl_names"]
-            }
-        }
 
         if self.page_timers:
             schema["survey"] = {
@@ -138,14 +159,20 @@ def _load(source, encoding):
 
 
 def import_qsf(
-    source, encoding="utf-8", *, survey_class=Survey, allocation_scope=None
+    source,
+    encoding="utf-8",
+    *,
+    survey_class=Survey,
+    allocation_scope=None,
+    include_archived_questions=False,
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
     ``allocation_scope`` opts into shared-state balanced one-of-N blocks using
     stable ``agent.respondent_id`` traits. Counts start at zero and advance on
     allocation, not confirmed presentation or completion. Reuse the saved
-    survey identity and backend when resuming.
+    survey identity and backend when resuming. Set ``include_archived_questions``
+    to collect native definitions outside the source flow in a separate bank.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -153,9 +180,10 @@ def import_qsf(
         raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
     parsed = QSFParser(data).parse()
-    return _Compiler(parsed, data, allocation_scope=allocation_scope).build(
-        survey_class
-    )
+    result = _Compiler(parsed, data, allocation_scope=allocation_scope).build(survey_class)
+    if include_archived_questions:
+        result.archived_questions = _Compiler(parsed, data).archived_bank(survey_class)
+    return result
 
 
 class _Compiler:
@@ -307,6 +335,64 @@ class _Compiler:
             page_timers=timers,
             scenario_list=self.scenario_list,
             scenario_list_method="balanced" if self.scenario_list is not None else None,
+        )
+
+    def archived_bank(self, survey_class):
+        # Use the source flow itself: an unresolved active block still belongs to
+        # the live instrument even when its native conversion failed.
+        active_blocks = set()
+        pending = [self.source.flow.raw]
+        while pending:
+            node = pending.pop()
+            if node.get("Type") in {"Standard", "Block"}:
+                active_blocks.add(node.get("ID"))
+            pending.extend(node.get("Flow") or [])
+
+        active_questions = set()
+        locations = defaultdict(list)
+        for block in self.source.blocks:
+            for element in block.elements:
+                if element.kind != "question":
+                    continue
+                if block.id in active_blocks:
+                    active_questions.add(element.question_id)
+                else:
+                    locations[element.question_id].append(
+                        {
+                            "block_id": block.id,
+                            "scope": (
+                                "trash" if block.type == "trash" else "unused block"
+                            ),
+                        }
+                    )
+
+        for qid, question in self.questions.items():
+            if qid in active_questions:
+                continue
+            raw = self.raw[qid]
+            kind = raw.get("QuestionType")
+            if kind == "Timing":
+                self.report(
+                    qid, kind, "Archived human control requires a page placement"
+                )
+                items = []
+            else:
+                items = self.question(question, raw)
+            self.items.extend(items)
+            self.crosswalk.append(
+                {
+                    "qid": qid,
+                    "export_tag": question.export_tag,
+                    "source_type": kind,
+                    "locations": locations.get(
+                        qid, [{"scope": "unplaced", "block_id": None}]
+                    ),
+                    "edsl_names": [item.question_name for item in items],
+                }
+            )
+        bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions)
+        return QSFArchivedQuestions(
+            bank, self.crosswalk, self.diagnostics, self.rankings, self.checkboxes
         )
 
     def install_randomization(self, survey):

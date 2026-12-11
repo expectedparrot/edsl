@@ -400,3 +400,97 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
     root["Flow"] = [draw, branch]
     children[0]["EmbeddedData"][0]["Value"] = "${q://QID1/ChoiceGroup/SelectedChoices}"
     assert import_qsf(data).scenario_list is None
+
+
+def test_archive_keeps_unused_questions_out_of_the_live_survey(tmp_path):
+    data = instrument(groups=(("active",), ("old", "removed"), ("legacy",)))
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    flow = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow["Flow"] = [flow["Flow"][0]]
+    blocks[2]["Type"] = "Trash"
+    blocks[2]["BlockElements"].append({"Type": "Question", "QuestionID": "QIDactive"})
+    blocks[1]["BlockElements"].pop()
+    removed = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e.get("PrimaryAttribute") == "QIDremoved"
+    )
+    removed["QuestionType"] = "Captcha"
+
+    ordinary = import_qsf(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert ordinary.archived_questions is None
+    assert report.survey.to_dict() == ordinary.survey.to_dict()
+    assert report.diagnostics == ordinary.diagnostics
+    assert report.humanize_schema == ordinary.humanize_schema
+    assert report.survey.question_names == ["active"]
+    bank = report.archived_questions
+    assert bank.survey.question_names == ["old", "legacy"]
+    rows = {r["qid"]: r for r in bank.questions}
+    assert rows["QIDold"]["locations"] == [
+        {"scope": "unused block", "block_id": "BL_1"}
+    ]
+    assert rows["QIDlegacy"]["locations"] == [{"scope": "trash", "block_id": "BL_2"}]
+    assert rows["QIDremoved"]["locations"] == [{"scope": "unplaced", "block_id": None}]
+    assert rows["QIDremoved"]["edsl_names"] == []
+    assert bank.humanize_schema is None
+    assert any(d.source_id == "QIDremoved" for d in bank.diagnostics)
+    path = tmp_path / "archive.ep"
+    bank.survey.save(str(path), sync_coop=False)
+    assert (
+        Survey.git.load(str(path), sync_coop=False).to_dict() == bank.survey.to_dict()
+    )
+    source, target = tmp_path / "archive.qsf", tmp_path / "live.json"
+    source.write_text(json.dumps(data))
+    command = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source),
+            "-o",
+            str(target),
+            "--include-archived-questions",
+        ],
+    )
+    assert command.exit_code == 0, command.output
+    saved = json.loads((tmp_path / "live.json.qsf-report.json").read_text())
+    assert saved["archived_questions"]["questions"] == bank.questions
+    assert (
+        Survey.from_dict(saved["archived_questions"]["survey"]).to_dict()
+        == bank.survey.to_dict()
+    )
+
+
+def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
+    data = instrument(groups=(("live_verify",), ("old_verify",)))
+    for element in data["SurveyElements"][:2]:
+        element["Payload"].update(QuestionType="Captcha", Selector="V2")
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop()
+    source = tmp_path / "verification.qsf"
+    source.write_text(json.dumps(data))
+    output = tmp_path / "live.ep"
+    command = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source),
+            "-o",
+            str(output),
+            "--include-archived-questions",
+        ],
+    )
+    # The ordinary CLI guard still requires publication with Humanize.
+    assert command.exit_code != 0 and not output.exists()
+    saved = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
+    for document, name in [
+        (saved, "live_verify"),
+        (saved["archived_questions"], "old_verify"),
+    ]:
+        assert document["humanize_schema"] == {
+            "questions": {name: {"human_verification": "turnstile"}}
+        }
+        restored = Survey.from_dict(document["survey"])
+        assert restored.question_names == [name]
+        assert restored[name].question_type == "survey_message"
