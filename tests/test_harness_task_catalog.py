@@ -12,6 +12,9 @@ import pytest
 
 TRIALS = Path(__file__).resolve().parents[1] / "harnesses" / "trials"
 EXAMPLES = {
+    "export-handoff": [["results", "export", "feedback.ep", "--field", "scenario.case_id", "ticket",
+                        "--column", "agent.region", "--column", "answer.comment", "--header", "answer.comment", "reply",
+                        "-o", "handoff.csv"]],
     "message-study": [
         ["agents", "create", "--from-csv", "roster.csv", "--name-field", "respondent_id", "-o", "people.ep"],
         ["scenarios", "create", "--from-csv", "messages.csv", "-o", "notices.ep"],

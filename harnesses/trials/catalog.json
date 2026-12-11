@@ -21,6 +21,10 @@
     ],
     "prompt": "Export every response in feedback.ep to feedback.csv. Include only scenario.case_id and answer.comment, with those exact headers in that order. Preserve the supplied results and the values, including punctuation."
   },
+  "export-handoff": {
+    "goal": "Export an ordered CSV with partner-specified headers",
+    "prompt": "Please send me a local handoff.csv from feedback.ep. Include every response and only three columns, in this order: the case ID as ticket, the respondent’s region as agent.region, and the comment as reply. Keep leading zeros and punctuation, and leave feedback.ep intact."
+  },
   "build": {
     "goal": "Combine survey inputs into a job",
     "signals": [

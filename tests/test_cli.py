@@ -7716,7 +7716,8 @@ class TestResults:
         dest = tmp_path / "partner.ndjson"
         dest.write_text("previous")
         args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
-        for extra in (["--column", "agent.age"], ["--header", "answer.q0", "answer"],
+        for extra in (["--column", "agent.age", "--header", "agent.age", "reply"],
+                      ["--header", "answer.q0", "answer"],
                       ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
             run = CliRunner().invoke(cli_module.app, args + extra)
             assert run.exit_code == 2, run.output

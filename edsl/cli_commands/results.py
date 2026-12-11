@@ -57,6 +57,15 @@ def _titles_from_values(values, field):
     return titles
 
 
+class _ExportFieldOption(click.Option):
+    """Append a (column, label) pair to the same ordered selections as --column."""
+
+    def type_cast_value(self, ctx, value):
+        # Click already parsed the pairs. The shared destination also contains
+        # plain --column strings, so casting every entry as a pair would fail.
+        return value
+
+
 def _export_labels(columns, headers):
     """Map selected source columns to the requested output names."""
     labels = {}
@@ -557,23 +566,25 @@ def register(results_group: click.Group) -> None:
 
     @results_group.command("export", short_help="Export interviews or long answer rows to CSV, Excel (--sheet-by), JSON or JSON Lines.")
     @_results_input()
-    @click.option("--column", multiple=True, help="Column to include. Repeat in the desired output order.")
+    @click.option("--column", "selections", multiple=True, type=click.UNPROCESSED, metavar="COLUMN",
+                  help="Include a column with its saved name. Mix with --field in the desired order.")
     @click.option("--long", "long_rows", is_flag=True, help="Write one row per saved question answer. Select question_name, question_type, answer and exact interview fields.")
     @click.option("--question-type", "types", multiple=True, help="With --long, include this type of question. Repeat for several types.")
     @click.option("--answered-only", is_flag=True, help="With --long, omit null and blank text. Preserve all other answers verbatim.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", type=click.IntRange(min=0), help="Maximum rows to export after filtering, in input order.")
     @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx"]), help="Defaults to the output extension for .csv, .json, .jsonl, .ndjson and .xlsx, or CSV otherwise.")
-    @click.option("--field", "named_fields", multiple=True, nargs=2, metavar="COLUMN NAME",
-                  help="Select and rename one field. Repeat for every field to include in the export.")
+    @click.option("--field", "selections", cls=_ExportFieldOption, expose_value=False,
+                  multiple=True, nargs=2, metavar="COLUMN NAME",
+                  help="Include a column under the given output name. Repeat for each renamed column.")
     @click.option("--header", "headers", multiple=True, nargs=2, metavar="COLUMN LABEL",
-                  help="Rename a selected output field. Repeat --column to choose which fields are shared.")
+                  help="Rename an already selected column. Takes both its source name and its output label.")
     @click.option("--count-by", metavar="HEADER", help="Count the CSV rows for each value of an output header (top 20 in receipt).")
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
     @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
     @click.option("--ref", help="Export a saved revision of a local Results .ep file. Find its commit with ep log.")
-    def results_export(file_path, column, long_rows, types, answered_only, filter_expr, limit, export_format, named_fields, headers, sheet_name, sheet_by, output_path, ref, count_by):
+    def results_export(file_path, selections, long_rows, types, answered_only, filter_expr, limit, export_format, headers, sheet_name, sheet_by, output_path, ref, count_by):
         """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
 
         For one row per checkbox selection, rank or matrix entry, use
@@ -582,6 +593,7 @@ def register(results_group: click.Group) -> None:
 
         \b
         Examples:
+          ep results export visits.ep -o visits.csv --field scenario.store Location --column answer.score --field agent.shift Shift
           ep results export results.ep --field scenario.site site --count-by site -o sites.csv
           ep results export results.ep --output results.csv
           ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv
@@ -594,15 +606,16 @@ def register(results_group: click.Group) -> None:
             if (types or answered_only) and not long_rows:
                 error("USAGE_ERROR", "--question-type and --answered-only apply to --long exports.",
                       suggestion="Add --long to export individual question answers.", exit_code=EXIT_USAGE)
-            if named_fields:
-                if column or headers:
-                    error("USAGE_ERROR", "--field already selects and renames columns.",
-                          "Repeat --field COLUMN NAME or use --column with optional --header.", exit_code=EXIT_USAGE)
-                column, names = zip(*named_fields)
-                if len(set(names)) != len(names):
-                    error("USAGE_ERROR", "Output field names must be unique.",
-                          "Give each --field a distinct output name.", exit_code=EXIT_USAGE)
-                headers = named_fields
+            column = []
+            named_fields = []
+            for selection in selections:
+                if isinstance(selection, tuple):
+                    source, label = selection
+                    column.append(source)
+                    named_fields.append((source, label))
+                else:
+                    column.append(selection)
+            headers = (*named_fields, *headers)
             path = Path(output_path)
             if path.resolve().is_relative_to(Path(file_path).resolve()):
                 error("USAGE_ERROR", "The output must be separate from the input Results.",
@@ -632,6 +645,11 @@ def register(results_group: click.Group) -> None:
                 if limit is not None:
                     dataset = dataset.head(limit)
             labels = _export_labels(dataset.keys(), headers)
+            fields = list(dict.fromkeys(dataset.keys()))
+            names = [labels.get(field, field) for field in fields]
+            if len(set(names)) != len(names):
+                error("USAGE_ERROR", "Two selected fields have the same output name.",
+                      "Give each field a unique output label.", exit_code=EXIT_USAGE)
             path.parent.mkdir(parents=True, exist_ok=True)
             if export_format == "xlsx":
                 from edsl.dataset.file_exports import ExcelExport
@@ -656,11 +674,6 @@ def register(results_group: click.Group) -> None:
                 with private_output(path) as temporary:
                     temporary.write_bytes(workbook)
             else:
-                fields = list(dict.fromkeys(dataset.keys()))
-                names = [labels.get(field, field) for field in fields]
-                if len(set(names)) != len(names):
-                    error("USAGE_ERROR", "Two selected fields have the same output name.",
-                          "Give each field a unique --header label.", exit_code=EXIT_USAGE)
                 values = ([row[field] for field in fields] for row in dataset.iter_dicts(remove_prefix=False))
                 if export_format == "csv":
                     csv_receipt = write_csv(path, names, values, count_by)
