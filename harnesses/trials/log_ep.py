@@ -14,12 +14,25 @@ import time
 import uuid
 
 
+def has_credential_argument(args):
+    profile_write = args[:2] in (["profiles", "create"], ["profiles", "update"])
+    for arg in args:
+        if arg.partition("=")[0] in {"--api-key", "--api_key", "--token", "--password", "--secret"}:
+            return True
+        if profile_write:
+            # Click accepts repeated --set, --set=..., and positional lists of assignments.
+            for setting in arg.removeprefix("--set=").split(","):
+                key, equals, _ = setting.partition("=")
+                key = key.strip().upper()
+                if equals and any(marker in key for marker in ("API_KEY", "TOKEN", "SECRET", "PASSWORD")):
+                    return True
+    return False
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     # These trials use existing authentication; don't persist credential inputs.
-    if any(arg.split("=", 1)[0] in {
-        "--api-key", "--api_key", "--token", "--password", "--secret"
-    } for arg in args):
+    if has_credential_argument(args):
         print("Credential arguments cannot be recorded by the trial logger.", file=sys.stderr)
         return 2
     call_id = uuid.uuid4().hex[:12]

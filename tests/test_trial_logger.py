@@ -32,11 +32,25 @@ def test_preserves_outputs_and_classifies(monkeypatch, tmp_path, capfdbinary, ar
     assert (tmp_path / record["stdout_file"]).read_bytes() == stdout
 
 
-def test_rejects_credential_arguments_without_persisting(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("args", [
+    ["auth", "login", "--api_key=sample-secret"],
+    ["profiles", "create", "trial", "--set", "EXPECTED_PARROT_API_KEY=sample-secret"],
+    ["profiles", "update", "trial", "--set=EXPECTED_PARROT_AUTH_TOKEN=sample-secret"],
+    ["profiles", "create", "trial", "--set", "EXPECTED_PARROT_URL=example", "--set", "EXPECTED_PARROT_PASSWORD=sample-secret"],
+    ["profiles", "update", "trial", "EXPECTED_PARROT_URL=example, EXPECTED_PARROT_CLIENT_SECRET=sample-secret"],
+])
+def test_rejects_credential_arguments_without_persisting(monkeypatch, tmp_path, capsys, args):
     monkeypatch.chdir(tmp_path)
-    assert logger.main(["auth", "login", "--api_key=sample-secret"]) == 2
+    monkeypatch.setattr(logger.subprocess, "run", lambda *a, **kw: pytest.fail("ep was invoked"))
+    assert logger.main(args) == 2
     assert list(tmp_path.iterdir()) == []
     assert "sample-secret" not in capsys.readouterr().err
+
+
+def test_profile_logger_accepts_nonsecret_values_and_environment_references():
+    args = ["profiles", "update", "trial", "--api-key-env", "EXPECTED_PARROT_API_KEY",
+            "--set=EXPECTED_PARROT_URL=https://example.org?token=label"]
+    assert not logger.has_credential_argument(args)
 
 
 def test_trial_summary_counts_starts_before_successful_work(tmp_path):
