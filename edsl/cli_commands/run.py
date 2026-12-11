@@ -6,6 +6,7 @@ import json
 import sys
 from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
 from typing import Optional
 
 import click
@@ -13,6 +14,7 @@ import click
 from edsl.cli_commands.jobs import _wait_for_remote_job
 from edsl.cli_shared import (
     EXIT_ERROR,
+    EXIT_NOT_FOUND,
     EXIT_USAGE,
     EXIT_VALIDATION,
     error,
@@ -22,6 +24,24 @@ from edsl.cli_shared import (
     raw_output_written,
     save_results,
 )
+
+
+def _load_run_list(target, list_class):
+    path = Path(target)
+    if path.suffix.lower() != ".csv" or path.is_dir() or "://" in target:
+        return load_any_object(target, expected_object_type=list_class.__name__)
+    if not path.is_file():
+        error("FILE_NOT_FOUND", f"CSV file not found: {target}", exit_code=EXIT_NOT_FOUND)
+
+    from .csv_inspection import CSVRecordError, report_csv_error
+
+    try:
+        items = list_class.from_source("csv", target, validate_rows=True)
+    except CSVRecordError as exc:
+        report_csv_error(exc, target)
+    if not items:
+        error("INVALID_CSV", f"No data rows in {target}.", exit_code=EXIT_VALIDATION)
+    return items
 
 
 def register(app: click.Group) -> None:
@@ -35,8 +55,8 @@ def register(app: click.Group) -> None:
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON.")
     @click.option("--question", "-q", default=None, help="Question text.")
     @click.option("--agents", "--agent-list", "--agent_list", "--personas", "--persona-list", "--persona_list",
-                  "agent_list", help="Use a saved AgentList or PersonaList (.ep or JSON).")
-    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Replace scenarios with a saved ScenarioList (.ep or JSON).")
+                  "agent_list", help="Use a saved AgentList (.ep or JSON) or a CSV with one respondent per row. CSV columns become traits.")
+    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Use a saved ScenarioList (.ep or JSON) or a CSV with one scenario per row.")
     @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
     @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")
     @click.option("--service", default=None, help="Inference service for --model.")
@@ -79,9 +99,7 @@ def register(app: click.Group) -> None:
         Examples:
           ep run --question "What is 2+2?" --model gpt-4o --output results.ep
           ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
-          ep agents create --from-csv people.csv --output agents.ep
-          ep scenarios create --from-csv items.csv --output scenarios.ep
-          ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents agents.ep --scenarios scenarios.ep --models readers.ep --local -o ratings.ep
+          ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents people.csv --scenarios items.csv --models readers.ep --local -o ratings.ep
           ep run study.ep --models readers.ep --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
@@ -163,18 +181,14 @@ def register(app: click.Group) -> None:
         # dependencies, filters, and assignment metadata survive the override.
         try:
             if agent_list:
-                agents_obj = load_any_object(
-                    agent_list, expected_object_type="AgentList"
-                )
+                agents_obj = _load_run_list(agent_list, AgentListClass)
                 if not isinstance(agents_obj, AgentListClass):
                     raise TypeError(
                         f"--agent_list requires AgentList, got {type(agents_obj).__name__}"
                     )
                 job.agents = agents_obj
             if scenario_list:
-                scenarios_obj = load_any_object(
-                    scenario_list, expected_object_type="ScenarioList"
-                )
+                scenarios_obj = _load_run_list(scenario_list, ScenarioListClass)
                 if not isinstance(scenarios_obj, ScenarioListClass):
                     raise TypeError(
                         "--scenario_list requires ScenarioList, "
