@@ -721,3 +721,15 @@ def test_survey_rename_applies_cycle_once():
     survey = Survey.example()
     assert survey.rename({"q0":"q1", "q1":"q2", "q2":"q0"}).question_names == ["q1", "q2", "q0"]
     assert survey.rename({"q0":"q0"}).to_dict() == survey.to_dict()
+
+
+def test_pre_question_skip_warns_only_for_its_own_answer(tmp_path):
+    path = tmp_path / "form.ep"
+    Survey([QuestionFreeText(question_name=name, question_text=name)
+            for name in ("gate", "detail")]).git.save(path, sync_coop=False)
+    args = ("surveys", "add-skip-rule", path, "--question", "detail", "--expression")
+    assert invoke(*args, "{{ gate.answer }} == 'closed'")["warnings"] == []
+    result = invoke(*args, "{{ detail.answer }} == 'closed'")
+    assert [w["code"] for w in result["warnings"]] == ["SKIP_USES_CURRENT_ANSWER"]
+    assert "add-stop-rule" in result["warnings"][0]["suggestion"]
+    assert result["data"]["rules"][-1]["before_rule"] is True

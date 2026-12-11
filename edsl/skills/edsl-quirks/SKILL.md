@@ -4,16 +4,6 @@ description: Diagnose EDSL compatibility failures and known API edge cases using
 tags: [edsl, compatibility]
 ---
 
-# Diagnose an EDSL compatibility issue
+# EDSL compatibility
 
-Use this skill when an EDSL command or script fails, or when implementing an advanced feature known to be fragile. Start from the exact error or feature and search the local reference:
-
-```bash
-rg -n "<error-fragment|feature-name>" references/full-reference.md
-```
-
-Apply the smallest fix supported by the installed EDSL version. Prefer documented CLI and API behavior over assumptions. This bundle describes EDSL behavior; workflow policy and research-method choices are outside its scope.
-
-See [the compatibility reference](references/full-reference.md). Related EDSL guidance: `edsl:edsl-surveys`.
-
-To extract one Results column, use `ep results values results.ep --column answer.rating`. Check `resolved_column` when using a short name. For several columns, use `ep results select --file results.ep --column answer.rating --column scenario.visit` to keep values aligned in each returned row.
+Search the [version-matched compatibility reference](references/full-reference.md) by error fragment or feature. For one Results column use `ep results values results.ep --column answer.rating` and check `resolved_column`. For aligned values across columns use `ep results select --file results.ep` with repeated `--column`.

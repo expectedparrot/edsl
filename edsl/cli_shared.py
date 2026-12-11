@@ -374,6 +374,25 @@ def load_any_object(
     return Coop().pull(identifier, expected_object_type=expected_object_type)
 
 
+def load_list_input(target, list_class, *, preview=False, require_csv_rows=False):
+    """Read a list using its native CSV importer or the serialized object loader."""
+    path = Path(target)
+    if path.suffix.lower() != ".csv" or path.is_dir() or "://" in target:
+        return load_any_object(target, expected_object_type=list_class.__name__, preview=preview)
+    if not path.is_file():
+        error("FILE_NOT_FOUND", f"CSV file not found: {target}", exit_code=EXIT_NOT_FOUND)
+
+    from .cli_commands.csv_inspection import CSVRecordError, report_csv_error
+
+    try:
+        items = list_class.from_source("csv", target, validate_rows=True)
+    except CSVRecordError as exc:
+        report_csv_error(exc, target)
+    if require_csv_rows and not items:
+        error("INVALID_CSV", f"No data rows in {target}.", exit_code=EXIT_VALIDATION)
+    return items
+
+
 def load_openable_json(path: Path, *, preview: bool = False):
     data = read_serialized_object(path)
     class_name = data.get("edsl_class_name", "")

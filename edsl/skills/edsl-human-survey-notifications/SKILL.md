@@ -4,12 +4,12 @@ description: Check invitation rosters and delivery maps, send or schedule human 
 tags: [edsl, reference]
 ---
 
-# EDSL human survey notifications
+# Invitation readiness and delivery
 
-EDSL exposes notification functionality for deployed human surveys, including immediate deliveries, scheduled deliveries, event callbacks, respondent filters, templates, and delivery status. Use `ep humanize deliveries`, `schedules`, and `callbacks` commands or the corresponding EDSL notification APIs. Run `ep humanize --help` to discover installed options.
+```bash
+ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email --output issues.csv
+```
 
-Before handing off invitations, run `ep humanize check-contacts jobs.ep --delivery-map delivery.json --output contact-issues.csv`. This local check reads every respondent’s mapped trait. Add `--unique-email` when each respondent needs a separate inbox. A failed readiness check exits 5 and still writes the report. Read the counts in `error.details[0]`. The same command works on a saved AgentList.
+Works on Jobs and AgentLists. Exit 5 still writes the report and returns counts in `error.details[0]`. Use `--summary-only` for one aggregate row. `shared_groups` counts inboxes, `shared_respondents` counts people, and malformed addresses count as `invalid` before duplicate matching. This checks format and mapping only.
 
-For a handoff that calls for totals, add `--summary-only`. With `--output readiness.csv`, it writes one aggregate row even when the roster fails. Use `shared_groups` for inboxes and `shared_respondents` for people. Malformed text counts under `invalid` before duplicate matching. This offline format check does not establish mailbox ownership or reachability.
-
-See the [detailed notification guide](references/detailed-guide.md) for configuration and status fields. This skill describes EDSL integration mechanics; recruitment design and messaging strategy are EP Agent research workflows.
+Use `ep humanize deliveries` for immediate invitations, `schedules` for recurring or one-time sends, and `callbacks` for survey events. [Filters, templates and delivery status](references/detailed-guide.md)

@@ -45,6 +45,48 @@ def test_keyed_matches_keep_roster_and_schedule_scenario_then_model(tmp_path):
         assert path.read_bytes() == original
 
 
+def test_run_checks_final_plan_before_local_or_remote_execution(tmp_path, monkeypatch):
+    from edsl import Results
+
+    monkeypatch.setenv("EDSL_DATABASE_PATH", f"sqlite:///{tmp_path / 'cache.db'}")
+    roster = [Agent(traits={"desk": str(i)}) for i in range(6)]
+    rows = [{"owner": str(i)} for i in reversed(range(6))]
+    args = save_inputs(tmp_path, roster, rows, [Model("test", canned_response="ok")])
+    study = str(tmp_path / "study.ep")
+    dest = tmp_path / "results.ep"
+    runner = CliRunner()
+    source = ["run", "--survey", str(tmp_path / "survey.ep"), "--agents", str(tmp_path / "agents.ep"),
+              "--scenarios", str(tmp_path / "scenarios.ep"), "--models", str(tmp_path / "models.ep")]
+    with monkeypatch.context() as mp:
+        mp.setattr(Jobs, "run", lambda *a, **kw: pytest.fail("count mismatch reached execution"))
+        for flags in (["--local", "-o", str(dest)], ["--background"]):
+            result = runner.invoke(app, source + flags + ["--expect-interviews", "6"])
+            assert result.exit_code == 5, result.output
+            issue = json.loads(result.output)["error"]
+            assert issue["code"] == "INTERVIEW_COUNT_MISMATCH"
+            assert issue["details"][0]["interviews_per_iteration"] == 36
+            assert "ep jobs build" in issue["suggestion"] and "--match-agents-scenarios" in issue["suggestion"]
+            assert not dest.exists()
+
+    built = runner.invoke(app, args + ["--match-agents-scenarios", "desk", "owner"])
+    assert built.exit_code == 0, built.output
+    result = runner.invoke(app, ["run", study, "--expect-interviews", "6", "--n", "2", "--local", "-o", str(dest)])
+    assert result.exit_code == 0, result.output
+    saved = Results.git.load(dest, sync_coop=False)
+    assert sorted((r.agent.traits["desk"], r.scenario["owner"]) for r in saved) == [
+        (str(i), str(i)) for i in range(6) for _ in range(2)]
+
+
+def test_run_counts_filtered_assignments(tmp_path):
+    job = Jobs.example().include_when("{{ agent._index == 0 }}")
+    job.git.save(tmp_path / "filtered.ep", sync_coop=False)
+    result = CliRunner().invoke(app, ["run", str(tmp_path / "filtered.ep"), "--background", "--expect-interviews", "99"])
+    assert result.exit_code == 5, result.output
+    plan, = json.loads(result.output)["error"]["details"]
+    assert plan["assignment_mode"] == "filtered"
+    assert plan["interviews_per_iteration"] == len(job) > 0
+
+
 def test_unmatched_and_ambiguous_keys_report_all_affected_rows_before_write(tmp_path):
     roster = [Agent(name=n, traits={"desk": v}) for n, v in [("R", "007"), ("M", "007"), ("Q", 42)]]
     cases = [{"id": f"X{i}", "owner": v} for i,v in enumerate(["007", "42", "007", True, [], None])]

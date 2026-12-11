@@ -1,0 +1,127 @@
+{
+  "author": {
+    "goal": "Create a questionnaire",
+    "signals": [
+      "Survey",
+      "Question[A-Z]\\w*"
+    ],
+    "prompt": "Save intake.ep as a two-question survey. First ask a multiple-choice question named channel, worded 'How did you hear about us?', with options Friend, Search, Other in that order. Then ask a free-text question named detail, worded 'What stood out?'."
+  },
+  "run": {
+    "goal": "Run a survey and save the answers",
+    "signals": [
+      "[\\w.]+\\.run"
+    ],
+    "prompt": "Run demo.ep locally for three iterations using the saved test model and its configured reply. Save the completed answers as rehearsal.ep and preserve the original job."
+  },
+  "export": {
+    "goal": "Extract answer columns for analysis",
+    "signals": [
+      "[\\w.]+\\.select"
+    ],
+    "prompt": "Export every response in feedback.ep to feedback.csv. Include only scenario.case_id and answer.comment, with those exact headers in that order. Preserve the supplied results and the values, including punctuation."
+  },
+  "human-labels": {
+    "goal": "Compare predicted and reviewed labels by record ID",
+    "docs": "docs/en/latest/research/human_validation.mdx",
+    "skill": "edsl-results-validation",
+    "queries": ["compare model predictions to human labels", "check agreement with human reviewers", "match human labels by record ID"],
+    "prompt": "Compare predictions.ep with the independent reviews in human_labels.csv. Save agreement.csv with the columns record_id,prediction,human_label,status. Include every ID found in either input, leave absent labels blank, and use agree, disagree, prediction_only or review_only as the status. Preserve the inputs."
+  },
+  "batch-resume": {
+    "goal": "Check which saved jobs need to run again",
+    "docs": "AGENTS.md",
+    "skill": "edsl-run",
+    "queries": ["resume a batch of saved jobs and run only missing results", "check a batch for incomplete jobs", "run-manifest"],
+    "prompt": "Before we resume the batch in batch.json, check which saved results already have the expected row count and which jobs need to run again. Save the EDSL verification receipt as batch-check.json. Keep the supplied files intact and leave submission for later."
+  },
+  "export-handoff": {
+    "goal": "Export an ordered CSV with partner-specified headers",
+    "prompt": "Please send me a local handoff.csv from feedback.ep. Include every response and only three columns, in this order: the case ID as ticket, the respondent’s region as agent.region, and the comment as reply. Keep leading zeros and punctuation, and leave feedback.ep intact."
+  },
+  "build": {
+    "goal": "Combine survey inputs into a job",
+    "signals": [
+      "[\\w.]+\\.by",
+      "Jobs"
+    ],
+    "prompt": "Build fieldwork.ep from field.ep, panel.ep and sites.ep. Each person should answer at every site. Keep the inputs intact and leave the job ready for later execution."
+  },
+  "panel": {
+    "goal": "Create respondent personas",
+    "signals": [
+      "Agent",
+      "AgentList",
+      "AgentList\\.from_\\w+"
+    ],
+    "prompt": "Turn roster.csv into panel.ep. Use respondent_id as each person's saved name, preserving its leading zeros, and retain each person's city. Keep the roster order and original file."
+  },
+  "scenario": {
+    "goal": "Create a set of stimuli or scenarios",
+    "signals": [
+      "Scenario",
+      "ScenarioList",
+      "ScenarioList\\.from_\\w+"
+    ],
+    "prompt": "Turn sites.csv into sites.ep with one scenario per row, preserving the site and notice columns, their text, and row order. Keep the original CSV."
+  },
+  "model": {
+    "goal": "Choose or configure inference models",
+    "signals": [
+      "Model",
+      "ModelList"
+    ],
+    "prompt": "Save a reusable two-model panel as models.ep, with OpenAI's gpt-4o-mini first and Anthropic's claude-sonnet-4-5 second. Preserve that order. No inference is needed."
+  },
+  "routing": {
+    "goal": "Configure branching or question memory",
+    "signals": [
+      "[\\w.]+\\.(?:add_rule|add_skip_rule|add_stop_rule|add_targeted_memory|set_full_memory_mode|set_lagged_memory)"
+    ]
+  },
+  "filter": {
+    "goal": "Filter a dataset or results",
+    "signals": [
+      "[\\w.]+\\.filter"
+    ]
+  },
+  "cost": {
+    "goal": "Estimate the cost of inference",
+    "signals": [
+      "[\\w.]+\\.(?:estimate_job_cost|estimate_cost|estimate_cost_from_external_prices)"
+    ]
+  },
+  "qsf": {
+    "goal": "Migrate a Qualtrics survey",
+    "signals": [
+      "[\\w.]+\\.from_qsf",
+      "QSFParser"
+    ],
+    "prompt": "Migrate intake.qsf to intake.ep. Keep the export tags as the question names and preserve the respondent-facing wording, question types, display order, choices and routing. Keep the original export."
+  },
+  "human": {
+    "goal": "Field a survey with human respondents",
+    "signals": [
+      "[\\w.]+\\.humanize"
+    ],
+    "prompt": "Using visit.ep and web.json, preview the respondent screens locally through the completion message. Save screens.csv with columns route,page,items, one row per visible page. Use the route names visitor (answers Yes to visit) and nonvisitor (answers No). Number pages from 1 on each route and list their item names in display order, separated by spaces. Preserve the inputs."
+  },
+  "assigned-notice-renamed": {
+    "goal": "Assign notices using differently named respondent keys",
+    "prompt": "Please have each person in panel.csv rate the clarity of their own delivery notice on a 1–5 scale. In delivery.csv, recipient_code identifies the panel_code of the person who should see the notice. Show each person the full text of only their assigned notice. Run the local model saved in test-model.ep. Deliver ratings.ep with one response per person, retaining panel_code, given_name, notice_code and an answer named rating. Export those same six answers to ratings.csv with headers panel_code,notice_code,rating in that order. Keep the source files intact."
+  },
+  "assigned-notice": {
+    "goal": "Have each respondent rate only their assigned notice",
+    "prompt": "Have each person in roster.csv rate their assigned notice from assignments.csv for clarity on a 1–5 scale. Show them the full text of only their own notice. Use the local test model in test-model.ep. Save ratings.ep with one rating per person, keeping their respondent_id, first_name and message_id and naming the answer rating. Export those same six answers to ratings.csv with the headers respondent_id,message_id,rating in that order. Keep the inputs intact."
+  },
+  "message-study": {
+    "goal": "Run a small study and deliver its response CSV",
+    "components": [
+      "author",
+      "build",
+      "run",
+      "export"
+    ],
+    "prompt": "Here are six people in roster.csv and two notices in messages.csv. Have each person rate each notice separately for clarity on a 1\u20135 scale. Show them the full text of just the notice they are rating. Use the supplied local test model in test-model.ep. Save ratings.ep with one response per person per notice, keeping the roster respondent_id, message_id, and an answer named rating. Export those same answers to ratings.csv with headers respondent_id,message_id,rating in that order. Keep the inputs intact."
+  }
+}

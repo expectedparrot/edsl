@@ -49,18 +49,26 @@ Exit codes:
 | `5` | Validation error |
 | `6` | Remote service error |
 
-## First Commands To Run
+## Discover Commands For The Task
 
-Start by discovering the installed CLI rather than guessing flags.
+Start with the relevant installed skill or command help. There is no universal
+startup checklist: a CSV import does not need job, model, or results discovery.
+Use `ep skills show edsl-harness --reference SKILL.md` when you need routing.
+For a known operation, load its skill directly with `--reference SKILL.md`:
 
-```bash
-ep --help
-ep info
-ep run --help
-ep jobs --help
-ep results --help
-ep schema list
-```
+| Task | Skill | Targeted help when needed |
+| --- | --- | --- |
+| Create or edit a survey | `edsl-surveys` | `ep surveys create --help` |
+| Ask a model or run a saved job | `edsl-run` | `ep run --help` |
+| Import a respondent CSV | `edsl-agent-lists` | `ep agents create --help` |
+| Create a human survey link | `edsl-human-survey` | `ep humanize create --help` |
+| Summarize or export saved answers | `edsl-results` | `ep results select --help` |
+
+Use help to resolve missing flags, schemas before constructing serialized JSON,
+and `ep schema list` when choosing an unfamiliar question type. Once the needed
+syntax is known from installed guidance, proceed to the task and verify its
+saved output. `ep --help` is the command inventory; `ep info` is for version and
+configuration diagnostics and redacts credentials.
 
 `ep info` reports version, configuration, and the active CLI entry point, Python interpreter, package directory, and source commit when available. Compare these paths when a documented command is missing.
 
@@ -71,7 +79,7 @@ version-matched skill catalog:
 
 ```bash
 ep skills search "<task topic>" --snippets
-ep skills show <skill-name>
+ep skills show <skill-name> --reference SKILL.md
 ```
 
 Parse the JSON response and inspect `status` and `warnings`. Load only skills
@@ -121,7 +129,7 @@ Top-level commands available in the CLI:
 | `unshare` | Remove user access to an object. |
 | `unzip` | Alias for `ep unpack`. |
 | `update-metadata` | Update remote metadata without object changes. |
-| `validate` | Validate questions, surveys, and jobs. |
+| `validate` | Validate questions, surveys, jobs, and saved Results. |
 | `workflow` | Define and verify evidence-backed task workflow gates. |
 
 ## Workflow Gates
@@ -166,8 +174,14 @@ Validate objects before running them.
 ```bash
 ep validate --file survey.json
 ep validate --file jobs.json
+ep validate --file results.ep
 ep validate --json '{"type":"free_text","question_text":"Say hi"}'
 ```
+
+For Results, validation checks deserialization and reports the row count and
+question names without printing answers. It does not establish that every
+expected response is present or that answers are correct; inspect the saved
+answers and use study-specific completeness checks for those questions.
 
 For a saved judgment Evaluation, `ep validate --file review.ep --type evaluation` compiles the workload locally and reports the number of result rows, provider requests, and judgments. Restrict the compiled scenario field names with repeated `--allow-scenario-field` options when testing a blinded evaluation.
 

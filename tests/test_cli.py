@@ -3233,6 +3233,21 @@ class TestCredits:
 # ---------------------------------------------------------------------------
 
 class TestRemoteObjectCommands:
+    def test_metadata_for_unpublished_package_suggests_local_inspection(self, tmp_path):
+        import shlex
+        from edsl import Survey
+
+        path = tmp_path / "survey draft.ep"
+        Survey.example().git.save(path, sync_coop=False)
+        runner = CliRunner()
+        result = runner.invoke(cli_module.app, ["metadata", str(path)])
+        assert result.exit_code == cli_module.EXIT_VALIDATION
+        failure = json.loads(result.output)["error"]
+        assert failure["code"] == "NO_COOP_INFO"
+        command = shlex.split(failure["suggestion"].removeprefix("Inspect the local package with ").removesuffix("."))
+        assert command == ["ep", "inspect", "--", str(path)]
+        assert runner.invoke(cli_module.app, command[1:]).exit_code == 0
+
     def test_profile_returns_expected_parrot_profile(self, monkeypatch):
         import edsl.coop
 
@@ -7701,7 +7716,8 @@ class TestResults:
         dest = tmp_path / "partner.ndjson"
         dest.write_text("previous")
         args = ["results", "export", results_file, "--field", "answer.q0", "reply", "-o", str(dest)]
-        for extra in (["--column", "agent.age"], ["--header", "answer.q0", "answer"],
+        for extra in (["--column", "agent.age", "--header", "agent.age", "reply"],
+                      ["--header", "answer.q0", "answer"],
                       ["--field", "agent.age", "reply"], ["--field", "answer.q0", "second"]):
             run = CliRunner().invoke(cli_module.app, args + extra)
             assert run.exit_code == 2, run.output
@@ -8777,6 +8793,8 @@ class TestRunValidation:
         assert result.exit_code == cli_module.EXIT_USAGE
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
+        assert "Omit --wait" in out["error"]["suggestion"]
+        assert "--output" in out["error"]["suggestion"]
 
     def test_run_passes_iterations_and_local_flags(self, tmp_path, monkeypatch):
         from edsl import Agent

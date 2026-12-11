@@ -244,6 +244,9 @@ class Survey(Base):
         # if a rule collection is provided, use it instead of the constructed one
         if rule_collection is not None:
             self.rule_collection = rule_collection
+        # The question list is authoritative, including for older serialized
+        # surveys whose count was not updated after adding questions.
+        self.rule_collection.num_questions = len(self.questions)
 
         self.name = name
 

@@ -10,7 +10,7 @@ from typing import Optional
 
 import click
 
-from edsl.cli_commands.jobs import _wait_for_remote_job
+from edsl.cli_commands.jobs import _wait_for_remote_job, checked_assignment_summary
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -18,6 +18,7 @@ from edsl.cli_shared import (
     error,
     jsonable,
     load_any_object,
+    load_list_input,
     output,
     raw_output_written,
     save_results,
@@ -35,27 +36,29 @@ def register(app: click.Group) -> None:
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON.")
     @click.option("--question", "-q", default=None, help="Question text.")
     @click.option("--agents", "--agent-list", "--agent_list", "--personas", "--persona-list", "--persona_list",
-                  "agent_list", help="Use a saved AgentList or PersonaList (.ep or JSON).")
-    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Replace scenarios with a saved ScenarioList (.ep or JSON).")
+                  "agent_list", help="Use a saved AgentList (.ep or JSON) or a CSV with one respondent per row. CSV columns become traits.")
+    @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Use a saved ScenarioList (.ep or JSON) or a CSV with one scenario per row.")
     @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
     @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")
     @click.option("--service", default=None, help="Inference service for --model.")
     @click.option("--base-url", default=None, help="Base URL for an OpenAI-compatible --model endpoint.")
     @click.option("--api-key-env", default=None, help="Environment variable containing the endpoint API key.")
     @click.option("--type", "-t", "qtype", default="free_text", help="Question type.")
-    @click.option("--options", default=None, help="JSON array for MC/checkbox.")
+    @click.option("--options", default=None, help="JSON array of question options, e.g. '[1,2,3,4,5]' for linear_scale.")
     @click.option("--name", default=None, help="Question name.")
     @click.option("--progress/--no_progress", default=False, help="Show progress bar on stderr.")
     @click.option("--background", is_flag=True, default=False, help="Submit remote job and return immediately.")
-    @click.option("--wait", is_flag=True, default=False, help="With --background, poll until the remote job reaches a terminal status.")
+    @click.option("--wait", is_flag=True, default=False, help="Poll a --background job. Foreground runs already wait for results.")
     @click.option("--poll_interval", default=10.0, type=float, help="Seconds between status checks with --wait.")
     @click.option("--timeout", default=None, type=float, help="Maximum seconds to wait with --wait.")
     @click.option("--task-timeout", default=None, type=click.IntRange(min=1), help="Maximum seconds for each remotely executed interview.")
     @click.option("--remote_inference_description", default=None, help="Description for the remote job.")
     @click.option("--remote_inference_results_visibility", default="private", type=click.Choice(["private", "public", "unlisted"]), help="Visibility for remote results.")
-    @click.option("--results_description", default=None, help="Description for the remote results object.")
+    @click.option("--results_description", default=None, help="Display name for the remote Results object. Defaults to 'Untitled results'.")
     @click.option("--fresh", is_flag=True, default=False, help="Ignore cache.")
     @click.option("--n", "-n", "iterations", default=1, type=int, show_default=True, help="Number of iterations per question/scenario/agent/model combination.")
+    @click.option("--expect-interviews", type=click.IntRange(min=0),
+                  help="Require this many planned interviews per iteration after component overrides, before inference.")
     @click.option("--local", is_flag=True, default=False, help="Run EDSL on this machine. Hosted models still call their providers.")
     @click.option("--allow-partial", is_flag=True, default=False, help="Save and return usable partial remote results.")
     @click.option("--max-concurrency", default=None, type=click.IntRange(min=1), help="Maximum concurrent local interviews.")
@@ -67,7 +70,7 @@ def register(app: click.Group) -> None:
             model_list, model, service, base_url, api_key_env, qtype, options, name, progress, background,
             wait, poll_interval, timeout, task_timeout, remote_inference_description,
             remote_inference_results_visibility, results_description, fresh,
-            iterations, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
+            iterations, expect_interviews, local, allow_partial, max_concurrency, api_timeout, save, output_path, input_path):
         """Run question(s) and get results.
 
         Use --models FILE to replace the saved job's panel for this run. A
@@ -79,8 +82,8 @@ def register(app: click.Group) -> None:
         Examples:
           ep run --question "What is 2+2?" --model gpt-4o --output results.ep
           ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
-          ep run --survey survey.ep --agent_list agents.ep --scenario_list scenarios.ep --model gpt-4o --output results.ep
-          ep run study.ep --models readers.ep --local --output rehearsal.ep
+          ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents people.csv --scenarios items.csv --models readers.ep --local -o ratings.ep
+          ep run study.ep --models readers.ep --expect-interviews 12 --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background
           ep run --jobs jobs.ep --background --wait --timeout 600 --output results.ep
@@ -101,6 +104,7 @@ def register(app: click.Group) -> None:
             error("USAGE_ERROR", "--service, --base-url, and --api-key-env require --model.", exit_code=EXIT_USAGE)
         if wait and not background:
             error("USAGE_ERROR", "--wait requires --background.",
+                   suggestion="Omit --wait and use --output FILE to save results when the run finishes. For a background job, use --background --wait.",
                    exit_code=EXIT_USAGE)
         if poll_interval <= 0:
             error("USAGE_ERROR", "--poll_interval must be greater than 0.",
@@ -160,18 +164,14 @@ def register(app: click.Group) -> None:
         # dependencies, filters, and assignment metadata survive the override.
         try:
             if agent_list:
-                agents_obj = load_any_object(
-                    agent_list, expected_object_type="AgentList"
-                )
+                agents_obj = load_list_input(agent_list, AgentListClass, require_csv_rows=True)
                 if not isinstance(agents_obj, AgentListClass):
                     raise TypeError(
                         f"--agent_list requires AgentList, got {type(agents_obj).__name__}"
                     )
                 job.agents = agents_obj
             if scenario_list:
-                scenarios_obj = load_any_object(
-                    scenario_list, expected_object_type="ScenarioList"
-                )
+                scenarios_obj = load_list_input(scenario_list, ScenarioListClass, require_csv_rows=True)
                 if not isinstance(scenarios_obj, ScenarioListClass):
                     raise TypeError(
                         "--scenario_list requires ScenarioList, "
@@ -219,6 +219,12 @@ def register(app: click.Group) -> None:
 
         from .jobs import scenario_field_warnings
 
+        if expect_interviews is not None:
+            try:
+                checked_assignment_summary(job, expect_interviews)
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Cannot determine the planned interview count: {exc}",
+                      exit_code=EXIT_VALIDATION)
         envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT

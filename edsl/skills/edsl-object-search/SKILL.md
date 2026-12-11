@@ -4,10 +4,12 @@ description: Search, inspect, clone, and pull shared EDSL objects through the ED
 tags: [edsl, reference]
 ---
 
-# EDSL remote object search
+# Find a shared object
 
-For the public library, use `ep objects search "research topic" --community --page 1 --page_size 50`. Omit `--community` to search objects you own or that were shared with you. Search matches descriptions. Results include a shareable `url` and, when available, an `alias_url`. Inspect metadata and object type, then use `ep clone <owner>/<alias> --path object.ep` or `ep pull object.ep` as appropriate. `ep inspect` and `ep metadata` expose local package details. Set explicit pagination and use installed CLI help for current filters.
+```bash
+ep objects search "research topic" --community --page 1 --page_size 50
+ep surveys show owner/alias
+ep clone owner/alias --path object.ep
+```
 
-Search and retrieval are EDSL CLI capabilities.
-
-Read a shared questionnaire with `ep surveys show owner/alias`. Its JSON includes question wording, answer choices, and survey rules. For a readable questionnaire, use `ep inspect owner/alias --type Survey --markdown`. Both commands can read the published object directly.
+`--community` searches public descriptions. The default scope is owned and shared objects. Results include `url` and sometimes `alias_url`. Read questionnaire wording, choices and rules directly by alias. Use `ep inspect owner/alias --type Survey --markdown` for Markdown, or `ep pull object.ep` to update a local copy.
