@@ -74,3 +74,16 @@ Each batch used the same prompt, fixtures, artifact checks, four harness/model p
 The diagnostic batch found two failed lookups of a valid question type and two failed attempts to construct a rating scale. One session failed the check that each saved prompt contained exactly its assigned notice. In the next batch, both command/error pairs disappeared. Three sessions then passed a CSV directly to `ep run`, which tried to read it as JSON. The last Codex session in that batch was still running when CSV support was added to the working tree. It imported both CSVs with separate create commands.
 
 After `ep run --agents people.csv --scenarios items.csv` gained native CSV import, none of the 12 sessions hit a JSON parsing error. All six Codex and Claude Code sessions finished without a failed call, as did two of three OpenCode sessions and one of three Pi sessions. The most frequent remaining failure was choosing and renaming columns for CSV export. One Pi session tried four commands combining `--field`, `--column` and `--header`. These counts describe one task and three repetitions per harness.
+
+### Exporting selected columns with custom headers
+
+On December 11 we tested a focused CSV handoff and repeated the end-to-end study. Commit `67de7fc2d` lets a caller interleave `--column SOURCE` and `--field SOURCE LABEL` in output order. The focused task renames two fields, keeps a third field's qualified name, and checks the reopened CSV for exact values and headers.
+
+| Batch | Correct artifacts | Correct with zero failed calls | All CLI calls | Failed CLI calls | Failed export calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Focused export before](2026-12-11-export-handoff-before.jsonl) | 12/12 | 8/12 | 73 | 6 | 0 |
+| [Focused export after](2026-12-11-export-handoff-after.jsonl) | 12/12 | 8/12 | 63 | 4 | 0 |
+| [Message study before](2026-12-10-message-study-csv-retest.jsonl) | 12/12 | 9/12 | 158 | 10 | 4 |
+| [Message study after](2026-12-11-message-study-export-retest.jsonl) | 12/12 | 9/12 | 143 | 3 | 1 |
+
+The focused trial saw zero failed export commands in either batch. A separate regression test reproduces the previously rejected mixed selection and verifies its order and labels. In the full study, the four earlier export failures came from one Pi session. The remaining export failure came from passing an extra argument to `--column`. All three Pi sessions recovered from one failed call each. The other nine sessions finished without a failed call. Each batch used the same four harness/model pairs and three repetitions per pair.
