@@ -18,3 +18,14 @@ Both snapshots share the task fingerprint for the prompts, fixture generator, ve
 In 65 tracked example notebooks, 62 contained calls to construct questions or surveys, 60 to compose jobs, 60 to run them and 59 to select columns. These families overlap. The other three executable tasks cover model choice, scenario creation and persona creation. [Task catalog](../catalog.json)
 
 In a separate sample of 30 public issues, 15 had Qualtrics migration as their primary topic, and four focused on human survey delivery. Several migration issues describe the same project. The next coverage priorities are a small QSF import with a routed follow-up and a respondent-facing preview with a verifiable completion path. A consecutive sample of real user requests would show how often these and other goals occur in practice. [Coded issue titles](../issue-sample.tsv)
+
+## Fieldwork baseline
+
+On commit `2331e3325`, four harnesses attempted the same two fieldwork tasks three times each with four workers. The QSF check reopens the migration, checks question content and display order, and follows both participation choices to the end. The Humanize check compares the local screen report for both respondent routes through the completion message.
+
+| Correct outputs / attempts | Codex | Claude Code | Pi | OpenCode |
+| --- | ---: | ---: | ---: | ---: |
+| Routed QSF migration | 3/3 | 3/3 | 0/3 | 2/3 |
+| Humanize screen rehearsal | 3/3 | 3/3 | 3/3 | 2/3 |
+
+All 24 sessions exited successfully. Five outputs failed the content checks. The recorded outcomes identify which cases failed; they do not identify which individual field or routing condition caused each mismatch. [Fieldwork trial records](2026-12-10-fieldwork.jsonl)
