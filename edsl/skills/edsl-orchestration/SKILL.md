@@ -4,47 +4,16 @@ description: Design, validate, run, and recover durable EDSL respondent workflow
 tags: [edsl, orchestration, respondent-workflows]
 ---
 
-# EDSL respondent orchestration
+# Route work between respondents
 
-Use `edsl.workflows` when a study is a durable graph of respondent work: who
-gets each step, when it becomes ready, which earlier answers it can observe,
-and how completion or retries release later work. This is the respondent
-orchestration API. For research-task evidence gates managed with `ep workflow`,
-see `edsl:edsl-workflow-gates`.
+In `edsl.workflows`, define steps and dependencies with `Workflow` and assign `human`, `llm` or `scripted` executors with an `ExecutionPlan`. Bundle the compiled workflow, state maps, participants and plan in a `WorkflowExperiment`.
 
-Start with `Workflow` to author steps and dependencies. Use conditions, quorum
-completion, derived values, and bounded repeats only when the protocol requires
-them. Route participants with an `ExecutionPlan` to `human`, `llm`, or
-`scripted` executors. Use shared state when transitions need durable common
-state across interviews; see `edsl-shared-state` for its Machine and scope
-contracts.
+For a handoff, insert `review.answer("note").template` in the next question and set `after=review`. For a branch that may skip, use `.template_or("No revision requested")` and `after_settled=`. Rehearse variable replies with `human()` and local `--responses`. Scripted executors always use embedded answers.
 
-To show a previous participant’s actual answer in another step, put the earlier
-step handle’s `review.answer("note").template` in the later question text and
-declare `after=review`. For an optional step, its answer reference supports
-`.template_or("No revision requested")`. The join can use `after_settled=`
-to proceed when a branch is skipped. A rehearsal that supplies different
-answers on each run can bind participants to `human()` and run with
-`--responses` locally. The `scripted` executor always uses its embedded answers.
+```bash
+ep orchestration check-item rehearsal/ --step decision --participant Eden --expect-text "the earlier reader’s exact note"
+```
 
-Verify the saved render for each handoff after replay. For example, run
-`ep orchestration check-item rehearsal/ --step decision --participant Eden --expect-text "the earlier reader’s exact note"`.
-Check a skipped assignment with `--expect-status skipped` and a committed
-submission with `--expect-answers '{"decision":"Accept"}'`.
+Use `--expect-status skipped` or `--expect-answers` to check the recorded outcome. Use `run` for scripted/LLM execution or replay, and `start`, `sync`, `status` for Humanize delivery. Resume with the same definition, instance ID, output directory and replay file.
 
-For portable bundles, use `WorkflowExperiment` to combine the compiled workflow,
-state maps, participants, and executor plan. Validate and inspect the serialized
-bundle before execution. Choose `ep orchestration run` for scripted/LLM runs or
-answer replay. Choose `start`/`sync`/`status` for Humanize delivery. Read
-[CLI lifecycle details](references/cli-lifecycle.md) before starting a run,
-especially when model calls or participant invitations are involved.
-
-The API and serialized format are experimental and versioned. Preserve the
-experiment definition, output directory, and instance ID when resuming. Use the
-same replay answer file on every replay-driven resume. Read
-[workflow authoring and execution](references/authoring-and-execution.md) for
-the object model and durable-run invariants.
-
-See the [worked workflow examples](references/examples.md) for a sequential
-respondent flow with a shared-state read/write. Fetch this reference with
-`ep skills show edsl-orchestration --reference references/examples.md`.
+[CLI lifecycle](references/cli-lifecycle.md) · [Authoring and durable execution](references/authoring-and-execution.md) · [Worked examples](references/examples.md). Shared machine state uses `edsl:edsl-shared-state`. Project sign-offs use `edsl:edsl-workflow-gates`.

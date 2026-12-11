@@ -4,46 +4,24 @@ description: Create and edit EDSL questionnaires, including question types, rout
 tags: [edsl, surveys]
 ---
 
-# Create or edit a survey
-
-For a simple local questionnaire, use native commands and save a `.ep` package.
-Adapt question names, wording, and options to the user's subject; EDSL is the tool.
+# Create or edit a questionnaire
 
 ```bash
 ep surveys create --question-type linear_scale --question-name rating --question-text "How was the session?" --option-json 1 --option-json 2 --option-json 3 --option-json 4 --option-json 5 --option-label '1=Very poor' --option-label '5=Excellent' --output survey.ep
-ep surveys add-question survey.ep --question-type multiple_choice --question-name format --question-text "Which format did you prefer?" --option Lecture --option Workshop
-ep surveys add-question survey.ep --question-type free_text --question-name comments --question-text "What should we change?"
+ep surveys add-question survey.ep --question-type free_text --question-name comments --question-text "What should we improve?"
 ep validate --file survey.ep
 ep surveys show survey.ep --markdown
 ```
 
-`--option-json` preserves numeric option types; `--option-label` supplies scale
-anchors. `show --markdown` returns text on success. Use `ep surveys show survey.ep`
-for JSON, including question fields and routing. Check saved wording, types,
-options, and labels against the brief. A local draft needs no authentication.
-Run or publish only when that is part of the user's request.
+`--option-json` preserves numeric types. `--option-label` anchors scale points. `show --markdown` renders the questionnaire. Plain `show` returns structured fields and routing.
 
-For a wording or options edit, inspect `ep surveys questions survey.ep`, then use
-`ep surveys update-question survey.ep NAME --question-text "..."` or repeated
-`--option` flags for the full ordered choice list. Add `--output revised.ep` to
-preserve the source. Reopen the output to verify it.
+Rename a question with `ep surveys rename-question survey.ep comments improvements --output revised.ep`.
 
-Use `ep surveys create --help` or the specific edit command's help for missing
-flags. Before constructing JSON or changing optional answer constraints, use
-`ep schema show --question-type TYPE` and inspect `constructor_parameters`.
+Edit wording with `ep surveys update-question survey.ep NAME --question-text "..." --output revised.ep`. Repeated `--option` flags supply the complete ordered choice list. For optional answer constraints, inspect `constructor_parameters` in `ep schema show --question-type TYPE`.
 
-Read additional guidance only for the requested behavior:
+- [Construction and editing](references/construction-and-editing.md) covers piping, grouping, per-question models and rehearsals. For a follow-up that explains an answer, `set-memory --target FOLLOWUP=PRIOR` includes the earlier wording and answer.
+- [Question path cases](references/question-path-cases.md) verify branching and stop rules.
+- [Qualtrics migration](references/qualtrics-migration.md) handles survey URLs and QSFs.
+- [Survey API reference](references/survey-reference.md) gives Python constructors and examples.
 
-- [Construction and editing](references/construction-and-editing.md): piping,
-  memory, per-question models, groups, answer constraints, question replacement,
-  randomization, and scripted rehearsals. For a follow-up explaining an answer,
-  `ep surveys set-memory --target FOLLOWUP=PRIOR` includes the earlier question
-  and answer.
-- [Question path cases](references/question-path-cases.md): branching and stop
-  rules. Write named cases from the brief, then check each route on the saved file.
-- [Qualtrics migration](references/qualtrics-migration.md): survey URLs and QSFs.
-- [Survey API reference](references/survey-reference.md): Python construction.
-
-For web pages, optional fields, styling, and respondent links, load
-`ep skills show edsl-human-survey --reference SKILL.md`. For model execution,
-load `ep skills show edsl-run --reference SKILL.md`.
+Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.
