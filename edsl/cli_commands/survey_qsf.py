@@ -191,6 +191,7 @@ def import_qsf_command(
         archive = report.archived_questions
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
+            "humanize_schema": archive.humanize_schema,
             "questions": archive.questions,
             "diagnostics": [asdict(item) for item in archive.diagnostics],
             "rankings": {k: asdict(v) for k, v in archive.rankings.items()},

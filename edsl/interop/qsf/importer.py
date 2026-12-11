@@ -38,6 +38,19 @@ class QSFImportWarning(UserWarning):
     """A draft survey was produced with source features that need review."""
 
 
+def _verification_schema(questions, protected):
+    if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
+        return None
+    return {
+        "questions": {
+            name: {"human_verification": "turnstile"}
+            for row in questions
+            if row["qid"] in protected
+            for name in row["edsl_names"]
+        }
+    }
+
+
 @dataclass
 class QSFArchivedQuestions:
     """Native definitions outside the live flow, with their source locations."""
@@ -47,6 +60,14 @@ class QSFArchivedQuestions:
     diagnostics: list[QSFDiagnostic]
     rankings: dict[str, RankColumns]
     checkboxes: dict[str, CheckboxChoices]
+
+    @property
+    def humanize_schema(self):
+        """Verification settings confined to the archive when fielded on its own."""
+        protected = {
+            row["qid"] for row in self.questions if row["source_type"] == "Captcha"
+        }
+        return _verification_schema(self.questions, protected)
 
 
 @dataclass
@@ -83,21 +104,9 @@ class QSFImportResult:
     @property
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
-        protected = set(self.captcha_ids)
-        if any(
-            row["qid"] in protected and not row["edsl_names"] for row in self.questions
-        ):
+        schema = _verification_schema(self.questions, set(self.captcha_ids))
+        if schema is None or any("reason" in record for record in self.page_timers):
             return None
-        if any("reason" in record for record in self.page_timers):
-            return None
-        schema = {
-            "questions": {
-                name: {"human_verification": "turnstile"}
-                for row in self.questions
-                if row["qid"] in protected
-                for name in row["edsl_names"]
-            }
-        }
 
         if self.page_timers:
             schema["survey"] = {
@@ -362,7 +371,7 @@ class _Compiler:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
-            if kind in {"Timing", "Captcha"}:
+            if kind == "Timing":
                 self.report(
                     qid, kind, "Archived human control requires a page placement"
                 )

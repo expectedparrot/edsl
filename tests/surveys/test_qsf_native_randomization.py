@@ -426,6 +426,7 @@ def test_archive_keeps_unused_questions_out_of_the_live_survey(tmp_path):
     assert rows["QIDlegacy"]["locations"] == [{"scope": "trash", "block_id": "BL_2"}]
     assert rows["QIDremoved"]["locations"] == [{"scope": "unplaced", "block_id": None}]
     assert rows["QIDremoved"]["edsl_names"] == []
+    assert bank.humanize_schema is None
     assert any(d.source_id == "QIDremoved" for d in bank.diagnostics)
     path = tmp_path / "archive.ep"
     bank.survey.save(str(path), sync_coop=False)
@@ -452,3 +453,37 @@ def test_archive_keeps_unused_questions_out_of_the_live_survey(tmp_path):
         Survey.from_dict(saved["archived_questions"]["survey"]).to_dict()
         == bank.survey.to_dict()
     )
+
+
+def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
+    data = instrument(groups=(("live_verify",), ("old_verify",)))
+    for element in data["SurveyElements"][:2]:
+        element["Payload"].update(QuestionType="Captcha", Selector="V2")
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop()
+    source = tmp_path / "verification.qsf"
+    source.write_text(json.dumps(data))
+    output = tmp_path / "live.ep"
+    command = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source),
+            "-o",
+            str(output),
+            "--include-archived-questions",
+        ],
+    )
+    # The ordinary CLI guard still requires publication with Humanize.
+    assert command.exit_code != 0 and not output.exists()
+    saved = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
+    for document, name in [
+        (saved, "live_verify"),
+        (saved["archived_questions"], "old_verify"),
+    ]:
+        assert document["humanize_schema"] == {
+            "questions": {name: {"human_verification": "turnstile"}}
+        }
+        restored = Survey.from_dict(document["survey"])
+        assert restored.question_names == [name]
+        assert restored[name].question_type == "survey_message"
