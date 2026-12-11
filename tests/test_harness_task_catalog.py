@@ -136,6 +136,18 @@ def check_assigned_notice(suite, task, work, fixtures):
     csv_path.write_bytes(original_csv)
 
     original = path.read_bytes()
+    path.write_text("respondent_id,message_id,rating\nR01,desk,4\n")
+    assert suite.mismatch(task, work, fixtures) == "results.load.invalid_archive"
+    path.write_bytes(original)
+    csv_path.write_bytes(b"\xff\xff")
+    assert suite.mismatch(task, work, fixtures) == "csv.read.UnicodeDecodeError"
+    csv_path.write_bytes(original_csv)
+
+    results = Results.load(str(path))
+    results[0].scenario["respondent_id"] = next(p for p in suite.PEOPLE if p != results[0].agent.traits["respondent_id"])
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    assert suite.mismatch(task, work, fixtures) == "results.respondent_id.conflict"
+    path.write_bytes(original)
     results = Results.load(str(path))
     results[0]["prompt"]["rating_user_prompt"] = Prompt(" ".join(suite.NOTICES.values()))
     results.git.save(path, sync_coop=False, allow_new_commit=True)
@@ -203,6 +215,20 @@ def test_distinct_requests(tmp_path):
     assert "Distinct labeled user requests: 2" in output
     run = next(line for line in output.splitlines() if line.startswith("| run |"))
     assert run.split("|")[-3].strip() == "1"
+
+
+def test_keep_failed_outputs_copies_only_requested_regular_files(trial_inputs, tmp_path):
+    bench, _ = trial_inputs
+    work = tmp_path / "trial"
+    work.mkdir()
+    (work / "ratings.ep").write_bytes(b"bad package")
+    (work / "commands.jsonl").write_text("command log")
+    (work / "ratings.csv").symlink_to(work / "commands.jsonl")
+    destination = tmp_path / "failed" / "pi" / "assigned-notice" / "2"
+    names = bench.keep_failed_outputs(work, destination, ["ratings.ep", "ratings.csv", "missing.ep"])
+    assert names == ["ratings.ep"]
+    assert list(destination.iterdir()) == [destination / "ratings.ep"]
+    assert (destination / "ratings.ep").read_bytes() == b"bad package"
 
 
 def test_paired_regression(tmp_path):

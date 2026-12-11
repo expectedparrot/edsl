@@ -1,5 +1,6 @@
 """Score the notice actually presented to each person in a keyed assignment."""
 import csv
+import zipfile
 
 from edsl import Model, ModelList, Results
 
@@ -41,18 +42,29 @@ def mismatch(task, work, fixtures):
         path = work / name
         if not path.is_file() or path.read_bytes() != (fixtures / name).read_bytes():
             return f"input.{name}.changed_or_missing"
-    if not (work / "ratings.ep").is_file():
+    package = work / "ratings.ep"
+    if not package.is_file():
         return "results.missing"
+    try:
+        results = Results.git.load(package, sync_coop=False)
+    except Exception as exc:
+        if not zipfile.is_zipfile(package):
+            return "results.load.invalid_archive"
+        return f"results.load.{type(exc).__name__}"
 
     saved = {}
-    for row in Results.load(str(work / "ratings.ep")):
+    for row in results:
         sources = (row.agent.traits, row.scenario)
-        ids = {s["respondent_id"] for s in sources if "respondent_id" in s}
+        ids = [s["respondent_id"] for s in sources if "respondent_id" in s]
         if row.agent.name in PEOPLE:
-            ids.add(row.agent.name)
-        if len(ids) != 1 or not ids <= PEOPLE.keys():
-            return "results.respondent_id"
-        person, = ids
+            ids.append(row.agent.name)
+        if not ids:
+            return "results.respondent_id.missing"
+        if any(not isinstance(value, str) or value not in PEOPLE for value in ids):
+            return "results.respondent_id.unknown"
+        if len(set(ids)) != 1:
+            return "results.respondent_id.conflict"
+        person = ids[0]
         if person in saved:
             return "results.duplicate_respondent"
         names = {s["first_name"] for s in sources if "first_name" in s}
@@ -78,11 +90,14 @@ def mismatch(task, work, fixtures):
     path = work / "ratings.csv"
     if not path.is_file():
         return "csv.missing"
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream)
-        if next(reader, None) != HEADERS:
-            return "csv.headers"
-        rows = list(reader)
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream)
+            if next(reader, None) != HEADERS:
+                return "csv.headers"
+            rows = list(reader)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        return f"csv.read.{type(exc).__name__}"
     if any(len(row) != 3 for row in rows):
         return "csv.columns"
     expected = {(person, ASSIGNMENTS[person], value) for person, value in saved.items()}

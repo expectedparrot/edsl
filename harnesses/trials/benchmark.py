@@ -81,7 +81,18 @@ def failed_commands(calls):
             for call in calls if call["exit_code"] or call.get("status") == "error"]
 
 
-def trial(case, fixtures, timeout, models, suite):
+def keep_failed_outputs(work, destination, names):
+    kept = []
+    for name in names:
+        source = work / name
+        if source.is_file() and not source.is_symlink():
+            destination.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination / name)
+            kept.append(name)
+    return kept
+
+
+def trial(case, fixtures, timeout, models, suite, output_root=None, output_names=()):
     harness, task, repetition = case
     with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
         base = Path(temp)
@@ -124,12 +135,16 @@ def trial(case, fixtures, timeout, models, suite):
         except Exception as exc:
             passed, issue = False, type(exc).__name__
         failures = failed_commands(calls)
-        return dict(harness=harness, task=task, repetition=repetition, passed=passed, issue=issue,
+        result = dict(harness=harness, task=task, repetition=repetition, passed=passed, issue=issue,
                     exit_code=proc.returncode, timed_out=timed_out, seconds=seconds,
                     calls=metrics["cli_calls"], errors=metrics["failed_calls"],
                     discovery=metrics["discovery_calls"],
                     operations=[command_path(call["argv"][1:]) for call in calls],
                     failed_commands=failures, error_codes=[failure["code"] for failure in failures])
+        if not passed and output_names:
+            result["kept_outputs"] = keep_failed_outputs(
+                work, output_root / harness / task / str(repetition), output_names)
+        return result
 
 
 def task_fingerprint(suite):
@@ -161,7 +176,14 @@ def main():
     parser.add_argument("--workers", type=positive, default=4)
     parser.add_argument("--timeout", type=positive, default=240)
     parser.add_argument("--output", type=Path, required=True, help="New JSONL history file")
+    parser.add_argument("--keep-failed-output", action="append", default=[], metavar="FILENAME",
+                        help="Keep this output from failed trials under SNAPSHOT.jsonl.artifacts/. Repeat for multiple outputs.")
     args = parser.parse_args()
+    if any(not name or Path(name).name != name or name in {".", ".."} for name in args.keep_failed_output):
+        parser.error("--keep-failed-output requires a plain filename from the trial directory")
+    output_root = args.output.with_name(args.output.name + ".artifacts")
+    if args.keep_failed_output and output_root.exists():
+        parser.error(f"Artifact directory already exists: {output_root}")
     suite = SUITES[args.suite]
     args.tasks = args.tasks or list(suite.INPUTS)
     if not set(args.tasks) <= suite.INPUTS.keys():
@@ -193,7 +215,8 @@ def main():
         suite.make_fixtures(fixtures)
         with args.output.open("x", buffering=1) as out, ThreadPoolExecutor(args.workers) as pool:
             print(json.dumps({"run": meta}), file=out)
-            futures = [pool.submit(trial, c, fixtures, args.timeout, models, suite) for c in cases]
+            futures = [pool.submit(trial, c, fixtures, args.timeout, models, suite,
+                                   output_root, args.keep_failed_output) for c in cases]
             for f in as_completed(futures):
                 result = f.result()
                 print(json.dumps(result), file=out)
