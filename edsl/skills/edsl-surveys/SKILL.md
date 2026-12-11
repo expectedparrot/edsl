@@ -6,6 +6,8 @@ tags: [edsl, surveys]
 
 # Build an EDSL survey
 
+For a questionnaire audit, use `ep surveys audit survey.ep` to read the instrument and the offline reviewer brief. Identify the likely effect on answers and check whether each proposed edit preserves the original measure. Preview all findings, then apply the selected edits in one command. For routine revisions across multiple questions, use `ep surveys update-questions survey.ep --patches patches.json`. See [Questionnaire review and bulk edits](references/questionnaire-review.md) for the file format and examples.
+
 Before changing how a question works, run `ep schema show --question-type TYPE`. Read `constructor_parameters` for optional settings absent from the example. Apply the intended field with `ep surveys update-question FILE NAME --patch JSON`, then reopen the saved question to check it. A single-question response from `ep surveys questions` also lists its optional parameter names.
 
 Web presentation and respondent navigation (pages, styling, the Back button) are configured in a Humanize schema. Use `ep humanize schema create --help` for local edits to those settings.

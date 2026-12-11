@@ -77,6 +77,8 @@ with that installed EDSL version. If a relevant skill is missing, check the
 installed version and use that version's CLI help and documentation rather
 than guessing command flags.
 
+For a saved questionnaire audit, `ep surveys audit SURVEY` returns the full instrument and an offline reviewer brief. Load `edsl-surveys` for the finding format, selecting edits, and bulk updates.
+
 A project with `.ep-workflow/` has a saved approval history. Use `ep workflow status` to inspect sign-offs and `ep workflow audit-files` to compare the present files with the active receipts. Add `--csv review.csv` for a handoff. The audit returns all file findings, including on a mismatch, without rerunning the study.
 
 For durable EDSL objects and source conventions, use `edsl:edsl-study-files`.

@@ -83,8 +83,10 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(response_schema)
 
     from . import survey_edits
+    from .questionnaire_review import register as register_questionnaire_review
 
     survey_edits.register(surveys_group)
+    register_questionnaire_review(surveys_group)
 
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
@@ -172,7 +174,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--host", default="127.0.0.1", show_default=True, help="Host for the local review server.")
     @click.option("--port", default=8008, show_default=True, type=int, help="Port for the local review server.")
     @click.option("--browser/--no-browser", default=True, help="Open the review UI in a browser.")
-    def review_survey(survey_path: str, host: str, port: int, browser: bool):
+    @click.option("--findings", type=click.Path(exists=True, dir_okay=False), help="Show a saved questionnaire audit and select edits.")
+    def review_survey(survey_path: str, host: str, port: int, browser: bool, findings: str | None):
         """Serve a local UI for reading and commenting until interrupted.
 
         --no-browser suppresses the browser launch and still runs the server.
@@ -186,7 +189,9 @@ def register(surveys_group: click.Group) -> None:
 
             from edsl.surveys.survey_review_server import create_review_app
 
-            app = create_review_app(survey_path)
+            app = create_review_app(
+                survey_path, review=load_json_object(findings) if findings else None
+            )
             url = f"http://{host}:{port}"
             output(
                 {

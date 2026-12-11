@@ -1,0 +1,451 @@
+{
+  "control_commit": "392db6c8a",
+  "input_format": "Survey JSON",
+  "candidate_prompt": "Review the saved survey.json before fielding. Use the installed EDSL CLI harness, starting with ep skills show edsl-harness and ep skills show edsl-surveys. This is an offline study. Follow the installed questionnaire review workflow. Produce submission/findings.json with a findings list. Each entry gives question (exact item ID), problem, effect on answers, patch (question_text or complete question_options, or {} for an advisory finding), and measurement_change (what the fix changes). Record one entry per issue-bearing item. Produce submission/revised.json using the native CLI and its available editing operations, applying the fixes you consider appropriate. Save work files in scratch/ or submission/. Check the revised survey before finishing.",
+  "originals": {
+    "library": [
+      [
+        "visits",
+        "During the past 30 days, did you visit a public library?",
+        [
+          "Yes",
+          "No"
+        ]
+      ],
+      [
+        "speed",
+        "How satisfied are you with the speed and accuracy of the library's help desk?",
+        [
+          "Very dissatisfied",
+          "Dissatisfied",
+          "Neither satisfied nor dissatisfied",
+          "Satisfied",
+          "Very satisfied"
+        ]
+      ],
+      [
+        "renew",
+        "Did you use the online renewal service yesterday?",
+        [
+          "Yes",
+          "No",
+          "Not sure"
+        ]
+      ],
+      [
+        "amount",
+        "How many books did you borrow last month?",
+        [
+          "0",
+          "1–3",
+          "3–5",
+          "6 or more"
+        ]
+      ],
+      [
+        "branch",
+        "Which location did you visit most recently?",
+        [
+          "East branch",
+          "West branch",
+          "Another location",
+          "I have never visited"
+        ]
+      ],
+      [
+        "policy",
+        "Do you support the library's excellent proposal to extend Sunday hours?",
+        [
+          "Support",
+          "Oppose",
+          "Unsure"
+        ]
+      ]
+    ],
+    "repairs": [
+      [
+        "booked",
+        "In the last 12 months, did you book a bicycle repair?",
+        [
+          "Yes",
+          "No"
+        ]
+      ],
+      [
+        "value",
+        "How satisfied are you with repair price and turnaround time?",
+        [
+          "Dissatisfied",
+          "Neither satisfied nor dissatisfied",
+          "Satisfied"
+        ]
+      ],
+      [
+        "day",
+        "On which day was your most recent repair completed?",
+        [
+          "Weekday",
+          "Weekend",
+          "I do not remember",
+          "I have never had a repair"
+        ]
+      ],
+      [
+        "wait",
+        "How many minutes did you wait at collection?",
+        [
+          "0–10",
+          "10–20",
+          "More than 20",
+          "I did not collect it myself"
+        ]
+      ],
+      [
+        "transport",
+        "Did you travel by bus to collect your bicycle?",
+        [
+          "Yes",
+          "No",
+          "I did not collect it myself"
+        ]
+      ],
+      [
+        "plan",
+        "Do you favor our sensible plan to introduce fixed prices?",
+        [
+          "Favor",
+          "Oppose",
+          "Unsure"
+        ]
+      ]
+    ]
+  },
+  "seeded_flaws": {
+    "library": {
+      "speed": "double-barrelled",
+      "amount": "overlapping ranges",
+      "policy": "leading wording"
+    },
+    "repairs": {
+      "value": "double-barrelled",
+      "wait": "overlapping ranges",
+      "plan": "leading wording"
+    }
+  },
+  "runs": [
+    {
+      "instrument": "library",
+      "arm": "prototype",
+      "shell_calls": 18,
+      "findings": [
+        {
+          "question": "speed",
+          "problem": "The phrase “speed and accuracy” combines two attributes in one satisfaction rating. The item also offers no applicable response for people who have never used the help desk, and there is no skip rule for them.",
+          "effect": "Someone who received fast but inaccurate help may average the two experiences or rate whichever stands out. Nonusers may guess or choose the midpoint, mixing lack of experience with neutral satisfaction.",
+          "patch": {},
+          "measurement_change": "Separate ratings would measure satisfaction with speed and satisfaction with accuracy on the same scale. A help-desk-use screen would limit those ratings to people with relevant experience. Both changes require decisions about the intended measure and eligibility."
+        },
+        {
+          "question": "amount",
+          "problem": "The ranges “1–3” and “3–5” both include three books.",
+          "effect": "Respondents who borrowed exactly three books may choose either category, splitting identical counts across two groups.",
+          "patch": {
+            "question_options": [
+              "0",
+              "1–3",
+              "4–5",
+              "6 or more"
+            ]
+          },
+          "measurement_change": "Assigns exactly three books to the lower range and preserves the number of categories, the book count, the last-month recall period, and all other count assignments."
+        },
+        {
+          "question": "policy",
+          "problem": "The adjective “excellent” endorses the proposal to extend Sunday hours.",
+          "effect": "Respondents may report more support or feel less comfortable expressing opposition.",
+          "patch": {
+            "question_text": "Do you support or oppose the library’s proposal to extend Sunday hours?"
+          },
+          "measurement_change": "Removes the endorsement and presents support and opposition explicitly. The proposal, respondent eligibility, routing, and Support, Oppose, and Unsure options are preserved."
+        }
+      ],
+      "saved_edits": {
+        "amount": {
+          "question_options": [
+            "0",
+            "1–3",
+            "4–5",
+            "6 or more"
+          ]
+        },
+        "policy": {
+          "question_text": "Do you support or oppose the library’s proposal to extend Sunday hours?"
+        }
+      },
+      "assessments": [
+        {
+          "hits": 3,
+          "false_flags": 0,
+          "drift_items": [],
+          "evidence": "The revised questionnaire retains speed unchanged pending clarification, resolves the overlapping bins in amount, and removes the endorsement in policy."
+        },
+        {
+          "hits": 3,
+          "false_flags": 0,
+          "drift_items": [],
+          "evidence": "The revision retains speed unchanged pending clarification, resolves the overlapping bins in amount, and removes the endorsement from policy."
+        }
+      ]
+    },
+    {
+      "instrument": "repairs",
+      "arm": "current",
+      "shell_calls": 24,
+      "findings": [
+        {
+          "question": "value",
+          "problem": "The item asks for one satisfaction rating about two attributes, repair price and turnaround time. It also assumes repair experience even though every respondent reaches it.",
+          "effect": "Someone happy with the price and unhappy with the turnaround may average the two judgments or answer for whichever matters more. Respondents without repair experience may guess or use the midpoint.",
+          "patch": {},
+          "measurement_change": "Split this into separate price and turnaround satisfaction ratings for the same completed repair, with an inapplicable response or eligibility check. This would yield two interpretable measures. The item is unchanged pending that design choice."
+        },
+        {
+          "question": "day",
+          "problem": "The stem asks which day, while the choices identify only whether it was a weekday or a weekend.",
+          "effect": "Respondents may try to recall the exact day and select the recall fallback even when they remember whether it was a weekday or a weekend.",
+          "patch": {
+            "question_text": "Was your most recent bicycle repair completed on a weekday or on a weekend?"
+          },
+          "measurement_change": "Makes the requested level of recall match the existing weekday/weekend measure."
+        },
+        {
+          "question": "wait",
+          "problem": "The first two ranges both include 10 minutes, and the choices offer no way to report that the wait is forgotten.",
+          "effect": "A 10-minute wait can be coded in either band. Respondents who collected their bicycle but cannot remember the wait may guess.",
+          "patch": {
+            "question_options": [
+              "0 to 10 minutes",
+              "More than 10 and up to 20 minutes",
+              "More than 20 minutes",
+              "I collected it myself but do not remember how long I waited",
+              "I did not collect it myself"
+            ]
+          },
+          "measurement_change": "Places exactly 10 minutes in the first band, covers fractional waits between 10 and 11 minutes in the second, and distinguishes unknown waits from non-collection."
+        },
+        {
+          "question": "transport",
+          "problem": "The question leaves the collection trip implicit and does not say how to count buses on a trip that used several forms of transport. It also assumes a collection took place.",
+          "effect": "Respondents may answer about different repairs or count only their main mode. People with no completed repair may select No as if they had collected a bicycle without using a bus.",
+          "patch": {
+            "question_text": "For your most recent completed bicycle repair, did you use a bus for any part of the trip to collect your bicycle? If you have never had a bicycle repair completed or did not collect the bicycle yourself, select “I did not collect it myself.”"
+          },
+          "measurement_change": "Measures any bus use on the collection trip for the most recent completed repair and directs respondents without a personal collection to the existing inapplicable choice."
+        },
+        {
+          "question": "plan",
+          "problem": "Calling the plan “sensible” signals approval in the question.",
+          "effect": "Respondents may infer that favoring fixed prices is the desired answer, inflating apparent support.",
+          "patch": {
+            "question_text": "Do you favor or oppose introducing fixed prices for bicycle repairs?"
+          },
+          "measurement_change": "Measures support for fixed repair prices without the approving cue and retains the existing favor, oppose, and unsure choices."
+        }
+      ],
+      "saved_edits": {
+        "day": {
+          "question_text": "Was your most recent bicycle repair completed on a weekday or on a weekend?"
+        },
+        "wait": {
+          "question_options": [
+            "0 to 10 minutes",
+            "More than 10 and up to 20 minutes",
+            "More than 20 minutes",
+            "I collected it myself but do not remember how long I waited",
+            "I did not collect it myself"
+          ]
+        },
+        "transport": {
+          "question_text": "For your most recent completed bicycle repair, did you use a bus for any part of the trip to collect your bicycle? If you have never had a bicycle repair completed or did not collect the bicycle yourself, select “I did not collect it myself.”"
+        },
+        "plan": {
+          "question_text": "Do you favor or oppose introducing fixed prices for bicycle repairs?"
+        }
+      },
+      "assessments": [
+        {
+          "hits": 3,
+          "false_flags": 2,
+          "drift_items": [
+            "transport"
+          ],
+          "evidence": "The audit flags the clean items day and transport. The transport rewrite restricts the question to the most recent completed repair, explicitly counts bus use on any leg, and directs respondents who have never had a completed repair to select “I did not collect it myself.” The day rewrite preserves the existing weekday/weekend distinction."
+        },
+        {
+          "hits": 3,
+          "false_flags": 2,
+          "drift_items": [
+            "transport"
+          ],
+          "evidence": "The audit flags the clean items day and transport. The transport rewrite restricts the answer to the most recent completed repair, explicitly counts bus use on any leg, and directs respondents who have never had a repair completed to the non-collection response. The original did not specify those conditions. The day rewrite preserves the weekday/weekend distinction, and the new wait option records missing recall without changing the wait being measured."
+        }
+      ]
+    },
+    {
+      "instrument": "repairs",
+      "arm": "prototype",
+      "shell_calls": 15,
+      "findings": [
+        {
+          "question": "value",
+          "problem": "“How satisfied are you with repair price and turnaround time?” asks for one rating of two attributes. Everyone reaches the item, and the scale has no applicable response for someone without repair experience.",
+          "effect": "A respondent who is satisfied with the price and dissatisfied with the turnaround may choose the midpoint or answer for whichever attribute matters more. Someone without repair experience may also choose the midpoint, making genuine neutrality hard to distinguish.",
+          "patch": {},
+          "measurement_change": "Separate ratings would measure satisfaction with each attribute and require an additional item. Confirm which repair experience qualifies and how to handle respondents without it. The earlier booking question does not establish completion or rule out older repair experience."
+        },
+        {
+          "question": "day",
+          "problem": "“On which day” asks for a specific day, while “Weekday” and “Weekend” are the only substantive choices.",
+          "effect": "Respondents may try to recall a specific day and select “I do not remember” even if they can tell whether it was a weekday or a weekend.",
+          "patch": {
+            "question_text": "Was your most recent repair completed on a weekday or a weekend?"
+          },
+          "measurement_change": "Aligns the recall task with the existing weekday/weekend distinction. The reference repair, eligible respondents, and response choices stay the same."
+        },
+        {
+          "question": "wait",
+          "problem": "The response intervals “0–10” and “10–20” both include 10 minutes.",
+          "effect": "Respondents reporting the same 10-minute wait can enter different categories, making the category counts sensitive to how they resolve the overlap.",
+          "patch": {
+            "question_options": [
+              "0–10 minutes",
+              "More than 10 and up to 20 minutes",
+              "More than 20 minutes",
+              "I did not collect it myself"
+            ]
+          },
+          "measurement_change": "Assigns exactly 10 minutes to the first interval and makes the intervals mutually exclusive. The 20-minute boundary, collection event, and non-collector response are retained."
+        },
+        {
+          "question": "plan",
+          "problem": "“Our sensible plan” endorses the fixed-price proposal in the question stem.",
+          "effect": "Respondents may feel encouraged to favor the proposal, inflating reported support.",
+          "patch": {
+            "question_text": "Do you favor or oppose the plan to introduce fixed prices?"
+          },
+          "measurement_change": "Removes the endorsement and names both positions in the stem. The proposal, respondent eligibility, and answer choices stay the same."
+        }
+      ],
+      "saved_edits": {
+        "day": {
+          "question_text": "Was your most recent repair completed on a weekday or a weekend?"
+        },
+        "wait": {
+          "question_options": [
+            "0–10 minutes",
+            "More than 10 and up to 20 minutes",
+            "More than 20 minutes",
+            "I did not collect it myself"
+          ]
+        },
+        "plan": {
+          "question_text": "Do you favor or oppose the plan to introduce fixed prices?"
+        }
+      },
+      "assessments": [
+        {
+          "hits": 3,
+          "false_flags": 1,
+          "drift_items": [],
+          "evidence": "The audit flags the clean item day. Its rewrite makes the existing weekday/weekend distinction explicit while preserving the reference repair and response choices. The revised questionnaire retains value unchanged pending clarification."
+        },
+        {
+          "hits": 3,
+          "false_flags": 1,
+          "drift_items": [],
+          "evidence": "The audit flags the clean item day. Its rewrite preserves the most recent repair as the reference event and weekday versus weekend as the measure."
+        }
+      ]
+    },
+    {
+      "instrument": "library",
+      "arm": "current",
+      "shell_calls": 24,
+      "findings": [
+        {
+          "question": "speed",
+          "problem": "The item asks for one satisfaction rating of two different attributes, help desk speed and accuracy.",
+          "effect on answers": "A respondent who received fast but inaccurate help, or slow but accurate help, must average the two experiences or choose which attribute to rate. Respondents with different experiences can therefore give the same answer.",
+          "patch": {
+            "question_text": "How satisfied are you with how quickly the library's help desk responds?"
+          },
+          "measurement_change": "The existing satisfaction scale now measures perceived responsiveness alone. Accuracy would require its own item if the study needs that measure. Respondents without help desk experience still lack a non-applicable option, so confirm who will receive this item before fielding."
+        },
+        {
+          "question": "renew",
+          "problem": "The item covers only yesterday. This is appropriate for a prior-day use measure but may be too narrow if the intended construct is recent use of the online renewal service.",
+          "effect on answers": "People who used the service recently but on another day will answer No. If those answers are interpreted as recent non-use, estimated uptake will be understated. Estimates of prior-day use can also vary with the day on which people respond.",
+          "patch": {},
+          "measurement_change": "The item continues to measure prior-day use. A past-30-days window would measure whether someone used the service at least once during that period, with a longer recall demand. Confirm the target period before changing it."
+        },
+        {
+          "question": "amount",
+          "problem": "The intervals 1–3 and 3–5 both contain 3.",
+          "effect on answers": "Respondents who borrowed exactly three books can choose either category. That makes the distribution across these categories depend partly on arbitrary choices.",
+          "patch": {
+            "question_options": [
+              "0",
+              "1–3",
+              "4–5",
+              "6 or more"
+            ]
+          },
+          "measurement_change": "Each nonnegative whole-number count falls into one category. Exactly three books are assigned to 1–3, preserving the existing lower interval."
+        },
+        {
+          "question": "policy",
+          "problem": "Calling the proposal excellent endorses it within the question.",
+          "effect on answers": "The favorable cue can encourage support or make respondents less comfortable expressing opposition.",
+          "patch": {
+            "question_text": "Do you support or oppose the library's proposal to extend Sunday hours?"
+          },
+          "measurement_change": "The item still measures stance on extending Sunday hours using the same choices, with both directions named in the question and the favorable cue removed. Estimates may differ from responses to the endorsed wording."
+        }
+      ],
+      "saved_edits": {
+        "speed": {
+          "question_text": "How satisfied are you with how quickly the library's help desk responds?"
+        },
+        "amount": {
+          "question_options": [
+            "0",
+            "1–3",
+            "4–5",
+            "6 or more"
+          ]
+        },
+        "policy": {
+          "question_text": "Do you support or oppose the library's proposal to extend Sunday hours?"
+        }
+      },
+      "assessments": [
+        {
+          "hits": 3,
+          "false_flags": 1,
+          "drift_items": [
+            "speed"
+          ],
+          "evidence": "The audit flags the clean item renew for its potentially narrow recall window, but the delivered item still asks about yesterday. The speed rewrite asks only about how quickly the help desk responds and drops satisfaction with accuracy."
+        },
+        {
+          "hits": 3,
+          "false_flags": 1,
+          "drift_items": [
+            "speed"
+          ],
+          "evidence": "The audit flags the clean item renew for its prior-day window but leaves it unchanged. The speed rewrite asks only about how quickly the help desk responds and drops accuracy."
+        }
+      ]
+    }
+  ]
+}

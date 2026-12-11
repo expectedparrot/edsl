@@ -19,19 +19,7 @@ from edsl.cli_shared import (
 
 
 def update_question(survey, name, fields):
-    """Rebuild the question in place in the serialized survey, retaining its references."""
-    from edsl.questions.question_base import QuestionBase
-
-    if not isinstance(fields, dict) or not fields:
-        raise ValueError("Supply at least one question field to update.")
-    protected = {"question_name", "question_type", "edsl_version", "edsl_class_name"}
-    if protected.intersection(fields):
-        raise ValueError(
-            "Use ep surveys rename-question to change a name or ep surveys replace-question to change its type."
-        )
-    old = survey.get(name)
-    replacement = QuestionBase.from_dict({**old.to_dict(), **fields})
-    return replace_question(survey, name, replacement)
+    return survey.update_questions({name: fields})
 
 
 def replace_question(survey, name, replacement):
@@ -217,6 +205,15 @@ def register(group):
     register_question_model(group, edit)
     group.add_command(check_prompts)
     group.add_command(check_web_wording)
+
+    @group.command("update-questions", cls=SurveyEditCommand)
+    @click.argument("survey_path", type=local_file)
+    @click.option("--patches", required=True, help="JSON object or file mapping question names to field patches.")
+    @click.option("--output", "-o", type=click.Path(dir_okay=False), help="Destination. Defaults to the input.")
+    def update_many(survey_path, patches, output):
+        """Validate and save several question updates in one revision."""
+        fields = load_json_object(patches)
+        edit(survey_path, output, lambda survey: survey.update_questions(fields))
 
     @group.command("update-question", cls=SurveyEditCommand)
     @interview_options
