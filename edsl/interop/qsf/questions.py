@@ -84,6 +84,7 @@ def has_numeric_validation(raw, validation):
     return (
         raw.get("QuestionType") == "TE"
         and raw.get("Selector") == "SL"
+        and isinstance(validation, dict)
         and validation.get("Type") == "ContentType"
         and validation.get("ContentType") == "ValidNumber"
     )
@@ -114,6 +115,15 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
     validation = (
         q.validation.raw if q.validation and isinstance(q.validation.raw, dict) else {}
     )
+    if qtype == "Captcha":
+        return [
+            SurveyMessage(
+                question_name=name,
+                question_text=prompt
+                if prompt and prompt != "Click to write the question text"
+                else "Please verify to continue.",
+            )
+        ]
     if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts and prompt:
         total = str(validation.get("ChoiceTotal", ""))
         if (

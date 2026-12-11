@@ -154,6 +154,7 @@ def import_qsf_command(
         "format": "edsl-qsf-import-report-v1",
         "source": report.source.to_dict(),
         "survey": report.survey.to_dict(),
+        "humanize_schema": report.humanize_schema,
         "questions": report.questions,
         "diagnostics": [asdict(item) for item in report.diagnostics],
         "rankings": {name: asdict(item) for name, item in report.rankings.items()},

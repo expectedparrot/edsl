@@ -53,9 +53,30 @@ class QSFImportResult:
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
-        return list(dict.fromkeys(
-            d.source_id for d in self.diagnostics if d.category == "human_verification"
-        ))
+        return list(
+            dict.fromkeys(
+                d.source_id
+                for d in self.diagnostics
+                if d.category == "human_verification"
+            )
+        )
+
+    @property
+    def humanize_schema(self):
+        """Human-only settings for source CAPTCHA items mapped to survey messages."""
+        protected = set(self.captcha_ids)
+        if any(
+            row["qid"] in protected and not row["edsl_names"] for row in self.questions
+        ):
+            return None
+        return {
+            "questions": {
+                name: {"human_verification": "turnstile"}
+                for row in self.questions
+                if row["qid"] in protected
+                for name in row["edsl_names"]
+            }
+        }
 
     def as_survey(self, strict=False):
         if self.captcha_ids:
@@ -662,13 +683,26 @@ class _Compiler:
 
     def question(self, q, raw):
         if raw.get("QuestionType") == "Captcha":
-            self.diagnostics.append(QSFDiagnostic(
-                q.id, "Captcha",
-                f"Qualtrics CAPTCHA ({raw.get('Selector') or 'unspecified'}) requires "
-                "a human verification step. Survey export is blocked.",
-                category="human_verification",
-            ))
-            return []
+            supported = (
+                raw.get("Selector") in {"V2", "Captcha"}
+                and not raw.get("QuestionJS")
+                and raw.get("Validation") in (None, "None", {})
+            )
+            outcome = (
+                "The humanize_schema in the report configures Turnstile on the mapped message."
+                if supported
+                else "This CAPTCHA variant requires manual translation."
+            )
+            self.diagnostics.append(
+                QSFDiagnostic(
+                    q.id,
+                    "Captcha",
+                    f"Qualtrics CAPTCHA ({raw.get('Selector') or 'unspecified'}). {outcome}",
+                    category="human_verification",
+                )
+            )
+            if not supported:
+                return []
         shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",

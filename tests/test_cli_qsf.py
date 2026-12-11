@@ -274,8 +274,23 @@ def test_captcha_writes_report_and_blocks_export(source, tmp_path, strict):
     assert finding["source_id"] == "QID2"
     assert "V2" in finding["message"]
     assert document["questions"][1] == dict(
-        qid="QID2", block_id="BL_1", flow_id="FL_2", export_tag="feedback", edsl_names=[]
+        qid="QID2", block_id="BL_1", flow_id="FL_2", export_tag="feedback", edsl_names=["feedback"]
     )
+    assert document["humanize_schema"] == {"questions": {"feedback": {"human_verification": "turnstile"}}}
+    saved = Survey.from_dict(document["survey"])
+    assert saved.questions[1].question_type == "survey_message"
     # A CAPTCHA definition outside the flow cannot appear to participants.
     data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop()
     assert Survey.from_qsf(data).question_names == ["consent"]
+
+
+def test_custom_captcha_requires_manual_translation():
+    from edsl.interop.qsf import import_qsf
+
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(QuestionType="Captcha", Selector="V1")
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert report.questions[1]["edsl_names"] == []
+    with pytest.raises(ValueError, match="CAPTCHA"):
+        report.as_survey()
