@@ -22,7 +22,11 @@ def predicate(rule, question, items):
         and locator == f"q://{question.id}/DisplayableQuestion/1"
     ):
         return "True", None
-    if len(items) != 1 or items[0].question_type not in ("multiple_choice", "checkbox"):
+    if len(items) != 1 or items[0].question_type not in (
+        "multiple_choice",
+        "checkbox",
+        "linear_scale",
+    ):
         raise ValueError("predicate requires source answer or presentation state")
     match = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)", locator)
     if (
@@ -94,7 +98,7 @@ def install_block_skips(
             # A single-choice selection can only satisfy one distinct Selected choice.
             exclusive = (
                 len(items) == 1
-                and items[0].question_type == "multiple_choice"
+                and items[0].question_type in ("multiple_choice", "linear_scale")
                 and all(r.get("Condition") == "Selected" for r in rules)
                 and len({c for _, c, _ in compiled}) == len(compiled)
             )

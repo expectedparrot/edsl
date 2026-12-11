@@ -736,3 +736,50 @@ def test_imported_numeric_precision_survives_package(tmp_path, places, valid, in
     for answer in [invalid, "Final answer: 2.00000000000000001", "5"]:
         with pytest.raises(QuestionAnswerValidationError):
             question._validate_answer({"answer": answer})
+
+
+def test_nps_scale_uses_numeric_answers_and_source_choice_ids():
+    data = instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        Selector="NPS",
+        Choices=[{"Display": str(n)} for n in range(11)],
+        ChoiceOrder=list(range(11)),
+        ColumnLabels=[{"Display": s} for s in ("Never", "Sometimes", "Daily")],
+    )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    item = survey.questions[0]
+    assert item.question_type == "linear_scale"
+    assert item.question_options == list(range(11))
+    assert item.option_labels == {0: "Never", 5: "Sometimes", 10: "Daily"}
+    assert report.skips[0]["choice"] == 3
+    for value, next_question in ((0, "feedback"), (3, None), (10, "feedback")):
+        session = survey.start_session()
+        session.answer("consent", value)
+        session.forward()
+        assert session.current_name == next_question
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"RecodeValues": {"2": "20"}},
+        {"ChoiceOrder": list(reversed(range(11)))},
+        {"QuestionJS": "custom choices"},
+        {"ColumnLabels": [{"Display": "{{ label }}"}]},
+        {"DynamicChoices": {"Type": "Dynamic"}},
+    ],
+)
+def test_unsupported_nps_configuration_keeps_question_in_review(change):
+    data = instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        Selector="NPS",
+        Choices=[{"Display": str(n)} for n in range(11)],
+        ChoiceOrder=list(range(11)),
+    )
+    raw.update(change)
+    report = import_qsf(data)
+    assert report.questions[0]["edsl_names"] == []
+    assert any("NPS" in diagnostic.message for diagnostic in report.diagnostics)

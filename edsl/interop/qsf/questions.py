@@ -12,6 +12,7 @@ from ...questions import (
     QuestionCheckBoxWithOther,
     QuestionFreeText,
     QuestionMatrix,
+    QuestionLinearScale,
     QuestionCheckboxMatrix,
     QuestionMultipleChoice,
     QuestionMultipleChoiceWithOther,
@@ -108,6 +109,58 @@ def source_number(value):
     return result
 
 
+def nps_scale(q, raw, name, prompt, opts, notes):
+    scores = list(range(11))
+    if not prompt or opts != [str(score) for score in scores]:
+        raise ValueError("NPS question needs a stem and ordered scores 0 through 10")
+    if any(
+        raw.get(key)
+        for key in (
+            "DynamicChoices",
+            "DynamicChoicesData",
+            "Randomization",
+            "ChoiceDisplayLogic",
+            "QuestionJS",
+            "ColumnLabelOrder",
+        )
+    ) or any(
+        flagged(choice.get("TextEntry")) or choice.get("DisplayLogic")
+        for choice in choice_definitions(raw).values()
+    ):
+        raise ValueError("Customized NPS choices require review")
+    if any(
+        (c.id if c.recode is None else c.recode) != str(score)
+        for c, score in zip(q.choices, scores)
+    ):
+        raise ValueError("NPS score recodes differ from the displayed scale")
+    captions = raw.get("ColumnLabels") or []
+    if not isinstance(captions, list) or not all(isinstance(c, dict) for c in captions):
+        raise ValueError("Unrecognized NPS scale captions")
+    captions = [display(c.get("Display")) for c in captions]
+    if any(
+        token in caption for caption in captions for token in ("{{", "{%", "{#", "${")
+    ):
+        raise ValueError("Dynamic NPS scale captions require review")
+    anchors = {}
+    if len(captions) == 1 and captions[0]:
+        prompt += "\n" + captions[0]
+        notes.append("Single source scale caption appears with the prompt")
+    elif any(captions):
+        positions = {2: (0, 10), 3: (0, 5, 10)}.get(len(captions))
+        if not positions or not all(captions) or len(set(captions)) != len(captions):
+            raise ValueError("Unrecognized NPS scale caption positions")
+        anchors = dict(zip(positions, captions))
+    notes.append(
+        "Numeric score retained. The Qualtrics NPS group is a derived export field"
+    )
+    return QuestionLinearScale(
+        question_name=name,
+        question_text=prompt,
+        question_options=scores,
+        option_labels=anchors,
+    )
+
+
 def convert_item(q, raw, name, notes, *, option_sample_size=None):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -115,6 +168,8 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
     validation = (
         q.validation.raw if q.validation and isinstance(q.validation.raw, dict) else {}
     )
+    if qtype == "MC" and raw.get("Selector") == "NPS":
+        return [nps_scale(q, raw, name, prompt, opts, notes)]
     if qtype == "Captcha":
         return [
             SurveyMessage(
