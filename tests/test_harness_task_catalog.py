@@ -12,6 +12,20 @@ import pytest
 
 TRIALS = Path(__file__).resolve().parents[1] / "harnesses" / "trials"
 EXAMPLES = {
+    "assigned-notice": [
+        ["agents", "create", "--from-csv", "roster.csv", "-o", "people.ep"],
+        ["scenarios", "create", "--from-csv", "assignments.csv", "-o", "notices.ep"],
+        ["surveys", "create", "--question-type", "linear_scale", "--question-name", "rating",
+         "--question-text", "Rate the clarity of this notice: {{ scenario.message }}",
+         "--option-json", "1", "--option-json", "2", "--option-json", "3", "--option-json", "4",
+         "--option-json", "5", "-o", "clarity.ep"],
+        ["jobs", "build", "--survey", "clarity.ep", "--agents", "people.ep", "--scenarios", "notices.ep",
+         "--models", "test-model.ep", "--match-agents-scenarios", "respondent_id", "respondent_id",
+         "--expect-interviews", "6", "-o", "assigned.ep"],
+        ["run", "assigned.ep", "--local", "-o", "ratings.ep"],
+        ["results", "export", "ratings.ep", "--field", "agent.respondent_id", "respondent_id",
+         "--field", "scenario.message_id", "message_id", "--field", "answer.rating", "rating", "-o", "ratings.csv"],
+    ],
     "export-handoff": [["results", "export", "feedback.ep", "--field", "scenario.case_id", "ticket",
                         "--column", "agent.region", "--column", "answer.comment", "--header", "answer.comment", "reply",
                         "-o", "handoff.csv"]],
@@ -86,6 +100,8 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
     assert suite.correct(task, tmp_path, fixtures)
     if task == "message-study":
         check_study_corruptions(suite, task, tmp_path, fixtures)
+    if task == "assigned-notice":
+        check_assigned_notice(suite, task, tmp_path, fixtures)
     if task == "qsf":
         # The same questions and choices with the stop rule removed must fail.
         subprocess.run(["./ep", "surveys", "create", *EXAMPLES[task][0][2:-2], "--output", "bad.ep"],
@@ -101,6 +117,50 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
     if suite.INPUTS[task]:
         (tmp_path / suite.INPUTS[task][0]).write_bytes(b"replaced input")
         assert not suite.correct(task, tmp_path, fixtures)
+
+
+def check_assigned_notice(suite, task, work, fixtures):
+    from edsl import Prompt, Results
+
+    path = work / "ratings.ep"
+    csv_path = work / "ratings.csv"
+    original_csv = csv_path.read_bytes()
+    with csv_path.open(newline="") as stream:
+        header, *rows = csv.reader(stream)
+    with csv_path.open("w", newline="") as stream:
+        csv.writer(stream).writerows([header, *reversed(rows)])
+    assert suite.correct(task, work, fixtures)
+    with csv_path.open("a", newline="") as stream:
+        csv.writer(stream).writerow(rows[0])
+    assert suite.mismatch(task, work, fixtures) == "csv.rows"
+    csv_path.write_bytes(original_csv)
+
+    original = path.read_bytes()
+    results = Results.load(str(path))
+    results[0]["prompt"]["rating_user_prompt"] = Prompt(" ".join(suite.NOTICES.values()))
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    assert suite.mismatch(task, work, fixtures) == "results.presented_notice"
+    path.write_bytes(original)
+
+    # Six unique people, consistent CSV and saved prompts, but every person
+    # received the notice on the same physical row of the other file.
+    results = Results.load(str(path))
+    positional = dict(zip(suite.PEOPLE, suite.ASSIGNMENTS.values()))
+    assert all(positional[p] != suite.ASSIGNMENTS[p] for p in suite.PEOPLE)
+    with csv_path.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(header)
+        for row in results:
+            person = row.agent.traits["respondent_id"]
+            notice = positional[person]
+            row.scenario["message_id"] = notice
+            row.scenario["message"] = suite.NOTICES[notice]
+            row["prompt"]["rating_user_prompt"] = Prompt(suite.NOTICES[notice])
+            writer.writerow([person, notice, row.answer["rating"]])
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    assert suite.mismatch(task, work, fixtures) == "results.assignment"
+    path.write_bytes(original)
+    csv_path.write_bytes(original_csv)
 
 
 def check_study_corruptions(suite, task, work, fixtures):

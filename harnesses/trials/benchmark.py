@@ -16,6 +16,7 @@ import time
 
 from edsl.__main__ import app
 
+import assigned_notice
 import cases
 import export_handoff
 import fieldwork
@@ -24,7 +25,8 @@ from catalog import HERE, ROOT, TASKS
 from summarize import summarize
 
 
-SUITES = {"core": cases, "export": export_handoff, "fieldwork": fieldwork, "study": message_study}
+SUITES = {"core": cases, "export": export_handoff, "fieldwork": fieldwork, "study": message_study,
+          "assignment": assigned_notice}
 MODELS = {"codex": "gpt-6-luna", "claude": "sonnet", "opencode": "openai/gpt-5.4-mini",
           "pi": "openai/gpt-5.4-mini"}
 INSTRUCTION = ("Work only in the current directory. Use ./ep for all EDSL operations. You may use "

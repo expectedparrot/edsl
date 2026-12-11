@@ -2,7 +2,7 @@
 
 ## Task catalog and recurring benchmark
 
-The [catalog](catalog.json) groups requests by the outcome a user wants. Eleven tasks across four suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
+The [catalog](catalog.json) groups requests by the outcome a user wants. Twelve tasks across five suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
 
 ```bash
 python harnesses/trials/catalog.py
@@ -36,6 +36,8 @@ The default `core` suite covers seven everyday tasks. Pass `--suite fieldwork` f
 Use `--suite study` for the end-to-end message rating task. It starts with two CSVs and a test model. The scorer reopens the saved Results, verifies the message shown in each rating prompt, checks all 12 respondent–message pairs, and reconciles the CSV by pair in any row order. The notebook count for this task counts notebooks containing all four component call patterns.
 
 Use `--suite export` for a focused trial of column selection and renaming. It starts with saved Results and checks the CSV's ordered headers, complete rows, leading zeros, punctuation and original input bytes. [Export verifier](export_handoff.py)
+
+Use `--suite assignment` for a study where each respondent receives one assigned notice. The assignment file and roster have different row orders. The verifier checks respondent identity, assigned notice, saved prompt and CSV by respondent ID. [Assignment verifier](assigned_notice.py)
 
 Select a subset with `--tasks author export`. Use `--model codex=MODEL` to select a model available to the active account. Each snapshot records the EDSL revision, suite fingerprint, model selectors, harness versions, concurrency, repeats and time limit. The runner creates a new history file for each batch, writes each finished observation immediately and refuses to overwrite a snapshot. Sessions start in separate temporary directories with matched fixtures and an instrumented CLI. The prompt leaves skill discovery up to the harness.
 
