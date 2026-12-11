@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 
-def create_review_app(package_path: str | Path):
+def create_review_app(package_path: str | Path, *, review: dict | None = None):
     """Create a FastAPI app for reviewing and commenting on a Survey package."""
     try:
         from fastapi import FastAPI, HTTPException
@@ -29,6 +29,11 @@ def create_review_app(package_path: str | Path):
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if review is not None:
+        from .questionnaire_review import validate_review
+
+        validate_review(load_survey(), review)
+
     def snapshot() -> dict[str, Any]:
         survey = load_survey()
         comments = survey.git.comments.list()
@@ -47,6 +52,7 @@ def create_review_app(package_path: str | Path):
             )
         return {
             "path": str(path),
+            "review": review,
             "questions": questions,
             "comments": comments,
             "history": survey.git.history(),
@@ -59,6 +65,16 @@ def create_review_app(package_path: str | Path):
     @app.get("/api/survey")
     async def api_survey():
         return JSONResponse(snapshot())
+
+    @app.post("/api/revised-survey")
+    async def revised_survey(payload: dict[str, Any]):
+        if review is None or not isinstance(payload.get("accepted"), list):
+            raise HTTPException(status_code=400, detail="Select edits from a saved questionnaire audit.")
+        try:
+            revised = load_survey().apply_review(review, payload["accepted"])
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return JSONResponse(revised.to_dict())
 
     @app.post("/api/comments")
     async def add_comment(payload: dict[str, Any]):
@@ -147,6 +163,8 @@ h1 { margin: 0; font-size: 26px; }
   overflow: hidden;
 }
 .toolbar { padding: 12px 14px; border-bottom: 1px solid var(--line); font-weight: 700; }
+.comparison { display: grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap: 16px; margin: 12px 0; }
+.finding input { width: auto; }
 .questions { display: grid; }
 .question { padding: 14px; border-bottom: 1px solid var(--line); }
 .question:last-child { border-bottom: 0; }
@@ -204,7 +222,7 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
       <h1>Survey Review</h1>
       <div class="sub" id="path"></div>
     </div>
-    <button id="refresh">Refresh</button>
+    <div><button id="save-edits" hidden>Download selected edits as a survey</button> <button id="refresh">Refresh</button></div>
   </header>
   <div class="grid">
     <main class="panel">
@@ -236,7 +254,10 @@ async function load() {
 
 function render() {
   document.getElementById("path").textContent = state.path;
+  const selected = new Set(Array.from(document.querySelectorAll("input[name=accepted]:checked"), el => el.value));
+  document.getElementById("save-edits").hidden = !state.review?.findings.some(f => Object.keys(f.patch).length);
   document.getElementById("questions").innerHTML = state.questions.map(questionHtml).join("");
+  document.querySelectorAll("input[name=accepted]").forEach(el => { el.checked = selected.has(el.value); });
   document.getElementById("threads").innerHTML = state.comments.length
     ? state.comments.map(threadHtml).join("")
     : "<div class='thread'>No comments yet.</div>";
@@ -261,6 +282,7 @@ function questionHtml(q) {
         </div>
       </div>
       <div class="q-text">${esc(q.text)}</div>
+      ${findingHtml(q.name)}
       <div class="comment-box">
         <textarea id="body-${esc(q.name)}" placeholder="Comment on this question"></textarea>
         <div class="row">
@@ -271,6 +293,37 @@ function questionHtml(q) {
     </section>
   `;
 }
+
+function findingHtml(name) {
+  const f = state.review?.findings.find(item => item.question === name);
+  if (!f) return "";
+  const labels = {recall_period: "Recall period", response_wording: "Response wording", response_options: "Answer choices", dependent_routing: "Routing to verify"};
+  const options = q => q.question_options ? `<div>Choices: ${esc(JSON.stringify(q.question_options))}</div>` : "";
+  const wording = q => `<p>${esc(q.question_text)}</p>${options(q)}
+    ${q.option_labels ? `<div>Scale labels: ${esc(JSON.stringify(q.option_labels))}</div>` : ""}`;
+  return `<section class="finding">
+    <h3>Review finding</h3><p>${esc(f.problem)}</p>
+    <p><strong>Effect on answers</strong> ${esc(f.effect)}</p>
+    <p><strong>Measurement change</strong> ${esc(f.measurement_change)}</p>
+    ${f.checks.map(c => `<div>${esc(labels[c.field] || c.field)}: ${esc(c.expression || JSON.stringify(c.before) + " → " + JSON.stringify(c.after))}</div>`).join("")}
+    ${Object.keys(f.patch).length ? `<div class="comparison"><div><strong>Original</strong>${wording(f.before)}</div>
+      <div><strong>Proposed</strong>${wording(f.after)}</div></div>
+      <label><input type="checkbox" name="accepted" value="${esc(name)}"> Accept edit</label>` : ""}
+    </section>`;
+}
+
+document.getElementById("save-edits").addEventListener("click", async () => {
+  const accepted = Array.from(document.querySelectorAll("input[name=accepted]:checked"), el => el.value);
+  if (!accepted.length) return alert("Select at least one edit.");
+  const res = await fetch("/api/revised-survey", {method: "POST", headers: {"content-type":"application/json"},
+    body: JSON.stringify({accepted})});
+  if (!res.ok) return alert((await res.json()).detail);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = "revised-survey.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 
 function threadHtml(thread) {
   const first = (thread.messages || [])[0] || {};
