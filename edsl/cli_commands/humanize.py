@@ -3132,7 +3132,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--name", "human_survey_name", default="New survey", help="Human survey name.")
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")
     @click.option("--scenario_list", "scenario_list_path", default=None, type=click.Path(exists=True), help="ScenarioList .ep, JSON, or package directory.")
-    @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered"]), help="Scenario assignment method.")
+    @click.option("--scenario_method", default=None, type=click.Choice(["randomize", "loop", "single_scenario", "ordered", "balanced"]), help="Scenario assignment method.")
     @click.option("--agent_list", "--persona_list", "--persona-list", "--personas", "agent_list_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList .ep, JSON, or package directory.")
     @click.option("--survey_description", default=None, help="Description for uploaded survey.")
     @click.option("--survey_alias", default=None, help="Alias for uploaded survey.")

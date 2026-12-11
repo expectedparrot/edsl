@@ -53,6 +53,17 @@ survey.save("study.ep")
 
 `Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
 
+For an initial evenly presented one-of-N draw of literal embedded-data rows, the report supplies a `ScenarioList`. All fields assigned by one source arm stay in the same row. The CLI writes the serialized attachment and its method into the import report. Attach it before running or publishing the survey:
+
+```python
+report = import_qsf("study.qsf")
+job = report.survey.by(report.scenario_list)
+job.humanize(human_survey_name="Study", scenario_list_method=report.scenario_list_method,
+             humanize_schema=report.humanize_schema)
+```
+
+The Humanize `balanced` scenario method draws each row once per randomized cycle of new live attempts and resumes the row saved on an existing attempt. For a model run, the normal EDSL scenario iteration runs each row. The importer keeps later or conditional assignments in flow review when it cannot reproduce their timing.
+
 For a Qualtrics Timing item, inspect `report.page_timers` for its source block, page and export tag. The importer binds it to a Humanize page group when it can determine the group's visibility. A translated branch can guard the whole page. On a page with question-level display rules, an unconditional timer needs a visible item that always appears on that route. A conditional timer can follow a page when all its visible items share its translated display rule. These rules can combine supported predicates over earlier pages with AND or OR. Each level must use a single kind of join. If any timer's placement is unresolved, its report entry gives the reason and the import withholds the Humanize companion schema.
 
 Full flow-block shuffles, including nested static blocks, map to native block

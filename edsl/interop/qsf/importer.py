@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
-from ...scenarios import FileStore
+from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
 from .logic import boolean_expression
 from .timing import bind_timers
@@ -54,6 +54,9 @@ class QSFImportResult:
 
     page_timers: list[dict] = field(default_factory=list)
 
+    scenario_list: ScenarioList | None = None
+    scenario_list_method: str | None = None
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -92,6 +95,12 @@ class QSFImportResult:
         return schema
 
     def as_survey(self, strict=False):
+        if self.scenario_list is not None:
+            raise ValueError(
+                "This QSF requires an attached ScenarioList. Use import_qsf(source), "
+                "then report.survey.by(report.scenario_list). For Humanize, use "
+                "scenario_list_method=report.scenario_list_method."
+            )
         if self.captcha_ids:
             raise ValueError(
                 f"CAPTCHA requires human verification at {', '.join(self.captcha_ids)}. "
@@ -163,6 +172,8 @@ class _Compiler:
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.allocation_gates = []
+        self.scenario_list = None
+        self.scenario_window = None
         self.rankings = {}
         self.checkboxes = {}
         self.shuffled_questions = []
@@ -257,6 +268,9 @@ class _Compiler:
             index = survey.question_names.index(name)
             group = make_name(f"{name}_page", name, self.names)
             survey.question_groups[group] = (index, index)
+        if self.scenario_window is not None:
+            group = make_name("qsf_scenario_fields", "fields", self.names)
+            survey.question_groups[group] = self.scenario_window
         survey = self.install_randomization(survey)
         timers = bind_timers(
             survey, self.occurrences, self.raw, self.source.options.raw
@@ -291,6 +305,8 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
+            scenario_list=self.scenario_list,
+            scenario_list_method="balanced" if self.scenario_list is not None else None,
         )
 
     def install_randomization(self, survey):
@@ -423,9 +439,59 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
+    def attach_initial_scenarios(self, node):
+        # Sampling occurs when the attempt opens. Only an unconditional root
+        # draw preceded by passive recipient declarations can move there.
+        for prior in self.source.flow.children:
+            if prior is node:
+                break
+            if (
+                prior.type != "embedded_data"
+                or prior.children
+                or any(
+                    not isinstance(f, dict)
+                    or f.get("Type") != "Recipient"
+                    or f.get("Value") is not None
+                    for f in prior.raw.get("EmbeddedData") or []
+                )
+            ):
+                return False
+        else:
+            return False
+        if node.raw.get("BranchLogic") or self.scenario_list is not None:
+            return False
+        try:
+            rows = treatment_rows(node, self.writers, scenario_rows=True)
+        except ValueError:
+            return False
+        self.scenario_list = ScenarioList([Scenario(row) for row in rows])
+        start = len(self.items)
+        for field in rows[0]:
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text="{{ scenario[" + repr(field) + "] }}",
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, {row[field] for row in rows}
+        self.scenario_window = start, len(self.items) - 1
+        self.assignments.append(
+            dict(
+                kind="scenario_list",
+                flow_id=node.id,
+                method="balanced",
+                fields={key: self.fields[key][0] for key in rows[0]},
+            )
+        )
+        return True
+
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
         if policy.evenly is True and policy.present == 1:
+            if not (guard or uncertain) and self.attach_initial_scenarios(node):
+                return True
             if self.allocation_scope is None:
                 self.report(
                     node.id,

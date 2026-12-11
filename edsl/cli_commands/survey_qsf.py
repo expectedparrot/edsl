@@ -150,6 +150,12 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
+    if report.scenario_list is not None:
+        summary["scenario_attachment"] = {
+            "rows": len(report.scenario_list),
+            "method": report.scenario_list_method,
+            "source": "scenario_list in the import report",
+        }
     document = {
         "format": "edsl-qsf-import-report-v1",
         "source": report.source.to_dict(),
@@ -164,6 +170,11 @@ def import_qsf_command(
         "skips": report.skips,
         "requires_review": review_required,
     }
+    if report.scenario_list is not None:
+        document.update(
+            scenario_list=report.scenario_list.to_dict(),
+            scenario_list_method=report.scenario_list_method,
+        )
     try:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=report_path.parent) as directory:

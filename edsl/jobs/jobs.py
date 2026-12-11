@@ -3163,7 +3163,7 @@ class Jobs(MarkdownPreviewMixin, Base):
         self,
         human_survey_name: str = "New survey",
         scenario_list_method: Optional[
-            Literal["randomize", "loop", "single_scenario", "ordered"]
+            Literal["randomize", "loop", "single_scenario", "ordered", "balanced"]
         ] = None,
         survey_description: Optional[str] = None,
         survey_alias: Optional[str] = None,

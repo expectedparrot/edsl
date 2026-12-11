@@ -2980,7 +2980,7 @@ class Coop(CoopFunctionsMixin):
         survey: "Survey",
         scenario_list: Optional["ScenarioList"] = None,
         scenario_list_method: Optional[
-            Literal["randomize", "loop", "single_scenario", "ordered"]
+            Literal["randomize", "loop", "single_scenario", "ordered", "balanced"]
         ] = None,
         human_survey_name: str = "New survey",
         survey_description: Optional[str] = None,

@@ -16,14 +16,18 @@ def writer_counts(flow):
     return counts
 
 
-def treatment_rows(node, writers):
+def treatment_rows(node, writers, *, scenario_rows=False):
     if node.randomizer.present != 1 or len(node.children) < 2:
         raise ValueError("selection count is not one of two or more alternatives")
-    if node.randomizer.evenly is not False:
+    if not scenario_rows and node.randomizer.evenly is not False:
         raise ValueError("even presentation requires allocation across interviews")
     rows = []
     for child in node.children:
-        if child.type != "embedded_data" or child.children:
+        if (
+            child.type != "embedded_data"
+            or child.children
+            or child.raw.get("BranchLogic")
+        ):
             raise ValueError("arm contains additional flow")
         row = {}
         for field in child.raw.get("EmbeddedData") or []:
@@ -40,6 +44,18 @@ def treatment_rows(node, writers):
                 raise ValueError("field value is not a nonempty literal string")
             if any(token in value for token in ("${", "{{", "{%", "{#", "<", "}}")):
                 raise ValueError("field value contains markup or dynamic text")
+            if scenario_rows:
+                if field.get("DataVisibility") or field.get("AnalyzeText") not in (
+                    None,
+                    False,
+                ):
+                    raise ValueError(
+                        "field visibility or analysis settings require review"
+                    )
+                if not name.isidentifier() or name.startswith("_"):
+                    raise ValueError("field name requires manual scenario binding")
+                row[name] = value
+                continue
             try:
                 float(value)
             except ValueError:
