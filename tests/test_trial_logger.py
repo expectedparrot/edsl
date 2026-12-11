@@ -77,3 +77,19 @@ def test_trial_summary_counts_starts_before_successful_work(tmp_path):
         "cli_calls": 4, "failed_calls": 1, "discovery_calls": 1,
         "calls_before_task": 2, "seconds_to_task": 3.0, "time_origin": "session_start",
     }
+
+
+def test_count_check_exposure_and_use_are_distinct(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "harnesses" / "trials"))
+    from benchmark import interview_count_checks
+
+    help_output = tmp_path / "command-help.stdout.txt"
+    help_output.write_text("  --expect-interviews INTEGER")
+    calls = [
+        {"argv": ["ep", "run", "--help"], "exit_code": 0, "stdout_file": str(help_output)},
+        {"argv": ["ep", "jobs", "build", "--expect-interviews=6"], "exit_code": 5},
+        {"argv": ["ep", "jobs", "variants", "--expect-interviews", "6"], "exit_code": 0},
+        {"argv": ["ep", "run", "--question", "Review.", "--model", "test"], "exit_code": 0},
+    ]
+    assert interview_count_checks(calls, tmp_path) == {
+        "shown_in_help": ["run"], "attempted": ["jobs build"]}

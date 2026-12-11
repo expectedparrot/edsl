@@ -108,3 +108,23 @@ A cached Results worktree from the baseline failure window reproduced `results.r
 The later `ValueError` could not be attributed to a particular artifact. The assignment scorer now labels package-load and CSV-read failures separately and distinguishes missing, unknown and conflicting respondent IDs. To keep the original deliverables when a trial fails, add `--keep-failed-output ratings.ep --keep-failed-output ratings.csv` to the benchmark command. Retained files appear under `SNAPSHOT.jsonl.artifacts/HARNESS/TASK/REPETITION/`.
 
 On diagnostic revision `c33d59406`, six fresh Pi sessions ran one at a time with the same prompt, model and fixtures. All six delivered correct Results and CSV files. One completed without a failed CLI call. Across 78 calls, 11 failed. The earlier batches used four concurrent workers, and these observations do not establish a change in Pi's success rate. [Pi diagnostic records](2026-12-11-pi-assignment-diagnostic.jsonl)
+
+### Checking the interview count before inference
+
+Each batch ran the original assigned-notice prompt and a variant where the roster uses `panel_code` and the assignment table uses `recipient_code`. Both require the saved notice, respondent and CSV to agree. Each harness received three independent attempts per fixture, using the same models and four workers. Both prompts left command selection to the harness.
+
+| Batch | Correct studies | Correct with zero failed CLI calls | Total CLI calls | Failed CLI calls |
+| --- | ---: | ---: | ---: | ---: |
+| [Before the run option](2026-12-11-interview-count-before.jsonl) | 24/24 | 9/24 | 413 | 30 |
+| [With the run option](2026-12-11-interview-count-after.jsonl) | 24/24 | 5/24 | 380 | 31 |
+
+All 24 sessions in the second batch received `ep run --help` output listing `--expect-interviews`. Eight passed it on a run command, three on the original fixture and five on the renamed fixture. The separate build-option column includes sessions that used the existing `ep jobs build` check. A session can appear in both usage columns.
+
+| Harness | Correct after | Error-free before → after | Used run option after | Used build option after |
+| --- | ---: | ---: | ---: | ---: |
+| Codex | 6/6 | 2 → 2 | 5/6 | 2/6 |
+| Claude Code | 6/6 | 2 → 1 | 3/6 | 1/6 |
+| Pi | 6/6 | 3 → 2 | 0/6 | 0/6 |
+| OpenCode | 6/6 | 2 → 0 | 0/6 | 2/6 |
+
+On its second renamed-fixture attempt, Codex received `INTERVIEW_COUNT_MISMATCH` from `ep run` and subsequently produced all six correct assignments. The guard's rejection counts as one failed CLI call. Separate regression tests verify that a 36-interview plan stops before either local execution or remote submission and that an explicitly matched six-interview plan passes with two iterations and yields 12 Results rows.

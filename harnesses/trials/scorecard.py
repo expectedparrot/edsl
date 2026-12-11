@@ -39,6 +39,16 @@ def scorecard(path):
             group = [r for r in rows if r["task"] == task and r["harness"] == h]
             counts.append(f"{sum(r['passed'] for r in group)}/{len(group)}")
         print("| " + " | ".join([task, *counts]) + " |")
+    measured = [r for r in rows if "interview_count_check" in r]
+    if measured:
+        print("\n| Interview count check | Sessions | Run help showed flag | Run used flag | Build used flag |")
+        print("| --- | ---: | ---: | ---: | ---: |")
+        for h in run["models"]:
+            checks = [r["interview_count_check"] for r in measured if r["harness"] == h]
+            shown = sum("run" in c["shown_in_help"] for c in checks)
+            used = sum("run" in c["attempted"] for c in checks)
+            built = sum("jobs build" in c["attempted"] for c in checks)
+            print(f"| {h} | {len(checks)} | {shown} | {used} | {built} |")
     command_errors = Counter((f["command"], f["code"]) for row in rows for f in row.get("failed_commands", []))
     if command_errors:
         print("\n| Failed CLI command | Error code | Calls |")

@@ -2,7 +2,7 @@
 
 ## Task catalog and recurring benchmark
 
-The [catalog](catalog.json) groups requests by the outcome a user wants. Twelve tasks across five suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
+The [catalog](catalog.json) groups requests by the outcome a user wants. Thirteen tasks across five suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
 
 ```bash
 python harnesses/trials/catalog.py
@@ -37,7 +37,7 @@ Use `--suite study` for the end-to-end message rating task. It starts with two C
 
 Use `--suite export` for a focused trial of column selection and renaming. It starts with saved Results and checks the CSV's ordered headers, complete rows, leading zeros, punctuation and original input bytes. [Export verifier](export_handoff.py)
 
-Use `--suite assignment` for a study where each respondent receives one assigned notice. The assignment file and roster have different row orders. The verifier checks respondent identity, assigned notice, saved prompt and CSV by respondent ID. [Assignment verifier](assigned_notice.py)
+Use `--suite assignment` for two fixtures where each respondent receives one assigned notice. Both shuffle the assignment rows. The second uses different key names in the two files. The verifier checks respondent identity, assigned notice, saved prompt and CSV. The scorecard records whether each harness saw `--expect-interviews` in command help and whether it passed the option to `run` or `jobs build`. [Assignment verifier](assigned_notice.py)
 
 Select a subset with `--tasks author export`. Use `--model codex=MODEL` to select a model available to the active account. Each snapshot records the EDSL revision, suite fingerprint, model selectors, harness versions, concurrency, repeats and time limit. The runner creates a new history file for each batch, writes each finished observation immediately and refuses to overwrite a snapshot. Sessions start in separate temporary directories with matched fixtures and an instrumented CLI. The prompt leaves skill discovery up to the harness.
 
