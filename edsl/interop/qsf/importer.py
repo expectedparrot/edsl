@@ -251,6 +251,12 @@ class _Compiler:
             else:
                 group = make_name(block.name, block.id, self.names)
                 survey.question_groups[group] = (page_start, page_end - 1)
+        # An allocation runs before its arms. A background-only group executes
+        # even when neither adjacent source page is eligible to be displayed.
+        for name, _ in self.allocation_gates:
+            index = survey.question_names.index(name)
+            group = make_name(f"{name}_page", name, self.names)
+            survey.question_groups[group] = (index, index)
         survey = self.install_randomization(survey)
         timers = bind_timers(
             survey, self.occurrences, self.raw, self.source.options.raw

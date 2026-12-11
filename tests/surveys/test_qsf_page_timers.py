@@ -246,3 +246,30 @@ def test_grouped_branch_controls_all_members_of_timed_page(join):
         page = survey.next_group(survey.next_group()["group_name"], {"consent": answer})
         assert page["question_names"] == [expected]
         assert (page["group_name"] == group) == (expected == "feedback")
+
+
+def test_balanced_draw_has_its_own_background_page_before_timed_arms():
+    from tests.surveys.test_qsf_balanced_allocation import balanced_source
+
+    data = balanced_source()
+    blocks = data["SurveyElements"][-2]["Payload"]
+    for i, block in enumerate(blocks):
+        qid = f"QIDtimer{i}"
+        timer = dict(source()[2], QuestionID=qid, DataExportTag=f"Time{i}")
+        block["BlockElements"].append({"Type": "Question", "QuestionID": qid})
+        data["SurveyElements"].append(
+            {"Element": "SQ", "PrimaryAttribute": qid, "Payload": timer}
+        )
+    report = import_qsf(data, allocation_scope="study")
+    survey = Survey.from_dict(report.survey.to_dict())
+    (assignment,) = report.assignments
+    first = survey.next_group()
+    assert first["question_names"] == [assignment["question"]]
+    assert survey.questions[0].question_type == "compute"
+    timers = report.humanize_schema["survey"]["page_timers"]
+    for arm, timer in zip(assignment["alternatives"], timers, strict=True):
+        answers = {assignment["question"]: arm["alternative"]}
+        page = survey.next_group(first["group_name"], answers)
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == arm["questions"]
+        assert survey.next_group(page["group_name"], answers)["is_end"]
