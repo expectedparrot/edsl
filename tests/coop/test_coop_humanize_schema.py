@@ -1690,6 +1690,22 @@ def test_native_question_defaults_for_preview_and_create():
         c.push.assert_not_called()
         c._send_server_request.assert_not_called()
 
+
+def test_option_sampling_is_allowed_for_humanize():
+    from edsl import QuestionMultipleChoice
+    from edsl.coop.coop_humanize_schema import with_native_question_defaults
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+            )
+        ]
+    )
+
+    assert with_native_question_defaults(survey, None) is None
+
+
 def test_describe_assistant_page_permissions_and_stale_override_names():
     from edsl import QuestionFreeText, QuestionInterview, Survey
     from edsl.instructions import Instruction

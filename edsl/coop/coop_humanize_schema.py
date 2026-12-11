@@ -1759,10 +1759,6 @@ def with_native_question_defaults(survey, schema):
     """Supply native settings that the human runner reads from its question config."""
     defaults = {}
     for question in survey.questions:
-        if getattr(question, "option_sample_size", None) is not None:
-            raise HumanizeSchemaValidationError(
-                f"{question.question_name}: Humanize cannot sample a subset of answer choices"
-            )
         if question.question_type == "rank" and question.choice_fields:
             raise HumanizeSchemaValidationError(
                 f"{question.question_name}: Humanize cannot collect per-choice rank values"

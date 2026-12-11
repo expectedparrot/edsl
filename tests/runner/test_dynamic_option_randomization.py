@@ -416,8 +416,6 @@ def test_sample_replays_after_interview_reload_and_validates_displayed_codes():
 
 
 def test_sampling_rejects_pins_and_unsupported_hosted_execution():
-    from edsl.coop.coop import Coop
-    from edsl.coop.exceptions import HumanizeSchemaValidationError
     from edsl.jobs.exceptions import JobsRunError
     from edsl.surveys.exceptions import SurveyError
 
@@ -428,11 +426,6 @@ def test_sampling_rejects_pins_and_unsupported_hosted_execution():
         option_sample_size=1,
     )
     survey = Survey([question])
-    coop = Coop.__new__(Coop)
-    with pytest.raises(HumanizeSchemaValidationError, match="subset"):
-        coop.create_human_survey(survey)
-    with pytest.raises(HumanizeSchemaValidationError, match="subset"):
-        coop.get_survey_preview_url(survey)
     with pytest.raises(JobsRunError, match="Option sampling"):
         survey.by(Model("test")).run(offload_execution=True)
     pinned = Survey(
@@ -493,4 +486,23 @@ def test_unresolved_sample_pool_cannot_fall_back_to_its_fixed_additions():
     assert (
         JobService._resolve_interview_options(data, definition, {}, {}, strict=False)
         is None
+    )
+
+
+def test_a_draw_with_no_sample_size_is_a_shuffle():
+    from edsl.surveys.option_draw import replay_option_draw
+
+    options = ["a", "b", "c", "d"]
+    shuffle = {"seed": 7, "pin_options": ["d"]}
+    expected = replay_option_draw("pick", options, shuffle)
+
+    assert replay_option_draw("pick", options, {**shuffle, "sample_size": None}) == (
+        expected
+    )
+    assert sorted(expected) == options and expected[-1] == "d"
+    assert (
+        replay_option_draw(
+            "pick", "{{ x }}", {**shuffle, "sample_size": None}, strict=False
+        )
+        == "{{ x }}"
     )

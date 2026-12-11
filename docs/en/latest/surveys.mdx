@@ -352,6 +352,11 @@ the same choices in the same order. Code zero selects the first displayed
 choice. Results record the list under `question_options.pick` and
 `randomization.option_orders`. A skipped question has no displayed order.
 
+A human survey draws each respondent's sample when they start and shows only
+those choices, in the drawn order, on every visit. The answer must be one of
+them. If a list filled in from an earlier answer has fewer choices than the
+sample size, the respondent sees every choice in it.
+
 To set the same policy from the CLI, pass `--param option_sample_size=3` to
 `ep surveys create` or `ep surveys add-question`. Sampling currently requires
 local model execution. To rehearse either option sampling or a routed question-order

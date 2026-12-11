@@ -135,18 +135,22 @@ def replay_option_draw(
 
     ``options`` is whatever resolution produced; only a list can be drawn.
 
+    The draw is a sample when its ``sample_size`` is set; a missing or None
+    ``sample_size`` means a shuffle.
+
     With ``strict=False``, options that can't be drawn come back unchanged for a
     shuffle and as None for a sample, instead of raising.
     """
+    samples = draw.get("sample_size") is not None
     if not isinstance(options, list):
         if strict:
             raise ValueError(
                 f"Randomized options for question {name!r} must resolve to a list; "
                 f"got {type(options).__name__}."
             )
-        return None if "sample_size" in draw else options
+        return None if samples else options
     rng = random.Random(draw["seed"])
-    if "sample_size" in draw:
+    if samples:
         from ..questions.exceptions import QuestionValueError
 
         size = draw["sample_size"]
