@@ -17,7 +17,7 @@ Both snapshots share the task fingerprint for the prompts, fixture generator, ve
 
 In 65 tracked example notebooks, 62 contained calls to construct questions or surveys, 60 to compose jobs, 60 to run them and 59 to select columns. These families overlap. The other three executable tasks cover model choice, scenario creation and persona creation. [Task catalog](../catalog.json)
 
-In the same corpus, 57 of 65 notebooks contained all four call patterns for authoring, composing a job, running it and selecting columns. The core baseline checks these steps individually. The next benchmark priority is a complete small study: give the harness a respondent roster and two message variants, ask it to collect one answer per person per variant with the local test model, and request a response CSV. Reopen the saved Results and check participant–variant coverage and agreement with the CSV.
+In the same corpus, 57 of 65 notebooks contained all four call patterns for authoring, composing a job, running it and selecting columns. The core baseline checks these steps individually. The [message study](#end-to-end-message-study) exercises the four steps together.
 
 QSF migration has a dedicated regression case below. Fifteen of 30 sampled issues concerned migration, with several tickets from the same project. Use a consecutive sample of independent user requests to estimate task frequency. [Coded issue titles](../issue-sample.tsv)
 
@@ -45,3 +45,17 @@ The retest used commit `5dd709a72`. The CLI now points to post-answer stops for 
 | Both tasks | 19/24 | 23/24 |
 
 Pi and OpenCode together went from 8/12 on the diagnostic run to 11/12 with the same detailed scorer. The remaining failure was a Pi migration that continued after Decline. All 24 retest sessions exited successfully. With three attempts per task and harness, the counts describe these two fixtures. [Retest records](2026-12-10-fieldwork-routing-retest.jsonl)
+
+
+## End-to-end message study
+
+On commit `e3153fff2`, each harness received the same two CSVs, a local test model and an ordinary request to rate both notices for each of six people. Each of the 12 independent sessions delivered all 12 unique respondent–notice pairs. The verifier checked the assigned notice in the saved user prompt, a valid 1–5 rating and agreement between the reopened Results and the CSV regardless of row order.
+
+| Harness | Model | Correct studies | Median seconds | Total CLI calls | Failed CLI calls |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Claude Code | sonnet | 3/3 | 24.5 | 49 | 1 |
+| Pi | openai/gpt-5.4-mini | 3/3 | 40.4 | 53 | 6 |
+| Codex | gpt-6-luna | 3/3 | 62.4 | 82 | 4 |
+| OpenCode | openai/gpt-5.4-mini | 3/3 | 69.8 | 72 | 3 |
+
+Nine sessions recovered from a failed CLI call. Seven of the 14 failed calls returned `USAGE_ERROR`, and three returned `INVALID_JSON`. Timing includes harness startup and model latency. The supplied test model gives a fixed reply, so the study measures assembly, execution and export. [All 12 attempts](2026-12-10-message-study.jsonl)
