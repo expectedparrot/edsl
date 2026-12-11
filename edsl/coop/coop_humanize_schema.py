@@ -1378,10 +1378,11 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     ``optional``, no comment field, no submitting indicator. The client chooses
     Continue or Finish from the message's position in the survey.
 
-    ``javascript`` is the exception. A message is rendered to the respondent like any
-    other item, so a hook has a real question to run against.
+    A message may run a JavaScript hook or require Turnstile verification
+    before a human respondent can continue past its page.
     """
 
+    human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
