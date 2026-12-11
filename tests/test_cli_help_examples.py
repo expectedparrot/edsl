@@ -26,3 +26,42 @@ def test_humanize_help_preview_example(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["data"]["preview_url"] == "https://example.test/preview"
     assert seen == [["q"]]
+
+
+def test_positional_schema_lookup():
+    runner = CliRunner()
+    for name, flag in [("Survey", "--class"), ("likert_five", "--question-type")]:
+        positional = runner.invoke(app, ["schema", "show", name])
+        flagged = runner.invoke(app, ["schema", "show", flag, name])
+        assert positional.exit_code == flagged.exit_code == 0
+        left, right = (json.loads(out.output)["data"] for out in (positional, flagged))
+        assert left.keys() == right.keys()
+        assert left["type"] == right["type"] == name
+        assert left.get("constructor_parameters") == right.get("constructor_parameters")
+    mixed = runner.invoke(app, ["schema", "show", "Survey", "--question-type", "free_text"])
+    assert mixed.exit_code == 2 and json.loads(mixed.output)["error"]["code"] == "USAGE_ERROR"
+
+
+def test_rating_help_examples(tmp_path, monkeypatch):
+    from edsl import Model, ModelList, Results
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EDSL_DATABASE_PATH", f"sqlite:///{tmp_path / 'cache.db'}")
+    (tmp_path / "people.csv").write_text("person\nAri\nBo\n")
+    (tmp_path / "items.csv").write_text("item\nBooks\nGames\n")
+    ModelList([Model("test", canned_response="4")]).git.save("readers.ep", sync_coop=False)
+    runner = CliRunner()
+    for group, prefixes in [
+        (["surveys", "create"], ("ep surveys create --question-type linear_scale",)),
+        (["run"], ("ep agents create", "ep scenarios create", 'ep run --question "Rate your interest')),
+    ]:
+        lines = runner.invoke(app, [*group, "--help"]).output.splitlines()
+        for prefix in prefixes:
+            cmd = next(line.strip() for line in lines if line.strip().startswith(prefix))
+            result = runner.invoke(app, shlex.split(cmd)[1:])
+            assert result.exit_code == 0, result.output
+    results = Results.load("ratings.ep")
+    assert sorted((r.agent.traits["person"], r.scenario["item"]) for r in results) == [
+        ("Ari", "Books"), ("Ari", "Games"), ("Bo", "Books"), ("Bo", "Games")]
+    assert all(r.answer["interest"] == 4 and r.scenario["item"] in str(r["prompt"]["interest_user_prompt"])
+               for r in results)

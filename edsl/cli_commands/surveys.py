@@ -222,8 +222,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
-    @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")
@@ -245,6 +245,7 @@ def register(surveys_group: click.Group) -> None:
         \b
         Examples:
           ep surveys create --question-type free_text --question-name q0 --question-text "What is your name?" --output survey.ep
+          ep surveys create --question-type linear_scale --question-name interest --question-text "Rate your interest in {{ scenario.item }}." --option-json 1 --option-json 2 --option-json 3 --option-json 4 --option-json 5 --output survey.ep
           ep surveys create --question-type numerical --question-name age --question-text "Age?" --min-value 18 --max-value 99 --output survey.ep
           ep surveys create --question-type matrix --question-name prefs --question-text "Rate these." --question-item price --question-item quality --option-json 1 --option-json 5 --option-label 1=Low --option-label 5=High --output survey.ep
           ep surveys create --question-type extract --question-name details --question-text "Extract details." --answer-template '{"name":"example","age":0}' --output survey.ep
@@ -312,8 +313,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
-    @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")

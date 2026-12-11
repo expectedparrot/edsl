@@ -153,3 +153,15 @@ def test_paired_regression(tmp_path):
         paths.append(path)
     output = subprocess.check_output([sys.executable, TRIALS / "scorecard.py", "--compare", *paths], text=True)
     assert "| pi | export | 1 | 1 | 0 | +1 | +1.0 |" in output
+
+
+def test_failure_records_keep_command_and_code_together(trial_inputs):
+    bench, _ = trial_inputs
+    calls = [
+        {"argv": ["ep", "results", "export", "private-input.ep"], "exit_code": 0},
+        {"argv": ["ep", "run", "--json", "private-value"], "exit_code": 2, "error": {"code": "INVALID_JSON"}},
+        {"argv": ["ep", "unknown-input"], "exit_code": 1},
+    ]
+    assert bench.failed_commands(calls) == [
+        {"command": "run", "code": "INVALID_JSON"}, {"command": "ep", "code": "NONZERO_EXIT"},
+    ]

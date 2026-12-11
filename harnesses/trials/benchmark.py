@@ -71,6 +71,13 @@ def command_path(args):
     return " ".join(names)
 
 
+def failed_commands(calls):
+    """Pair failures with registered command names without retaining user arguments."""
+    return [{"command": command_path(call["argv"][1:]) or "ep",
+             "code": (call.get("error") or {}).get("code", "NONZERO_EXIT")}
+            for call in calls if call["exit_code"] or call.get("status") == "error"]
+
+
 def trial(case, fixtures, timeout, models, suite):
     harness, task, repetition = case
     with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
@@ -113,13 +120,13 @@ def trial(case, fixtures, timeout, models, suite):
             passed = not issue
         except Exception as exc:
             passed, issue = False, type(exc).__name__
+        failures = failed_commands(calls)
         return dict(harness=harness, task=task, repetition=repetition, passed=passed, issue=issue,
                     exit_code=proc.returncode, timed_out=timed_out, seconds=seconds,
                     calls=metrics["cli_calls"], errors=metrics["failed_calls"],
                     discovery=metrics["discovery_calls"],
                     operations=[command_path(call["argv"][1:]) for call in calls],
-                    error_codes=[(call.get("error") or {}).get("code", "NONZERO_EXIT")
-                                 for call in calls if call["exit_code"]])
+                    failed_commands=failures, error_codes=[failure["code"] for failure in failures])
 
 
 def task_fingerprint(suite):

@@ -43,7 +43,7 @@ def register(app: click.Group) -> None:
     @click.option("--base-url", default=None, help="Base URL for an OpenAI-compatible --model endpoint.")
     @click.option("--api-key-env", default=None, help="Environment variable containing the endpoint API key.")
     @click.option("--type", "-t", "qtype", default="free_text", help="Question type.")
-    @click.option("--options", default=None, help="JSON array for MC/checkbox.")
+    @click.option("--options", default=None, help="JSON array of question options, e.g. '[1,2,3,4,5]' for linear_scale.")
     @click.option("--name", default=None, help="Question name.")
     @click.option("--progress/--no_progress", default=False, help="Show progress bar on stderr.")
     @click.option("--background", is_flag=True, default=False, help="Submit remote job and return immediately.")
@@ -79,7 +79,9 @@ def register(app: click.Group) -> None:
         Examples:
           ep run --question "What is 2+2?" --model gpt-4o --output results.ep
           ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
-          ep run --survey survey.ep --agent_list agents.ep --scenario_list scenarios.ep --model gpt-4o --output results.ep
+          ep agents create --from-csv people.csv --output agents.ep
+          ep scenarios create --from-csv items.csv --output scenarios.ep
+          ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents agents.ep --scenarios scenarios.ep --models readers.ep --local -o ratings.ep
           ep run study.ep --models readers.ep --local --output rehearsal.ep
           ep run --jobs jobs.ep --local --output results.ep
           ep run --jobs jobs.ep --background

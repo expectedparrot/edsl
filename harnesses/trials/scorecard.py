@@ -21,6 +21,8 @@ def scorecard(path):
     run, rows = load(path)
     print(f"## {run['started']} · EDSL {run['revision'][:10]} · suite {run['suite'][:10]}\n")
     print(f"{len(rows)}/{run['planned']} sessions recorded. Workspace edits under edsl/: {run['edsl_dirty']}.\n")
+    clean = sum(r["passed"] and r["calls"] > 0 and r["errors"] == 0 for r in rows)
+    print(f"{clean}/{len(rows)} sessions delivered correct outputs without a failed CLI call.\n")
     print("| Harness and model | Correct / recorded | Median seconds | CLI calls | Failed CLI calls | Timeouts | Nonzero exits |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for h, model in run["models"].items():
@@ -37,6 +39,12 @@ def scorecard(path):
             group = [r for r in rows if r["task"] == task and r["harness"] == h]
             counts.append(f"{sum(r['passed'] for r in group)}/{len(group)}")
         print("| " + " | ".join([task, *counts]) + " |")
+    command_errors = Counter((f["command"], f["code"]) for row in rows for f in row.get("failed_commands", []))
+    if command_errors:
+        print("\n| Failed CLI command | Error code | Calls |")
+        print("| --- | --- | ---: |")
+        for (command, code), count in command_errors.most_common():
+            print(f"| {command} | {code} | {count} |")
     failures = Counter((r["task"], r.get("issue") or "unspecified") for r in rows if not r["passed"])
     if failures:
         print("\n| Task | Failed check | Attempts |")
