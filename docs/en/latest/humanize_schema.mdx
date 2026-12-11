@@ -587,3 +587,23 @@ Ensure your humanize schema matches the parameters above for each question type 
 ### Check numerical slider answers
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+
+### Require human verification on a survey page
+
+Attach Cloudflare Turnstile to a named `SurveyMessage` in the Humanize schema.
+Put the message where participants should verify. If a group contains the
+message, verification happens when the participant submits that page.
+
+```python
+from edsl import Survey, SurveyMessage, QuestionFreeText
+
+survey = Survey([
+    SurveyMessage(question_name="verify", question_text="Please verify to continue."),
+    QuestionFreeText(question_name="feedback", question_text="What did you think?"),
+])
+schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
+survey.humanize(humanize_schema=schema)
+```
+
+The Coopr deployment supplies its widget credentials. The token is used only
+for the page submission. A model interview produces no human-verification result.
