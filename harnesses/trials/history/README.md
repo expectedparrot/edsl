@@ -87,3 +87,16 @@ On December 11 we tested a focused CSV handoff and repeated the end-to-end study
 | [Message study after](2026-12-11-message-study-export-retest.jsonl) | 12/12 | 9/12 | 143 | 3 | 1 |
 
 The focused trial saw zero failed export commands in either batch. A separate regression test reproduces the previously rejected mixed selection and verifies its order and labels. In the full study, the four earlier export failures came from one Pi session. The remaining export failure came from passing an extra argument to `--column`. All three Pi sessions recovered from one failed call each. The other nine sessions finished without a failed call. Each batch used the same four harness/model pairs and three repetitions per pair.
+
+## One assigned notice per respondent
+
+Six respondents each receive one of two notices. The roster and assignment table are ordered so positional pairing gives every person the opposite notice. The scorer reopens the saved Results, checks each respondent's ID, first name, assigned notice and rating, inspects the rendered prompt for both notices, and reconciles the six CSV rows with Results. Regression tests also exercise a six-row output whose CSV agrees with its Results while all six assignments are wrong.
+
+| Batch | Correct studies | Correct with zero failed calls | Total CLI calls | Failed CLI calls | Failed CSV joins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Baseline](2026-12-11-assigned-notice.jsonl) | 11/12 | 3/12 | 174 | 16 | 4 |
+| [Direct CSV join](2026-12-11-assigned-notice-csv-join.jsonl) | 11/12 | 5/12 | 208 | 15 | 0 |
+
+All three OpenCode sessions in the baseline tried to join two raw CSVs. Four calls returned `INVALID_JSON`. Commit `40d6a1d28` accepts CSV on either side of `ep scenarios join`. OpenCode went from 53 calls to 36 and still produced three correct studies. Codex used 49 additional calls in the repeat, driving the increase in total calls.
+
+Both batches ran the same prompt three times per harness with four workers. Codex, Claude Code and OpenCode scored 3/3 in each batch. Pi scored 2/3 in each. The baseline verifier flagged the saved respondent ID. In the repeat, the verifier raised `ValueError`; the snapshot records only the exception class, so the failing artifact detail is unknown. All harness processes exited successfully.
