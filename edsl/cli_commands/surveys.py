@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 import webbrowser
 from pathlib import Path
@@ -1122,7 +1123,7 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("add-skip-rule", cls=SurveyEditCommand)
     @click.argument("survey_path")
-    @click.option("--question", "question_name", required=True, help="Question name where the rule is evaluated.")
+    @click.option("--question", "question_name", required=True, help="Question to skip before it is shown. The expression can use earlier answers.")
     @click.option("--expression", required=True, help="Expression that triggers the rule.")
     @click.option("--next", "next_question", default=None, help="Destination question name or index. Defaults to the next question.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
@@ -1131,6 +1132,10 @@ def register(surveys_group: click.Group) -> None:
 
         Example:
           ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'no'"
+
+        To end the interview after an answer (including a Qualtrics ENDOFSURVEY
+        destination), use add-stop-rule on the question that receives that answer.
+        Replay both branches with surveys check-paths --routes.
 
         When several destination rules match the same question, the last added wins.
         Make fallback conditions disjoint and check cutoffs on the reopened survey.
@@ -1149,14 +1154,26 @@ def register(surveys_group: click.Group) -> None:
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            # The saved rule also contains the normalized form of a legacy expression.
+            rule = survey.rule_collection[-1]
+            warnings = []
+            if re.search(r"\{\{\s*" + re.escape(question_name) + r"\s*\.\s*answer\b", rule.expression):
+                warnings.append({
+                    "code": "SKIP_USES_CURRENT_ANSWER",
+                    "message": f"The skip rule runs before {question_name} has an answer.",
+                    "suggestion": "To end after this answer, use ep surveys add-stop-rule on this question. "
+                                  "To skip a later question, attach the skip rule to that later question. "
+                                  "Verify both routes with ep surveys check-paths.",
+                })
+            output(_survey_summary(survey, saved=saved), warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
             error(
                 "SURVEYS_ADD_SKIP_RULE_ERROR",
                 str(e),
-                suggestion="Check the survey path, question name, expression, and destination.",
+                suggestion="Use an existing question as the skip destination. To finish after an answer, "
+                           "use ep surveys add-stop-rule on the question being answered.",
                 exit_code=EXIT_ERROR,
             )
 

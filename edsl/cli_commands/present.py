@@ -14,7 +14,12 @@ def register(app: click.Group) -> None:
     @click.argument("path")
     @click.option("--title", default=None, help="Human-readable label for the artifact.")
     def present(path: str, title: str | None) -> None:
-        """Validate and present a local file to the user."""
+        """Validate and present a local file to the user.
+
+        To preview respondent screens through completion, generate the page report
+        first with ep surveys check-paths SURVEY --schema SCHEMA --routes ROUTES
+        --page-csv screens.csv.
+        """
         candidate = Path(path).expanduser()
         if not candidate.is_absolute():
             candidate = Path.cwd() / candidate

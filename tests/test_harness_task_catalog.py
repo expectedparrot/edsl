@@ -72,11 +72,11 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
         subprocess.run(["./ep", "surveys", "add-question", "bad.ep", *EXAMPLES[task][1][3:]],
                        cwd=tmp_path, capture_output=True, check=True)
         (tmp_path / "bad.ep").replace(tmp_path / "intake.ep")
-        assert not suite.correct(task, tmp_path, fixtures)
+        assert suite.mismatch(task, tmp_path, fixtures) == "route.Decline.expected_end"
     if task == "human":
         screens = tmp_path / "screens.csv"
         screens.write_text(screens.read_text().replace("nonvisitor,2,thanks", "nonvisitor,2,feedback"))
-        assert not suite.correct(task, tmp_path, fixtures)
+        assert suite.mismatch(task, tmp_path, fixtures) == "screens.nonvisitor.page_2.items"
     if suite.INPUTS[task]:
         (tmp_path / suite.INPUTS[task][0]).write_bytes(b"replaced input")
         assert not suite.correct(task, tmp_path, fixtures)

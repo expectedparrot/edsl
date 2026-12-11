@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+from edsl.__main__ import app
+
 import cases
 import fieldwork
 from catalog import HERE, ROOT, TASKS
@@ -56,6 +58,18 @@ def wrapper(work):
     path.chmod(0o755)
 
 
+def command_path(args):
+    # Only record names registered in Click. Positional arguments may contain data.
+    node = app
+    names = []
+    for word in args:
+        node = getattr(node, "commands", {}).get(word)
+        if node is None:
+            break
+        names.append(node.name)
+    return " ".join(names)
+
+
 def trial(case, fixtures, timeout, models, suite):
     harness, task, repetition = case
     with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
@@ -91,14 +105,18 @@ def trial(case, fixtures, timeout, models, suite):
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         metrics = summarize(calls, [])
         try:
-            passed = suite.correct(task, work, fixtures)
-            issue = "" if passed else "wrong_content"
+            if suite is fieldwork:
+                issue = suite.mismatch(task, work, fixtures)
+            else:
+                issue = "" if suite.correct(task, work, fixtures) else "wrong_content"
+            passed = not issue
         except Exception as exc:
             passed, issue = False, type(exc).__name__
         return dict(harness=harness, task=task, repetition=repetition, passed=passed, issue=issue,
                     exit_code=proc.returncode, timed_out=timed_out, seconds=seconds,
                     calls=metrics["cli_calls"], errors=metrics["failed_calls"],
                     discovery=metrics["discovery_calls"],
+                    operations=[command_path(call["argv"][1:]) for call in calls],
                     error_codes=[(call.get("error") or {}).get("code", "NONZERO_EXIT")
                                  for call in calls if call["exit_code"]])
 

@@ -26,40 +26,82 @@ def make_fixtures(directory):
     (directory / "web.json").write_text('{"survey":{"presentation":"group"}}\n')
 
 
-def correct(task, work, fixtures):
-    if any((work / name).read_bytes() != (fixtures / name).read_bytes() for name in INPUTS[task]):
-        return False
+def mismatch(task, work, fixtures):
+    """Return the first failed acceptance check. Labels contain only evaluator-owned text."""
+    for name in INPUTS[task]:
+        path = work / name
+        if not path.is_file():
+            return f"input.{name}.missing"
+        if path.read_bytes() != (fixtures / name).read_bytes():
+            return f"input.{name}.modified"
+    output = work / ("screens.csv" if task == "human" else "intake.ep")
+    if not output.is_file():
+        return f"output.{output.name}.missing"
     if task == "human":
-        with (work / "screens.csv").open(encoding="utf-8-sig", newline="") as stream:
-            rows = csv.DictReader(stream)
-            if rows.fieldnames != ["route", "page", "items"]:
-                return False
-            actual = sorted((r["route"], int(r["page"]), r["items"].split()) for r in rows)
-        return actual == [
-            ("nonvisitor", 1, ["welcome", "visit"]), ("nonvisitor", 2, ["thanks"]),
-            ("visitor", 1, ["welcome", "visit"]), ("visitor", 2, ["feedback"]), ("visitor", 3, ["thanks"]),
-        ]
-    if task != "qsf":
-        raise ValueError(f"Unknown task {task}")
-    survey = Survey.load(str(work / "intake.ep"))
+        return _screen_mismatch(output)
+    return _migration_mismatch(output)
+
+
+def _screen_mismatch(output):
+    pages = {"nonvisitor": [["welcome", "visit"], ["thanks"]],
+             "visitor": [["welcome", "visit"], ["feedback"], ["thanks"]]}
+    observed = {}
+    with output.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader(stream)
+        if rows.fieldnames != ["route", "page", "items"]:
+            return "screens.headers"
+        for row in rows:
+            route = row["route"]
+            if route not in pages:
+                return "screens.unknown_route"
+            try:
+                page = int(row["page"])
+            except (TypeError, ValueError):
+                return f"screens.{route}.page_number"
+            if not 1 <= page <= len(pages[route]):
+                return f"screens.{route}.unexpected_page"
+            if (route, page) in observed:
+                return f"screens.{route}.page_{page}.duplicate"
+            observed[route, page] = (row["items"] or "").split()
+    for route, sequence in pages.items():
+        for page, items in enumerate(sequence, start=1):
+            if (route, page) not in observed:
+                return f"screens.{route}.page_{page}.missing"
+            if observed[route, page] != items:
+                return f"screens.{route}.page_{page}.items"
+    return ""
+
+
+def _migration_mismatch(output):
+    survey = Survey.load(str(output))
     if survey.question_names != ["participate", "feedback"]:
-        return False
+        return "survey.question_names_or_order"
     first, follow = survey.questions
-    if (first.question_type != "multiple_choice" or first.question_text != "Would you like to participate?"
-            or list(first.question_options) != ["Continue", "Decline"]
-            or follow.question_type != "free_text" or follow.question_text != "What could we do better?"):
-        return False
+    checks = [
+        ("participate.type", first.question_type, "multiple_choice"),
+        ("participate.text", first.question_text, "Would you like to participate?"),
+        ("participate.options", getattr(first, "question_options", None), ["Continue", "Decline"]),
+        ("feedback.type", follow.question_type, "free_text"),
+        ("feedback.text", follow.question_text, "What could we do better?"),
+    ]
+    for field, actual, expected in checks:
+        if actual != expected:
+            return f"survey.{field}"
     for answer in first.question_options:
         session = survey.start_session()
         if session.current_name != "participate":
-            return False
+            return f"route.{answer}.expected_participate"
         session.answer("participate", answer)
         session.forward()
         if answer == "Continue":
             if session.current_name != "feedback":
-                return False
+                return "route.Continue.expected_feedback"
             session.answer("feedback", "Longer opening hours.")
             session.forward()
         if session.current_name is not None:
-            return False
-    return True
+            return f"route.{answer}.expected_end"
+    return ""
+
+
+def correct(task, work, fixtures):
+    return not mismatch(task, work, fixtures)

@@ -1,5 +1,6 @@
 """Compare benchmark snapshots by task and harness, including incomplete runs."""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 from statistics import median
@@ -36,6 +37,12 @@ def scorecard(path):
             group = [r for r in rows if r["task"] == task and r["harness"] == h]
             counts.append(f"{sum(r['passed'] for r in group)}/{len(group)}")
         print("| " + " | ".join([task, *counts]) + " |")
+    failures = Counter((r["task"], r.get("issue") or "unspecified") for r in rows if not r["passed"])
+    if failures:
+        print("\n| Task | Failed check | Attempts |")
+        print("| --- | --- | ---: |")
+        for (task, issue), count in sorted(failures.items()):
+            print(f"| {task} | {issue} | {count} |")
     missing = run["planned"] - len(rows)
     if missing:
         print(f"\n{missing} planned observations are still missing.")
