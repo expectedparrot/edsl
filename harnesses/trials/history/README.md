@@ -29,3 +29,17 @@ On commit `2331e3325`, four harnesses attempted the same two fieldwork tasks thr
 | Humanize screen rehearsal | 3/3 | 3/3 | 3/3 | 2/3 |
 
 All 24 sessions exited successfully. Five outputs failed the content checks. The recorded outcomes identify which cases failed; they do not identify which individual field or routing condition caused each mismatch. [Fieldwork trial records](2026-12-10-fieldwork.jsonl)
+
+## Fieldwork routing retest
+
+Before changing the CLI guidance, we repeated both tasks with Pi and OpenCode and recorded the first failing acceptance check. Three migrated surveys still reached another question after the respondent chose Decline. One screen report had an unexpected visitor page number. The new scorecard includes these checks and the snapshot includes registered CLI command names for each attempt. [Diagnostic runs](2026-12-10-fieldwork-diagnostic.jsonl)
+
+The retest used commit `5dd709a72`. The CLI now points to post-answer stops for terminal branches, warns when a pre-question skip uses the current answer, and directs local respondent screen previews to the grouped page report. The prompts, models, repetition counts and concurrency matched the first fieldwork baseline.
+
+| Correct outputs / attempts | First baseline | Retest |
+| --- | ---: | ---: |
+| Routed QSF migration | 8/12 | 11/12 |
+| Humanize screen rehearsal | 11/12 | 12/12 |
+| Both tasks | 19/24 | 23/24 |
+
+Pi and OpenCode together went from 8/12 on the diagnostic run to 11/12 with the same detailed scorer. The remaining failure was a Pi migration that continued after Decline. All 24 retest sessions exited successfully. With three attempts per task and harness, the counts describe these two fixtures. [Retest records](2026-12-10-fieldwork-routing-retest.jsonl)
