@@ -550,6 +550,9 @@ class _Compiler:
             rows = treatment_rows(node, self.writers, scenario_rows=True)
         except ValueError:
             return False
+        # EDSL Jobs require distinct scenario keys and question names. Keep the
+        # source field names intact and let the crosswalk identify renamed items.
+        self.names.update(rows[0])
         self.scenario_list = ScenarioList([Scenario(row) for row in rows])
         start = len(self.items)
         for field in rows[0]:

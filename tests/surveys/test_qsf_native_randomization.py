@@ -385,6 +385,13 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
         "QuestionText"
     ] = "Unknown ${e://Field/external}."
     assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+    data["SurveyElements"][0]["Payload"]["DataExportTag"] = "color"
+    colliding = import_qsf(data)
+    assert colliding.questions[0]["edsl_names"] == ["color_2"]
+    assert (
+        colliding.survey.by(colliding.scenario_list).scenarios
+        == colliding.scenario_list
+    )
     children[0]["EmbeddedData"][0]["VariableType"] = "MultiValueNominal"
     assert import_qsf(data).scenario_list is None
     children[0]["EmbeddedData"][0]["VariableType"] = field_type
