@@ -16,6 +16,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
+from .timing import bind_timers
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
@@ -50,6 +51,8 @@ class QSFImportResult:
 
     checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
 
+    page_timers: list[dict] = field(default_factory=list)
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -63,13 +66,15 @@ class QSFImportResult:
 
     @property
     def humanize_schema(self):
-        """Human-only settings for source CAPTCHA items mapped to survey messages."""
+        """Humanize settings for imported verification steps and page timers."""
         protected = set(self.captcha_ids)
         if any(
             row["qid"] in protected and not row["edsl_names"] for row in self.questions
         ):
             return None
-        return {
+        if any("reason" in record for record in self.page_timers):
+            return None
+        schema = {
             "questions": {
                 name: {"human_verification": "turnstile"}
                 for row in self.questions
@@ -77,6 +82,13 @@ class QSFImportResult:
                 for name in row["edsl_names"]
             }
         }
+
+        if self.page_timers:
+            schema["survey"] = {
+                "presentation": "group",
+                "page_timers": [r["timer"] for r in self.page_timers],
+            }
+        return schema
 
     def as_survey(self, strict=False):
         if self.captcha_ids:
@@ -219,10 +231,8 @@ class _Compiler:
             install_block_skips(
                 survey, block, rows, end, repeated, eligibility, skip_audit
             )
-            for skip in skip_audit:
-                skips.append(dict(flow_id=flow_id, **skip))
-                if skip["status"] == "review":
-                    self.report(skip["qid"] or flow_id, "SkipLogic", skip["reason"])
+            skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
+
         # Block and explicit page-break windows are disjoint. Check rendering
         # dependencies once for all windows before registering native groups.
         dag = survey.rendering_dag() if self.pages else {}
@@ -241,6 +251,29 @@ class _Compiler:
                 group = make_name(block.name, block.id, self.names)
                 survey.question_groups[group] = (page_start, page_end - 1)
         survey = self.install_randomization(survey)
+        timers = bind_timers(
+            survey, self.occurrences, self.raw, self.source.options.raw
+        )
+        cutoffs = {
+            (r["flow_id"], r["qid"])
+            for r in timers
+            if "end_if_submit_before_seconds" in r.get("timer", {})
+        }
+        for skip in skips:
+            if (skip["flow_id"], skip["qid"]) in cutoffs:
+                skip.update(
+                    status="humanize",
+                    reason="Measured on page submission",
+                    destination="ENDOFSURVEY",
+                )
+            elif skip["status"] == "review":
+                self.report(skip["qid"] or skip["flow_id"], "SkipLogic", skip["reason"])
+        for record in timers:
+            self.report(
+                record["qid"],
+                "Timing",
+                record.get("reason", "Requires the companion Humanize page timer"),
+            )
         return QSFImportResult(
             self.source,
             survey,
@@ -250,6 +283,7 @@ class _Compiler:
             checkboxes=self.checkboxes,
             assignments=self.assignments,
             skips=skips,
+            page_timers=timers,
         )
 
     def install_randomization(self, survey):
@@ -630,7 +664,7 @@ class _Compiler:
                 eligibility[qid] = (
                     "enclosing eligibility, display, loop or ordering requires review"
                 )
-            items = self.question(q, raw)
+            items = [] if raw.get("QuestionType") == "Timing" else self.question(q, raw)
             for item in items:
                 self.items.append(item)
                 if current_guard:

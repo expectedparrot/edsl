@@ -155,6 +155,7 @@ def import_qsf_command(
         "source": report.source.to_dict(),
         "survey": report.survey.to_dict(),
         "humanize_schema": report.humanize_schema,
+        "page_timers": report.page_timers,
         "questions": report.questions,
         "diagnostics": [asdict(item) for item in report.diagnostics],
         "rankings": {name: asdict(item) for name, item in report.rankings.items()},
