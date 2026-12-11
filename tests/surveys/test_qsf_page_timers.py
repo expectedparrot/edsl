@@ -103,3 +103,146 @@ def test_unused_definition_does_not_impose_a_timer():
     report = import_qsf(data)
     assert not report.page_timers
     assert report.humanize_schema == {"questions": {}}
+
+
+def conditional_source():
+    data, block, timer = source()
+    feedback = data["SurveyElements"][0]["Payload"]
+    choice = {
+        "Type": "Expression",
+        "LogicType": "Question",
+        "QuestionID": "QID1",
+        "Operator": "Selected",
+        "ChoiceLocator": "q://QID1/SelectableChoice/7",
+    }
+    # Exercise the legacy spelling on a conjunction with a second operand.
+    other = {
+        **choice,
+        "Conjuction": "And",
+        "Operator": "NotSelected",
+        "ChoiceLocator": "q://QID1/SelectableChoice/3",
+    }
+    guard = {"Type": "BooleanExpression", "0": {"Type": "If", "0": choice, "1": other}}
+    timer["DisplayLogic"] = deepcopy(guard)
+    timer["Configuration"] = {}
+    feedback["DisplayLogic"] = guard
+    block["BlockElements"].extend(
+        [{"Type": "Page Break"}, {"Type": "Question", "QuestionID": "QID4"}]
+    )
+    data["SurveyElements"].append(
+        {
+            "Element": "SQ",
+            "PrimaryAttribute": "QID4",
+            "Payload": {
+                "QuestionID": "QID4",
+                "DataExportTag": "closing",
+                "QuestionText": "Final comments",
+                "QuestionType": "TE",
+                "Selector": "SL",
+            },
+        }
+    )
+    return data, block, timer, feedback
+
+
+@pytest.mark.parametrize("consent,expected", [("Oui", "feedback"), ("Non", "closing")])
+def test_conditional_timer_follows_reloaded_survey_route(consent, expected):
+    data, _, _, _ = conditional_source()
+    report = import_qsf(data)
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()
+    page = survey.next_group(first["group_name"], {"consent": consent})
+    assert page["question_names"] == [expected]
+    assert (page["group_name"] == group) == (expected == "feedback")
+
+
+def test_unconditional_timer_on_a_partly_conditional_page():
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    block["BlockElements"].pop(
+        -2
+    )  # Move the unconditional closing question onto the timed page.
+    report = import_qsf(data)
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    survey = report.survey
+    for consent, names in [("Oui", ["feedback", "closing"]), ("Non", ["closing"])]:
+        page = survey.next_group(
+            survey.next_group()["group_name"], {"consent": consent}
+        )
+        assert (page["group_name"], page["question_names"]) == (group, names)
+
+
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("timer_alone", "different display predicates"),
+        ("no_anchor", "no always-visible"),
+        ("same_page", "from the timed page"),
+        ("untranslated", "Untranslated question display"),
+        ("unknown_join", "Untranslated question display"),
+    ],
+)
+def test_timer_with_unproven_visibility_stays_in_review(case, reason):
+    data, block, timer, feedback = conditional_source()
+    if case == "timer_alone":
+        del feedback["DisplayLogic"]
+    elif case == "no_anchor":
+        del timer["DisplayLogic"]
+    elif case == "same_page":
+        block["BlockElements"].pop(1)
+    elif case == "untranslated":
+        timer["DisplayLogic"]["inPage"] = True
+    else:
+        timer["DisplayLogic"]["0"]["1"]["Conjuction"] = "Xor"
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert reason in report.page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize("join", ["Or", "ElseIf"])
+def test_grouped_branch_controls_all_members_of_timed_page(join):
+    data, block, timer, feedback = conditional_source()
+    guard = timer.pop("DisplayLogic")
+    del feedback["DisplayLogic"]
+    source_choice = data["SurveyElements"][1]["Payload"]
+    source_choice["Choices"]["9"] = {"Display": "Other"}
+    source_choice["ChoiceOrder"].append("9")
+    either = guard["0"]["1"]
+    either["Operator"] = "Selected"
+    if join == "Or":
+        either["Conjuction"] = "Or"
+    else:
+        del either["Conjuction"]
+        guard["1"] = {"Type": "ElseIf", "0": guard["0"].pop("1")}
+    elements = block["BlockElements"]
+    blocks = data["SurveyElements"][2]["Payload"]
+    blocks.extend(
+        [
+            {"ID": "BL_2", "Description": "Timed arm", "BlockElements": elements[2:4]},
+            {"ID": "BL_3", "Description": "Final", "BlockElements": elements[-1:]},
+        ]
+    )
+    block["BlockElements"] = elements[:1]
+    data["SurveyElements"][3]["Payload"]["Flow"].extend(
+        [
+            {
+                "Type": "Branch",
+                "FlowID": "FL_3",
+                "BranchLogic": guard,
+                "Flow": [{"Type": "Block", "FlowID": "FL_4", "ID": "BL_2"}],
+            },
+            {"Type": "Block", "FlowID": "FL_5", "ID": "BL_3"},
+        ]
+    )
+    report = import_qsf(data)
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answer, expected in [
+        ("Oui", "feedback"),
+        ("Non", "feedback"),
+        ("Other", "closing"),
+    ]:
+        page = survey.next_group(survey.next_group()["group_name"], {"consent": answer})
+        assert page["question_names"] == [expected]
+        assert (page["group_name"] == group) == (expected == "feedback")

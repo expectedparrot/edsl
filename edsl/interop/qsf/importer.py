@@ -16,6 +16,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
+from .logic import boolean_expression
 from .timing import bind_timers
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
@@ -346,21 +347,9 @@ class _Compiler:
         return survey
 
     def condition(self, logic):
-        if (
-            not isinstance(logic, dict)
-            or logic.get("Type") != "BooleanExpression"
-            or set(logic) - {"Type", "0", "inPage"}
-        ):
-            return None
-        group = logic.get("0", {})
-        if (
-            logic.get("inPage") not in (None, False, "false", "False")
-            or not isinstance(group, dict)
-            or set(group) != {"0", "Type"}
-            or group["Type"] != "If"
-        ):
-            return None
-        test = group["0"]
+        return boolean_expression(logic, self.condition_test)
+
+    def condition_test(self, test):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
@@ -390,7 +379,11 @@ class _Compiler:
         if node.type == "randomizer":
             if self.randomizer(node, guard, uncertain):
                 return
-            uncertain = True
+            uncertain = uncertain or (
+                "Unresolved evenly presented flow randomizer"
+                if node.randomizer.evenly
+                else "Unresolved flow randomizer"
+            )
         elif node.type == "branch":
             expr = self.condition(node.branch_logic)
             if expr:
@@ -401,7 +394,7 @@ class _Compiler:
                     "BranchLogic",
                     "untranslated predicate; children included in the draft",
                 )
-                uncertain = True
+                uncertain = uncertain or "Untranslated branch predicate"
         elif node.type in ("block", "standard"):
             self.block(node, guard, uncertain)
         elif node.type == "end_survey":
@@ -420,7 +413,7 @@ class _Compiler:
                 node.raw.get("Type") or "Flow",
                 "flow action requires translation",
             )
-            uncertain = True
+            uncertain = uncertain or "Untranslated enclosing flow action"
         for child in node.children:
             self.visit(child, guard, uncertain)
 
@@ -612,7 +605,7 @@ class _Compiler:
             draw = question_draw(block)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
-            uncertain = True
+            uncertain = uncertain or "Unresolved within-block question order"
         for key in (
             "Looping",
             "LoopingOptions",
@@ -620,7 +613,7 @@ class _Compiler:
         ):
             if options.get(key) not in (None, False, "false", "None", {}, []):
                 self.report(block.id, key, "block behavior requires review")
-                uncertain = True
+                uncertain = uncertain or f"Untranslated block option {key}"
         block_start = len(self.items)
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
@@ -662,7 +655,7 @@ class _Compiler:
                 )
             if uncertain or display_unknown:
                 eligibility[qid] = (
-                    "enclosing eligibility, display, loop or ordering requires review"
+                    uncertain or "Untranslated question display predicate"
                 )
             items = [] if raw.get("QuestionType") == "Timing" else self.question(q, raw)
             for item in items:

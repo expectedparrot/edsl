@@ -47,7 +47,6 @@ def controls(raw, element):
             raw.get(k)
             for k in (
                 "QuestionJS",
-                "DisplayLogic",
                 "InPageDisplayLogic",
                 "Randomization",
                 "SkipLogic",
@@ -114,6 +113,38 @@ def controls(raw, element):
     return timer
 
 
+def check_page_visibility(timer, members, rows, raw_questions):
+    """A group timer runs on every visit, so its visibility must match the page."""
+    guard = timer.get("DisplayLogic") or None
+    visible = [
+        e
+        for e in members
+        if any(not _is_background_question(item) for item in rows[e.question_id][1])
+    ]
+    member_guards = [
+        raw_questions[e.question_id].get("DisplayLogic") or None for e in visible
+    ]
+    # The compiler has already translated every predicate on this page. Humanize
+    # evaluates group visibility before collecting answers from the group.
+    page_qids = {timer.get("QuestionID"), *(e.question_id for e in members)}
+    for logic in [guard, *member_guards]:
+        if logic and any(
+            test.get("QuestionID") in page_qids
+            for key, group in logic.items()
+            if key.isdigit()
+            for pos, test in group.items()
+            if pos.isdigit() and test.get("LogicType") == "Question"
+        ):
+            raise ValueError("Display predicate reads an answer from the timed page")
+    if guard is None:
+        if None not in member_guards:
+            raise ValueError("Unconditional timer has no always-visible page member")
+    elif any(condition != guard for condition in member_guards):
+        raise ValueError(
+            "Conditional timer and page members have different display predicates"
+        )
+
+
 def bind_timers(survey, occurrences, raw_questions, survey_options):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -173,17 +204,9 @@ def bind_timers(survey, occurrences, raw_questions, survey_options):
                         raise ValueError(
                             "Survey-wide automatic pagination requires resolving page breaks"
                         )
-                    if any(e.question_id in eligibility for e in page):
-                        raise ValueError(
-                            "Enclosing flow, loop or display conditions require resolution"
-                        )
-                    if any(
-                        raw_questions.get(e.question_id, {}).get("DisplayLogic")
-                        for e in members
-                    ):
-                        raise ValueError(
-                            "Conditional members require resolving the displayed page"
-                        )
+                    for e in page:
+                        if e.question_id in eligibility:
+                            raise ValueError(eligibility[e.question_id])
                     if not members or any(
                         not rows.get(e.question_id, (None, []))[1] for e in members
                     ):
@@ -194,6 +217,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options):
                         item.question_type == "interview" for item in native
                     ):
                         raise ValueError("Timer requires a visible non-interview page")
+                    check_page_visibility(raw, members, rows, raw_questions)
                     if names not in groups:
                         raise ValueError("Native group does not match the source page")
                     if any(

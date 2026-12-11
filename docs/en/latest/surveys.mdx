@@ -53,6 +53,8 @@ survey.save("study.ep")
 
 `Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
 
+For a Qualtrics Timing item, inspect `report.page_timers` for its source block, page and export tag. The importer binds it to a Humanize page group when it can determine the group's visibility. A translated branch can guard the whole page. On a page with question-level display rules, an unconditional timer needs a visible item that always appears on that route. A conditional timer can follow a page when all its visible items share its translated display rule. These rules can combine supported predicates over earlier pages with AND or OR. Each level must use a single kind of join. If any timer's placement is unresolved, its report entry gives the reason and the import withholds the Humanize companion schema.
+
 Full flow-block shuffles, including nested static blocks, map to native block
 orders. Advanced question layouts containing one whole-block random pool with
 one question per page map to question shuffling and exact-count sampling.
