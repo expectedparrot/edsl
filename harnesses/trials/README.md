@@ -2,7 +2,7 @@
 
 ## Task catalog and recurring benchmark
 
-The [catalog](catalog.json) groups requests by the outcome a user wants. Nine tasks across two suites have ordinary prompts and independent [artifact checks](cases.py). List the task families and their frequency evidence from the repository root.
+The [catalog](catalog.json) groups requests by the outcome a user wants. Ten tasks across three suites have ordinary prompts and independent [artifact checks](cases.py). List the task families and their frequency evidence from the repository root.
 
 ```bash
 python harnesses/trials/catalog.py
@@ -32,6 +32,8 @@ python harnesses/trials/scorecard.py harnesses/trials/history/*.jsonl
 For two runs of the same suite, use `python harnesses/trials/scorecard.py --compare BEFORE.jsonl AFTER.jsonl`. It matches harness, model, task and repetition, then reports lost and gained passes, call differences and median paired elapsed-time changes.
 
 The default `core` suite covers seven everyday tasks. Pass `--suite fieldwork` for the two harder cases. The QSF verifier reopens the migrated survey and exercises both response paths. The Humanize case checks the local respondent page sequence through the completion message for each answer. Hosted browser submission is outside this local rehearsal. Each suite has its own task fingerprint, so the original core baseline stays comparable.
+
+Use `--suite study` for the end-to-end message rating task. It starts with two CSVs and a test model. The scorer reopens the saved Results, verifies the message shown in each rating prompt, checks all 12 respondent–message pairs, and reconciles the CSV by pair in any row order. The notebook count for this task counts notebooks containing all four component call patterns.
 
 Select a subset with `--tasks author export`. Use `--model codex=MODEL` to select a model available to the active account. Each snapshot records the EDSL revision, suite fingerprint, model selectors, harness versions, concurrency, repeats and time limit. The runner creates a new history file for each batch, writes each finished observation immediately and refuses to overwrite a snapshot. Sessions start in separate temporary directories with matched fixtures and an instrumented CLI. The prompt leaves skill discovery up to the harness.
 

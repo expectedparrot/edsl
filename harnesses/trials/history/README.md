@@ -17,7 +17,9 @@ Both snapshots share the task fingerprint for the prompts, fixture generator, ve
 
 In 65 tracked example notebooks, 62 contained calls to construct questions or surveys, 60 to compose jobs, 60 to run them and 59 to select columns. These families overlap. The other three executable tasks cover model choice, scenario creation and persona creation. [Task catalog](../catalog.json)
 
-In a separate sample of 30 public issues, 15 had Qualtrics migration as their primary topic, and four focused on human survey delivery. Several migration issues describe the same project. The next coverage priorities are a small QSF import with a routed follow-up and a respondent-facing preview with a verifiable completion path. A consecutive sample of real user requests would show how often these and other goals occur in practice. [Coded issue titles](../issue-sample.tsv)
+In the same corpus, 57 of 65 notebooks contained all four call patterns for authoring, composing a job, running it and selecting columns. The core baseline checks these steps individually. The next benchmark priority is a complete small study: give the harness a respondent roster and two message variants, ask it to collect one answer per person per variant with the local test model, and request a response CSV. Reopen the saved Results and check participant–variant coverage and agreement with the CSV.
+
+QSF migration has a dedicated regression case below. Fifteen of 30 sampled issues concerned migration, with several tickets from the same project. Use a consecutive sample of independent user requests to estimate task frequency. [Coded issue titles](../issue-sample.tsv)
 
 ## Fieldwork baseline
 

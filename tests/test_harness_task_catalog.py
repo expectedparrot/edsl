@@ -1,4 +1,5 @@
 """Offline acceptance checks for the runnable benchmark tasks and request counters."""
+import csv
 import importlib
 import json
 from pathlib import Path
@@ -11,6 +12,18 @@ import pytest
 
 TRIALS = Path(__file__).resolve().parents[1] / "harnesses" / "trials"
 EXAMPLES = {
+    "message-study": [
+        ["agents", "create", "--from-csv", "roster.csv", "--name-field", "respondent_id", "-o", "people.ep"],
+        ["scenarios", "create", "--from-csv", "messages.csv", "-o", "notices.ep"],
+        ["surveys", "create", "--question-type", "linear_scale", "--question-name", "rating",
+         "--question-text", "Rate the clarity of this notice: {{ scenario.message }}",
+         "--option-json", "1", "--option-json", "2", "--option-json", "3", "--option-json", "4",
+         "--option-json", "5", "--output", "clarity.ep"],
+        ["run", "--survey", "clarity.ep", "--agents", "people.ep", "--scenarios", "notices.ep",
+         "--models", "test-model.ep", "--local", "--output", "ratings.ep"],
+        ["results", "export", "ratings.ep", "--field", "agent.agent_name", "respondent_id",
+         "--field", "scenario.message_id", "message_id", "--field", "answer.rating", "rating", "-o", "ratings.csv"],
+    ],
     "author": [
         ["surveys", "create", "--question-type", "multiple_choice", "--question-name", "channel",
          "--question-text", "How did you hear about us?", "--option", "Friend", "--option", "Search",
@@ -48,7 +61,9 @@ def trial_inputs(tmp_path_factory):
         bench = importlib.import_module("benchmark")
         fixtures = tmp_path_factory.mktemp("fixtures")
         for suite in bench.SUITES.values():
-            suite.make_fixtures(fixtures)
+            directory = fixtures / suite.__name__
+            directory.mkdir()
+            suite.make_fixtures(directory)
         yield bench, fixtures
 
 
@@ -57,6 +72,7 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
     bench, fixtures = trial_inputs
     owners = {task: suite for suite in bench.SUITES.values() for task in suite.INPUTS}
     suite = owners[task]
+    fixtures = fixtures / suite.__name__
     assert set(EXAMPLES) == set(owners) == {key for key, spec in bench.TASKS.items() if "prompt" in spec}
     for name in suite.INPUTS[task]:
         shutil.copyfile(fixtures / name, tmp_path / name)
@@ -65,6 +81,8 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
         proc = subprocess.run(["./ep", *args], cwd=tmp_path, capture_output=True, text=True, check=True)
         assert json.loads(proc.stdout)["status"] == "ok"
     assert suite.correct(task, tmp_path, fixtures)
+    if task == "message-study":
+        check_study_corruptions(suite, task, tmp_path, fixtures)
     if task == "qsf":
         # The same questions and choices with the stop rule removed must fail.
         subprocess.run(["./ep", "surveys", "create", *EXAMPLES[task][0][2:-2], "--output", "bad.ep"],
@@ -80,6 +98,39 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
     if suite.INPUTS[task]:
         (tmp_path / suite.INPUTS[task][0]).write_bytes(b"replaced input")
         assert not suite.correct(task, tmp_path, fixtures)
+
+
+def check_study_corruptions(suite, task, work, fixtures):
+    from edsl import Results
+
+    csv_path = work / "ratings.csv"
+    with csv_path.open(newline="") as stream:
+        header, *rows = csv.reader(stream)
+    for data, issue in [
+        (list(reversed(rows)), ""),
+        (rows[:-1], "csv.missing_pair"),
+        ([*rows[:-1], rows[0]], "csv.duplicate_pair"),
+        ([rows[0][:2] + ["1" if rows[0][2] != "1" else "5"], *rows[1:]], "csv.rating_mismatch"),
+    ]:
+        with csv_path.open("w", newline="") as stream:
+            csv.writer(stream).writerows([header, *data])
+        assert suite.mismatch(task, work, fixtures) == issue
+    with csv_path.open("w", newline="") as stream:
+        csv.writer(stream).writerows([header, *rows])
+    path = work / "ratings.ep"
+    original = path.read_bytes()
+    results = Results.load(str(path))
+    rows = list(results)
+    for data, issue in [(rows[:-1], "results.missing_pair"), ([*rows[:-1], rows[0]], "results.duplicate_pair")]:
+        Results(survey=results.survey, data=data).git.save(path, sync_coop=False, allow_new_commit=True)
+        assert suite.mismatch(task, work, fixtures) == issue
+    first = rows[0]
+    other = next(r for r in rows if r.scenario["message_id"] != first.scenario["message_id"])
+    first["prompt"]["rating_user_prompt"] = other["prompt"]["rating_user_prompt"]
+    results.git.save(path, sync_coop=False, allow_new_commit=True)
+    assert suite.mismatch(task, work, fixtures) == "results.presented_message"
+    path.write_bytes(original)
+    assert suite.correct(task, work, fixtures)
 
 
 def test_distinct_requests(tmp_path):

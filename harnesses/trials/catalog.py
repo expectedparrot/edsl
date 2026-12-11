@@ -51,8 +51,10 @@ def main():
     for path in paths:
         calls, count = notebook_calls(ROOT / path)
         skipped += count
+        matched = {task for task, spec in TASKS.items()
+                   if any(re.fullmatch(pattern, name) for name in calls for pattern in spec.get("signals", []))}
         for task, spec in TASKS.items():
-            if any(re.fullmatch(pattern, name) for name in calls for pattern in spec["signals"]):
+            if task in matched or ("components" in spec and matched.issuperset(spec["components"])):
                 sources[task].append(path)
     with (HERE / "issue-sample.tsv").open(newline="") as stream:
         issues = Counter(row["task"] for row in csv.DictReader(stream, delimiter="\t"))

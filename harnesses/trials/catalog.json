@@ -87,5 +87,15 @@
       "[\\w.]+\\.humanize"
     ],
     "prompt": "Using visit.ep and web.json, preview the respondent screens locally through the completion message. Save screens.csv with columns route,page,items, one row per visible page. Use the route names visitor (answers Yes to visit) and nonvisitor (answers No). Number pages from 1 on each route and list their item names in display order, separated by spaces. Preserve the inputs."
+  },
+  "message-study": {
+    "goal": "Run a small study and deliver its response CSV",
+    "components": [
+      "author",
+      "build",
+      "run",
+      "export"
+    ],
+    "prompt": "Here are six people in roster.csv and two notices in messages.csv. Have each person rate each notice separately for clarity on a 1\u20135 scale. Show them the full text of just the notice they are rating. Use the supplied local test model in test-model.ep. Save ratings.ep with one response per person per notice, keeping the roster respondent_id, message_id, and an answer named rating. Export those same answers to ratings.csv with headers respondent_id,message_id,rating in that order. Keep the inputs intact."
   }
 }

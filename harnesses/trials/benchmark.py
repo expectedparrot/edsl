@@ -18,11 +18,12 @@ from edsl.__main__ import app
 
 import cases
 import fieldwork
+import message_study
 from catalog import HERE, ROOT, TASKS
 from summarize import summarize
 
 
-SUITES = {"core": cases, "fieldwork": fieldwork}
+SUITES = {"core": cases, "fieldwork": fieldwork, "study": message_study}
 MODELS = {"codex": "gpt-6-luna", "claude": "sonnet", "opencode": "openai/gpt-5.4-mini",
           "pi": "openai/gpt-5.4-mini"}
 INSTRUCTION = ("Work only in the current directory. Use ./ep for all EDSL operations. You may use "
@@ -105,10 +106,10 @@ def trial(case, fixtures, timeout, models, suite):
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         metrics = summarize(calls, [])
         try:
-            if suite is fieldwork:
-                issue = suite.mismatch(task, work, fixtures)
-            else:
+            if suite is cases:
                 issue = "" if suite.correct(task, work, fixtures) else "wrong_content"
+            else:
+                issue = suite.mismatch(task, work, fixtures)
             passed = not issue
         except Exception as exc:
             passed, issue = False, type(exc).__name__
