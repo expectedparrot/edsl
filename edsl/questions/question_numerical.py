@@ -319,7 +319,19 @@ class NumericalResponseValidator(ResponseValidatorABC):
 
         solution = candidates[0]
         self._pending_answer_source = "repaired"
-        fixed_response["answer"] = str(solution)
+        # Keep ordinary repairs numeric. Preserve the original precision until
+        # validation when a float would round away digits or overflow.
+        value = str(solution)
+        if solution.as_tuple().exponent == 0:
+            try:
+                value = int(value)
+            except ValueError:
+                pass  # Python limits conversion of very long integer strings.
+        else:
+            number = float(solution)
+            if Decimal(str(number)) == solution:
+                value = number
+        fixed_response["answer"] = value
         fixed_response["answer_source"] = self._pending_answer_source
 
         if verbose:
