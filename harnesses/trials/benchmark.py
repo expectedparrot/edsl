@@ -14,11 +14,13 @@ import sys
 import tempfile
 import time
 
-from cases import INPUTS, correct, make_fixtures
+import cases
+import fieldwork
 from catalog import HERE, ROOT, TASKS
 from summarize import summarize
 
 
+SUITES = {"core": cases, "fieldwork": fieldwork}
 MODELS = {"codex": "gpt-6-luna", "claude": "sonnet", "opencode": "openai/gpt-5.4-mini",
           "pi": "openai/gpt-5.4-mini"}
 INSTRUCTION = ("Work only in the current directory. Use ./ep for all EDSL operations. You may use "
@@ -54,13 +56,13 @@ def wrapper(work):
     path.chmod(0o755)
 
 
-def trial(case, fixtures, timeout, models):
+def trial(case, fixtures, timeout, models, suite):
     harness, task, repetition = case
     with tempfile.TemporaryDirectory(prefix="edsl-trial-") as temp:
         base = Path(temp)
         work = base / "work"
         work.mkdir()
-        for name in INPUTS[task]:
+        for name in suite.INPUTS[task]:
             shutil.copyfile(fixtures / name, work / name)
         wrapper(work)
         env = os.environ.copy()
@@ -89,7 +91,7 @@ def trial(case, fixtures, timeout, models):
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         metrics = summarize(calls, [])
         try:
-            passed = correct(task, work, fixtures)
+            passed = suite.correct(task, work, fixtures)
             issue = "" if passed else "wrong_content"
         except Exception as exc:
             passed, issue = False, type(exc).__name__
@@ -101,11 +103,13 @@ def trial(case, fixtures, timeout, models):
                                  for call in calls if call["exit_code"]])
 
 
-def task_fingerprint():
+def task_fingerprint(suite):
     digest = hashlib.sha256(INSTRUCTION.encode())
-    prompts = {task: TASKS[task]["prompt"] for task in INPUTS}
+    prompts = {task: TASKS[task]["prompt"] for task in suite.INPUTS}
     digest.update(json.dumps(prompts, sort_keys=True).encode())
-    for name in ("cases.py", "log_ep.py", "summarize.py"):
+    if suite is fieldwork:
+        digest.update((HERE / "fixtures/intake.qsf").read_bytes())
+    for name in (Path(suite.__file__).name, "log_ep.py", "summarize.py"):
         digest.update((HERE / name).read_bytes())
     return digest.hexdigest()
 
@@ -122,12 +126,17 @@ def main():
     parser.add_argument("--harness", choices=MODELS, nargs="+", required=True)
     parser.add_argument("--model", action="append", default=[], metavar="HARNESS=MODEL",
                         help="Override the model for a selected harness. Repeat for multiple harnesses.")
-    parser.add_argument("--tasks", choices=INPUTS, nargs="+", default=list(INPUTS))
+    parser.add_argument("--suite", choices=SUITES, default="core")
+    parser.add_argument("--tasks", nargs="+", help="Select tasks from the chosen suite")
     parser.add_argument("--repeats", type=positive, default=3)
     parser.add_argument("--workers", type=positive, default=4)
     parser.add_argument("--timeout", type=positive, default=240)
     parser.add_argument("--output", type=Path, required=True, help="New JSONL history file")
     args = parser.parse_args()
+    suite = SUITES[args.suite]
+    args.tasks = args.tasks or list(suite.INPUTS)
+    if not set(args.tasks) <= suite.INPUTS.keys():
+        parser.error(f"Tasks for {args.suite}: {', '.join(suite.INPUTS)}")
     if len(set(args.harness)) != len(args.harness) or len(set(args.tasks)) != len(args.tasks):
         parser.error("duplicate harness or task")
     if not (Path(sys.executable).parent / "ep").is_file():
@@ -139,23 +148,23 @@ def main():
             parser.error("--model needs a selected HARNESS=MODEL")
         models[harness] = model
     versions = {h: subprocess.check_output([h, "--version"], text=True).strip() for h in args.harness}
-    suite = hashlib.sha256()
-    for name in ["benchmark.py", "catalog.json", "cases.py", "log_ep.py", "summarize.py"]:
-        suite.update((HERE / name).read_bytes())
+    runner = hashlib.sha256()
+    for name in ["benchmark.py", "catalog.json", Path(suite.__file__).name, "log_ep.py", "summarize.py"]:
+        runner.update((HERE / name).read_bytes())
     cases = [(h, t, i) for i in range(1, args.repeats + 1) for t in args.tasks for h in args.harness]
     random.Random(2922).shuffle(cases)
-    meta = dict(started=datetime.now(timezone.utc).isoformat(), suite=suite.hexdigest(),
+    meta = dict(started=datetime.now(timezone.utc).isoformat(), suite=runner.hexdigest(), task_suite=args.suite,
                 revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 edsl_dirty=bool(subprocess.check_output(["git", "status", "--porcelain", "--", "edsl"], cwd=ROOT)),
-                task_fingerprint=task_fingerprint(), models=models, versions=versions, tasks=args.tasks,
+                task_fingerprint=task_fingerprint(suite), models=models, versions=versions, tasks=args.tasks,
                 repeats=args.repeats, workers=args.workers, timeout=args.timeout, planned=len(cases))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="edsl-fixtures-") as tmp:
         fixtures = Path(tmp)
-        make_fixtures(fixtures)
+        suite.make_fixtures(fixtures)
         with args.output.open("x", buffering=1) as out, ThreadPoolExecutor(args.workers) as pool:
             print(json.dumps({"run": meta}), file=out)
-            futures = [pool.submit(trial, c, fixtures, args.timeout, models) for c in cases]
+            futures = [pool.submit(trial, c, fixtures, args.timeout, models, suite) for c in cases]
             for f in as_completed(futures):
                 result = f.result()
                 print(json.dumps(result), file=out)

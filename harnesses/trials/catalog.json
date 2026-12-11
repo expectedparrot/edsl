@@ -78,12 +78,14 @@
     "signals": [
       "[\\w.]+\\.from_qsf",
       "QSFParser"
-    ]
+    ],
+    "prompt": "Migrate intake.qsf to intake.ep. Keep the export tags as the question names and preserve the respondent-facing wording, question types, display order, choices and routing. Keep the original export."
   },
   "human": {
     "goal": "Field a survey with human respondents",
     "signals": [
       "[\\w.]+\\.humanize"
-    ]
+    ],
+    "prompt": "Using visit.ep and web.json, preview the respondent screens locally through the completion message. Save screens.csv with columns route,page,items, one row per visible page. Use the route names visitor (answers Yes to visit) and nonvisitor (answers No). Number pages from 1 on each route and list their item names in display order, separated by spaces. Preserve the inputs."
   }
 }
