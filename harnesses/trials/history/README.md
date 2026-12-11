@@ -59,3 +59,18 @@ On commit `e3153fff2`, each harness received the same two CSVs, a local test mod
 | OpenCode | openai/gpt-5.4-mini | 3/3 | 69.8 | 72 | 3 |
 
 Nine sessions recovered from a failed CLI call. Seven of the 14 failed calls returned `USAGE_ERROR`, and three returned `INVALID_JSON`. Timing includes harness startup and model latency. The supplied test model gives a fixed reply, so the study measures assembly, execution and export. [All 12 attempts](2026-12-10-message-study.jsonl)
+
+### Reducing failed CLI calls
+
+Each batch used the same prompt, fixtures, artifact checks, four harness/model pairs and three repetitions per pair. A session counts as error-free when it used the CLI, produced correct Results and CSV files, and had zero failed CLI calls.
+
+| Message study batch | Correct studies | Correct and error-free | CLI calls | Failed CLI calls |
+| --- | ---: | ---: | ---: | ---: |
+| [Original baseline](2026-12-10-message-study.jsonl) | 12/12 | 3/12 | 256 | 14 |
+| [Baseline with command/error pairs](2026-12-10-message-study-retry-diagnostic.jsonl) | 11/12 | 5/12 | 257 | 16 |
+| [Positional schema lookup and rating examples](2026-12-10-message-study-retry-retest.jsonl) | 12/12 | 4/12 | 235 | 17 |
+| [Direct CSV inputs to ep run](2026-12-10-message-study-csv-retest.jsonl) | 12/12 | 9/12 | 158 | 10 |
+
+The diagnostic batch found two failed lookups of a valid question type and two failed attempts to construct a rating scale. One session failed the check that each saved prompt contained exactly its assigned notice. In the next batch, both command/error pairs disappeared. Three sessions then passed a CSV directly to `ep run`, which tried to read it as JSON. The last Codex session in that batch was still running when CSV support was added to the working tree. It imported both CSVs with separate create commands.
+
+After `ep run --agents people.csv --scenarios items.csv` gained native CSV import, none of the 12 sessions hit a JSON parsing error. All six Codex and Claude Code sessions finished without a failed call, as did two of three OpenCode sessions and one of three Pi sessions. The most frequent remaining failure was choosing and renaming columns for CSV export. One Pi session tried four commands combining `--field`, `--column` and `--header`. These counts describe one task and three repetitions per harness.
