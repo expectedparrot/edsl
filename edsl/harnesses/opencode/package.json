@@ -1,0 +1,7 @@
+{
+  "name": "edsl-opencode-user-input",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {".": "./server.ts", "./server": "./server.ts", "./tui": "./tui.ts"}
+}

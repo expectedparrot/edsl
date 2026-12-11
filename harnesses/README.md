@@ -6,6 +6,75 @@ harness does not need a second copy of every EDSL skill. Install the small
 EDSL guidance that matches the current task, using the active package's `ep`
 CLI.
 
+For host-rendered clarification surveys, see the [user-input adapter
+contract](user-input.md). It documents `ep ask` and the `ep user-input`
+commands for reading requests and submitting actual user responses. The Pi,
+OpenCode, and Claude Code installers enable terminal adapters; installing skills alone does not.
+
+## Native user-question adapters
+
+CLI and skill installation does not imply native question UI support.
+Prefer each host's own question controls; EDSL owns survey validation and
+saved responses. The experimental adapters currently cover:
+
+| Host | Native interface | Integration |
+| --- | --- | --- |
+| Pi (tested with 1.8.0) | Choice lists, checkboxes, multiline editor | Extension intercepts `ep ask` |
+| OpenCode (tested with 1.19.6) | Native terminal dialogs | Server and TUI plugins |
+| Claude Code (tested with 2.1.337; requires 2.1.328+) | Native MCP forms | Hooks collect after `ep ask` |
+| Codex (tested with 0.169.0) | Native MCP choices, text and boolean fields | Explicit survey/resume tools; [local launcher](../edsl/harnesses/codex/README.md) |
+| Antigravity CLI | Built-in native questions verified; external MCP forms cancel before display in 1.5.25 | [Prototype and reproduction](../edsl/harnesses/antigravity/README.md); **not ready for use** |
+
+Codex's local launcher is currently separate from `install.sh`. It uses native
+True/False fields for checkbox options because the terminal renderer does not
+yet render multi-select arrays. Other listed harnesses have CLI/skill setup;
+their native question integrations still need capability and lifecycle tests.
+Codex advances on each answer without another confirmation, then shows one
+final review. Escape opens optional navigation actions.
+
+## Trying the adapters from a checkout
+
+The standard installer uses EDSL from `main`. While this PR is pending, check
+out `harness-improvements` and explicitly install that checkout so the CLI and
+adapter code match:
+
+```bash
+git clone --branch harness-improvements https://github.com/expectedparrot/edsl.git edsl-harness-improvements
+cd edsl-harness-improvements
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh pi --launch
+```
+
+Replace `pi` with `opencode` or `claude-code` for those adapters. The installer
+uses a managed EDSL environment and registers the selected adapter. Omit
+`--launch` to finish setup without opening the agent. Rerun the same command
+after updating the checkout, then start a fresh session.
+
+For Codex, follow the [separate launcher instructions](../edsl/harnesses/codex/README.md)
+with an `ep` from this checkout and Python with the optional MCP dependency.
+Installing the Codex skills alone does not enable question forms. Antigravity's
+standard installer likewise installs only CLI/skills; its blocked prototype is
+not enabled automatically.
+
+## Small model panels and simple reports
+
+Use filters and a bounded sample instead of loading the entire model catalog:
+
+```bash
+ep models --text --sample 10 --seed 42
+```
+
+Sampling is without replacement from the filtered catalog; the seed reproduces
+the selection when that catalog is unchanged. `--sort` controls display order
+without changing the sample. `--sample` and `--limit` are mutually exclusive;
+requesting more models than match the filters returns a usage error. Save the
+selected service/model pairs in a ModelList for durable reuse.
+
+For a simple descriptive report, inspect the saved Results and summarize the
+requested information directly. Research discovery is for tasks that need a
+research method; a suggested playbook does not require adding a coding study.
+After `ep run --background --wait`, the outer `data.meta.result_count` matches
+the retrieved results count in `data.meta.remote_job.wait.result_count`.
+
 ## When someone pastes the README prompt into a running agent
 
 Start with `ep skills show edsl-harness`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.
@@ -30,7 +99,14 @@ For example, `bash harnesses/install.sh antigravity --setup project --launch` se
 
 Linked skills track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
-The installer authenticates EDSL with Expected Parrot when needed. This is
+The installer installs or updates EDSL from GitHub (`main` by default, or
+`EDSL_REQUIREMENT` when supplied). It installs base EDSL; provider SDKs can be
+added with `edsl[inference]` in that same environment when needed for direct
+provider calls. The installer runs `ep auth status` and, if
+`data.authenticated` is false, starts `ep auth login`. Complete the Expected
+Parrot sign-in in your browser. For an existing installation, run
+`ep auth status`, use `ep auth login` if needed, and check the status again
+before reporting that cloud access is ready. Never print API keys. This is
 separate from model-provider credentials: direct inference with a provider
 requires that provider's key, while Expected Parrot account access can be used
 for available models. See [Managing Keys](https://docs.expectedparrot.com/en/latest/api_keys)
@@ -38,17 +114,82 @@ for credential setup. The installer does not configure model-provider keys.
 
 The Pi installer also registers a survey preview tool. Ask Pi to “show me the updated survey” after an edit. Pi passes the saved survey to EDSL and renders the resulting Markdown in the conversation. The preview completes that turn. For a long survey you can ask for a page, for example “show me the first five questions.” If Pi is already running when you install the extension, use `/reload` to load it.
 
+With Pi 1.8 or newer, the installer also enables user survey questions in the
+terminal. When the agent invokes `ep ask`, Pi shows the frozen questionnaire,
+waits for your input, saves the validated response through EDSL and resumes the
+agent. Single-choice lists use arrow keys and Enter; checkboxes use Space to
+toggle and Enter to confirm. Free text opens a multiline editor. Review the
+answers before submitting. Ctrl+S skips a choice question, Ctrl+X requests
+cancellation, and Escape pauses without submitting.
+
+To try a saved Survey without a model call, run `/edsl-ask path/to/brief.ep`
+inside Pi. It creates a uniquely named answer JSON file in the current project.
+Use `/edsl-respond` to resume a paused survey or retry saving a response after
+an error. These manual commands display the completion in the conversation;
+send your next message when you want the model to continue. A survey initiated
+by the agent resumes its active turn automatically after successful submission.
+
+The adapter restores pending work when you resume the same Pi session. Its
+private state lives beneath Pi's agent directory in `edsl-user-input/`, with a
+separate mailbox for each session and workspace. It activates only in terminal
+mode and leaves an already configured `EP_USER_INPUT_DIR` to its existing host.
+It does not select a model or configure credentials. See the [adapter test
+instructions](user-input.md#testing-the-pi-adapter) for the local model stub test.
+
+OpenCode's local terminal adapter (tested with 1.19.6) offers the same survey
+protocol through native dialogs. Run `/edsl-ask` and enter the saved Survey's
+path, or ask the agent to call `ep ask`. Use arrows and Enter to select an
+answer. For checkboxes, Enter toggles each choice; select **Confirm selections**
+when finished. Free text opens an editor. Skip, cancel, and pause are explicit
+menu actions; Escape pauses. `/edsl-respond` resumes completed question drafts
+in the same session. After a manual response, send a message to continue the
+agent; an active agent turn continues automatically after submission.
+
+The OpenCode installer registers both server and TUI plugins using
+`opencode plugin`. This adapter requires both processes to share the local
+filesystem; remote attach, web, and headless clients are not supported.
+It does not change the selected model or credentials. State is stored under
+`$XDG_STATE_HOME/edsl/opencode` (default `~/.local/state/edsl/opencode`).
+See [OpenCode testing and lifecycle](user-input.md#opencode-terminal-lifecycle).
+
+To install this experimental OpenCode adapter from the current checkout:
+
+```bash
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh opencode --launch
+```
+
 To install and launch Pi from a local checkout:
 
 ```bash
-bash harnesses/install.sh pi --launch
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh pi --launch
 ```
+
+Claude Code uses native MCP forms, with a hook that waits after `ep ask` and
+adds the validated receipt before the model continues. Requires Claude Code
+2.1.328+ (tested with 2.1.337); older versions lack the required hook failure
+controls. The installer adds the Python MCP SDK and registers an `edsl-local`
+marketplace containing the generated plugin, bound to the selected EDSL CLI.
+
+```bash
+EDSL_REQUIREMENT="$PWD" bash harnesses/install.sh claude-code --launch
+```
+
+Inside Claude, use `/edsl-user-input:ask path/to/survey.ep`, or ask it to
+administer a saved Survey. These commands use a model call to invoke the CLI.
+Right expands a choice field; Space selects or toggles an option; Enter moves
+to the next field. Select Accept to submit the question. The Navigation field
+provides skip, cancel, and pause. Escape or Decline pauses the turn. Send another
+message or use `/edsl-user-input:respond` to resume; pending forms are collected
+before that message reaches the model. Resume the same session after a restart.
+See the [Claude adapter documentation](../edsl/harnesses/claude_code/README.md)
+for standalone plugin setup and recovery details. This adapter is verified for
+the local terminal; it does not configure a model or credentials.
 
 Replace `pi` with a name from the table below. To run the script without
 cloning EDSL:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- pi --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- pi --launch
 ```
 
 User skill directories are listed below. Harness conventions can change; check the
@@ -86,13 +227,13 @@ With router setup, rerun the installer to refresh the routing skill. With fx, a 
 Paste into Amp:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Amp.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Amp.
 ```
 
 To install and launch from your terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- amp --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- amp --launch
 ```
 
 ### Kiro CLI
@@ -100,13 +241,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Kiro CLI:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Kiro CLI.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Kiro CLI.
 ```
 
 To install and launch from your terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- kiro --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- kiro --launch
 ```
 
 ### Cline
@@ -114,13 +255,13 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harne
 Paste into Cline:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/README.md to set up EDSL for Cline.
+Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Cline.
 ```
 
 To install and launch from your terminal, with npm installed:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/feat/edsl-harness-guidance/harnesses/install.sh | bash -s -- cline --launch
+curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cline --launch
 ```
 
 ## Project layout

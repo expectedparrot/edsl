@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import random
 import re
 import time
 from hashlib import sha256
@@ -171,8 +172,10 @@ def register(app: click.Group) -> None:
     @click.option("--vision/--no-vision", "works_with_images", default=None, help="Filter by image/vision capability.")
     @click.option("--sort", "sort_by", type=click.Choice(["name", "service", "input-price", "output-price"]), default="service", show_default=True)
     @click.option("--limit", type=click.IntRange(1, 100), default=None, help="Return at most this many models.")
+    @click.option("--sample", type=int, default=None, help="Sample this many filtered models without replacement. Cannot combine with --limit.")
+    @click.option("--seed", type=int, default=None, help="Random seed for --sample; reproducible for the same filtered catalog.")
     @click.option("--refresh", is_flag=True, help="Bypass the one-hour model-catalog cache.")
-    def models(ctx, service, search, works_with_text, works_with_images, sort_by, limit, refresh):
+    def models(ctx, service, search, works_with_text, works_with_images, sort_by, limit, sample, seed, refresh):
         """List available models, create model lists, or export saved settings.
 
         \b
@@ -182,11 +185,18 @@ def register(app: click.Group) -> None:
           ep models --service openai
           ep models --search gpt --text --sort input-price --limit 10
           ep models --vision --sort name
+          ep models --text --sample 10 --seed 42
           ep models create --model gpt-4o --output models.ep
           ep models export models.ep --output lineup.csv
         """
         if ctx.invoked_subcommand and ctx.invoked_subcommand != "*":
             return
+        if sample is not None and sample < 1:
+            error("USAGE_ERROR", "--sample must be at least 1.", exit_code=EXIT_USAGE)
+        if sample is not None and limit is not None:
+            error("USAGE_ERROR", "--sample and --limit cannot be combined.", exit_code=EXIT_USAGE)
+        if seed is not None and sample is None:
+            error("USAGE_ERROR", "--seed requires --sample.", exit_code=EXIT_USAGE)
         from edsl.language_models import Model
 
         # Determine which services have configured keys
@@ -269,6 +279,19 @@ def register(app: click.Group) -> None:
                     "usd_per_1M_output_tokens": None,
                 })
 
+        total_count = len(model_list)
+        if sample is not None:
+            if sample > total_count:
+                error(
+                    "USAGE_ERROR",
+                    f"Requested {sample} models, but only {total_count} match the filters.",
+                    suggestion="Reduce --sample or broaden the model filters.",
+                    exit_code=EXIT_USAGE,
+                )
+            # Canonical order makes selection independent of API order and display sort.
+            model_list.sort(key=lambda x: (x["service_name"] or "", x["model_name"] or ""))
+            model_list = random.Random(seed).sample(model_list, sample)
+
         if sort_by == "name":
             model_list.sort(key=lambda x: (x["model_name"] or "", x["service_name"] or ""))
         elif sort_by == "input-price":
@@ -277,7 +300,6 @@ def register(app: click.Group) -> None:
             model_list.sort(key=lambda x: (_price_sort_value(x["usd_per_1M_output_tokens"]), x["service_name"] or "", x["model_name"] or ""))
         else:
             model_list.sort(key=lambda x: (x["service_name"] or "", x["model_name"] or ""))
-        total_count = len(model_list)
         if limit is not None:
             model_list = model_list[:limit]
         output(
@@ -292,6 +314,8 @@ def register(app: click.Group) -> None:
                     "vision": works_with_images,
                     "sort": sort_by,
                     "limit": limit,
+                    "sample": sample,
+                    "seed": seed,
                 },
                 "count": len(model_list),
                 "total_count": total_count,

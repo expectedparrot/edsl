@@ -29,6 +29,7 @@ from edsl.cli_commands import playbooks as playbooks_commands
 from edsl.cli_commands import profiles as profiles_commands
 from edsl.cli_commands import research_agent as research_agent_commands
 from edsl.cli_commands import present as present_commands
+from edsl.cli_commands import ask as ask_commands
 from edsl.cli_commands import report as report_commands
 from edsl.cli_commands import results as results_commands
 from edsl.cli_commands.results_assignments import check_assignments
@@ -112,6 +113,8 @@ def app(ctx):
                 "costs",
                 "workflow",
                 "present",
+                "ask",
+                "user-input",
                 "report",
                 "study",
                 "skills",
@@ -494,6 +497,7 @@ edit_commands.register(app)
 package_commands.register(app)
 profiles_commands.register(app, profiles)
 present_commands.register(app)
+ask_commands.register(app)
 report_commands.register(report)
 results_commands.register(results)
 results.add_command(check_assignments)
