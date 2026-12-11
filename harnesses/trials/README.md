@@ -2,7 +2,7 @@
 
 ## Task catalog and recurring benchmark
 
-The [catalog](catalog.json) groups requests by the outcome a user wants. Thirteen tasks across five suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
+The [catalog](catalog.json) groups requests by the outcome a user wants. Fifteen tasks across six suites have ordinary prompts and independent artifact checks. List the task families and their frequency evidence from the repository root.
 
 ```bash
 python harnesses/trials/catalog.py
@@ -36,6 +36,8 @@ The default `core` suite covers seven everyday tasks. Pass `--suite fieldwork` f
 Use `--suite study` for the end-to-end message rating task. It starts with two CSVs and a test model. The scorer reopens the saved Results, verifies the message shown in each rating prompt, checks all 12 respondent–message pairs, and reconciles the CSV by pair in any row order. The notebook count for this task counts notebooks containing all four component call patterns.
 
 Use `--suite export` for a focused trial of column selection and renaming. It starts with saved Results and checks the CSV's ordered headers, complete rows, leading zeros, punctuation and original input bytes. [Export verifier](export_handoff.py)
+
+Use `--suite coverage` to compare predictions with shuffled human labels and to verify a batch containing complete and missing Results. The scorecard counts expected `INCOMPLETE_RUNS` receipts separately from unexpected errors. The scorer checks the saved receipt against the verification-only call. [Artifact checks](coverage_tasks.py)
 
 Use `--suite assignment` for two fixtures where each respondent receives one assigned notice. Both shuffle the assignment rows. The second uses different key names in the two files. The verifier checks respondent identity, assigned notice, saved prompt and CSV. The scorecard records whether each harness saw `--expect-interviews` in command help and whether it passed the option to `run` or `jobs build`. [Assignment verifier](assigned_notice.py)
 

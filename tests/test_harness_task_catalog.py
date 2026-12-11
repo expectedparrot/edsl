@@ -12,6 +12,16 @@ import pytest
 
 TRIALS = Path(__file__).resolve().parents[1] / "harnesses" / "trials"
 EXAMPLES = {
+    "human-labels": [
+        ["results", "sql", "predictions.ep", "--as", "p", "--table", "h", "human_labels.csv",
+         "--query", """SELECT COALESCE(p.[scenario.record_id], h.record_id) AS record_id,
+             p.[answer.category] AS prediction, h.human_label,
+             CASE WHEN h.record_id IS NULL THEN 'prediction_only'
+                  WHEN p.[scenario.record_id] IS NULL THEN 'review_only'
+                  WHEN p.[answer.category] = h.human_label THEN 'agree' ELSE 'disagree' END AS status
+             FROM p FULL OUTER JOIN h ON p.[scenario.record_id] = h.record_id""", "-o", "agreement.csv"],
+    ],
+    "batch-resume": [["run-manifest", "batch.json"]],
     "assigned-notice-renamed": [
         ["agents", "create", "--from-csv", "panel.csv", "-o", "people.ep"],
         ["scenarios", "create", "--from-csv", "delivery.csv", "-o", "notices.ep"],
@@ -108,9 +118,30 @@ def test_reference_artifact(task, trial_inputs, tmp_path):
         shutil.copyfile(fixtures / name, tmp_path / name)
     bench.wrapper(tmp_path)
     for args in EXAMPLES[task]:
-        proc = subprocess.run(["./ep", *args], cwd=tmp_path, capture_output=True, text=True, check=True)
-        assert json.loads(proc.stdout)["status"] == "ok"
+        proc = subprocess.run(["./ep", *args], cwd=tmp_path, capture_output=True, text=True)
+        if task == "batch-resume":
+            assert proc.returncode == 6, proc.stdout
+            (tmp_path / "batch-check.json").write_text(proc.stdout)
+        else:
+            assert proc.returncode == 0, proc.stdout
+            assert json.loads(proc.stdout)["status"] == "ok"
     assert suite.correct(task, tmp_path, fixtures)
+    if task == "batch-resume":
+        calls = [json.loads(line) for line in (tmp_path / "commands.jsonl").read_text().splitlines()]
+        check, = calls
+        assert suite.expected_batch_response(check, tmp_path)
+        assert not suite.expected_batch_response({**check, "argv": [*check["argv"], "--execute"]}, tmp_path)
+        assert not suite.expected_batch_response({**check, "error": {"code": "INCOMPLETE_RUNS"}}, tmp_path)
+        assert suite.mismatch(task, tmp_path, fixtures, calls=[]) == "batch.unverified_receipt"
+    if task == "human-labels":
+        path = tmp_path / "agreement.csv"
+        original = path.read_bytes()
+        with path.open(newline="") as stream:
+            header, *rows = csv.reader(stream)
+        with path.open("w", newline="") as stream:
+            csv.writer(stream).writerows([header, *(row for row in rows if row[-1] in {"agree", "disagree"})])
+        assert suite.mismatch(task, tmp_path, fixtures) == "agreement.rows"
+        path.write_bytes(original)
     if task == "message-study":
         check_study_corruptions(suite, task, tmp_path, fixtures)
     if task == "assigned-notice":

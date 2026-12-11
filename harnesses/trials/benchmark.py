@@ -18,6 +18,7 @@ from edsl.__main__ import app
 
 import assigned_notice
 import cases
+import coverage_tasks
 import export_handoff
 import fieldwork
 import message_study
@@ -26,7 +27,7 @@ from summarize import summarize
 
 
 SUITES = {"core": cases, "export": export_handoff, "fieldwork": fieldwork, "study": message_study,
-          "assignment": assigned_notice}
+          "assignment": assigned_notice, "coverage": coverage_tasks}
 MODELS = {"codex": "gpt-6-luna", "claude": "sonnet", "opencode": "openai/gpt-5.4-mini",
           "pi": "openai/gpt-5.4-mini"}
 INSTRUCTION = ("Work only in the current directory. Use ./ep for all EDSL operations. You may use "
@@ -146,6 +147,8 @@ def trial(case, fixtures, timeout, models, suite, output_root=None, output_names
         try:
             if suite is cases:
                 issue = "" if suite.correct(task, work, fixtures) else "wrong_content"
+            elif suite is coverage_tasks:
+                issue = suite.mismatch(task, work, fixtures, calls=calls)
             else:
                 issue = suite.mismatch(task, work, fixtures)
             passed = not issue
@@ -160,6 +163,10 @@ def trial(case, fixtures, timeout, models, suite, output_root=None, output_names
                     failed_commands=failures, error_codes=[failure["code"] for failure in failures])
         if suite is assigned_notice:
             result["interview_count_check"] = interview_count_checks(calls, work)
+        if suite is coverage_tasks:
+            expected = sum(coverage_tasks.expected_batch_response(call, work) for call in calls) if task == "batch-resume" else 0
+            result["expected_incomplete_checks"] = expected
+            result["unexpected_errors"] = result["errors"] - expected
         if not passed and output_names:
             result["kept_outputs"] = keep_failed_outputs(
                 work, output_root / harness / task / str(repetition), output_names)

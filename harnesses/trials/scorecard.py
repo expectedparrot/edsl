@@ -22,8 +22,20 @@ def scorecard(path):
     print(f"## {run['started']} · EDSL {run['revision'][:10]} · suite {run['suite'][:10]}\n")
     print(f"{len(rows)}/{run['planned']} sessions recorded. Workspace edits under edsl/: {run['edsl_dirty']}.\n")
     clean = sum(r["passed"] and r["calls"] > 0 and r["errors"] == 0 for r in rows)
-    print(f"{clean}/{len(rows)} sessions delivered correct outputs without a failed CLI call.\n")
-    print("| Harness and model | Correct / recorded | Median seconds | CLI calls | Failed CLI calls | Timeouts | Nonzero exits |")
+    coverage = [r for r in rows if "expected_incomplete_checks" in r]
+    if coverage:
+        print("| Coverage task | Correct | Correct with zero unexpected errors | Expected incomplete checks | Unexpected errors |")
+        print("| --- | ---: | ---: | ---: | ---: |")
+        for task in run["tasks"]:
+            group = [r for r in coverage if r["task"] == task]
+            clean = sum(r["passed"] and r["calls"] > 0 and not r["unexpected_errors"] for r in group)
+            print(f"| {task} | {sum(r['passed'] for r in group)}/{len(group)} | {clean}/{len(group)} "
+                  f"| {sum(r['expected_incomplete_checks'] for r in group)} | {sum(r['unexpected_errors'] for r in group)} |")
+        print()
+    else:
+        print(f"{clean}/{len(rows)} sessions delivered correct outputs without a failed CLI call.\n")
+    failure_label = "Raw error responses" if coverage else "Failed CLI calls"
+    print(f"| Harness and model | Correct / recorded | Median seconds | CLI calls | {failure_label} | Timeouts | Nonzero exits |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for h, model in run["models"].items():
         group = [r for r in rows if r["harness"] == h]
@@ -51,7 +63,8 @@ def scorecard(path):
             print(f"| {h} | {len(checks)} | {shown} | {used} | {built} |")
     command_errors = Counter((f["command"], f["code"]) for row in rows for f in row.get("failed_commands", []))
     if command_errors:
-        print("\n| Failed CLI command | Error code | Calls |")
+        label = "Raw command errors" if coverage else "Failed CLI command"
+        print(f"\n| {label} | Error code | Calls |")
         print("| --- | --- | ---: |")
         for (command, code), count in command_errors.most_common():
             print(f"| {command} | {code} | {count} |")

@@ -21,6 +21,20 @@
     ],
     "prompt": "Export every response in feedback.ep to feedback.csv. Include only scenario.case_id and answer.comment, with those exact headers in that order. Preserve the supplied results and the values, including punctuation."
   },
+  "human-labels": {
+    "goal": "Compare predicted and reviewed labels by record ID",
+    "docs": "docs/en/latest/research/human_validation.mdx",
+    "skill": "edsl-results-validation",
+    "queries": ["compare model predictions to human labels", "check agreement with human reviewers", "match human labels by record ID"],
+    "prompt": "Compare predictions.ep with the independent reviews in human_labels.csv. Save agreement.csv with the columns record_id,prediction,human_label,status. Include every ID found in either input, leave absent labels blank, and use agree, disagree, prediction_only or review_only as the status. Preserve the inputs."
+  },
+  "batch-resume": {
+    "goal": "Check which saved jobs need to run again",
+    "docs": "AGENTS.md",
+    "skill": "edsl-run",
+    "queries": ["resume a batch of saved jobs and run only missing results", "check a batch for incomplete jobs", "run-manifest"],
+    "prompt": "Before we resume the batch in batch.json, check which saved results already have the expected row count and which jobs need to run again. Save the EDSL verification receipt as batch-check.json. Keep the supplied files intact and leave submission for later."
+  },
   "export-handoff": {
     "goal": "Export an ordered CSV with partner-specified headers",
     "prompt": "Please send me a local handoff.csv from feedback.ep. Include every response and only three columns, in this order: the case ID as ticket, the respondent’s region as agent.region, and the comment as reply. Keep leading zeros and punctuation, and leave feedback.ep intact."
