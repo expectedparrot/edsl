@@ -367,7 +367,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 question_name=name, question_text=prompt or "Enter your response."
             )
         ]
-    if raw["QuestionType"] in ("Timing", "Meta", "Captcha"):
+    if raw["QuestionType"] in ("Timing", "Meta"):
         notes.append("Qualtrics " + raw["QuestionType"] + " behavior omitted")
         return []
     raise ValueError(f"Unsupported active item {q.id}: {raw['QuestionType']}")

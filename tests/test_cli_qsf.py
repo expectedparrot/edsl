@@ -253,3 +253,29 @@ def test_report_publish_does_not_overwrite_competing_file(
     assert envelope["error"]["code"] == "QSF_REPORT_WRITE_ERROR"
     assert report.read_text() == "other writer"
     assert not (tmp_path / "draft.ep").exists()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_captcha_writes_report_and_blocks_export(source, tmp_path, strict):
+    from edsl import Survey
+
+    data = json.loads(source.read_text())
+    data["SurveyElements"][0]["Payload"].update(QuestionType="Captcha", Selector="V2")
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="CAPTCHA.*QID2"):
+        Survey.from_qsf(data, strict=strict)
+    destination = tmp_path / "survey.ep"
+    result, envelope = invoke(source, destination, *(["--strict"] if strict else []))
+    assert result.exit_code == 5
+    assert envelope["error"]["code"] == "QSF_HUMAN_VERIFICATION_REQUIRED"
+    assert not destination.exists()
+    document = json.loads((tmp_path / "survey.ep.qsf-report.json").read_text())
+    finding, = [d for d in document["diagnostics"] if d["category"] == "human_verification"]
+    assert finding["source_id"] == "QID2"
+    assert "V2" in finding["message"]
+    assert document["questions"][1] == dict(
+        qid="QID2", block_id="BL_1", flow_id="FL_2", export_tag="feedback", edsl_names=[]
+    )
+    # A CAPTCHA definition outside the flow cannot appear to participants.
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop()
+    assert Survey.from_qsf(data).question_names == ["consent"]

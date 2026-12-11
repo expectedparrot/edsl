@@ -50,7 +50,19 @@ class QSFImportResult:
 
     checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
 
+    @property
+    def captcha_ids(self):
+        """Source questions requiring human verification in a referenced block."""
+        return list(dict.fromkeys(
+            d.source_id for d in self.diagnostics if d.category == "human_verification"
+        ))
+
     def as_survey(self, strict=False):
+        if self.captcha_ids:
+            raise ValueError(
+                f"CAPTCHA requires human verification at {', '.join(self.captcha_ids)}. "
+                "Use import_qsf to inspect the source and partial mapping."
+            )
         if self.diagnostics:
             findings = "; ".join(
                 f"{d.source_id} {d.feature}: {d.message}" for d in self.diagnostics[:4]
@@ -649,6 +661,14 @@ class _Compiler:
                 )
 
     def question(self, q, raw):
+        if raw.get("QuestionType") == "Captcha":
+            self.diagnostics.append(QSFDiagnostic(
+                q.id, "Captcha",
+                f"Qualtrics CAPTCHA ({raw.get('Selector') or 'unspecified'}) requires "
+                "a human verification step. Survey export is blocked.",
+                category="human_verification",
+            ))
+            return []
         shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",

@@ -74,6 +74,14 @@ not partially change its policy or pages. These findings retain source IDs and
 settings. A draft may include alternatives in source order without allocation;
 use `--strict` to prevent saving it with unresolved findings.
 
+### Human verification
+
+When a referenced block contains a Qualtrics CAPTCHA, the import report records the
+source question ID, selector, and block location. The CLI writes the report and
+returns exit code 5 before exporting a survey. `Survey.from_qsf` also raises in
+both import modes. Use `import_qsf` to inspect the partial mapping. Humanize
+still needs a verification step before these surveys can be deployed faithfully.
+
 ### Balanced one-of-N blocks through shared state
 
 ```bash
