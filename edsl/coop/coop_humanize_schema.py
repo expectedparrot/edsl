@@ -815,6 +815,11 @@ class FileUploadHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the file upload question type."""
 
     optional: bool = False
+    max_files: int = Field(default=10, strict=True, ge=1, le=10)
+    max_file_size_bytes: int = Field(default=1024**3, strict=True, ge=1, le=1024**3)
+    blocked_extensions: list[
+        Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+$")]
+    ] = Field(default_factory=list)
     time_limit: Optional[TimeLimit] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None

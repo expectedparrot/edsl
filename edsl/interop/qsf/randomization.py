@@ -11,6 +11,7 @@ class QuestionDraw:
     qids: list[str]
     count: int
     single_page: bool = False
+    balanced: bool = False
 
 
 def selected_single_child(node):
@@ -45,7 +46,7 @@ def ordered_flow_blocks(root):
     return {block for block in fixed if counts[block] == 1}
 
 
-def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
+def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw=None):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
     child = selected_single_child(node)
     nested = nested or child is not node
@@ -71,9 +72,11 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
         if len(node.children) < 2 or not (
             full_block_shuffle(node)
             or (
-                allocation_scope
-                and node.randomizer.evenly is True
-                and node.randomizer.present == 1
+                node.randomizer.present == 1
+                and (
+                    node.randomizer.evenly is False
+                    or (allocation_scope and node.randomizer.evenly is True)
+                )
             )
         ):
             return []
@@ -84,9 +87,19 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
         "Description",
     }:
         return []
+    # Validate conditional alternatives recursively. The executable node keeps
+    # its source branches so eligibility is checked when that draw is reached.
+    branches = (
+        branch_draw(node)
+        if branch_draw and node.type == "randomizer" and node.randomizer.evenly
+        else None
+    )
+    children = branches[0].children if branches else node.children
     steps = []
-    for child in node.children:
-        members = block_arm_steps(child, blocks, allocation_scope, nested=True)
+    for child in children:
+        members = block_arm_steps(
+            child, blocks, allocation_scope, nested=True, branch_draw=branch_draw
+        )
         if not members:
             return []
         steps.extend(members)
@@ -220,7 +233,7 @@ def position_list(fixed):
     return fixed
 
 
-def timed_page_draw(block, layout, raw_questions):
+def single_page_draw(block, layout, raw_questions):
     """Only move authored pool members. The page boundary and timer stay fixed."""
     if not raw_questions or layout.get("Undisplayed"):
         return None
@@ -230,13 +243,21 @@ def timed_page_draw(block, layout, raw_questions):
     qids = [e.question_id for e in block.elements if e.kind == "question"]
     pool = position_list(all_pool or subset)
     slots = position_list(layout.get("FixedOrder"))
+    size = str(layout.get("QuestionsPerPage"))
+    if not size.isascii() or not size.isdecimal() or not isinstance(slots, list):
+        return None
+    try:
+        page_size = int(size)
+    except ValueError:
+        return None
+    if page_size and (page_size == 1 or len(slots) > page_size):
+        return None
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if (
         not isinstance(pool, list)
         or not all(isinstance(q, str) for q in pool)
         or len(pool) < 2
         or len(set(pool)) != len(pool)
-        or not isinstance(slots, list)
         or not set(pool).issubset(qids)
     ):
         return None
@@ -258,7 +279,7 @@ def timed_page_draw(block, layout, raw_questions):
     timers = [
         q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
     ]
-    if len(timers) != 1 or timers[0] in pool:
+    if len(timers) > 1 or set(timers).intersection(pool):
         return None
     # Keep every eligible question in the bank, including the unselected ones.
     # Fixed items take their positions from FixedOrder, including the hidden timer.
@@ -271,14 +292,14 @@ def timed_page_draw(block, layout, raw_questions):
     resolved = materialize_slots(block, order, 0)
     if resolved is None:
         return None
-    visible = [q for q in order if q != timers[0]]
+    visible = [q for q in order if q not in timers]
     first = visible.index(members[0])
     if visible[first : first + len(members)] != members:
         return None
     return resolved, QuestionDraw(members, count, single_page=True)
 
 
-def question_layout(block, raw_questions=None):
+def question_layout(block, raw_questions=None, *, allow_balanced=False):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
@@ -288,8 +309,7 @@ def question_layout(block, raw_questions=None):
     config = options.get("Randomization")
     if not isinstance(config, dict) or set(config) - {"Advanced", "EvenPresentation"}:
         raise ValueError("unrecognized question-randomization configuration")
-    if config.get("EvenPresentation", False) not in (False, "false"):
-        raise ValueError("balanced question presentation requires allocation state")
+    evenly = config.get("EvenPresentation", False)
     advanced = config.get("Advanced")
     fields = {
         "FixedOrder",
@@ -301,14 +321,29 @@ def question_layout(block, raw_questions=None):
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
-    resolved = fixed_block_layout(block, advanced)
-    if resolved is not None:
-        return resolved, None
+    balanced = evenly is True or evenly == "true"
+    if balanced or evenly in (False, "false"):
+        resolved = fixed_block_layout(block, advanced)
+        if resolved is not None:
+            return resolved, None
+    if evenly not in (False, "false"):
+        if (
+            allow_balanced
+            and balanced
+            and advanced.get("RandomSubSet")
+            and str(advanced.get("TotalRandSubset")) == "1"
+        ):
+            page_draw = single_page_draw(block, advanced, raw_questions)
+            if page_draw:
+                page, draw = page_draw
+                return page, replace(draw, balanced=True)
+        raise ValueError(
+            "balanced question presentation requires a supported layout and allocation_scope"
+        )
     per_page = advanced.get("QuestionsPerPage")
-    if str(per_page) == "0":
-        page_draw = timed_page_draw(block, advanced, raw_questions)
-        if page_draw:
-            return page_draw
+    page_draw = single_page_draw(block, advanced, raw_questions)
+    if page_draw:
+        return page_draw
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
