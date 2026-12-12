@@ -41,8 +41,13 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 An unconditional literal embedded-field write after a page becomes a background
 compute question at that point. Later pages and branch conditions can read its
 text value, including leading zeros. The assignment report identifies the
-source flow ID and generated question for each field. Guarded writes, repeated
-writes, active question scripts and opaque flow actions require review.
+source flow ID and generated question for each field. For fields set only by literal assignments inside branches in an ordered flow,
+the importer records whether the branch was taken. A later matching branch
+replaces the prior value. An unmatched branch preserves the prior value, or
+leaves the field empty if it has never been set. The branch report links
+each write to its source condition and the compute question carrying its value.
+An unresolved write, active question script or opaque flow action can leave
+later field references under review.
 
 A randomizer that presents one of one child elements executes that child at
 the authored position. A wrapped branch still tests its condition. A wrapped
