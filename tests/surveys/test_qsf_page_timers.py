@@ -71,7 +71,6 @@ def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
         ("empty", "empty"),
         ("seconds", "Seconds"),
         ("bad_cutoff", "skip predicate"),
-        ("minmax", "precedes"),
         ("conditional", "custom behavior"),
     ],
 )
@@ -88,8 +87,6 @@ def test_unresolved_timer_retains_source_location_and_withholds_companion(case, 
         elements[-1]["SkipLogic"] = [
             {"Condition": "GreaterThan", "SkipToDestination": "ENDOFSURVEY"}
         ]
-    elif case == "minmax":
-        raw["Configuration"]["MinSeconds"] = 12
     else:
         raw["QuestionJS"] = "source script"
     report = import_qsf(data)
@@ -525,6 +522,13 @@ def test_archived_timer_needs_an_unambiguous_intact_source_block(change):
     report = import_qsf(data, include_archived_questions=True)
     assert not report.archived_questions.timed_blocks
     assert not report.page_timers
+
+
+def test_automatic_advance_can_precede_manual_navigation():
+    data, _, raw = source()
+    raw["Configuration"] = {"MinSeconds": 10, "MaxSeconds": 6}
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert (timer["min_seconds"], timer["auto_advance_seconds"]) == (10, 6)
 
 
 def test_archived_cli_uses_response_maps_local_to_each_timed_block(tmp_path):
