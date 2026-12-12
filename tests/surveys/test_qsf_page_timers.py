@@ -279,6 +279,42 @@ def test_followup_keeps_its_controlling_answer_in_a_shuffled_block():
     }
 
 
+@pytest.mark.parametrize("scripted_qid", ["QID2", "QID4"])
+def test_ordinary_display_pages_with_script_in_another_block(scripted_qid):
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup]
+    data["SurveyElements"][2]["Payload"].append(
+        {"ID": "BL_2", "Description": "Closing", "BlockElements": [closing, clock]}
+    )
+    data["SurveyElements"][3]["Payload"]["Flow"].append(
+        {"Type": "Block", "ID": "BL_2", "FlowID": "FL_3"}
+    )
+    raw = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e["Element"] == "SQ" and e["PrimaryAttribute"] == scripted_qid
+    )
+    raw["QuestionJS"] = (
+        "Qualtrics.SurveyEngine.addOnReady(function(){this.hideNextButton();});"
+    )
+    report = import_qsf(data)
+    if scripted_qid == "QID2":
+        assert report.page_timers[0].get("reason")
+        return
+    survey = Survey.from_dict(report.survey.to_dict())
+    timer_group = report.page_timers[0]["timer"]["page"]["group"]
+    first = survey.next_group()
+    assert first["question_names"] == ["consent"]
+    accepted = survey.next_group(first["group_name"], {"consent": "Oui"})
+    assert accepted["question_names"] == ["feedback"]
+    assert (
+        survey.next_group(first["group_name"], {"consent": "Non"})["group_name"]
+        == timer_group
+    )
+
+
 def test_known_displayed_status_does_not_create_an_answer_dependency():
     data, block, timer, feedback = conditional_source()
     group = feedback["DisplayLogic"]["0"]

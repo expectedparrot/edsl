@@ -2273,21 +2273,8 @@ class _Compiler:
         # their selected arm up to the first jump. A sampled or scripted block
         # cannot establish exposure from its assignment alone.
         displayed_qids = []
-        track_display = (
-            arm_guard is not None
-            and not uncertain
-            and draw is None
-            and not any(
-                v for k, v in node.raw.items() if k not in {"Type", "ID", "FlowID"}
-            )
-            and not any(
-                self.raw.get(e.question_id, {}).get("QuestionJS")
-                for e in block.elements
-            )
-        )
-        fixed_within_block = (
-            not self.scripted
-            and not uncertain
+        plain_placement = (
+            not uncertain
             and draw is None
             and not any(
                 value
@@ -2295,6 +2282,14 @@ class _Compiler:
                 if key not in {"Type", "ID", "FlowID"}
             )
         )
+        # Ordinary display logic establishes a submit boundary inside this block.
+        # A script in another block cannot change the authored ordering here.
+        fixed_display_pages = plain_placement and not any(
+            self.raw.get(element.question_id, {}).get("QuestionJS")
+            for element in block.elements
+        )
+        track_display = arm_guard is not None and fixed_display_pages
+        fixed_within_block = plain_placement and not self.scripted
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
         text_answers = dict(self.ordered_text_answers) if fixed_pages else {}
@@ -2370,7 +2365,7 @@ class _Compiler:
                     q, raw, text_answers=text_answers if fixed_within_block else None
                 )
             )
-            if items and fixed_within_block and show and not reactive:
+            if items and fixed_display_pages and show and not reactive:
                 # An ordinary follow-up that reads an answer here needs a submit
                 # before it can render. Qualtrics also ends the follow-up's page.
                 # Keep all native items expanded from a source question together.
