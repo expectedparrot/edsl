@@ -22,7 +22,12 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .choices import CheckboxChoices, simple_choice_draw
+from .choices import (
+    CheckboxChoices,
+    shuffles_matrix_statements,
+    simple_choice_draw,
+    simple_order,
+)
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import block_arm_steps, full_block_shuffle, question_draw
 from .skips import install_block_skips, predicate, source_page_elements
@@ -54,6 +59,9 @@ _EMPTY_HOOKS = re.compile(
 
 
 def _compiler_payload(raw):
+    # Keep the parsed source intact. Conversion checks the effective settings.
+    if simple_order(raw.get("Randomization"), "None"):
+        raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
     if (
         isinstance(script, str)
@@ -1479,7 +1487,10 @@ class _Compiler:
             "ChoiceDisplayLogic",
         ):
             if key == "Randomization" and (
-                shuffle or sample_size or shuffles_all_choices(raw)
+                shuffle
+                or sample_size
+                or shuffles_all_choices(raw)
+                or shuffles_matrix_statements(q, raw)
             ):
                 continue
             if raw.get(key):
