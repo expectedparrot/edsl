@@ -142,21 +142,57 @@ ALLOWED_OUTPUT_TYPES = {
 
 # Build disambiguated maps keyed by (owner_class_name, method_name)
 # This avoids collisions for methods that share the same name across classes
-# Methods that touch the filesystem or network. They may be in the method
-# allowlist for legitimate interactive use, but must NOT run during replay of a
-# formatter rebuilt from stored data (a caller-named filename/path would be an
-# arbitrary file write; push would exfiltrate).
-_REPLAY_DISALLOWED_METHODS = frozenset(
+# Positive allowlist of PURE, in-memory transforms that may run when a formatter
+# is replayed from stored (untrusted) data via from_dict. Deny-by-default: any
+# method not listed here is refused on replay, so filesystem/network/display
+# sinks in the broader method allowlist (save, to_docx, to_excel, to_markdown,
+# view, to_pdf, to_sqlite, push, ...) can never run from a stored formatter even
+# as new sink methods are added. Keep this list to methods that only transform
+# data in memory. (Interactive, in-process use via .then() is unaffected.)
+_REPLAY_SAFE_METHODS = frozenset(
     {
-        "to_csv",
-        "to_json",
-        "to_excel",
-        "to_docx",
-        "to_sqlite",
-        "to_pdf",
-        "save",
-        "push",
+        "__getitem__",
+        "add_scenario_reference",
+        "add_value",
+        "add_weighted_linear_scale_sum",
+        "agents",
+        "choose_k",
+        "chunk_text",
+        "create_agent_list",
+        "else_",
+        "end",
+        "expand",
+        "filter",
+        "flip",
+        "full_replace",
+        "long_view",
+        "otherwise",
+        "rename",
+        "replace_value",
+        "sample",
+        "select",
+        "slice",
+        "string_cat",
+        "string_cat_if",
+        "table",
+        "then",
+        "to_agent_blueprint",
+        "to_agent_list",
+        "to_list",
+        "to_scenario_list",
+        "to_string",
+        "to_survey",
+        "unpack_dict",
+        "when",
+        "zip",
     }
+)
+
+# Argument names that direct an output to a file; rejected on replay so an
+# otherwise in-memory transform cannot be coerced into an arbitrary file write.
+_REPLAY_PATH_KWARGS = frozenset(
+    {"filename", "path", "filepath", "file_path", "output", "output_path",
+     "output_file", "fp"}
 )
 
 owner_to_methods: dict[str, set[str]] = {}
@@ -392,18 +428,20 @@ class ObjectFormatter(ABC):
             # (from_dict) carries attacker-controlled _stored_commands; without
             # this check `getattr(results, command)` would invoke any method
             # (e.g. to_csv/to_sqlite/ggplot2) with attacker arguments.
-            if (
-                not isinstance(command, str)
-                or command.startswith("_")
-                or command not in white_list_method_names
-                or command in _REPLAY_DISALLOWED_METHODS
-            ):
+            if not isinstance(command, str) or command not in _REPLAY_SAFE_METHODS:
                 raise ValueError(
                     f"Output formatter command {command!r} is not an allowed "
-                    f"operation."
+                    f"replay operation."
                 )
             resolved_args = _resolve_templates(args, context)
             resolved_kwargs = _resolve_templates(kwargs, context)
+            if isinstance(resolved_kwargs, dict) and (
+                _REPLAY_PATH_KWARGS & set(resolved_kwargs)
+            ):
+                raise ValueError(
+                    f"Output formatter command {command!r} may not write to a "
+                    f"caller-specified path on replay."
+                )
             attr = getattr(results, command)
             # If it's callable (method), call it with args/kwargs
             # If it's not callable (property result), just use it directly (only if no args/kwargs)

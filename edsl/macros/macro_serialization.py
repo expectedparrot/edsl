@@ -17,24 +17,28 @@ def safe_edsl_object_from_spec(value: dict) -> Any:
     that exposes ``from_dict``. On any mismatch we return the value unchanged
     (graceful degradation, as before).
     """
-    import importlib
     import inspect
 
     obj_type = value.get("__edsl_type__")
-    obj_module = value.get("__edsl_module__")
     obj_data = value.get("data")
+    # Resolve the class from the trusted top-level ``edsl`` namespace ONLY; the
+    # serialized ``__edsl_module__`` is ignored on purpose (it was the import
+    # gadget). ``obj_type`` must name a real edsl class exposing ``from_dict``.
     if (
         not isinstance(obj_type, str)
         or not obj_type.isidentifier()
         or obj_type.startswith("_")
-        or not isinstance(obj_module, str)
-        or (obj_module != "edsl" and not obj_module.startswith("edsl."))
     ):
         return value
     try:
-        module = importlib.import_module(obj_module)
-        obj_class = getattr(module, obj_type, None)
-        if not inspect.isclass(obj_class) or not hasattr(obj_class, "from_dict"):
+        import edsl
+
+        obj_class = getattr(edsl, obj_type, None)
+        if (
+            not inspect.isclass(obj_class)
+            or not getattr(obj_class, "__module__", "").startswith("edsl.")
+            or not hasattr(obj_class, "from_dict")
+        ):
             return value
         return obj_class.from_dict(obj_data)
     except (ImportError, AttributeError, TypeError, ValueError):
@@ -134,8 +138,6 @@ class MacroSerialization:
         # Deserialize fixed_params - reconstruct EDSL objects using same pattern as _deserialize_params
         fixed_params = {}
         if data.get("fixed_params"):
-            import importlib
-
             for key, value in data["fixed_params"].items():
                 if isinstance(value, dict) and value.get("__edsl_object__"):
                     # Safe reconstruction: only trusted edsl classes, no
