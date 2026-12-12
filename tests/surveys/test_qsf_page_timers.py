@@ -797,6 +797,46 @@ def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
         assert import_qsf(changed).humanize_schema is None
 
 
+@pytest.mark.parametrize("show_timer", [None, False, "0"])
+def test_localized_hidden_timer_title_round_trips_as_source_metadata(show_timer):
+    data, _, raw = source()
+    if show_timer is None:
+        del raw["Configuration"]["ShowTimer"]
+    else:
+        raw["Configuration"]["ShowTimer"] = show_timer
+    expected = import_qsf(data).humanize_schema
+    raw["Language"] = {
+        "JA": {"QuestionText": "時間"},
+        "PT": {"QuestionText": "<p>Cronômetro</p>"},
+        "IT": {"QuestionText": '<span style="font-size:13px;">Tempo</span>'},
+    }
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] is False
+    assert report.humanize_schema == expected
+    question = next(
+        q for q in report.source.to_dict()["questions"] if q["id"] == "QID3"
+    )
+    assert question["metadata"]["qsf_language"] == raw["Language"]
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    [
+        {"QuestionText": "${e://Field/title}"},
+        {"QuestionText": '<img src="title.png">'},
+        {"QuestionText": {"Value": "Zeit"}},
+        {"QuestionText": "Zeit", "Choices": {"4": {"Display": "Last Click"}}},
+        {"QuestionText": "Zeit", "Configuration": {"MinSeconds": 5}},
+    ],
+)
+def test_hidden_timer_rejects_dynamic_titles_or_changed_locale_behavior(overlay):
+    data, _, raw = source()
+    raw["Configuration"]["ShowTimer"] = False
+    raw["Language"] = {"DE": overlay}
+    assert import_qsf(data).humanize_schema is None
+
+
 def test_discarded_timer_round_trips_and_binds_only_to_chosen_group(tmp_path):
     import json
     from click.testing import CliRunner
