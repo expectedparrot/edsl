@@ -216,9 +216,12 @@ def test_reached_treatment_rows_survive_reload_and_keep_their_source_values(tmp_
     data = instrument(groups=(("consent",), ("task",)))
     elements = data["SurveyElements"]
     first, task = [e["Payload"] for e in elements if e["Element"] == "SQ"]
-    first.update(QuestionType="MC", Selector="SAVR", Choices={
-        "1": {"Display": "Continue"}, "2": {"Display": "Exit"}
-    }, ChoiceOrder=["1", "2"])
+    first.update(
+        QuestionType="MC",
+        Selector="SAVR",
+        Choices={"1": {"Display": "Continue"}, "2": {"Display": "Exit"}},
+        ChoiceOrder=["1", "2"],
+    )
     elements[-2]["Payload"][0]["BlockElements"][0]["SkipLogic"] = [
         {
             "Condition": "Selected",
@@ -436,3 +439,113 @@ def test_unreached_balanced_page_inside_a_treatment_arm_keeps_its_counter():
         else:
             assert chosen is None and row.answer.get("intro") is None
     assert counts == {"QIDa": 2, "QIDb": 2}
+
+
+def subset_field_source():
+    names = [[f"item_{i}_{value}"] for i in range(4) for value in ("A", "B")]
+    data = instrument(names)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+
+    def write(i, value):
+        return {
+            "Type": "EmbeddedData",
+            "FlowID": f"FL_write_{i}_{value}",
+            "EmbeddedData": [{"Field": f"item{i}", "Value": value, "Type": "Custom"}],
+        }
+
+    conditions = []
+    for j, block in enumerate(flow):
+        test = {
+            "LogicType": "EmbeddedField",
+            "Type": "Expression",
+            "LeftOperand": f"item{j//2}",
+            "Operator": "EqualTo",
+            "RightOperand": ("A", "B")[j % 2],
+        }
+        conditions.append(
+            {
+                "Type": "Branch",
+                "FlowID": f"FL_branch{j}",
+                "Flow": [block],
+                "BranchLogic": {
+                    "Type": "BooleanExpression",
+                    "0": {"Type": "If", "0": test},
+                },
+            }
+        )
+    flow[:] = [
+        *(write(i, "A") for i in range(4)),
+        randomizer(
+            [write(i, "B") for i in range(4)],
+            "FL_subset",
+            SubSet=2,
+            EvenPresentation=True,
+        ),
+        randomizer(conditions, "FL_pages", SubSet=4, EvenPresentation=True),
+    ]
+    return data
+
+
+def test_balanced_subset_fields_choose_and_shuffle_all_eligible_blocks(tmp_path):
+    data = subset_field_source()
+    report = import_qsf(data, allocation_scope="subset")
+    (plan,) = [p for p in report.assignments if p["kind"] == "balanced_subset_writes"]
+    assert any(
+        p.get("flow_id") == "FL_pages" and p["kind"] == "block_order"
+        for p in report.assignments
+    )
+    path = str(tmp_path / "subset.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    ids = [f"person-{i}" for i in range(4)]
+    assignments = {}
+    for result in run(survey, ids):
+        answer = result.answer
+        indices = answer[plan["question"]].strip("|").split("|")
+        assert len(set(indices)) == len(indices) == 2
+        assignments[result.agent.traits["respondent_id"]] = indices
+        for i in range(4):
+            value = "B" if str(i) in indices else "A"
+            assert answer[plan["fields"][f"item{i}"]] == value
+            for label in ("A", "B"):
+                assert answer.get(f"item_{i}_{label}") == (
+                    "ok" if label == value else None
+                )
+    assert Counter(i for pair in assignments.values() for i in pair) == dict.fromkeys(
+        "0123", 2
+    )
+    for result in run(Survey.git.load(path, sync_coop=False), ids[:1]):
+        assert (
+            result.answer[plan["question"]].strip("|").split("|") == assignments[ids[0]]
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing default",
+        "extra writer",
+        "unproved gate",
+        "inconsistent count",
+        "script",
+    ],
+)
+def test_subset_requires_known_writes_and_proven_branch_cardinality(case):
+    data = subset_field_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "missing default":
+        flow.pop(0)
+    elif case == "extra writer":
+        flow.append(dict(flow[0], FlowID="FL_extra"))
+    elif case == "unproved gate":
+        flow[-1]["Flow"][1]["BranchLogic"]["0"]["0"]["RightOperand"] = "A"
+    elif case == "inconsistent count":
+        flow[-2]["Count"] = 1
+    else:
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "updateFields();"
+    report = import_qsf(data, allocation_scope="subset")
+    assert not any(
+        p["kind"] == "block_order" and p["flow_id"] == "FL_pages"
+        for p in report.assignments
+    )
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

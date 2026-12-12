@@ -101,3 +101,37 @@ def test_concurrent_writers_restart_and_isolated_scopes(tmp_path):
 def test_invalid_alternatives(alternatives):
     with pytest.raises(ValueError):
         balanced_allocator(alternatives)
+
+
+def test_balanced_subset_restarts_and_counts_each_item_once_per_respondent(tmp_path):
+    arms = ["A", "B", "C", "D"]
+    machine = balanced_allocator(arms, seed="subset-test", sample_size=2)
+    spaces = SharedStateMap(SharedState(subset=machine))
+    backend = SQLiteStateBackend(spaces, tmp_path / "subset.sqlite")
+    handle = spaces.by("study").subset
+
+    def allocation(i, delivery):
+        return resolve_write(
+            handle.allocate(respondent_id=str(i)), StepContext({}, delivery)
+        )
+
+    writes = [allocation(i, f"first-{i}") for i in range(60)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(backend.apply, writes))
+    state = backend.snapshot("study").state["subset"]
+    assert set(state["counts"].values()) == {30}
+    assert len(state["assignments"]) == 60
+    assert len({frozenset(v) for v in state["assignments"].values()}) == 6
+    assert all(len(set(v)) == len(v) == 2 for v in state["assignments"].values())
+    restored = SQLiteStateBackend(
+        SharedStateMap.from_dict(spaces.to_dict()), tmp_path / "subset.sqlite"
+    )
+    for i in range(60):
+        restored.apply(allocation(i, f"resume-{i}"))
+    assert restored.snapshot("study").state["subset"] == state
+
+
+@pytest.mark.parametrize("size", [0, 5, True, 2.5])
+def test_balanced_subset_rejects_invalid_size(size):
+    with pytest.raises(ValueError, match="sample_size"):
+        balanced_allocator(["A", "B", "C", "D"], sample_size=size)

@@ -194,7 +194,7 @@ def test_unsupported_flow_draw_keeps_diagnostic(settings):
     [
         ("FixedOrder", ["QIDa", "{~SubSet~}"]),
         ("Undisplayed", ["QIDc"]),
-        ("QuestionsPerPage", "2"),
+        ("QuestionsPerPage", "-2"),
         ("TotalRandSubset", 0),
         ("RandomSubSet", ["QIDa", "QIDa", "QIDc"]),
         ("RandomSubSet", [{}, "QIDb", "QIDc"]),
@@ -209,6 +209,21 @@ def test_unsupported_question_layout_stays_reviewable(field, value):
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert report.survey.question_order["blocks"] == []
     assert report.survey.question_sampling is None
+
+
+def test_subset_that_fits_one_page_stays_on_one_page():
+    data = instrument([["a", "b", "c"]])
+    options = set_options(data, ["a", "b", "c"], 2)
+    options["Randomization"]["Advanced"]["QuestionsPerPage"] = "2"
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = Survey.from_dict(report.survey.to_dict())
+    for seed in range(6):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        args = {"order": plan["order"], "unselected": plan["unselected"]}
+        first = survey.next_group(**args)
+        assert first["question_names"] == plan["order"] and len(plan["order"]) == 2
+        assert survey.next_group(first["group_name"], **args)["is_end"]
 
 
 def test_multiple_pools_are_not_silently_replaced():

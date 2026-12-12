@@ -38,5 +38,8 @@ independent ledgers. Only reached branches allocate; the report records their
 `eligibility`. The source predicates define the strata, and overlapping branches
 may both allocate. Preserve original blocking answers on resume when strata
 must be immutable: retry identity is per randomizer, so changed answers can
-enter a different ledger. Unsupported predicates, balanced subsets, and
-randomizers with branch/randomizer alternatives remain review findings.
+enter a different ledger. A balanced subset of disjoint literal writes can overwrite earlier root defaults.
+The shared-state allocator reserves each selected element once per respondent.
+A subsequent shuffle of branches can use their field predicates when exactly
+the requested number are eligible for every respondent. Check the import
+report for unresolved predicates and other subset shapes.
