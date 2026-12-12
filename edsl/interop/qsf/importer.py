@@ -43,6 +43,41 @@ class QSFImportWarning(UserWarning):
     """A draft survey was produced with source features that need review."""
 
 
+# The editor stores these handlers even when the author leaves their bodies empty.
+_JS_COMMENTS = re.compile(r"/\*.*?\*/|//[^\r\n\u2028\u2029]*", re.DOTALL)
+_EMPTY_HOOKS = re.compile(
+    r"\s*(?:Qualtrics\.SurveyEngine\.add(?:Onload|OnReady|OnUnload)"
+    r"\s*\(\s*function\s*\(\s*\)\s*\{\s*\}\s*\)\s*;\s*)*",
+    re.ASCII,
+)
+
+
+def _compiler_payload(raw):
+    script = raw.get("QuestionJS")
+    if (
+        isinstance(script, str)
+        and script
+        and _EMPTY_HOOKS.fullmatch(_JS_COMMENTS.sub(" ", script))
+    ):
+        return {key: value for key, value in raw.items() if key != "QuestionJS"}
+    return raw
+
+
+def _referenced_blocks(source):
+    # Keep branches and randomizer arms, even if their logic needs review.
+    # Standalone archive imports have a synthetic root with no raw flow.
+    if not source.flow.raw:
+        return {block.id for block in source.blocks}
+    ids = set()
+    pending = [source.flow.raw]
+    while pending:
+        node = pending.pop()
+        if node.get("Type") in {"Standard", "Block"}:
+            ids.add(node.get("ID"))
+        pending.extend(node.get("Flow") or [])
+    return ids
+
+
 def _question_schema(questions, protected, optional_budgets):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
@@ -200,7 +235,9 @@ def import_qsf(
     data = _load(source, encoding)
     parsed = QSFParser(data).parse()
     raw_questions = {
-        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
+        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): _compiler_payload(
+            e["Payload"]
+        )
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
@@ -223,7 +260,14 @@ class _Compiler:
     ):
         self.source = parsed
         self.raw = raw_questions
-        self.scripted = any(q.get("QuestionJS") for q in raw_questions.values())
+        self.active_block_ids = _referenced_blocks(parsed)
+        self.scripted = any(
+            raw_questions.get(element.question_id, {}).get("QuestionJS")
+            for block in parsed.blocks
+            if block.id in self.active_block_ids
+            for element in block.elements
+            if element.kind == "question"
+        )
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
@@ -390,16 +434,6 @@ class _Compiler:
         )
 
     def archived_bank(self, survey_class):
-        # Use the source flow itself: an unresolved active block still belongs to
-        # the live instrument even when its native conversion failed.
-        active_blocks = set()
-        pending = [self.source.flow.raw]
-        while pending:
-            node = pending.pop()
-            if node.get("Type") in {"Standard", "Block"}:
-                active_blocks.add(node.get("ID"))
-            pending.extend(node.get("Flow") or [])
-
         active_questions = set()
         locations = defaultdict(list)
         discarded = {}
@@ -407,7 +441,7 @@ class _Compiler:
             for element in block.elements:
                 if element.kind != "question":
                     continue
-                if block.id in active_blocks:
+                if block.id in self.active_block_ids:
                     active_questions.add(element.question_id)
                 else:
                     if block.type == "trash":
@@ -424,7 +458,7 @@ class _Compiler:
         timed_blocks = {}
         timer_notes = {}
         for block in self.blocks.values():
-            if block.id in active_blocks:
+            if block.id in self.active_block_ids:
                 continue
             qids = [e.question_id for e in block.elements if e.kind == "question"]
             timers = [
