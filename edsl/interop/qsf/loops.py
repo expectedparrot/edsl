@@ -169,6 +169,7 @@ def prepare_rows(compiler, block):
     if len({v["DataExportTag"] for v in payloads.values()}) != len(payloads):
         return None
     rows = {}
+    form_answers = compiler.prior_answer_pipes(block.id)
     try:
         for row_id in sorted(table, key=int):
             row = {}
@@ -180,7 +181,7 @@ def prepare_rows(compiler, block):
                 tag = f"{row_id}_{raw['DataExportTag']}"
                 if raw.get("DisplayLogic"):
                     raw = {**raw, "DisplayLogic": bind_display(raw["DisplayLogic"], prior, row_id)}
-                payload = bind_text(raw, table[row_id], form_answers=compiler.prior_answer_pipes)
+                payload = bind_text(raw, table[row_id], form_answers=form_answers)
                 if (raw.get("QuestionType") == "MC" and not raw.get("DisplayLogic")
                         and not raw.get("Randomization") and isinstance(raw.get("Choices"), dict)):
                     prior[qid] = raw["Choices"]

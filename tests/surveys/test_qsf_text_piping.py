@@ -74,3 +74,42 @@ def test_selected_choice_reuses_submitted_label_and_handles_an_absent_answer():
         ({}, ""),
     ]:
         assert question.render(answers).question_text == f"Selected [{expected}]"
+
+
+@pytest.mark.parametrize("follow_inside_draw", [False, True])
+def test_pipe_from_sampled_block_uses_only_answers_from_completed_draws(
+    follow_inside_draw, tmp_path
+):
+    data, first, _ = source()
+    _, _, blocks, flow = data["SurveyElements"]
+    first["BlockElements"] = first["BlockElements"][:1]
+    neutral = {
+        "QuestionID": "QID3", "DataExportTag": "neutral",
+        "QuestionType": "TE", "Selector": "SL", "QuestionText": "Other goal?",
+    }
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": neutral}
+    )
+    for number in (2, 3):
+        blocks["Payload"].append({
+            "ID": f"BL_{number}",
+            "BlockElements": [{"Type": "Question", "QuestionID": f"QID{number}"}],
+        })
+    placements = [
+        {"Type": "Standard", "FlowID": f"FL_{n+1}", "ID": f"BL_{n}"}
+        for n in (1, 2, 3)
+    ]
+    draw = {
+        "Type": "BlockRandomizer", "FlowID": "FL_draw", "SubSet": 1,
+        "Flow": [placements[0], placements[1 if follow_inside_draw else 2]],
+    }
+    flow["Payload"]["Flow"] = [draw, placements[2 if follow_inside_draw else 1]]
+    report = import_qsf(data)
+    report.survey.git.save(tmp_path / "draw.ep")
+    survey = Survey.git.load(tmp_path / "draw.ep", sync_coop=False)
+    target = survey["feedback"]
+    if follow_inside_draw:
+        assert PIPE in target.question_text
+    else:
+        assert target.render({"my_goal": {"answer": "{{ literal }}"}}).question_text == "You wrote «{{ literal }}»."
+        assert target.render({}).question_text == "You wrote «»."

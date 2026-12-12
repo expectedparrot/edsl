@@ -47,6 +47,31 @@ def ordered_flow_blocks(root):
     return {block for block in fixed if counts[block] == 1}
 
 
+def preceding_flow_blocks(root):
+    """For each unique block, which other blocks finish first if both run?"""
+    placements = Counter()
+    preceding = {}
+
+    def visit(node, earlier):
+        if node.type in ("block", "standard"):
+            placements[node.block_id] += 1
+            preceding[node.block_id] = earlier.copy()
+            return {node.block_id}
+
+        completed = set()
+        sequential = node.type in ("root", "group", "branch")
+        for child in node.children:
+            # The randomizer can reorder its children, but it still completes
+            # before the next sibling in an enclosing ordered group.
+            before_child = earlier | completed if sequential else earlier
+            completed.update(visit(child, before_child))
+        return completed
+
+    visit(root, set())
+    unique = {block for block, count in placements.items() if count == 1}
+    return {block: preceding[block] & unique for block in unique}
+
+
 def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw=None):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
     child = selected_single_child(node)

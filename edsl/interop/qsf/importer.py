@@ -40,6 +40,7 @@ from .randomization import (
     question_layout,
     selected_single_child,
     ordered_flow_blocks,
+    preceding_flow_blocks,
 )
 from .side_by_side import side_by_side_question
 from .skips import (
@@ -499,9 +500,17 @@ class _Compiler:
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
-        self.prior_answer_pipes = {}
+        self.preceding_blocks = preceding_flow_blocks(parsed.flow)
+        self.block_answer_pipes = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
+
+    def prior_answer_pipes(self, block_id):
+        return {
+            key: name
+            for earlier in self.preceding_blocks.get(block_id, ())
+            for key, name in self.block_answer_pipes.get(earlier, {}).items()
+        }
 
     def report(self, location, feature, message, *, category="import_review"):
         if location in self.loop_aliases:
@@ -2520,7 +2529,7 @@ class _Compiler:
         fixed_within_block = plain_placement and not self.scripted
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
-        text_answers = dict(self.prior_answer_pipes)
+        text_answers = self.prior_answer_pipes(block.id)
         current_page = 1
         page_answers = set()
         page_text_answers = {}
@@ -2625,8 +2634,8 @@ class _Compiler:
                       and isinstance(items[0].question_options, list)):
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
                 page_text_answers.update(fields)
-                if fixed_pages:
-                    self.prior_answer_pipes.update(fields)
+                if fields and block.id in self.preceding_blocks:
+                    self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)
             for item in items:
