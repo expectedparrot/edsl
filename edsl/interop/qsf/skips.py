@@ -2,8 +2,12 @@
 
 import re
 from collections import defaultdict
+from itertools import groupby
+from operator import itemgetter
 
 from ...surveys.base import EndOfSurvey
+from .logic import boolean_expression
+from .randomization import uses_source_order
 
 
 def skip_statements(element):
@@ -13,7 +17,7 @@ def skip_statements(element):
     return raw if isinstance(raw, list) else [raw]
 
 
-def source_page_elements(block, raw_questions):
+def _explicit_and_skip_pages(block, raw_questions):
     """Yield each element with its Qualtrics page number, including implicit skip breaks."""
     page = 1
     after_skip = False
@@ -36,6 +40,120 @@ def source_page_elements(block, raw_questions):
             and raw.get("QuestionType") not in (None, "Timing")
             and skip_statements(element)
         )
+
+
+def exhaustive_timed_followups(previous, following, raw_questions):
+    """Prove that exactly one prompt is eligible for every required answer."""
+    if not previous or len(following) < 3:
+        return False
+    if raw_questions.get(following[-1].question_id, {}).get("QuestionType") != "Timing":
+        return False
+    choice = previous[-1]
+    if raw_questions.get(choice.question_id, {}).get("QuestionType") == "Timing":
+        if len(previous) < 2:
+            return False
+        choice = previous[-2]
+    source = raw_questions.get(choice.question_id, {})
+    options = source.get("Choices")
+    validation = source.get("Validation")
+    settings = validation.get("Settings") if isinstance(validation, dict) else None
+    if (
+        source.get("QuestionType") != "MC"
+        or source.get("Selector") not in ("SAVR", "SAHR", "SACOL", "DL", "SB")
+        or not isinstance(settings, dict)
+        or settings.get("ForceResponse") != "ON"
+        or settings.get("ForceResponseType") not in (None, "ON")
+        or not isinstance(options, dict)
+        or len(options) != len(following) - 1
+        or any(
+            source.get(k)
+            for k in (
+                "DisplayLogic",
+                "InPageDisplayLogic",
+                "ChoiceDisplayLogic",
+                "DynamicChoices",
+            )
+        )
+    ):
+        return False
+    for element in [*previous, *following]:
+        raw = raw_questions.get(element.question_id, {})
+        if (
+            element.kind != "question"
+            or skip_statements(element)
+            or raw.get("QuestionJS")
+            or raw.get("SkipLogic")
+        ):
+            return False
+
+    def selected(test):
+        if (
+            test.get("LogicType") == "Question"
+            and test.get("QuestionID") == choice.question_id
+            and test.get("Operator") == "Selected"
+        ):
+            return test.get("ChoiceLocator")
+        return None
+
+    seen = set()
+    for element in following[:-1]:
+        raw = raw_questions.get(element.question_id, {})
+        if raw.get("QuestionType") in (None, "Meta", "Timing") or raw.get(
+            "InPageDisplayLogic"
+        ):
+            return False
+        locator = boolean_expression(
+            raw.get("DisplayLogic"), selected, combine=lambda *args: None
+        )
+        if not isinstance(locator, str):
+            return False
+        seen.add(locator)
+    return seen == {
+        f"q://{choice.question_id}/SelectableChoice/{key}" for key in options
+    }
+
+
+def source_pages(block, raw_questions):
+    """Yield source page, elements and whether a required choice covers its prompts."""
+    numbered = _explicit_and_skip_pages(block, raw_questions)
+    previous = []
+    previous_number = 0
+    offset = 0
+    ordered = uses_source_order(block)
+    for number, pairs in groupby(numbered, key=itemgetter(0)):
+        page = [element for _, element in pairs]
+        number += offset
+        covered = False
+        if (
+            ordered
+            and raw_questions.get(page[-1].question_id, {}).get("QuestionType")
+            == "Timing"
+        ):
+            # An ordinary display rule that reads the choice needs a submission.
+            # Mutually exclusive prompts then occupy one respondent-visible stage.
+            start = len(page) - 1
+            while start and raw_questions.get(page[start - 1].question_id, {}).get(
+                "DisplayLogic"
+            ):
+                start -= 1
+            if start and exhaustive_timed_followups(
+                page[:start], page[start:], raw_questions
+            ):
+                yield number, page[:start], False
+                page = page[start:]
+                offset += 1
+                number += 1
+                covered = True
+            elif not start and previous_number == number - 1:
+                covered = exhaustive_timed_followups(previous, page, raw_questions)
+        yield number, page, covered
+        previous, previous_number = page, number
+
+
+def source_page_elements(block, raw_questions):
+    for number, page, _ in source_pages(block, raw_questions):
+        for element in page:
+            yield number, element
 
 
 def predicate(rule, question, items, *, allow_missing=False):

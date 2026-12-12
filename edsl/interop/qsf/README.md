@@ -69,10 +69,17 @@ full-shuffle randomizers are supported. Each block travels as a unit.
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
 
-When an Advanced block displays all its questions on one timed page, the importer
+When an Advanced layout fits on one page (unlimited or explicit capacity), the importer
 can permute a contiguous run of prompts between fixed items. The saved native
 order policy names the pool and the Humanize timer stays bound to the whole page.
-The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
+A uniform subset on one timed page uses the same order policy plus
+`sample_questions()`. The bank keeps every eligible question. Each respondent
+sees the requested count without replacement between the authored fixed items.
+With `allocation_scope`, an evenly presented one-of-N subset uses a shared
+allocator immediately before its page. Reaching the page counts once per
+respondent and block. Resuming returns the same source QID. Its native questions
+appear together in the subset slot, and the fixed items keep their positions.
+An authored timer must occupy a fixed slot. Separated pools, unknown page boundaries,
 and shuffles that cross an answer dependency require review.
 
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
@@ -163,6 +170,15 @@ including across models, iterations, and resumed jobs. For equal initial counts,
 allocation totals differ by at most one. Concurrent arrival order can change
 individual assignments while preserving that invariant.
 
+For a balanced subset of disjoint embedded-field writes, the importer retains
+the preceding literal defaults and calls `balanced_allocator(sample_size=k)`
+at the draw. Each selected element receives one count. The saved allocation
+question lists its zero-based arm IDs between vertical bars (for example,
+`|2|0|`). A following draw can shuffle guarded blocks when the known field
+values prove that its requested count equals the number of eligible branches
+for every respondent. Each eligible branch then appears once, with its blocks
+and page timers kept together.
+
 **Counting contract:** these are reservations made on reaching the randomizer,
 not confirmed browser displays or completed responses. A respondent who stops
 after allocation still counts; someone who stops before the randomizer does not.
@@ -183,12 +199,16 @@ SQLite backend under the system temporary directory's `edsl-shared-state` folder
 The Survey package contains the machine definition and identity, not the live
 ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
-This path has been tested with local model execution, not Humanize or remote
-offload. A balanced arm can contain ordered groups, another scoped one-of-N block draw,
+Local model execution and local Coopr Humanize interviews have exercised the
+allocator. In a two-of-four Humanize survey, each completed respondent's export
+contained the eight page times for their assigned blocks. Leaving at consent
+consumed no reservation.
+
+A balanced arm can contain ordered groups, another scoped one-of-N block draw,
 or a shuffle that presents every child block. Each reached inner allocation
 keeps its own ledger. A full shuffle behind a translated branch preserves its
-page order for respondents who enter. Eligible alternatives made from branch
-predicates and balanced selections of several children still require review.
+page order for respondents who enter. Draws with different eligibility conditions
+require review when the eligible count can exceed the requested subset size.
 
 A later Qualtrics branch can ask whether the respondent saw a question in a
 treatment block. For an unconditional one-of-N block draw, the importer uses
@@ -197,6 +217,27 @@ uniquely placed, unconditionally visible item. This also works for messages and
 unanswered questions. A prior skip within the block, question sampling, or a
 script can make actual exposure depend on more than the assignment. Those
 cases retain a review finding.
+
+A flow branch may also test whether a particular choice was selected on an
+earlier conditional page. The source must have a known position and a mapped
+choice ID. Skipping the source page or leaving its question unanswered makes
+the positive selection test false. A later branch can therefore gate a timed
+page on the submitted choice.
+
+A one-of-N draw with equal selection probabilities can choose a group of blocks
+or another supported draw. The selected group preserves its internal order. A
+full shuffle can include these draws alongside branches whose conditions are
+known before the shuffle starts. The respondent visits each eligible child
+once, and a nested draw executes when that child is reached.
+
+A text or nominal recipient field declared at survey entry can supply a branch
+from the respondent's EDSL scenario. For example, attach
+`survey.by(ScenarioList([Scenario({"site": "salford"})]))` or pass the same
+scenario list at Humanize launch. A missing or null field supplies empty text.
+The import receipt names the source key and its compute question. The importer
+recognizes a single declaration with no interfering field writer and supports
+empty checks and equality or inequality with literal text labels. This also
+lets a full shuffle filter its conditional children on an incoming site code.
 
 ### Answer-based strata in conditional branches
 
