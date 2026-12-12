@@ -161,6 +161,69 @@ def nps_scale(q, raw, name, prompt, opts, notes):
     )
 
 
+def is_static_choice_message(raw):
+    """Recognize a text passage authored as an optional MC with zero response slots."""
+    if (
+        raw.get("Selector") not in ("SAVR", "SAHR", "MAVR", "MAHR", "MACOL", "SACOL")
+        or raw.get("SubSelector") not in (None, "TX")
+        or raw.get("Choices") not in ([], {})
+    ):
+        return False
+    # Unknown nonempty settings can supply choices or behavior outside the stem.
+    metadata = {
+        "QuestionID",
+        "QuestionText",
+        "QuestionDescription",
+        "QuestionType",
+        "DataExportTag",
+        "Selector",
+        "SubSelector",
+        "Validation",
+        "Configuration",
+        "NextChoiceId",
+        "NextAnswerId",
+        "DataVisibility",
+        "DisplayLogic",
+        "QuestionText_Safe",
+        "QuestionText_Unsafe",
+    }
+    if any(value for key, value in raw.items() if key not in metadata):
+        return False
+    validation = raw.get("Validation") or {}
+    if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
+        return False
+    settings = validation.get("Settings", {})
+    if (
+        not isinstance(settings, dict)
+        or settings.keys() - {"Type", "ForceResponse", "ForceResponseType"}
+        or settings.get("Type") not in (None, "None")
+        or settings.get("ForceResponse") not in (None, "OFF")
+        or settings.get("ForceResponseType") not in (None, "OFF", "ON")
+    ):
+        return False
+    visibility = raw.get("DataVisibility") or {}
+    config = raw.get("Configuration") or {}
+    if (
+        not isinstance(visibility, dict)
+        or visibility.keys() - {"Private", "Hidden"}
+        or any(visibility.values())
+        or not isinstance(config, dict)
+        or config.keys() - {"QuestionDescriptionOption", "LabelPosition", "NumColumns"}
+    ):
+        return False
+    for key in ("QuestionText", "QuestionText_Unsafe", "QuestionText_Safe"):
+        text = raw.get(key, "")
+        if not isinstance(text, str):
+            return False
+        # Only paragraph boundaries can be represented without losing markup behavior.
+        plain = re.sub(r"</?(?:p|div|br)\s*/?>", "", text, flags=re.I)
+        if re.search(r"<[a-zA-Z!/?]|\$\{|\{[\{%#]", plain):
+            return False
+        if text and display(text) != display(raw.get("QuestionText")):
+            return False
+    return True
+
+
 def convert_item(q, raw, name, notes, *, option_sample_size=None):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -170,13 +233,20 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
     )
     if qtype == "MC" and raw.get("Selector") == "NPS":
         return [nps_scale(q, raw, name, prompt, opts, notes)]
+    if qtype == "MC" and not opts and prompt and is_static_choice_message(raw):
+        notes.append(
+            "Optional multiple-choice stem with no choices retained as a display step"
+        )
+        return [SurveyMessage(question_name=name, question_text=prompt)]
     if qtype == "Captcha":
         return [
             SurveyMessage(
                 question_name=name,
-                question_text=prompt
-                if prompt and prompt != "Click to write the question text"
-                else "Please verify to continue.",
+                question_text=(
+                    prompt
+                    if prompt and prompt != "Click to write the question text"
+                    else "Please verify to continue."
+                ),
             )
         ]
     if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts and prompt:

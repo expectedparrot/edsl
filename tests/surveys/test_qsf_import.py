@@ -783,3 +783,53 @@ def test_unsupported_nps_configuration_keeps_question_in_review(change):
     report = import_qsf(data)
     assert report.questions[0]["edsl_names"] == []
     assert any("NPS" in diagnostic.message for diagnostic in report.diagnostics)
+
+
+def choice_free_passage():
+    data = instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        Choices=[],
+        ChoiceOrder=[],
+        QuestionText="Read the passage.<br>Then continue.",
+        Validation={"Settings": {"ForceResponse": "OFF", "ForceResponseType": "ON"}},
+    )
+    del data["SurveyElements"][2]["Payload"][0]["BlockElements"][0]["SkipLogic"]
+    return data, raw
+
+
+def test_choice_free_passage_round_trip(tmp_path):
+    data, _ = choice_free_passage()
+    report = import_qsf(data)
+    assert report.questions[0]["edsl_names"] == ["consent"]
+    package = str(tmp_path / "reading.ep")
+    report.survey.save(package)
+    survey = Survey.load(package)
+    assert survey.question_names == ["consent", "feedback"]
+    message = survey.questions[0]
+    assert message.question_type == "survey_message"
+    assert message.question_text == "Read the passage.\nThen continue."
+    assert message.answer_question_directly()["answer"] == "continued"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"DynamicChoices": {"Locator": "q://QID2/ChoiceGroup/AllChoices"}},
+        {"Choices": None},
+        {"ChoiceOrder": ["4"]},
+        {"Selector": "NPS"},
+        {"Validation": {"Settings": {"ForceResponse": "ON"}}},
+        {"QuestionJS": "this.clickNextButton();"},
+        {"QuestionText_Unsafe": "<script>buildChoices()</script>"},
+        {"QuestionText": '<img src="stimulus.png">'},
+        {"QuestionText": "${e://Field/word}"},
+        {"DataVisibility": {"Hidden": True}},
+        {"QuestionText": "<br>"},
+    ],
+)
+def test_incomplete_or_interactive_choice_bank_stays_unmapped(changes):
+    data, raw = choice_free_passage()
+    raw.update(changes)
+    report = import_qsf(data)
+    assert report.questions[0]["edsl_names"] == []
