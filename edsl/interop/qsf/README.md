@@ -329,3 +329,36 @@ importer follows the source flow into every branch and randomizer arm. A script
 confined to Trash or an unused block remains available for review in the archive.
 Comments and the editor's empty load, ready, and unload callbacks have no effect
 on field values. The original QSF retains their text.
+
+### Browser metadata
+
+For a Qualtrics Meta Info item, inspect `report.browser_metadata` for the source
+QID, flow placement, page number, metric choice IDs and export names. Supply
+`report.humanize_schema` when publishing the survey to Coopr. A browser
+submitting that page records the declared fields. The response table uses
+columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
+unsubmitted page has empty cells. Questions answered by a model produce no
+browser sample.
+
+A metadata-only page, an unresolved display condition, or repeated placements
+or export tags require review. With `include_archived_questions=True`, eligible
+Trash items appear under `archived_questions.metadata_templates`. To restore
+one, use `bind_metadata_to_page(template, page_name)` and add the result to the
+destination survey's `survey.browser_metadata` list. The page name must match
+the presentation mode (question or group).
+
+For a static single-answer Likert matrix, a simple `Randomization.Type = All`
+sets `QuestionMatrix.randomize_items`. The respondent's statements shuffle,
+the answer scale stays in its authored order, and answers are keyed by
+statement. A per-statement display condition, dynamic choices or an additional
+scale randomization requires review. An explicit `Type = None` with empty
+advanced and subset settings preserves the authored order.
+
+A recipient field can take an initial value from the contact record or survey
+link. When every arm of a later top-level randomizer explicitly writes this
+field, subsequent pages read the selected arm's value. The compiler still
+reports the external input. A draw at survey entry can use a ScenarioList.
+After an intervening page, a balanced draw runs when that respondent reaches
+the randomizer, and its computed fields are available to subsequent pages.
+Conditional overwrites, additional writers and later recipient declarations
+can still require review.
