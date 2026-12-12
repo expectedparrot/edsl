@@ -108,6 +108,66 @@ def initial_literals(node, writers=None):
     return row
 
 
+def random_integer_fields(node, writers):
+    """Read independent integer draws, preserving literal siblings and recipient declarations."""
+    if node.type != "embedded_data" or node.children:
+        return None
+    fields = node.raw.get("EmbeddedData")
+    if not isinstance(fields, list) or not all(isinstance(f, dict) for f in fields):
+        return None
+    if node.raw.keys() - {
+        "Type",
+        "FlowID",
+        "EmbeddedData",
+        "Description",
+        "Options",
+    } or ("Options" in node.raw and node.raw["Options"] != {"VarTypes": "Yes"}):
+        return None
+    draws, literals = {}, {}
+    recipients = set(recipient_inputs(node))
+    for field in fields:
+        key = field.get("Field")
+        if (
+            not isinstance(key, str)
+            or not key.isidentifier()
+            or key.startswith("_")
+            or key in {"scenario", "agent", "model", "shared_state"}
+            or writers[key] != 1
+            or not supported_field_metadata(field)
+        ):
+            return None
+        if key in recipients:
+            continue
+        value = field.get("Value")
+        if (
+            field.get("Type") != "Custom"
+            or not isinstance(value, str)
+            or field.get("DataVisibility")
+            or field.get("AnalyzeText") not in (None, False)
+            or field.get("VariableType") not in (None, "String", "Nominal", "Scale")
+        ):
+            return None
+        match = re.fullmatch(r"\$\{rand://int/(-?[0-9]+):(-?[0-9]+)\}", value)
+        if match:
+            try:
+                low, high = map(int, match.groups())
+            except ValueError:
+                return None
+            # A native uniform draw has 53 bits of precision.
+            if not (-(2**53) < low <= high < 2**53) or high - low + 1 > 2**53:
+                return None
+            draws[key] = (low, high)
+        elif (
+            value == value.strip()
+            and not any(c in value for c in "{}<")
+            and field.get("VariableType") != "Scale"
+        ):
+            literals[key] = value
+        else:
+            return None
+    return (draws, literals, recipients) if draws else None
+
+
 def literal_field_row(child, scenario_rows):
     if child.type != "embedded_data" or child.children or child.raw.get("BranchLogic"):
         raise ValueError("arm contains additional flow")

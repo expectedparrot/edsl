@@ -48,6 +48,7 @@ from .skips import (
     source_pages,
 )
 from .treatment import (
+    random_integer_fields,
     numeric_field_predicate,
     slider_field_expressions,
     field_values_for_logic,
@@ -1063,6 +1064,13 @@ class _Compiler:
             self.block(node, guard, uncertain, arm_guard)
         elif node.type == "end_survey":
             self.end_survey(node, guard, uncertain)
+        elif (
+            node.type == "embedded_data"
+            and self.literal_writes
+            and not (guard or uncertain)
+            and self.bind_random_integer_fields(node)
+        ):
+            return
         elif node.type not in ("root", "group"):
             if node.type != "embedded_data":
                 # An opaque action may replace any incoming field. A later
@@ -1718,6 +1726,68 @@ class _Compiler:
         ):
             return False
         return all(supported_field_metadata(field) for field in node.raw["EmbeddedData"])
+
+    def bind_random_integer_fields(self, node):
+        values = random_integer_fields(node, self.writers)
+        if values is None:
+            return False
+        draws, literals, recipients = values
+        fields = {}
+        for key, (low, high) in draws.items():
+            draw = make_name(f"qsf_draw_{key}", node.id, self.names)
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionRandom(question_name=draw))
+            width = high - low + 1
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text="{{ "
+                    + f"{low} + (({draw}.answer * {width}) | int)"
+                    + " }}",
+                )
+            )
+            self.field_windows.append((len(self.items) - 1, len(self.items) - 1))
+            # Keep small treatment domains for exhaustive page-eligibility proofs.
+            # Large ID ranges only need the numeric comparison and runtime value.
+            domain = {str(i) for i in range(low, high + 1)} if width <= 256 else set()
+            self.fields[key] = name, domain
+            if domain:
+                self.guaranteed_field_domains[key] = domain
+            self.numeric_fields[key] = name
+            fields[key] = name
+            self.assignments.append(
+                dict(
+                    kind="random_integer",
+                    flow_id=node.id,
+                    field=key,
+                    question=name,
+                    draw=draw,
+                    minimum=low,
+                    maximum=high,
+                )
+            )
+        self.positioned_fields.update(fields)
+        if literals:
+            literal_node = replace(
+                node,
+                raw={
+                    **node.raw,
+                    "EmbeddedData": [
+                        f for f in node.raw["EmbeddedData"] if f["Field"] in literals
+                    ],
+                },
+            )
+            self.bind_positioned_literals(literal_node, literals)
+        if recipients:
+            self.bind_recipient_fields(
+                node,
+                [
+                    f["Field"]
+                    for f in node.raw["EmbeddedData"]
+                    if f["Field"] in recipients
+                ],
+            )
+        return True
 
     def bind_slider_fields(self, node):
         if (
