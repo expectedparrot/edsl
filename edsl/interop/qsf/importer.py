@@ -293,7 +293,9 @@ class _Compiler:
                 survey.question_groups[group] = (page_start, page_end - 1)
         # An allocation runs before its arms. A background-only group executes
         # even when neither adjacent source page is eligible to be displayed.
-        for name, _ in self.allocation_gates:
+        draws = [a["draw"] for a in self.assignments if "draw" in a]
+        draws.extend(name for name, _ in self.allocation_gates)
+        for name in draws:
             index = survey.question_names.index(name)
             group = make_name(f"{name}_page", name, self.names)
             survey.question_groups[group] = (index, index)
@@ -683,6 +685,7 @@ class _Compiler:
             self.report(node.id, "Randomizer", str(exc))
             return False
         self.items.append(QuestionRandom(question_name=draw))
+        start = len(self.items)
         names = {}
         for key in rows[0]:
             name = make_name(key, f"qsf_field_{len(self.fields)+1}", self.names)
@@ -694,6 +697,7 @@ class _Compiler:
             )
             self.fields[key] = name, set(values)
             names[key] = name
+        self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
             dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
         )
