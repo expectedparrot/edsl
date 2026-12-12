@@ -17,6 +17,7 @@ from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
+from .group_rank import GroupRankColumns, group_rank_question
 from .heat_maps import heat_map
 from .logic import boolean_expression
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
@@ -115,12 +116,13 @@ def _block_placements(source):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, group_rank_settings
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
     entries.update({name: {"prompt_content": content} for name, content in prompts.items()})
+    entries.update(group_rank_settings)
     entries.update(uploads)
     entries.update(preselected_choices)
     entries.update(
@@ -156,6 +158,8 @@ class QSFArchivedQuestions:
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
+    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
+    group_rank_settings: dict[str, dict] = field(default_factory=dict)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
@@ -184,6 +188,7 @@ class QSFArchivedQuestions:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
+            self.group_rank_settings,
         )
 
 
@@ -206,6 +211,8 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
+    group_rank_settings: dict[str, dict] = field(default_factory=dict)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
@@ -242,6 +249,7 @@ class QSFImportResult:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
+            self.group_rank_settings,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -390,6 +398,8 @@ class _Compiler:
         self.rankings = {}
         self.checkboxes = {}
         self.side_by_side = {}
+        self.group_ranks = {}
+        self.group_rank_settings = {}
         self.map_prompts = {}
         self.message_prompts = {}
         self.preselected_choices = {}
@@ -582,6 +592,8 @@ class _Compiler:
             flow_endings=self.flow_endings,
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
+            group_ranks=self.group_ranks,
+            group_rank_settings=self.group_rank_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
@@ -750,6 +762,8 @@ class _Compiler:
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
+            group_ranks=self.group_ranks,
+            group_rank_settings=self.group_rank_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
@@ -2459,6 +2473,7 @@ class _Compiler:
                 shuffle
                 or sample_size
                 or shuffles_all_choices(raw)
+                or (raw.get("QuestionType") == "PGR" and simple_order(raw.get(key), "All"))
                 or shuffles_matrix_statements(q, raw)
                 or (
                     q.type == "side_by_side"
@@ -2581,6 +2596,13 @@ class _Compiler:
         try:
             if raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
+            elif raw.get("QuestionType") == "PGR":
+                item, mapping, presentation = group_rank_question(raw, name, self.message_css)
+                self.group_ranks[name] = mapping
+                self.group_rank_settings[name] = presentation
+                if simple_order(raw.get("Randomization"), "All"):
+                    self.shuffled_questions.append(name)
+                items = [item]
             elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes)
                 self.side_by_side[name] = mapping

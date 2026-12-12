@@ -1385,6 +1385,14 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
+class GroupRankHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Presentation of the unassigned pool and named groups."""
+
+    optional: bool = False
+    columns: Literal[1, 2] = 1
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
+
+
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
@@ -1464,6 +1472,7 @@ HumanizeQuestionSchema = Union[
     NumericalRangeHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
+    GroupRankHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
     YesNoHumanizeSchema,
@@ -1512,6 +1521,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "numerical_range": NumericalRangeHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
+    "group_rank": GroupRankHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,

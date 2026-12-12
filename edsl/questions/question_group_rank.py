@@ -85,6 +85,18 @@ class QuestionGroupRank(QuestionBase):
     def question_options(self):
         return self._question_options
 
+    @question_options.setter
+    def question_options(self, options):
+        if (
+            not isinstance(options, list)
+            or len(options) != len(self._question_options)
+            or set(options) != set(self._question_options)
+        ):
+            raise QuestionCreationValidationError(
+                "A served permutation must preserve all group/rank choices."
+            )
+        self._question_options = options.copy()
+
     @property
     def group_labels(self):
         return self._group_labels
