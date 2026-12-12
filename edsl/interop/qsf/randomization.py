@@ -11,6 +11,7 @@ class QuestionDraw:
     qids: list[str]
     count: int
     single_page: bool = False
+    balanced: bool = False
 
 
 def selected_single_child(node):
@@ -278,7 +279,7 @@ def timed_page_draw(block, layout, raw_questions):
     return resolved, QuestionDraw(members, count, single_page=True)
 
 
-def question_layout(block, raw_questions=None):
+def question_layout(block, raw_questions=None, *, allow_balanced=False):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
@@ -288,8 +289,7 @@ def question_layout(block, raw_questions=None):
     config = options.get("Randomization")
     if not isinstance(config, dict) or set(config) - {"Advanced", "EvenPresentation"}:
         raise ValueError("unrecognized question-randomization configuration")
-    if config.get("EvenPresentation", False) not in (False, "false"):
-        raise ValueError("balanced question presentation requires allocation state")
+    evenly = config.get("EvenPresentation", False)
     advanced = config.get("Advanced")
     fields = {
         "FixedOrder",
@@ -301,9 +301,26 @@ def question_layout(block, raw_questions=None):
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
-    resolved = fixed_block_layout(block, advanced)
-    if resolved is not None:
-        return resolved, None
+    balanced = evenly is True or evenly == "true"
+    if balanced or evenly in (False, "false"):
+        resolved = fixed_block_layout(block, advanced)
+        if resolved is not None:
+            return resolved, None
+    if evenly not in (False, "false"):
+        if (
+            allow_balanced
+            and balanced
+            and str(advanced.get("QuestionsPerPage")) == "0"
+            and advanced.get("RandomSubSet")
+            and str(advanced.get("TotalRandSubset")) == "1"
+        ):
+            page_draw = timed_page_draw(block, advanced, raw_questions)
+            if page_draw:
+                page, draw = page_draw
+                return page, replace(draw, balanced=True)
+        raise ValueError(
+            "balanced question presentation requires a supported layout and allocation_scope"
+        )
     per_page = advanced.get("QuestionsPerPage")
     if str(per_page) == "0":
         page_draw = timed_page_draw(block, advanced, raw_questions)

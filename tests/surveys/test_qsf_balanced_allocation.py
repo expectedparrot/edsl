@@ -353,3 +353,86 @@ def test_incomplete_group_never_reserves_a_partial_arm(change):
     report = import_qsf(data, allocation_scope="group_test")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
     assert not report.survey._state_before_writes
+
+
+def balanced_page_source():
+    from tests.surveys.test_qsf_page_timers import shuffled_prompts_page
+
+    data, block, layout = shuffled_prompts_page()
+    layout.update(
+        RandomSubSet=layout.pop("RandomizeAll"),
+        TotalRandSubset=1,
+        FixedOrder=["QIDintro", "{~SubSet~}", "QID3", "QIDoutro"],
+    )
+    block["Options"]["Randomization"]["EvenPresentation"] = True
+    return data
+
+
+def test_even_question_page_allocates_only_on_entry_and_reuses_the_choice(tmp_path):
+    data = balanced_page_source()
+    form = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e.get("PrimaryAttribute") == "QIDa"
+    )
+    form.update(
+        Selector="FORM",
+        Choices={"1": {"Display": "First"}, "2": {"Display": "Second"}},
+        ChoiceOrder=[1, 2],
+    )
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    flow.reverse()
+    report = import_qsf(data, allocation_scope="timed_page")
+    (assignment,) = report.assignments
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    group = timer["page"]["group"]
+    gate = assignment["question"]
+    path = str(tmp_path / "even.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert len(assignment["alternatives"]["QIDa"]) == 2
+    for qid, members in assignment["alternatives"].items():
+        prior = survey.next_group()["group_name"]
+        gate_page = survey.next_group(prior)["group_name"]
+        page = survey.next_group(gate_page, {gate + ".answer": qid})
+        assert page["group_name"] == group
+        assert page["question_names"] == ["intro", *members, "outro"]
+
+    stopped = Survey.from_dict(survey.to_dict())
+    stopped.add_stop_rule("next_page", "True")
+    early = run(stopped, ["early"])
+    assert all(not b["events"] for b in early.shared_state.get("bindings", []))
+    ids = ["R0", "R1", "R2", "R3"]
+    results = run(survey, ids)
+    selected = {r.agent.traits["respondent_id"]: r.answer[gate] for r in results}
+    assert Counter(selected.values()) == {"QIDa": 2, "QIDb": 2}
+    for row in results:
+        for qid, members in assignment["alternatives"].items():
+            assert all(
+                row.answer.get(name) == ("ok" if row.answer[gate] == qid else None)
+                for name in members
+            )
+    resumed = run(Survey.git.load(path, sync_coop=False), ["R0"])
+    assert resumed[0].answer[gate] == selected["R0"]
+    events = resumed.shared_state["bindings"][0]["events"]
+    assert all(e["status"] == "noop" for e in events if e["kind"] == "write")
+
+
+def test_unreached_balanced_page_inside_a_treatment_arm_keeps_its_counter():
+    data = balanced_page_source()
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    root["Flow"] = [randomizer(root["Flow"], SubSet=1, EvenPresentation=True)]
+    report = import_qsf(data, allocation_scope="nested_page")
+    page = next(a for a in report.assignments if a["kind"] == "balanced_page_sample")
+    results = run(report.survey, [f"reader-{i}" for i in range(8)])
+    counts = Counter()
+    for row in results:
+        chosen = row.answer.get(page["question"])
+        if row.answer.get("next_page") is None:
+            counts[chosen] += 1
+            assert row.answer[page["alternatives"][chosen][0]] == "ok"
+        else:
+            assert chosen is None and row.answer.get("intro") is None
+    assert counts == {"QIDa": 2, "QIDb": 2}

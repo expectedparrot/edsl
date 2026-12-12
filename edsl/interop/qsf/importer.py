@@ -92,17 +92,17 @@ def _compiler_payload(raw):
     return raw
 
 
-def _referenced_blocks(source):
+def _block_placements(source):
     # Keep branches and randomizer arms, even if their logic needs review.
     # Standalone archive imports have a synthetic root with no raw flow.
     if not source.flow.raw:
-        return {block.id for block in source.blocks}
-    ids = set()
+        return Counter(block.id for block in source.blocks)
+    ids = Counter()
     pending = [source.flow.raw]
     while pending:
         node = pending.pop()
         if node.get("Type") in {"Standard", "Block"}:
-            ids.add(node.get("ID"))
+            ids[node.get("ID")] += 1
         pending.extend(node.get("Flow") or [])
     return ids
 
@@ -310,11 +310,11 @@ class _Compiler:
     ):
         self.source = parsed
         self.raw = raw_questions
-        self.active_block_ids = _referenced_blocks(parsed)
+        self.block_placements = _block_placements(parsed)
         self.scripted = any(
             raw_questions.get(element.question_id, {}).get("QuestionJS")
             for block in parsed.blocks
-            if block.id in self.active_block_ids
+            if block.id in self.block_placements
             for element in block.elements
             if element.kind == "question"
         )
@@ -522,7 +522,7 @@ class _Compiler:
             for element in block.elements:
                 if element.kind != "question":
                     continue
-                if block.id in self.active_block_ids:
+                if block.id in self.block_placements:
                     active_questions.add(element.question_id)
                 else:
                     if block.type == "trash":
@@ -540,7 +540,7 @@ class _Compiler:
         metadata_blocks = {}
         timer_notes = {}
         for block in self.blocks.values():
-            if block.id in self.active_block_ids:
+            if block.id in self.block_placements:
                 continue
             qids = [e.question_id for e in block.elements if e.kind == "question"]
             timers = [
@@ -1433,7 +1433,7 @@ class _Compiler:
         self.assignments.append(assignment)
         return True
 
-    def allocate_at_entry(self, node, guard):
+    def allocate_at_entry(self, node, guard, alternatives=None, position=None):
         from ...sharedstate import (
             SharedState,
             SharedStateMap,
@@ -1441,7 +1441,8 @@ class _Compiler:
             current,
         )
 
-        alternatives = [str(i) for i in range(len(node.children))]
+        if alternatives is None:
+            alternatives = [str(i) for i in range(len(node.children))]
         name = make_name("qsf_assignment", node.id, self.names)
         machine_name = make_name("qsf_allocator", node.id, self.names)
         states = SharedStateMap(
@@ -1452,13 +1453,12 @@ class _Compiler:
             handle.allocate(respondent_id=current.agent.respondent_id),
             handle.read(),
         ]
-        self.items.append(
-            QuestionCompute(
-                question_name=name,
-                question_text="{{ shared_state." + machine_name + ".alternative }}",
-                result_type="text",
-            )
+        item = QuestionCompute(
+            question_name=name,
+            question_text="{{ shared_state." + machine_name + ".alternative }}",
+            result_type="text",
         )
+        self.items.insert(len(self.items) if position is None else position, item)
         self.allocation_gates.append((name, alternatives))
         if guard:
             self.rules.append((name, guard))
@@ -1574,7 +1574,12 @@ class _Compiler:
         options = block.raw.get("Options") or {}
         draw = None
         try:
-            block, draw = question_layout(block, self.raw)
+            block, draw = question_layout(
+                block,
+                self.raw,
+                allow_balanced=bool(self.allocation_scope)
+                and self.block_placements[block.id] == 1,
+            )
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
@@ -1745,19 +1750,6 @@ class _Compiler:
                     edsl_names=[item.question_name for item in items],
                 )
             )
-        if page_start < len(self.items):
-            self.pages.append((block, page_start, len(self.items)))
-        self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
-        # Snapshot the values available at this placement. A later assignment
-        # or another placement of the same block can have a different domain.
-        domains = {
-            field: self.branch_domains.get(name, values)
-            for field, (name, values) in self.fields.items()
-            if not self.scripted and self.guaranteed_field_domains.get(field) == values
-        }
-        self.occurrences.append(
-            (block, node.id, len(self.items), rows, eligibility, domains)
-        )
         if draw is not None:
             if (
                 uncertain
@@ -1766,7 +1758,7 @@ class _Compiler:
                 or eligibility
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)
                 or any(
-                    len(items) != 1
+                    not items or (len(items) != 1 and not draw.balanced)
                     for qid, (_, items) in rows.items()
                     if not (
                         draw.single_page
@@ -1780,6 +1772,27 @@ class _Compiler:
                     "RandomizeQuestions",
                     "randomized questions must map one-to-one without unresolved eligibility",
                 )
+            elif draw.balanced:
+                names = [q.question_name for q in self.items[block_start:]]
+                audit = self.allocate_at_entry(
+                    node, guard, draw.qids, position=block_start
+                )
+                alternatives = {}
+                for qid in draw.qids:
+                    members = [item.question_name for item in rows[qid][1]]
+                    skip = "{{ " + audit["question"] + ".answer }} != " + repr(qid)
+                    self.rules.extend((name, skip) for name in members)
+                    self.earlier_answers.pop(qid, None)
+                    alternatives[qid] = members
+                audit.update(
+                    kind="balanced_page_sample",
+                    source_id=block.id,
+                    count_basis="allocation_at_page_entry",
+                    alternatives=alternatives,
+                    page_questions=names,
+                )
+                self.assignments.append(audit)
+                page_start += 1
             else:
                 self.question_plans.append(
                     dict(
@@ -1800,6 +1813,20 @@ class _Compiler:
                         ),
                     )
                 )
+
+        if page_start < len(self.items):
+            self.pages.append((block, page_start, len(self.items)))
+        self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
+        # Snapshot the values available at this placement. A later assignment
+        # or another placement of the same block can have a different domain.
+        domains = {
+            field: self.branch_domains.get(name, values)
+            for field, (name, values) in self.fields.items()
+            if not self.scripted and self.guaranteed_field_domains.get(field) == values
+        }
+        self.occurrences.append(
+            (block, node.id, len(self.items), rows, eligibility, domains)
+        )
 
     def question(self, q, raw):
         if raw.get("QuestionType") == "Captcha":
