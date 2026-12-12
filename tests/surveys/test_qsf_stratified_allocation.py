@@ -257,7 +257,10 @@ def test_declined_answer_creates_no_allocation_events():
     assert all(not binding["events"] for binding in results.shared_state["bindings"])
 
 
-def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_path):
+@pytest.mark.parametrize(("even", "count"), [(True, 1), (False, 1), (True, 2)])
+def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
+    tmp_path, even, count
+):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     first, eligible, _, _, end = root["Flow"]
@@ -272,7 +275,9 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
         }
         for code, label in [("01", "red"), ("02", "blue")]
     ]
-    eligible["Flow"] = [randomizer(options, "FL_draw", SubSet=1, EvenPresentation=True)]
+    eligible["Flow"] = [
+        randomizer(options, "FL_draw", SubSet=count, EvenPresentation=even)
+    ]
     chosen = branch(
         "QIDgender",
         1,
@@ -298,6 +303,12 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
     assert report.scenario_list is None
     (allocation,) = report.assignments
     assert allocation["eligibility"]
+    fields = allocation["fields"]
+    draw = (
+        allocation["write_order"]
+        if count == 2
+        else allocation["question" if even else "draw"]
+    )
     path = str(tmp_path / "conditional.ep")
     report.survey.save(path, sync_coop=False)
     profiles = [(str(i), "Woman" if i < 4 else "Man", None) for i in range(8)]
@@ -305,22 +316,24 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
     codes = Counter()
     for row in results:
         reached = row.answer["gender"] == "Woman"
-        code = row.answer["qsf_code"]
+        code = row.answer[fields["code"]]
         assert row.answer["end"] == "ok"
         assert (row.answer.get("treatment") == "ok") == (code == "01")
         assert (row.answer.get("control") == "ok") == (not reached)
         if reached:
             codes[code] += 1
-            assert row.answer["qsf_label"] == {"01": "red", "02": "blue"}[code]
+            assert row.answer[fields["label"]] == {"01": "red", "02": "blue"}[code]
         else:
-            assert code == row.answer["qsf_label"] == ""
-            assert row.answer.get(allocation["question"]) is None
-    assert codes == {"01": 2, "02": 2}
-    events = results.shared_state["bindings"][0]["events"]
-    assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
-        allocation["machine"]
-    ]["assignments"]
-    assert set(assignments) == {str(i) for i in range(4)}
+            assert code == row.answer[fields["label"]] == ""
+            assert row.answer.get(draw) is None
+    assert sum(codes.values()) == 4
+    if even and count == 1:
+        assert codes == {"01": 2, "02": 2}
+        events = results.shared_state["bindings"][0]["events"]
+        assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
+            allocation["machine"]
+        ]["assignments"]
+        assert set(assignments) == {str(i) for i in range(4)}
 
     eligible["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
     assert not import_qsf(data, allocation_scope="study").assignments
@@ -435,7 +448,12 @@ def test_unsupported_group_assignment_keeps_its_finding(variant):
     elif variant == "dynamic":
         groups[0]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
     elif variant == "script":
-        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "changeStudyFields()"
+        control = next(
+            e
+            for e in data["SurveyElements"]
+            if e.get("PrimaryAttribute") == "QIDcontrol"
+        )
+        control["Payload"]["QuestionJS"] = "changeStudyFields()"
     else:
         data["SurveyElements"][-1]["Payload"]["Flow"].append(
             deepcopy(groups[0]["Flow"][0])
@@ -549,3 +567,191 @@ def test_unsupported_inner_selection_is_reported():
         d.source_id == "FL_outer" and d.feature == "Randomizer"
         for d in result.diagnostics
     )
+
+
+def display_branch(marker, operator, block):
+    gate = branch(marker, 1, [block], "FL_" + operator)
+    gate["BranchLogic"]["0"]["0"].update(
+        LeftOperand=f"q://{marker}/QuestionDisplayed",
+        ChoiceLocator=f"q://{marker}/DisplayableQuestion/1",
+        Operator=operator,
+    )
+    return gate
+
+
+def display_source(even):
+    data = instrument([["before", "marker"], ["other"], ["shown"], ["hidden"]])
+    marker = data["SurveyElements"][1]["Payload"]
+    marker.update(QuestionType="DB", Selector="TB")
+    flow = data["SurveyElements"][-1]["Payload"]
+    a, b, shown, hidden = flow["Flow"]
+    flow["Flow"] = [
+        randomizer([a, b], SubSet=1, EvenPresentation=even),
+        display_branch("QIDmarker", "Displayed", shown),
+        display_branch("QIDmarker", "NotDisplayed", hidden),
+    ]
+    return data
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_display_of_allocated_message_routes_without_a_source_answer(tmp_path, even):
+    result = import_qsf(display_source(even), allocation_scope="display")
+    assert {d.feature for d in result.diagnostics} == {"StimulusContext"}
+    path = str(tmp_path / "arms.ep")
+    result.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    (plan,) = result.assignments
+    draw = plan["question"] if even else plan["draw"]
+    for value, expected in zip(("0", "1") if even else (0.0, 0.5), ("shown", "hidden")):
+        group = None
+        route = []
+        while True:
+            page = survey.next_group(group, {draw: value})
+            if page["is_end"]:
+                break
+            group = page["group_name"]
+            route.extend(page["question_names"])
+            assert len(route) <= len(survey.question_names)
+        assert ("marker" in route) == (expected == "shown")
+        assert [name for name in route if name in ("shown", "hidden")] == [expected]
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "earlier_skip",
+        "display_logic",
+        "repeat",
+        "loop",
+        "choice",
+        "script",
+        "sample",
+        "guarded_draw",
+    ],
+)
+def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
+    data = display_source(True)
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    if variant == "earlier_skip":
+        blocks[0]["BlockElements"][0]["SkipLogic"] = [
+            {"Condition": "Displayed", "SkipToDestination": "ENDOFBLOCK"}
+        ]
+    elif variant == "display_logic":
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = {"Type": "Unrecognized"}
+    elif variant == "repeat":
+        blocks[1]["BlockElements"].append(deepcopy(blocks[0]["BlockElements"][1]))
+    elif variant == "loop":
+        blocks[0].setdefault("Options", {})["Looping"] = "Static"
+    elif variant == "script":
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "this.hideNextButton();"
+    elif variant == "sample":
+        from tests.surveys.test_qsf_native_randomization import set_options
+
+        set_options(data, ["before", "marker"], 1)
+    elif variant == "choice":
+        test["ChoiceLocator"] = "q://QIDmarker/DisplayableChoice/1"
+    else:
+        # The inner balanced assignment can be absent when its parent chose the other arm.
+        flow[0] = randomizer(
+            [flow[0], deepcopy(flow[0]["Flow"][1])],
+            "FL_outer",
+            SubSet=1,
+            EvenPresentation=True,
+        )
+    result = import_qsf(data, allocation_scope="display")
+    assert any(
+        d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
+        for d in result.diagnostics
+    )
+
+
+def entry_recipient():
+    return {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_input",
+        "EmbeddedData": [
+            {"Type": "Recipient", "Field": "code", "VariableType": "String"}
+        ],
+    }
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_entry_recipient_is_overwritten_only_at_the_authored_draw(at_entry, tmp_path):
+    from edsl import ScenarioList
+
+    data, _ = field_and_block_source(at_entry)
+    root = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if not at_entry:
+        intro, eligible, end = root
+        root[:] = [intro, eligible["Flow"][0], end]
+    root.insert(0 if at_entry else 1, entry_recipient())
+    report = import_qsf(data, allocation_scope="study")
+    (plan,) = report.assignments
+    assert any(
+        d.source_id == "FL_input" and d.feature == "EmbeddedData"
+        for d in report.diagnostics
+    )
+    survey_path = str(tmp_path / "survey.ep")
+    report.survey.save(survey_path, sync_coop=False)
+    survey = Survey.git.load(survey_path, sync_coop=False)
+    if at_entry:
+        assert report.scenario_list_method == "balanced"
+        path = str(tmp_path / "fields.ep")
+        report.scenario_list.save(path, sync_coop=False)
+        rows = ScenarioList.git.load(path, sync_coop=False)
+        results = (
+            survey.by(rows)
+            .by(Model("test", canned_response="ok"))
+            .run(
+                disable_remote_cache=True,
+                disable_remote_inference=True,
+                cache=False,
+                progress_bar=False,
+            )
+        )
+    else:
+        assert report.scenario_list is None
+        assert survey.question_names.index(plan["question"]) > 0
+        results = run(survey, [(str(i), "Woman", "Younger") for i in range(4)])
+    for result in results:
+        selected = int(result.answer[plan["question"]])
+        assert (
+            result.answer[plan["fields"]["code"]]
+            == plan["alternatives"][selected]["values"]["code"]
+        )
+        assert (result.answer.get("control") == "ok") == (selected == 0)
+        assert (result.answer.get("treatment") == "ok") == (selected == 1)
+
+
+@pytest.mark.parametrize(
+    "variant", ["guarded", "late_recipient", "extra_write", "scripted", "private"]
+)
+def test_recipient_overwrite_does_not_mask_other_sources(variant):
+    data, _ = field_and_block_source(variant != "guarded")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    incoming = entry_recipient()
+    flow.insert(0, incoming)
+    if variant == "late_recipient":
+        flow.insert(-1, {**incoming, "FlowID": "FL_late"})
+    elif variant == "extra_write":
+        flow.insert(
+            -1,
+            {
+                **incoming,
+                "FlowID": "FL_late",
+                "EmbeddedData": [{"Type": "Custom", "Field": "code", "Value": "later"}],
+            },
+        )
+    elif variant == "scripted":
+        next(
+            e["Payload"]
+            for e in data["SurveyElements"]
+            if e.get("PrimaryAttribute") == "QIDcontrol"
+        )["QuestionJS"] = "custom"
+    elif variant == "private":
+        incoming["EmbeddedData"][0]["DataVisibility"] = {"Private": True}
+    report = import_qsf(data, allocation_scope="study")
+    assert report.scenario_list is None
+    assert not any(plan.get("flow_id") == "FL_draw" for plan in report.assignments)

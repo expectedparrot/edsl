@@ -27,6 +27,28 @@ def source():
     return data, block, raw
 
 
+@pytest.mark.parametrize("explicit_break", [True, False])
+def test_skip_ends_page_before_followup_and_its_timer(explicit_break):
+    data, block, _ = source()
+    elements = block["BlockElements"]
+    elements[0]["SkipLogic"] = instrument()["SurveyElements"][2]["Payload"][0][
+        "BlockElements"
+    ][0]["SkipLogic"]
+    if not explicit_break:
+        elements.pop(1)
+    report = import_qsf(data)
+    assert report.skips[0]["status"] == "compiled"
+    (timer,) = report.page_timers
+    assert timer["source_page"] == 2
+    assert report.survey.question_groups[timer["timer"]["page"]["group"]] == (1, 1)
+    assert sorted(report.survey.question_groups.values()) == [(0, 0), (1, 1)]
+    for answer, expected in [("Non", None), ("Oui", "feedback")]:
+        session = report.survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == expected
+
+
 def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     data, block, _ = source()
     block["BlockElements"][-1]["SkipLogic"] = [
@@ -344,7 +366,9 @@ def test_native_draws_have_background_groups_and_the_timed_source_page_survives(
     report = import_qsf(data)
     survey = Survey.from_dict(report.survey.to_dict())
     draw = report.assignments[0]
-    controls = [draw["draw"], *draw.get("fields", {}).values()]
+    controls = ([draw["draw"]] if "draw" in draw else []) + list(
+        draw.get("fields", {}).values()
+    )
     for name in controls:
         idx = survey.question_names.index(name)
         (group,) = [
@@ -1014,3 +1038,37 @@ def test_shuffled_subgroup_cannot_move_out_of_its_page():
     with pytest.raises(SurveyError, match="split display group"):
         survey.randomize_block_order("move", {name: ["a", "b"], "tail": ["next_page"]})
     assert survey.question_order == before
+
+
+def test_same_timer_export_tag_preserves_distinct_source_questions():
+    data, block, raw = source()
+    other = dict(raw, QuestionID="QID4")
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID4", "Payload": other}
+    )
+    block["BlockElements"].insert(1, {"Type": "Question", "QuestionID": "QID4"})
+    report = import_qsf(data)
+    timers = report.humanize_schema["survey"]["page_timers"]
+    assert [t["source"]["qid"] for t in timers] == ["QID4", "QID3"]
+    assert {t["source"]["export_tag"] for t in timers} == {"ReadTime"}
+    assert len({t["page"]["group"] for t in timers}) == 2
+    block["BlockElements"][1]["QuestionID"] = "QID3"
+    repeated = import_qsf(data)
+    assert repeated.humanize_schema is None
+    assert all("QID is repeated" in r["reason"] for r in repeated.page_timers)
+
+
+def test_reused_block_retains_separate_timed_group_at_each_placement():
+    data, _, _ = source()
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    flow.append(dict(flow[0], FlowID="FL_again"))
+    report = import_qsf(data)
+    first, second = report.humanize_schema["survey"]["page_timers"]
+    assert first["key"] != second["key"] and first["page"] != second["page"]
+    assert [t["source"]["placement"] for t in (first, second)] == ["FL_2", "FL_again"]
+    assert first["source"] | {"placement": "FL_again"} == second["source"]
+    assert first["min_seconds"] == second["min_seconds"] == 2
+    flow[1]["FlowID"] = flow[0]["FlowID"]
+    assert import_qsf(data).humanize_schema is None
