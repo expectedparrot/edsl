@@ -254,14 +254,22 @@ def deleted_timer_template(raw, element):
         for choice in choices.values()
     ):
         raise ValueError("Deleted timer has custom metric settings")
+    template = controls(raw, element)
     order = raw.get("ChoiceOrder")
-    if order is not None and (
-        not isinstance(order, list)
-        or not isinstance(choices, dict)
-        or sorted(map(str, order)) != sorted(choices)
-    ):
-        raise ValueError("Deleted timer has an unresolved metric order")
-    return controls(raw, element)
+    if order is not None:
+        if not isinstance(order, list):
+            raise ValueError("Deleted timer has an unresolved metric order")
+        ids = template["source"]["choice_ids"]
+        listed = sorted(map(str, order))
+        if listed != sorted(ids.values()):
+            # Legacy QSFs also export Click Count when only the three time
+            # metrics are listed in ChoiceOrder. Keep its actual source ID.
+            times = {"first_click", "last_click", "page_submit"}
+            if set(ids) != times | {"click_count"} or listed != sorted(
+                ids[m] for m in times
+            ):
+                raise ValueError("Deleted timer has an unresolved metric order")
+    return template
 
 
 def bind_timer_to_group(template, group):

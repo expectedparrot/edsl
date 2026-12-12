@@ -987,6 +987,49 @@ def test_deleted_timer_templates_require_unambiguous_discarded_controls(kind):
     assert not report.archived_questions.timer_templates
 
 
+@pytest.mark.parametrize(
+    "order, supported",
+    [
+        ([3, 1, 2], True),
+        (["2", "1", "3", "8"], True),
+        ([1, 2, 8], False),
+        ([1, 2, 2, 3], False),
+        ([1, 2, 99], False),
+        ([], False),
+    ],
+)
+def test_deleted_timer_metric_order_retains_legacy_count(order, supported):
+    data, block, raw = archived_source()
+    block["Type"] = "Trash"
+    raw["ChoiceOrder"] = order
+    raw["Choices"] = {
+        "1": {"Display": "First Click"},
+        "2": {"Display": "Last Click"},
+        "3": {"Display": "Page Submit"},
+        "8": {"Display": "#QuestionText, TimingClickCount#"},
+    }
+    original = deepcopy(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert data == original and not report.page_timers
+    templates = report.archived_questions.timer_templates
+    if supported:
+        template = templates["QID3"]
+        assert "page" not in template
+        assert template["metrics"] == [
+            "first_click",
+            "last_click",
+            "page_submit",
+            "click_count",
+        ]
+        assert template["source"]["choice_ids"]["click_count"] == "8"
+    else:
+        assert not templates
+        assert any(
+            "unresolved metric order" in d.message
+            for d in report.archived_questions.diagnostics
+        )
+
+
 def assigned_page(values=("left", "right")):
     from tests.surveys.test_qsf_native_randomization import instrument, randomizer
 
