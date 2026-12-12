@@ -112,3 +112,36 @@ def test_unresolved_slider_fields_cannot_route_a_branch(case):
         d.source_id == "FL_guard" and d.feature == "BranchLogic"
         for d in report.diagnostics
     )
+
+
+def test_slider_pipes_use_source_row_ids_and_submitted_values(tmp_path):
+    from tests.surveys.test_qsf_text_piping import source
+
+    data, _, follow = source()
+    earlier = data["SurveyElements"][1]["Payload"]
+    earlier.update(
+        QuestionType="Slider", Selector="HSLIDER",
+        ChoiceOrder=["7", "2"], Choices={"7": {"Display": "A"}, "2": {"Display": "B"}},
+        Labels={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+        Validation={"Settings": {"ForceResponse": "ON", "Type": "None"}},
+        Configuration={"CSSliderMin": 0, "CSSliderMax": 10, "NumDecimals": 1,
+                       "CustomStart": True, "SliderStartPositions": {"7": 0.5, "2": 0},
+                       "ShowValue": False, "GridLines": 10},
+    )
+    follow["QuestionText"] = "Total ${q://QID1/TotalSum}. Row B ${q://QID1/ChoiceNumericEntryValue/2}."
+    report = import_qsf(data)
+    report.survey.git.save(tmp_path / "range.ep")
+    survey = Survey.git.load(tmp_path / "range.ep", sync_coop=False)
+    a, b, target = survey.question_names
+    for name, start in [(a, 5), (b, 0)]:
+        fmt = report.humanize_schema["questions"][name]["format"]
+        assert fmt == {"type": "slider", "min": 0, "max": 10, "step": 0.1,
+                       "labels": ["Low", "High"], "show_value": False,
+                       "grid_intervals": 10, "initial_position": start}
+        assert survey[name].max_decimal_places == 1
+    assert survey[target].render({a: {"answer": 0.1}, b: {"answer": 0.2}}).question_text == "Total 0.3. Row B 0.2."
+    assert survey[target].render({b: {"answer": 0}}).question_text == "Total . Row B 0."
+    earlier["Validation"]["Settings"]["ForceResponse"] = "OFF"
+    assert "${q://QID1/TotalSum}" in import_qsf(data).survey[target].question_text
+    earlier["Configuration"]["NotApplicable"] = True
+    assert not import_qsf(data).slider_settings

@@ -9,7 +9,7 @@ from .questions import display
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices)(?:/([^/{}]+))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices|ChoiceNumericEntryValue|TotalSum)(?:/([^/{}]+))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
@@ -20,6 +20,25 @@ class NumericalEntry:
     name: str
 
 
+@dataclass(frozen=True)
+class SliderValues:
+    names: tuple[str, ...]
+    decimals: int
+
+    def expression(self):
+        values = [name + ".answer" for name in self.names]
+        ready = " and ".join(
+            f"{name} is defined and {value} is number and {value} is not boolean"
+            for name, value in zip(self.names, values)
+        )
+        total = " + ".join(values)
+        if len(values) > 1:
+            total = f"({total}) | round({self.decimals})"
+            if self.decimals == 0:
+                total += " | int"
+        return "{{ (" + total + " if " + ready + " else '') }}"
+
+
 def pipe_text(text, answers):
     if not isinstance(text, str) or "${q://" not in text:
         return text
@@ -28,6 +47,10 @@ def pipe_text(text, answers):
         name = answers.get(match.groups())
         if name is None:
             return match[0]
+        if isinstance(name, SliderValues):
+            if re.search(r"<(?:img|iframe|audio|video|object|embed)\b", text, re.I):
+                return match[0]
+            return name.expression()
         if isinstance(name, NumericalEntry):
             name = name.name
             return (

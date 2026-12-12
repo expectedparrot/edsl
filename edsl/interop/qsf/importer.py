@@ -27,7 +27,8 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .piping import NumericalEntry, pipe_choices, pipe_text
+from .sliders import slider_settings
+from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
     shuffles_matrix_statements,
@@ -185,6 +186,7 @@ class QSFArchivedQuestions:
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
+    slider_settings: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -217,7 +219,7 @@ class QSFArchivedQuestions:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings | self.drill_down_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings,
         )
 
 
@@ -243,6 +245,7 @@ class QSFImportResult:
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
+    slider_settings: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -280,7 +283,7 @@ class QSFImportResult:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings | self.drill_down_settings,
+            self.group_rank_settings | self.drill_down_settings | self.slider_settings,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -482,6 +485,7 @@ class _Compiler:
         self.map_prompts = {}
         self.message_prompts = {}
         self.preselected_choices = {}
+        self.slider_settings = {}
         self.optional_budgets = []
         self.file_uploads = {}
         self.message_css = {}
@@ -717,6 +721,7 @@ class _Compiler:
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
+            slider_settings=self.slider_settings,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
             scenario_list=self.scenario_list,
@@ -891,6 +896,7 @@ class _Compiler:
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
+            slider_settings=self.slider_settings,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
         )
@@ -2641,6 +2647,15 @@ class _Compiler:
                     and len(items) == 1 and items[0].question_type == "numerical"
                 ):
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
+                elif raw.get("QuestionType") == "Slider" and all(
+                    item.question_name in self.slider_settings for item in items
+                ):
+                    names = tuple(item.question_name for item in items)
+                    decimals = int(raw["Configuration"].get("NumDecimals", 0))
+                    for choice, name in zip(q.choices, names):
+                        fields[qid, "ChoiceNumericEntryValue", choice.id] = SliderValues((name,), decimals)
+                    if len(names) == 1 or (q.validation and q.validation.force_response):
+                        fields[qid, "TotalSum", None] = SliderValues(names, decimals)
                 elif (raw.get("QuestionType") == "MC" and len(items) == 1
                       and items[0].question_type == "multiple_choice"
                       and isinstance(raw.get("Choices"), dict)
@@ -2979,6 +2994,8 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        if raw.get("QuestionType") == "Slider":
+            self.slider_settings.update(slider_settings(raw, q, items))
         defaults = raw.get("DefaultChoices")
         if defaults:
             selected = None

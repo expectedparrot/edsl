@@ -1375,6 +1375,11 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     max: float = 100.0
     step: float = 1.0
 
+    initial_position: Optional[float] = None
+    show_value: bool = True
+    grid_intervals: int = Field(default=0, ge=0)
+    labels: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
         if self.min >= self.max:
@@ -1383,6 +1388,8 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
             raise ValueError("Slider step must be positive.")
         if self.step > (self.max - self.min):
             raise ValueError("Slider step must not exceed (max - min).")
+        if self.initial_position is not None and not self.min <= self.initial_position <= self.max:
+            raise ValueError("Slider starting position must lie within its bounds.")
         return self
 
 
