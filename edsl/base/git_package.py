@@ -512,6 +512,10 @@ def unpack_package_archive(
         # code that git would execute on the next edit/save). See
         # _sanitize_package_git.
         _sanitize_package_git(worktree)
+        # Older archives omitted the empty refs directory after Git packed
+        # all loose refs. Git requires the directory even with packed-refs.
+        if (worktree / ".git/packed-refs").is_file():
+            (worktree / ".git/refs").mkdir(exist_ok=True)
         ensure_package_repo(worktree, display_path=archive_path)
         return worktree
     except BaseException:
@@ -540,6 +544,9 @@ def pack_package_archive(
             for file_path in sorted(worktree_path.rglob("*")):
                 member_name = file_path.relative_to(worktree_path).as_posix()
                 if _exclude_from_package_archive(member_name):
+                    continue
+                if member_name == ".git/refs" and file_path.is_dir():
+                    archive.write(file_path, member_name + "/")
                     continue
                 if not file_path.is_file():
                     continue
@@ -873,6 +880,12 @@ def run_git(
             "submodule.recurse=false",
             "-c",
             "diff.ignoreSubmodules=all",
+            # A package save immediately archives the Git object database.
+            # Finish automatic repacking before the archiver enumerates it.
+            "-c",
+            "maintenance.autoDetach=false",
+            "-c",
+            "gc.autoDetach=false",
             *command[1:],
         ]
     try:
