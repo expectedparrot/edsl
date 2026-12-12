@@ -768,6 +768,21 @@ def test_archived_cli_uses_response_maps_local_to_each_timed_block(tmp_path):
     assert saved["rankings"]["ranked"]["choices"] == {"7": "Blue", "9": "Green"}
 
 
+@pytest.mark.parametrize("value", [False, "false", True])
+def test_timer_respects_explicit_even_presentation_setting(value):
+    data, _, raw = source()
+    expected = import_qsf(data).humanize_schema
+    raw["Randomization"] = {
+        "Type": "None",
+        "Advanced": None,
+        "TotalRandSubset": "",
+        "EvenPresentation": value,
+    }
+    report = import_qsf(data)
+    assert report.humanize_schema == (None if value is True else expected)
+    assert raw["Randomization"]["EvenPresentation"] == value
+
+
 def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
     data, _, raw = source()
     expected = import_qsf(data).humanize_schema
@@ -1264,36 +1279,73 @@ def test_fully_fixed_layout_keeps_page_and_timer_after_reload():
 
 
 @pytest.mark.parametrize(
+    "pool,marker",
+    [
+        (None, "QID2"),
+        ("RandomizeAll", "{~Randomized~}"),
+        ("RandomSubSet", "{~SubSet~}"),
+    ],
+)
+def test_fixed_slots_set_the_served_order_and_override_manual_breaks(pool, marker):
+    data, block, layout = fully_fixed_page()
+    block["BlockElements"].insert(1, {"Type": "Page Break"})
+    block["BlockElements"][0]["SkipLogic"] = [
+        {"Condition": "Selected", "SkipToDestination": "ENDOFSURVEY"}
+    ]
+    layout["FixedOrder"] = {"10": "QID1", "2": marker, "9": "QID3"}
+    if pool:
+        layout[pool] = ["QID2"]
+    snapshot = deepcopy(data)
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    page = survey.next_group()
+    assert page["question_names"] == ["feedback", "consent"]
+    assert timer["page"]["group"] == page["group_name"]
+    assert not report.skips and not report.assignments
+    assert data == snapshot
+    original = next(b for b in report.source.blocks if b.id == block["ID"])
+    assert original.elements[1].kind == "page_break"
+    assert original.elements[0].raw["SkipLogic"]
+
+
+def test_advanced_questions_per_page_binds_to_its_actual_neighbor():
+    data, _, layout = fully_fixed_page()
+    layout.update(QuestionsPerPage="2", FixedOrder=["QID3", "QID2", "QID1"])
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    page = survey.next_group()
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["feedback"]
+    assert survey.next_group(page["group_name"])["question_names"] == ["consent"]
+    layout["QuestionsPerPage"] = 1
+    assert "empty" in import_qsf(data).page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "missing",
-        "reordered",
         "duplicate",
         "sample",
         "other_setting",
-        "per_page",
-        "page_break",
         "ambiguous_positions",
     ],
 )
 def test_similar_randomization_layouts_require_review(case):
     data, block, layout = fully_fixed_page()
-    if case == "page_break":
-        block["BlockElements"].insert(1, {"Type": "Page Break"})
-    else:
-        layout.update(
-            {
-                "missing": {"FixedOrder": ["QID1", "QID2"]},
-                "reordered": {"FixedOrder": ["QID2", "QID1", "QID3"]},
-                "duplicate": {"FixedOrder": ["QID1", "QID2", "QID2"]},
-                "sample": {"RandomSubSet": ["QID1"]},
-                "other_setting": {"TimingMode": "custom"},
-                "per_page": {"QuestionsPerPage": 1},
-                "ambiguous_positions": {
-                    "FixedOrder": {"00": "QID1", "0": "QID2", "1": "QID3"}
-                },
-            }[case]
-        )
+    layout.update(
+        {
+            "missing": {"FixedOrder": ["QID1", "QID2"]},
+            "duplicate": {"FixedOrder": ["QID1", "QID2", "QID2"]},
+            "sample": {"RandomSubSet": ["QID1"]},
+            "other_setting": {"TimingMode": "custom"},
+            "ambiguous_positions": {
+                "FixedOrder": {"00": "QID1", "0": "QID2", "1": "QID3"}
+            },
+        }[case]
+    )
     result = import_qsf(data)
     assert "resolved page order" in result.page_timers[0]["reason"]
 
