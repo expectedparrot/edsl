@@ -179,6 +179,7 @@ def import_qsf_command(
         "survey": report.survey.to_dict(),
         "humanize_schema": report.humanize_schema,
         "page_timers": report.page_timers,
+        "flow_endings": report.flow_endings,
         "browser_metadata": report.browser_metadata,
         "questions": report.questions,
         "side_by_side": report.side_by_side,
