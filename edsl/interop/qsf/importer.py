@@ -480,6 +480,8 @@ class _Compiler:
     def unresolved_order(self, locations):
         for _, _, _, rows, eligibility in locations:
             for qid in rows:
+                if self.raw.get(qid, {}).get("QuestionType") != "Timing":
+                    continue
                 eligibility.setdefault(
                     qid, "Timed page belongs to an unresolved block order"
                 )
