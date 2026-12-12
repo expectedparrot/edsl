@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
@@ -138,6 +139,18 @@ def _block_placements(source):
             ids[node.get("ID")] += 1
         pending.extend(node.get("Flow") or [])
     return ids
+
+
+def completion_url(options):
+    if not isinstance(options, dict) or options.get("SurveyTermination") != "Redirect":
+        return None
+    value = options.get("EOSRedirectURL")
+    if isinstance(value, str):
+        try:
+            return static_https_url(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _question_schema(
@@ -298,6 +311,15 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        default_url = completion_url(self.source.options.raw)
+        by_question = {
+            step["question"]: step["redirect_url"] for step in self.flow_endings if "redirect_url" in step
+        }
+        if default_url or by_question:
+            redirects = {"by_question": by_question}
+            if default_url:
+                redirects["default_url"] = default_url
+            schema.setdefault("survey", {})["completion_redirects"] = redirects
         if self.device_types_field:
             schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
         if any(self.response_reminders.values()):
@@ -588,6 +610,11 @@ class _Compiler:
                 "SurveyOptions",
                 "review source presentation, navigation, and collection settings",
             )
+        defaults = self.source.options.raw
+        action = defaults.get("SurveyTermination")
+        if action not in (None, "", "DefaultMessage") and not completion_url(defaults):
+            if self.inherits_survey_ending(root):
+                self.report(self.source.id, "SurveyCompletion", f"survey-wide {action} requires review")
         if root.type == "root":
             self.visit_root(root)
         else:
@@ -1275,6 +1302,32 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
+    def inherits_survey_ending(self, root):
+        """Can a respondent complete via the survey-wide setting?"""
+        def overrides(node):
+            options = node.raw.get("Options") or {}
+            return (node.type == "end_survey" and node.raw.get("EndingType") == "Advanced"
+                    and isinstance(options, dict) and bool(options.get("SurveyTermination")))
+
+        if not root.children or not overrides(selected_single_child(root.children[-1])):
+            return True
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            pending.extend(node.children)
+            if node.type == "end_survey" and not overrides(node):
+                return True
+            if node.type in ("block", "standard") and node.raw.get("ID") in self.blocks:
+                block = self.blocks[node.raw["ID"]]
+                for element in block.elements:
+                    if any(isinstance(rule, dict) and rule.get("SkipToDestination") == "ENDOFSURVEY"
+                           for rule in skip_statements(element)):
+                        return True
+                    raw_skip = self.raw.get(element.question_id, {}).get("SkipLogic")
+                    if raw_skip and "ENDOFSURVEY" in str(raw_skip):
+                        return True
+        return False
+
     def end_survey(self, node, guard, uncertain):
         options = node.raw.get("Options") or {}
         plain = not options and node.raw.get("EndingType") in (None, "Default")
@@ -1288,6 +1341,12 @@ class _Compiler:
                 }
                 and not any(options.get(key) for key in ("EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"))
             )
+        advanced = node.raw.get("EndingType") == "Advanced" and isinstance(options, dict)
+        redirect = None
+        if advanced and not options.keys() - {
+            "Advanced", "SurveyTermination", "EOSRedirectURL", "EOSMessage", "EOSMessageLibrary",
+        } and options.get("Advanced") in (None, "true", True):
+            redirect = completion_url(options)
         message = (
             isinstance(options, dict)
             and node.raw.get("EndingType") == "Advanced"
@@ -1304,7 +1363,7 @@ class _Compiler:
         if (
             uncertain
             or node.children
-            or not (plain or message)
+            or not (plain or message or redirect)
             or node.raw.keys()
             - {"Type", "FlowID", "Description", "Options", "EndingType"}
         ):
@@ -1318,7 +1377,11 @@ class _Compiler:
                 "EndSurvey",
                 "Survey ends here; restore the Qualtrics library message separately",
             )
-        if self.source.flow.children and node is selected_single_child(
+        # An explicit default screen overrides a survey-wide redirect. A plain
+        # inherited ending uses the survey setting and needs no override.
+        overrides_default = advanced and (message or options.get("SurveyTermination") == "DefaultMessage")
+        marker_redirect = redirect is not None or (overrides_default and completion_url(self.source.options.raw))
+        if not marker_redirect and self.source.flow.children and node is selected_single_child(
             self.source.flow.children[-1]
         ):
             return
@@ -1328,9 +1391,10 @@ class _Compiler:
         )
         if guard:
             self.rules.append((name, guard))
-        self.flow_endings.append(
-            {"flow_id": node.id, "question": name, "skip_if": guard}
-        )
+        ending = {"flow_id": node.id, "question": name, "skip_if": guard}
+        if marker_redirect:
+            ending["redirect_url"] = redirect
+        self.flow_endings.append(ending)
 
     def visit_branch(self, node, guard, uncertain):
         expr = self.branch_condition(node.branch_logic)

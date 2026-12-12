@@ -55,6 +55,8 @@ survey.save("study.ep")
 
 A Qualtrics branch can end the survey early. The importer translates a standard completion screen into a stop on that route, including when the export explicitly sets `SurveyTermination` to `DefaultMessage`. The other route continues through the survey. If the ending refers to a custom Qualtrics library message, inspect the `EndSurvey` diagnostic and recover the original wording before fielding the imported survey.
 
+A static HTTPS redirect in a survey's completion settings becomes the Humanize default destination. An End of Survey flow element can override that destination on its own route. The imported survey stops model interviews at the same point. Browser respondents follow the configured URL after their response is saved.
+
 A flow branch can search an embedded text field for an earlier required free-text answer, such as checking a typed code against a list. The importer preserves substring matching, capitalization and leading zeros. It also supports a piped embedded search term when the flow guarantees a nonempty text value. Optional search terms whose blank behavior is ambiguous remain in the import diagnostics.
 
 For a survey-flow branch that tests device type, import the Humanize schema along with the survey. Coopr captures the browser's device categories when the respondent starts the attempt and reuses them if the respondent returns on another device. For a synthetic run, supply the field named by `report.device_types_field` in your scenario. For example, `Scenario({report.device_types_field: ["mobile", "iphone"]})` represents an iPhone and an empty list represents a desktop. Omitting the field leaves device type unknown, so neither an `Is` nor an `IsNot` condition matches.

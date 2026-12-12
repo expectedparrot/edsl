@@ -1,0 +1,66 @@
+import pytest
+
+from edsl import Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_stratified_allocation import branch, source
+
+SCREEN = "https://example.org/screen?code=A%2FB&part=1"
+FINISH = "https://example.org/complete#done"
+
+
+def ending(flow_id, url):
+    return {"Type": "EndSurvey", "FlowID": flow_id, "EndingType": "Advanced",
+            "Options": {"Advanced": "true", "SurveyTermination": "Redirect", "EOSRedirectURL": url}}
+
+
+def redirect_survey():
+    data = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.insert(1, branch("QIDgender", 2, [ending("FL_out", SCREEN)], "FL_screen"))
+    flow.append(ending("FL_complete", FINISH))
+    return data
+
+
+def test_both_redirects_survive_import_and_reload(tmp_path):
+    report = import_qsf(redirect_survey(), allocation_scope="study")
+    path = tmp_path / "study.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+    markers = {e["flow_id"]: e["question"] for e in report.flow_endings}
+    assert report.humanize_schema["survey"]["completion_redirects"] == {
+        "by_question": {markers["FL_out"]: SCREEN, markers["FL_complete"]: FINISH}
+    }
+    assert all(survey[name].answer_question_directly({})["answer"] == "end" for name in markers.values())
+
+
+def test_standard_screen_overrides_global_redirect():
+    data = redirect_survey()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[-1]["Options"] = {"Advanced": "true", "SurveyTermination": "DefaultMessage"}
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"SurveyTermination": "Redirect", "EOSRedirectURL": FINISH}})
+    report = import_qsf(data, allocation_scope="study")
+    config = report.humanize_schema["survey"]["completion_redirects"]
+    assert config["default_url"] == FINISH and set(config["by_question"].values()) == {None, SCREEN}
+
+
+@pytest.mark.parametrize("value", ["", "http://example.org", "https://example.org/\u000afoo",
+                                   "https://example.org/${e://Field/code}", "https://user@example.org",
+                                   "/complete", "https://example.org\\hi", "javascript:void(0)"])
+def test_unsupported_flow_destination_remains_in_review(value):
+    data = redirect_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][-1]["Options"]["EOSRedirectURL"] = value
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_complete" for d in report.diagnostics)
+
+
+def test_custom_survey_default_is_reviewed_only_if_a_path_inherits_it():
+    data = redirect_survey()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"SurveyTermination": "DisplayMessage"}})
+    report = import_qsf(data, allocation_scope="study")
+    assert not any(d.feature == "SurveyCompletion" for d in report.diagnostics)
+    flow.pop()
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "SurveyCompletion" for d in report.diagnostics)
