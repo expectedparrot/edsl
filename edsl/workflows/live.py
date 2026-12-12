@@ -21,7 +21,7 @@ from filelock import FileLock
 from edsl import Model
 from edsl._data_contracts import definition_fingerprint
 from edsl.sharedstate import SQLiteStateBackend
-from .coordinator import WorkflowCoordinator
+from .coordinator import ResponseContractError, WorkflowCoordinator
 from .experiment import WorkflowExperiment
 from .store import SQLiteWorkflowStore
 
@@ -675,8 +675,10 @@ class LiveWorkflow:
                     "skipped",
                 }:
                     timed_invalid_answer = (
-                        validating_answers
-                        and isinstance(exc, ValueError)
+                        (
+                            (validating_answers and isinstance(exc, ValueError))
+                            or isinstance(exc, ResponseContractError)
+                        )
                         and spec.kind == "llm"
                         and self.store.deadline(item["id"]) is not None
                         and self.store.submission_intent(item["id"]) is None

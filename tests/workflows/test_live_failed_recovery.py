@@ -181,3 +181,21 @@ def test_invalid_timed_ai_answer_can_retry_successfully(tmp_path, clock, monkeyp
         assert len(run.store.attempts(ai["id"])) == 2
     finally:
         run.close()
+
+
+def test_contract_rejection_keeps_original_deadline(tmp_path, clock):
+    exp = timed_experiment(ai=True)
+    exp.workflow.step("timed").metadata["response_contracts"] = [
+        {"type": "answer_key", "answers": {"number": 5}, "feedback": {}}
+    ]
+    run = LiveWorkflow(exp, tmp_path)
+    try:
+        item = run.snapshot("a")["items"][0]
+        with pytest.raises(ValueError, match="Try number"):
+            run.advance_automatic()
+        assert run.store.attempts(item["id"])[0]["error_kind"] == "invalid_answer"
+        assert run.store.submission_intent(item["id"]) is None
+        assert run.snapshot("a")["items"][0]["deadline"] == item["deadline"]
+        assert run.store.instance_status(run.instance_id) == "running"
+    finally:
+        run.close()

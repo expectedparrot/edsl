@@ -330,3 +330,17 @@ def test_other_delivery_paths_fail_before_external_calls(tmp_path):
         assert run.store.attempts(item["id"]) == []
     finally:
         run.close()
+
+
+def test_refresh_reuses_pinned_definition(tmp_path, monkeypatch):
+    run = LiveWorkflow(observation_experiment(), tmp_path)
+    try:
+        item = task(run, "a")
+        monkeypatch.setattr(
+            type(run.coordinator.workflow),
+            "to_dict",
+            lambda self: pytest.fail("refresh serialized the whole workflow"),
+        )
+        assert task(run, "a")["observation"] == item["observation"]
+    finally:
+        run.close()

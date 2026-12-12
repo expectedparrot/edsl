@@ -291,14 +291,17 @@ class SQLiteWorkflowStore:
     def assert_definition(
         self, instance_id: str, definition: Mapping[str, Any]
     ) -> None:
+        self.assert_encoded_definition(instance_id, canonical_data(definition))
+
+    def assert_encoded_definition(self, instance_id: str, expected: str) -> None:
+        """Check the live database against an already serialized definition."""
         encoded, stored = self._checked_definition(instance_id)
-        if stored != _definition_fingerprint(canonical_data(definition)):
-            if definition.get("version") == 5 and json.loads(encoded).get(
+        fingerprint = _definition_fingerprint(expected)
+        if stored != fingerprint:
+            if json.loads(expected).get("version") == 5 and json.loads(encoded).get(
                 "version"
             ) in {1, 2, 3, 4}:
-                if _upgraded_workflow_fingerprint(encoded) == _definition_fingerprint(
-                    canonical_data(definition)
-                ):
+                if _upgraded_workflow_fingerprint(encoded) == fingerprint:
                     return
             raise ValueError(
                 "workflow definition changed; start a new instance or explicitly migrate the stored definition"

@@ -591,7 +591,7 @@ def test_construct_and_replay_typed_ledger(tmp_path):
             "rehearse", "--output", tmp_path / f"bad-view-{index}", ok=False
         )
         assert (
-            "Incorrect opened view one-take/one-A.ledger" in failed["error"]["message"]
+            "Incorrect opening view one-take/one-A.ledger" in failed["error"]["message"]
         )
         draft.write_bytes(before)
 

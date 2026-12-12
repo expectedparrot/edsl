@@ -98,8 +98,9 @@ linear-scale, checkbox, budget, and fixed-row matrix questions. Matrices require
 exactly one listed option per row; permissive or randomized matrices are not
 supported. Put routing, state operations, and prior
 answer handoffs on workflow steps. Unsupported presentation features fail
-explicitly. This is a local rehearsal runtime; public hosting, deadlines,
-dropout handling, and administrative pause controls are not implemented.
+explicitly. Configure releases, deadlines, and expiry actions with
+[`ep orchestration author timing`](cli-authoring.md). This local rehearsal
+runtime does not provide public hosting or automatic dropout handling.
 
 For any saved experiment, add or replace one own-history source on a target step:
 

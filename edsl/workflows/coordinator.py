@@ -10,7 +10,7 @@ import statistics
 from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
-from edsl._data_contracts import definition_fingerprint, validate_data
+from edsl._data_contracts import canonical_data, definition_fingerprint, validate_data
 from edsl.agents import Agent
 from edsl.sharedstate import (
     StateBackend,
@@ -44,6 +44,10 @@ class OpenedWorkItem:
     state_versions: Mapping[str, int]
 
 
+class ResponseContractError(ValueError):
+    """A submitted answer failed a declared response contract."""
+
+
 class WorkflowCoordinator:
     """Turns completed submissions into newly deliverable work."""
 
@@ -55,6 +59,8 @@ class WorkflowCoordinator:
         state_backends: Mapping[str, StateBackend] | None = None,
     ):
         self.workflow = HumanWorkflow.from_dict(workflow.to_dict())
+        # This coordinator owns a detached copy of the pinned definition.
+        self._observation_definition = canonical_data(self.workflow.to_dict())
         self.has_deadlines = any(
             "deadline" in step.metadata for step in self.workflow.steps
         )
@@ -985,7 +991,14 @@ class WorkflowCoordinator:
         config = step.metadata.get("live_observation")
         if config is None:
             return None
-        self.open(item_id)  # Enforce readiness, pause and definition identity.
+        if item["status"] == "in_progress":
+            if self.store.instance_status(item["instance_id"]) == "paused":
+                raise ValueError("workflow is paused; explicitly resume before opening work")
+            self.store.assert_encoded_definition(
+                item["instance_id"], self._observation_definition
+            )
+        else:
+            self.open(item_id)  # First render or reject an unavailable item.
         agent = self.store.participant(item["instance_id"], item["participant_id"])
         traits = {**agent.get("traits", {}), "name": item["participant_id"]}
         context = StepContext({}, item_id, agent_traits=traits)
@@ -1038,9 +1051,12 @@ class WorkflowCoordinator:
             structured_contract_from_dict(data)
             for data in step.metadata.get("response_contracts", ())
         ]
-        for contract in contracts:
-            if hasattr(contract, "normalize"):
-                answers = contract.normalize(answers)
+        try:
+            for contract in contracts:
+                if hasattr(contract, "normalize"):
+                    answers = contract.normalize(answers)
+        except ValueError as exc:
+            raise ResponseContractError(str(exc)) from exc
         validate_data(dict(answers), path="workflow answers")
         if self.store.submission_intent(item_id) is not None:
             # Retry validation is against the accepted response, not live bounds
@@ -1066,8 +1082,11 @@ class WorkflowCoordinator:
         validate_text_requirements(
             step.survey, answers, step.metadata.get("optional_text_questions", ())
         )
-        for contract in contracts:
-            contract.validate(answers)
+        try:
+            for contract in contracts:
+                contract.validate(answers)
+        except ValueError as exc:
+            raise ResponseContractError(str(exc)) from exc
         for question_name, (minimum, maximum) in step.answer_bounds.items():
             if question_name not in answers:
                 continue
