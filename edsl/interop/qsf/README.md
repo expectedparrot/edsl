@@ -323,3 +323,9 @@ row identifies a possible last writer and its values. Sample with
 presentation gives each child one presentation regardless of which finishes
 last. The survey shuffles the remaining children without replacement.
 For a later randomizer the order is drawn where it occurs in the flow.
+
+When checking whether question JavaScript can change an embedded field, the
+importer follows the source flow into every branch and randomizer arm. A script
+confined to Trash or an unused block remains available for review in the archive.
+Comments and the editor's empty load, ready, and unload callbacks have no effect
+on field values. The original QSF retains their text.
