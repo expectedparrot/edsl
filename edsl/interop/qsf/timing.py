@@ -310,7 +310,9 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
         )
 
 
-def bind_timers(survey, occurrences, raw_questions, survey_options, field_domains):
+def bind_timers(
+    survey, occurrences, raw_questions, survey_options, field_domains, shuffled_pages
+):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
     question_names = survey.question_names
@@ -356,7 +358,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
                     timer = controls(raw, element)
                     if len(timed) != 1:
                         raise ValueError("Multiple timers share the source page")
-                    if not source_order:
+                    if not source_order and names not in shuffled_pages:
                         raise ValueError(
                             "Randomized questions require a resolved page order"
                         )
