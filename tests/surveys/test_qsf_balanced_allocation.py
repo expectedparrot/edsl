@@ -211,3 +211,85 @@ def test_multiple_randomizers_have_separate_ledgers():
 def test_invalid_scope(scope):
     with pytest.raises(ValueError, match="allocation_scope"):
         import_qsf(balanced_source(), allocation_scope=scope)
+
+
+def test_reached_treatment_rows_survive_reload_and_keep_their_source_values(tmp_path):
+    data = instrument(groups=(("consent",), ("task",)))
+    elements = data["SurveyElements"]
+    first, task = [e["Payload"] for e in elements if e["Element"] == "SQ"]
+    first.update(QuestionType="MC", Selector="SAVR", Choices={
+        "1": {"Display": "Continue"}, "2": {"Display": "Exit"}
+    }, ChoiceOrder=["1", "2"])
+    elements[-2]["Payload"][0]["BlockElements"][0]["SkipLogic"] = [
+        {
+            "Condition": "Selected",
+            "ChoiceLocator": "q://QIDconsent/SelectableChoice/2",
+            "SkipToDestination": "ENDOFSURVEY",
+        }
+    ]
+    task["QuestionText"] = "Assigned ${e://Field/code} (${e://Field/label})."
+    rows = [{"code": "01", "label": "Blue"}, {"code": "10", "label": "Green"}]
+    arms = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": f"FL_arm{i}",
+            "EmbeddedData": [
+                {
+                    "Field": key,
+                    "Type": "Custom",
+                    "VariableType": "Nominal",
+                    "Value": val,
+                }
+                for key, val in row.items()
+            ],
+        }
+        for i, row in enumerate(rows)
+    ]
+    flow = elements[-1]["Payload"]["Flow"]
+    flow.insert(1, randomizer(arms, SubSet=1, EvenPresentation=True))
+    assert not import_qsf(data).assignments
+    report = import_qsf(data, allocation_scope="reach-test")
+    assert report.scenario_list is None
+    (audit,) = report.assignments
+    assert [a["values"] for a in audit["alternatives"]] == rows
+    assert (
+        report.survey["task"].question_text
+        == "Assigned {{ qsf_code.answer }} ({{ qsf_label.answer }})."
+    )
+    path = tmp_path / "reached.ep"
+    report.survey.save(str(path), sync_coop=False)
+    loaded = Survey.git.load(str(path), sync_coop=False)
+
+    def respond(ids, answer):
+        model = Model(
+            "test", canned_response={"consent": json.dumps(answer), "task": "ok"}
+        )
+        return (
+            loaded.by(AgentList([Agent(traits={"respondent_id": rid}) for rid in ids]))
+            .by(model)
+            .run(
+                cache=False,
+                disable_remote_inference=True,
+                disable_remote_cache=True,
+                progress_bar=False,
+                stop_on_exceptions=True,
+            )
+        )
+
+    stopped = respond(["early"], "Exit")
+    assert stopped[0].answer.get(audit["question"]) is None
+    assert all(not b["events"] for b in stopped.shared_state["bindings"])
+    observed = {}
+    for response in respond(["one", "two"], "Continue"):
+        index = int(response.answer[audit["question"]])
+        values = {key: response.answer[name] for key, name in audit["fields"].items()}
+        assert values == rows[index]
+        assert response.answer["task"] == "ok"
+        observed[response.agent.traits["respondent_id"]] = index
+    assert set(observed.values()) == {0, 1}
+    again = respond(["one"], "Continue")
+    assert int(again[0].answer[audit["question"]]) == observed["one"]
+    writes = [
+        e for e in again.shared_state["bindings"][0]["events"] if e["kind"] == "write"
+    ]
+    assert writes[-1]["status"] == "noop"
