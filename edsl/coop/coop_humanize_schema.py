@@ -1410,6 +1410,8 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     other item, so a hook has a real question to run against.
     """
 
+    # Static presentation for Humanize. The native message supplies the text fallback.
+    static_html: Optional[str] = None
     javascript: Optional[QuestionJavaScript] = None
 
 

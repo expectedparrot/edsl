@@ -229,17 +229,21 @@ def _static_message_content(raw):
 
 def static_message_text(raw, plain):
     text = raw.get("QuestionText") or ""
-    if not plain:
-        if "<" not in text and not unescape(text).strip():
-            return unescape(text) or "\u00a0"
-        if re.fullmatch(r"<hr\s*/?>", text.strip(), re.I):
-            return "---"
-        return None
-    if not re.search(
+    # Existing text and paragraph-break imports already have a native rendering.
+    if plain and not re.search(
         r"<[a-zA-Z!/]", re.sub(r"</?(?:p|div|br)\s*/?>", "", text, flags=re.I)
     ):
-        return plain
-    return markdown_passage(text)
+        return plain, None
+    if not plain:
+        if "<" not in text and not unescape(text).strip():
+            return unescape(text) or "\u00a0", None
+        if re.fullmatch(r"<hr\s*/?>", text.strip(), re.I):
+            return "---", None
+        return "\u00a0", text
+    markdown = markdown_passage(text)
+    if markdown is not None:
+        return markdown, None
+    return plain or "\u00a0", text
 
 
 def static_spacer(raw):
@@ -312,9 +316,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None, archived=False
         notes.append(
             "Optional multiple-choice stem with no choices retained as a display step"
         )
-        prompt = static_message_text(raw, prompt)
-        if prompt is None:
-            return []
+        prompt, _ = static_message_text(raw, prompt)
         return [SurveyMessage(question_name=name, question_text=prompt)]
     if qtype == "FileUpload":
         # Only the plain upload has the standard one-file contract. Recording,
@@ -454,9 +456,8 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None, archived=False
         ]
     if q.type == "descriptive":
         if not prompt and archived and static_spacer(raw):
-            text = static_message_text(raw, prompt)
-            if text is not None:
-                return [SurveyMessage(question_name=name, question_text=text)]
+            text, _ = static_message_text(raw, prompt)
+            return [SurveyMessage(question_name=name, question_text=text)]
         if not prompt:
             notes.append("Display item omitted because it has no static text")
             return []

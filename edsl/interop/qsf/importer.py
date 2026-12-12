@@ -20,7 +20,14 @@ from ...surveys.exceptions import SurveyError
 from .logic import boolean_expression
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
-from .questions import convert_item, display, has_numeric_validation, labels, make_name
+from .questions import (
+    convert_item,
+    display,
+    has_numeric_validation,
+    labels,
+    make_name,
+    static_message_text,
+)
 from .capabilities import QSFDiagnostic
 from .choices import (
     CheckboxChoices,
@@ -108,11 +115,14 @@ def _block_placements(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets, rankings, uploads):
+def _question_schema(
+    questions, protected, optional_budgets, rankings, uploads, message_html
+):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
     entries.update(uploads)
+    entries.update({name: {"static_html": html} for name, html in message_html.items()})
     entries.update(
         {
             name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
@@ -145,6 +155,7 @@ class QSFArchivedQuestions:
 
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_html: dict[str, str] = field(default_factory=dict)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
@@ -164,6 +175,7 @@ class QSFArchivedQuestions:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_html,
         )
 
 
@@ -188,6 +200,7 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_html: dict[str, str] = field(default_factory=dict)
 
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -215,6 +228,7 @@ class QSFImportResult:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_html,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -350,6 +364,7 @@ class _Compiler:
         self.side_by_side = {}
         self.optional_budgets = []
         self.file_uploads = {}
+        self.message_html = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -532,6 +547,7 @@ class _Compiler:
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_html=self.message_html,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
@@ -696,6 +712,7 @@ class _Compiler:
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_html=self.message_html,
         )
 
     def unresolved_order(self, locations):
@@ -2085,6 +2102,13 @@ class _Compiler:
         for note in notes:
             self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
+            if item.question_type == "survey_message" and (
+                raw.get("QuestionType") == "MC"
+                or (archived and q.type == "descriptive" and not display(q.raw_text))
+            ):
+                _, html = static_message_text(raw, display(q.raw_text))
+                if html is not None:
+                    self.message_html[item.question_name] = html
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
                     "max_files": 1,
