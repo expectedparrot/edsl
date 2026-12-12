@@ -1,6 +1,6 @@
 """Bind a Qualtrics Timing item to the Humanize page that will actually be served."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 import re
 
@@ -396,15 +396,51 @@ def bind_timers(
                     record["reason"] = str(exc)
     if not records:
         return records
-    keys = Counter(r["qid"] for r in records)
-    layout_error = None
+    by_qid = defaultdict(list)
+    for record in records:
+        by_qid[record["qid"]].append(record)
+    reserved_keys = {r["timer"]["key"] for r in records if "timer" in r}
+    for placements in by_qid.values():
+        if len(placements) > 1:
+            bind_repeated_placements(placements, reserved_keys, occupied)
     if any("timer" in r for r in records):
         try:
             validate_humanize_schema(survey, {"survey": {"presentation": "group"}})
         except HumanizeSchemaValidationError as exc:
-            layout_error = str(exc).splitlines()[0]
-    for r in records:
-        if "timer" in r and (layout_error or keys[r["qid"]] > 1):
-            r.pop("timer")
-            r["reason"] = layout_error or "Timing QID is repeated across placements"
+            for r in records:
+                if "timer" in r:
+                    del r["timer"]
+                    r["reason"] = str(exc).splitlines()[0]
     return records
+
+
+def bind_repeated_placements(placements, reserved_keys, question_names):
+    """Keep each visit to the same authored block under its source flow ID."""
+    flow_ids = [r["flow_id"] for r in placements]
+    resolved = [r for r in placements if "timer" in r]
+    keys = [f"{r['timer']['key']}_{r['flow_id']}" for r in resolved]
+    if (
+        len(resolved) != len(placements)
+        or len({(r["block_id"], r["source_page"]) for r in resolved}) != 1
+        or not all(isinstance(fid, str) and fid.strip() for fid in flow_ids)
+        or len(set(flow_ids)) != len(placements)
+        or len({r["timer"]["page"]["group"] for r in resolved}) != len(placements)
+        or any(
+            k in reserved_keys or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", k)
+            for k in keys
+        )
+        or any(
+            f"timing_{key}_{metric}" in question_names
+            for key, r in zip(keys, resolved)
+            for metric in [*r["timer"]["metrics"], "visit"]
+        )
+    ):
+        for r in resolved:
+            del r["timer"]
+            r["reason"] = "Timing QID is repeated across placements"
+        return
+    for key, record in zip(keys, placements, strict=True):
+        timer = record["timer"]
+        timer["key"] = key
+        timer["source"]["placement"] = record["flow_id"]
+    reserved_keys.update(keys)
