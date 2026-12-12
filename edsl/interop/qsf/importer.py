@@ -379,6 +379,9 @@ class _Compiler:
         self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
+        self.stratified_fields = (
+            self.stratified_draw_fields(parsed.flow) if self.literal_writes else set()
+        )
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
@@ -919,6 +922,15 @@ class _Compiler:
                 self.writers if root_writers is None else root_writers,
             ):
                 return
+            # An unresolved draw can overwrite its field. Later branches cannot
+            # assume an earlier value survived it.
+            for key in self.stratified_fields.intersection(
+                writer_counts(node) if self.stratified_fields else ()
+            ):
+                self.stratified_fields.discard(key)
+                self.fields.pop(key, None)
+                self.positioned_fields.pop(key, None)
+                self.guaranteed_field_domains.pop(key, None)
             uncertain = uncertain or (
                 "Unresolved evenly presented flow randomizer"
                 if node.randomizer.evenly
@@ -1211,6 +1223,43 @@ class _Compiler:
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
 
+    def stratified_draw_fields(self, root):
+        """Find fields whose only writers are complete row draws in ordered branches."""
+        covered, draws = Counter(), Counter()
+        pending = [(root, False)]
+        while pending:
+            node, conditional = pending.pop()
+            if node.type in ("root", "group", "branch"):
+                pending.extend(
+                    (c, conditional or node.type == "branch") for c in node.children
+                )
+            elif (
+                conditional
+                and node.type == "randomizer"
+                and node.randomizer.evenly is not None
+                and not node.raw.keys()
+                - {"Flow", "Type", "FlowID", "EvenPresentation", "Count", "SubSet"}
+                and all(
+                    c.type == "embedded_data"
+                    and isinstance(c.raw.get("EmbeddedData"), list)
+                    and all(isinstance(field, dict) for field in c.raw["EmbeddedData"])
+                    and self.supports_positioned_literal(c)
+                    for c in node.children
+                )
+            ):
+                counts = writer_counts(node)
+                try:
+                    rows = treatment_rows(node, counts, scenario_rows=True)
+                except ValueError:
+                    continue
+                covered.update(counts)
+                draws.update(rows[0].keys())
+        return {
+            key
+            for key, n in draws.items()
+            if n > 1 and covered[key] == self.writers[key]
+        }
+
     def conditional_literal_fields(self, children):
         """Fields written exclusively by literal declarations in ordered branches."""
         counts = Counter()
@@ -1411,6 +1460,17 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
+        if (
+            guard
+            and not uncertain
+            and self.stratified_fields
+            and all(c.type == "embedded_data" for c in node.children)
+        ):
+            local = writer_counts(node)
+            writers = {
+                **writers,
+                **{k: n for k, n in local.items() if k in self.stratified_fields},
+            }
         if len(node.children) == 1:
             self.report(
                 node.id,
@@ -1641,6 +1701,12 @@ class _Compiler:
                 "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
             )
             domain = {value if value is not None else "" for value in values}
+            if key in self.stratified_fields:
+                # The field question always runs. A skipped draw forwards the
+                # latest value, including a value set by an earlier stratum.
+                previous, previous_values = self.fields.get(key, (None, {""}))
+                fallback = previous + ".answer" if previous else "''"
+                domain.update(previous_values)
             yield key, values, fallback, domain, inherited
 
     def balanced_fields(self, node, rows, guard):
