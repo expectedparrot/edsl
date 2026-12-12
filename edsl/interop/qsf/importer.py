@@ -2914,6 +2914,30 @@ class _Compiler:
                     "RandomizeQuestions",
                     "randomized questions must map one-to-one without unresolved eligibility",
                 )
+            elif (
+                options.get("RandomizeQuestions") == "RandomWithOnlyX"
+                and draw.count == 1 and draw.single_page and not draw.balanced
+            ):
+                # Each block draws independently when reached. The native survey
+                # sampler is survey-wide, so keep this selection at its source page.
+                name = make_name("qsf_draw", node.id, self.names)
+                self.items.insert(block_start, QuestionRandom(question_name=name))
+                if guard:
+                    self.rules.append((name, guard))
+                answer = "{{ " + name + ".answer if " + name + " else -1 }}"
+                alternatives = {}
+                size = len(draw.qids)
+                for index, qid in enumerate(draw.qids):
+                    member = rows[qid][1][0].question_name
+                    skip = f"not ({index/size!r} <= {answer} and {answer} < {(index+1)/size!r})"
+                    self.rules.append((member, skip))
+                    self.earlier_answers.pop(qid, None)
+                    alternatives[qid] = member
+                self.assignments.append(dict(
+                    kind="uniform_page_sample", flow_id=node.id, source_id=block.id,
+                    draw=name, alternatives=alternatives,
+                ))
+                page_start += 1
             elif draw.balanced:
                 names = [q.question_name for q in self.items[block_start:]]
                 audit = self.allocate_at_entry(

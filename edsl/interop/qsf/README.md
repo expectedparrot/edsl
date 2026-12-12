@@ -69,7 +69,9 @@ full-shuffle randomizers are supported. Each block travels as a unit.
 Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
 specified number without replacement (`RandomWithOnlyX`). The importer uses the
 same question pool and page-size rules as the corresponding Advanced layout.
-A page size of zero puts the draw on one page. Unsupported combinations retain
+A page size of zero puts the draw on one page. Blocks that each select one of
+several questions can draw independently on entry using native background random
+questions. Unsupported combinations retain
 a question-randomization diagnostic.
 
 An Advanced block that fixes every item in the original order with empty pools and

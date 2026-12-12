@@ -214,7 +214,7 @@ def test_unsupported_question_layout_stays_reviewable(field, value):
 @pytest.mark.parametrize("mode,count", [("RandomWithXPerPage", 3), ("RandomWithOnlyX", 2)])
 def test_basic_block_draw_serves_the_authored_count_on_one_page(mode, count, tmp_path):
     data = instrument([["a", "b", "c"]])
-    settings = {"QuestionsPerPage": 0}
+    settings = {"QuestionsPerPage": 0, "FixedOrder": ["QIDold"]}
     if mode == "RandomWithOnlyX":
         settings["TotalRandSubset"] = str(count)
     block = data["SurveyElements"][-2]["Payload"][0]
@@ -235,6 +235,30 @@ def test_basic_block_draw_serves_the_authored_count_on_one_page(mode, count, tmp
         sequences.add(tuple(first["question_names"]))
         assert survey.next_group(first["group_name"], **args)["is_end"]
     assert sequences == set(permutations(("a", "b", "c"), count))
+
+
+def test_basic_one_of_n_blocks_draw_independently_after_reload(tmp_path):
+    data = instrument([["a", "b"], ["c", "d", "e"]])
+    for block in data["SurveyElements"][-2]["Payload"]:
+        block["Options"] = {
+            "RandomizeQuestions": "RandomWithOnlyX",
+            "Randomization": {"Advanced": {"QuestionsPerPage": 0, "TotalRandSubset": 1}},
+        }
+    report = import_qsf(data)
+    survey = report.as_survey(strict=True)
+    path = tmp_path / "independent.ep"
+    survey.save(str(path))
+    survey = Survey.load(str(path))
+    first, second = [a["draw"] for a in report.assignments if a["kind"] == "uniform_page_sample"]
+    for i, left in enumerate(("a", "b")):
+        for j, right in enumerate(("c", "d", "e")):
+            answers = {first + ".answer": (i + .5) / 2, second + ".answer": (j + .5) / 3}
+            page = survey.next_group(answers=answers)
+            sequence = []
+            while not page["is_end"]:
+                sequence.extend(page["question_names"])
+                page = survey.next_group(page["group_name"], answers=answers)
+            assert sequence == [first, left, second, right]
 
 
 def test_subset_that_fits_one_page_stays_on_one_page():

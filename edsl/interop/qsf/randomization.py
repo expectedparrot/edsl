@@ -399,10 +399,14 @@ def compact_question_layout(block, mode, layout):
         not qids
         or not isinstance(layout, dict)
         or layout.keys() - fields
-        or layout.get("FixedOrder") not in (None, [], qids)
         or len(set(qids)) != len(qids)
     ):
         raise ValueError("unrecognized basic question-randomization layout")
+    # Basic mode always draws from the current block. The editor can retain
+    # an old Advanced tab's list of question IDs, including removed IDs.
+    saved = position_list(layout.get("FixedOrder", []))
+    if not isinstance(saved, list) or not all(isinstance(q, str) and q.startswith("QID") for q in saved):
+        raise ValueError("unrecognized stored question order in basic randomization")
     count = len(qids)
     if subset:
         value = str(layout.get("TotalRandSubset"))
