@@ -589,3 +589,122 @@ def test_one_question_per_page_draws_preserve_other_timed_groups(tmp_path, count
         assert visited[-1] == "read"
         observed.add(tuple(visited[:-1]))
     assert observed == set(permutations(("a", "b", "c"), count or 3))
+
+
+@pytest.mark.parametrize("with_draw", [False, True])
+def test_initial_fixed_fields_survive_attachment_and_control_routing(
+    tmp_path, with_draw
+):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("followup",), ("skipped",)))
+    root = data["SurveyElements"][-1]["Payload"]
+    first, second = root["Flow"]
+    literal = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_site",
+        "EmbeddedData": [
+            {"Field": "site", "Type": "Custom", "Value": "007"},
+            {"Field": "external", "Type": "Recipient"},
+        ],
+    }
+
+    def gated(block, operator):
+        return {
+            "Type": "Branch",
+            "Flow": [block],
+            "BranchLogic": {
+                "Type": "BooleanExpression",
+                "0": {
+                    "Type": "If",
+                    "0": {
+                        "Type": "Expression",
+                        "LogicType": "EmbeddedField",
+                        "LeftOperand": "site",
+                        "Operator": operator,
+                        "RightOperand": "007",
+                    },
+                },
+            },
+        }
+
+    arms = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "arm", "Value": arm}]}
+        for arm in ["01", "02"]
+    ]
+    draw = randomizer(arms, SubSet=1, EvenPresentation=True)
+    root["Flow"] = (
+        [literal]
+        + ([draw] if with_draw else [])
+        + [
+            gated(first, "EqualTo"),
+            gated(second, "NotEqualTo"),
+        ]
+    )
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Site ${e://Field/site}"
+    report = import_qsf(data)
+    assert report.scenario_list_method == (
+        "balanced" if with_draw else "single_scenario"
+    )
+    assert [dict(row) for row in report.scenario_list] == (
+        [{"site": "007", "arm": "01"}, {"site": "007", "arm": "02"}]
+        if with_draw
+        else [{"site": "007"}]
+    )
+    assert any(
+        d.source_id == "FL_site" and "recipient" in d.message
+        for d in report.diagnostics
+    )
+    survey_path, rows_path = (str(tmp_path / p) for p in ("survey.ep", "rows.ep"))
+    report.survey.save(survey_path, sync_coop=False)
+    report.scenario_list.save(rows_path, sync_coop=False)
+    survey = Survey.git.load(survey_path, sync_coop=False)
+    rows = ScenarioList.git.load(rows_path, sync_coop=False)
+    results = (
+        survey.by(rows)
+        .by(Model("test", canned_response="ok"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=True,
+        )
+    )
+    for result, row in zip(results, rows):
+        assert result.answer["qsf_site"] == "007"
+        assert (
+            result.answer["followup"] == "ok" and result.answer.get("skipped") is None
+        )
+        assert "Site 007" in result["prompt"]["followup_user_prompt"].text
+        if with_draw:
+            assert result.answer["qsf_arm"] == row["arm"]
+    assert len(results) == len(rows)
+
+
+@pytest.mark.parametrize(
+    "variant", ["later", "overwritten", "expression", "hidden", "numeric"]
+)
+def test_nonconstant_embedded_writes_are_not_initial_scenario_values(variant):
+    from copy import deepcopy
+
+    data = instrument(groups=(("live",),))
+    root = data["SurveyElements"][-1]["Payload"]
+    node = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_code",
+        "EmbeddedData": [{"Field": "site", "Value": "01"}],
+    }
+    (block,) = root["Flow"]
+    root["Flow"] = [node, block]
+    if variant == "later":
+        root["Flow"] = [block, node]
+    elif variant == "overwritten":
+        root["Flow"].append(deepcopy(node))
+    elif variant == "expression":
+        node["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
+    elif variant == "hidden":
+        node["EmbeddedData"][0]["DataVisibility"] = ["Private"]
+    else:
+        node["EmbeddedData"][0]["VariableType"] = "Scale"
+    assert import_qsf(data).scenario_list is None

@@ -16,6 +16,39 @@ def writer_counts(flow):
     return counts
 
 
+def initial_literals(node, writers):
+    """Read a root declaration whose only actions are static writes or recipient inputs."""
+    if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
+        return None
+    fields = node.raw.get("EmbeddedData")
+    if not isinstance(fields, list):
+        return None
+    row = {}
+    for field in fields:
+        if not isinstance(field, dict):
+            return None
+        key, value = field.get("Field"), field.get("Value")
+        if field.get("Type") == "Recipient" and value is None:
+            continue
+        if (
+            field.get("Type") not in (None, "Custom")
+            or field.get("VariableType") not in (None, "String", "Nominal")
+            or field.get("DataVisibility")
+            or field.get("AnalyzeText") not in (None, False)
+            or not isinstance(key, str)
+            or not key.isidentifier()
+            or key.startswith("_")
+            or key in {"scenario", "agent", "model", "shared_state"}
+            or writers[key] != 1
+            or not isinstance(value, str)
+            or value.strip() != value
+            or any(token in value for token in ("{", "}", "<"))
+        ):
+            return None
+        row[key] = value
+    return row
+
+
 def treatment_rows(node, writers, *, scenario_rows=False):
     if node.randomizer.present != 1 or len(node.children) < 2:
         raise ValueError("selection count is not one of two or more alternatives")

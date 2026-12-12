@@ -29,6 +29,7 @@ from .treatment import (
     exclude_when,
     field_predicate,
     field_template,
+    initial_literals,
     treatment_rows,
     writer_counts,
 )
@@ -209,6 +210,7 @@ class _Compiler:
         self.state_prefixes = {}
         self.allocation_gates = []
         self.scenario_list = None
+        self.scenario_list_method = None
         self.field_windows = []
         self.positioned_fields = {}
         self.rankings = {}
@@ -256,7 +258,10 @@ class _Compiler:
                 "SurveyOptions",
                 "review source presentation, navigation, and collection settings",
             )
-        self.visit(root)
+        if root.type == "root":
+            self.visit_root(root)
+        else:
+            self.visit(root)
         if not self.items:
             self.report(root.id, "Flow", "flow yielded no EDSL questions")
         sequence = []
@@ -346,7 +351,7 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             scenario_list=self.scenario_list,
-            scenario_list_method="balanced" if self.scenario_list is not None else None,
+            scenario_list_method=self.scenario_list_method,
         )
 
     def archived_bank(self, survey_class):
@@ -625,35 +630,49 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
-    def attach_initial_scenarios(self, node):
-        # Sampling occurs when the attempt opens. Only an unconditional root
-        # draw preceded by passive recipient declarations can move there.
-        for prior in self.source.flow.children:
-            if prior is node:
+    def visit_root(self, root):
+        prefix = []
+        constants = {}
+        for child in root.children:
+            values = initial_literals(child, self.writers)
+            if values is None:
                 break
-            if (
-                prior.type != "embedded_data"
-                or prior.children
-                or any(
-                    not isinstance(f, dict)
-                    or f.get("Type") != "Recipient"
-                    or f.get("Value") is not None
-                    for f in prior.raw.get("EmbeddedData") or []
+            prefix.append((child, values))
+            constants.update(values)
+
+        children = root.children[len(prefix) :]
+        draw = children[0] if children else None
+        rows = None
+        if (
+            draw
+            and draw.type == "randomizer"
+            and draw.randomizer.evenly is True
+            and not draw.raw.get("BranchLogic")
+        ):
+            try:
+                rows = treatment_rows(draw, self.writers, scenario_rows=True)
+            except ValueError:
+                pass  # Normal flow compilation will report the unsupported draw.
+
+        if constants or rows:
+            combined = [constants | row for row in rows] if rows else [constants]
+            self.names.update(combined[0])
+            self.scenario_list = ScenarioList([Scenario(row) for row in combined])
+            self.scenario_list_method = "balanced" if rows else "single_scenario"
+        for node, values in prefix:
+            if values:
+                self.bind_scenario_fields(node, [values])
+            if not values or len(values) != len(node.raw["EmbeddedData"]):
+                self.report(
+                    node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
-            ):
-                return False
-        else:
-            return False
-        if node.raw.get("BranchLogic") or self.scenario_list is not None:
-            return False
-        try:
-            rows = treatment_rows(node, self.writers, scenario_rows=True)
-        except ValueError:
-            return False
-        # EDSL Jobs require distinct scenario keys and question names. Keep the
-        # source field names intact and let the crosswalk identify renamed items.
-        self.names.update(rows[0])
-        self.scenario_list = ScenarioList([Scenario(row) for row in rows])
+        if rows:
+            self.bind_scenario_fields(draw, rows)
+            children = children[1:]
+        for child in children:
+            self.visit(child)
+
+    def bind_scenario_fields(self, node, rows):
         start = len(self.items)
         for field in rows[0]:
             name = make_name(f"qsf_{field}", node.id, self.names)
@@ -670,17 +689,14 @@ class _Compiler:
             dict(
                 kind="scenario_list",
                 flow_id=node.id,
-                method="balanced",
+                method=self.scenario_list_method,
                 fields={key: self.fields[key][0] for key in rows[0]},
             )
         )
-        return True
 
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
         if policy.evenly is True and policy.present == 1:
-            if not (guard or uncertain) and self.attach_initial_scenarios(node):
-                return True
             if self.allocation_scope is None:
                 self.report(
                     node.id,
@@ -697,9 +713,8 @@ class _Compiler:
                     b.block_id in self.blocks for arm in arms for b in arm
                 ):
                     return self.balanced_randomizer(node, arms, guard)
-            if (
-                not (uncertain or node.raw.get("BranchLogic"))
-                and all(child.type == "embedded_data" for child in node.children)
+            if not (uncertain or node.raw.get("BranchLogic")) and all(
+                child.type == "embedded_data" for child in node.children
             ):
                 try:
                     rows = treatment_rows(node, self.writers, scenario_rows=True)
@@ -866,7 +881,9 @@ class _Compiler:
         for key in rows[0]:
             name = make_name(f"qsf_{key}", node.id, self.names)
             values = [row[key] for row in rows]
-            value = json.dumps(values, ensure_ascii=False) + "[" + draw + ".answer | int]"
+            value = (
+                json.dumps(values, ensure_ascii=False) + "[" + draw + ".answer | int]"
+            )
             if guard:
                 # A skipped draw has no alternative. Keep the source field blank
                 # for later piping and comparisons without allocating a row.
