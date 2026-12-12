@@ -620,7 +620,13 @@ class QSFParser:
         flow_id = node_raw.get("FlowID")
 
         # Root node: contains a Flow list
-        if node_type == "Root":
+        legacy_root = (
+            node_raw is self._flow_raw
+            and "Type" not in node_raw
+            and isinstance(node_raw.get("Flow"), list)
+            and not node_raw.keys() - {"Flow", "FlowID", "Properties"}
+        )
+        if node_type == "Root" or legacy_root:
             children = [
                 self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])
             ]

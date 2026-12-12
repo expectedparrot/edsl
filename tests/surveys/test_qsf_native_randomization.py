@@ -237,6 +237,22 @@ def test_basic_block_draw_serves_the_authored_count_on_one_page(mode, count, tmp
     assert sequences == set(permutations(("a", "b", "c"), count))
 
 
+def test_omitted_root_type_in_legacy_exports_keeps_the_block_draw():
+    data = instrument([["a", "b", "c"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    del root["Type"]
+    data["SurveyElements"][-2]["Payload"][0]["Options"] = {
+        "RandomizeQuestions": "RandomWithXPerPage",
+        "Randomization": {"Advanced": {"QuestionsPerPage": 0}},
+    }
+    report = import_qsf(data)
+    report.as_survey(strict=True)
+    assert report.source.flow.type == "root" and "Type" not in root
+    assert report.survey.question_order["blocks"][0]["questions"] == ["a", "b", "c"]
+    root["Flow"] = [{"Flow": root["Flow"]}]
+    assert import_qsf(data).source.flow.children[0].type == "unknown"
+
+
 def test_basic_one_of_n_blocks_draw_independently_after_reload(tmp_path):
     data = instrument([["a", "b"], ["c", "d", "e"]])
     for block in data["SurveyElements"][-2]["Payload"]:
