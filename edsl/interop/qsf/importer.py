@@ -32,13 +32,14 @@ from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
     full_block_shuffle,
-    question_draw,
+    question_layout,
     selected_single_child,
     ordered_flow_blocks,
 )
 from .side_by_side import side_by_side_question
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
+    field_values_for_logic,
     exclude_when,
     field_predicate,
     field_template,
@@ -69,6 +70,16 @@ _EMPTY_HOOKS = re.compile(
 
 def _compiler_payload(raw):
     # Keep the parsed source intact. Conversion checks the effective settings.
+    for key in ("Randomization", "AnswerRandomization"):
+        policy = raw.get(key)
+        if isinstance(policy, dict) and (
+            policy.get("EvenPresentation") is False
+            or policy.get("EvenPresentation") == "false"
+        ):
+            raw = {
+                **raw,
+                key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
+            }
     if simple_order(raw.get("Randomization"), "None"):
         raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
@@ -96,10 +107,17 @@ def _referenced_blocks(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets):
+def _question_schema(questions, protected, optional_budgets, rankings):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
+    entries.update(
+        {
+            name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
+            for name, rank in rankings.items()
+            if rank.optional_on_interaction is not None
+        }
+    )
     entries.update(
         {
             name: {"human_verification": "turnstile"}
@@ -137,7 +155,9 @@ class QSFArchivedQuestions:
         protected = {
             row["qid"] for row in self.questions if row["source_type"] == "Captcha"
         }
-        return _question_schema(self.questions, protected, self.optional_budgets)
+        return _question_schema(
+            self.questions, protected, self.optional_budgets, self.rankings
+        )
 
 
 @dataclass
@@ -180,7 +200,7 @@ class QSFImportResult:
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
         schema = _question_schema(
-            self.questions, set(self.captcha_ids), self.optional_budgets
+            self.questions, set(self.captcha_ids), self.optional_budgets, self.rankings
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -328,7 +348,9 @@ class _Compiler:
         self.question_plans = []
         self.fields = {}
         self.guaranteed_field_domains = {}
+        self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
+        self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
@@ -385,7 +407,7 @@ class _Compiler:
             )
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
-        for block, flow_id, end, rows, eligibility in self.occurrences:
+        for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             install_block_skips(
                 survey, block, rows, end, repeated, eligibility, skip_audit
@@ -436,7 +458,6 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
-            {} if self.scripted else self.guaranteed_field_domains,
         )
         for record in metadata:
             self.report(
@@ -449,7 +470,6 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
-            {} if self.scripted else self.guaranteed_field_domains,
             {
                 tuple(p["page_questions"])
                 for p in self.assignments
@@ -656,7 +676,7 @@ class _Compiler:
         )
 
     def unresolved_order(self, locations):
-        for _, _, _, rows, eligibility in locations:
+        for _, _, _, rows, eligibility, _ in locations:
             for qid in rows:
                 eligibility.setdefault(
                     qid, "Timed page belongs to an unresolved block order"
@@ -749,7 +769,11 @@ class _Compiler:
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
-            return field_predicate(test, self.fields)
+            return field_predicate(
+                test,
+                self.fields,
+                self.guaranteed_field_domains if self.literal_writes else {},
+            )
         if test.get("LogicType") != "Question":
             return None
         qid = test.get("QuestionID")
@@ -837,7 +861,50 @@ class _Compiler:
                 else "Unresolved flow randomizer"
             )
         elif node.type == "branch":
-            expr = self.condition(node.branch_logic)
+            self.visit_branch(node, guard, uncertain)
+            return
+        elif node.type in ("block", "standard"):
+            self.block(node, guard, uncertain, arm_guard)
+        elif node.type == "end_survey":
+            if not (
+                self.source.flow.children
+                and node is selected_single_child(self.source.flow.children[-1])
+                and not node.raw.get("Options")
+                and not node.raw.get("EndingType")
+            ):
+                self.report(
+                    node.id, "EndSurvey", "termination or ending options require review"
+                )
+        elif node.type not in ("root", "group"):
+            if node.type != "embedded_data":
+                # An opaque action may replace any incoming field. A later
+                # unconditional draw establishes fresh values at its own position.
+                self.guaranteed_field_domains.clear()
+            self.report(
+                node.id,
+                node.raw.get("Type") or "Flow",
+                "flow action requires translation",
+            )
+            uncertain = uncertain or "Untranslated enclosing flow action"
+        for child in node.children:
+            self.visit(child, guard, uncertain)
+
+    def visit_branch(self, node, guard, uncertain):
+        expr = self.condition(node.branch_logic)
+        enclosing = self.branch_domains
+        self.branch_domains = enclosing.copy()
+        try:
+            if expr and self.literal_writes:
+                for field, domain in self.guaranteed_field_domains.items():
+                    binding = self.fields.get(field)
+                    if binding and binding[1] == domain:
+                        name = binding[0]
+                        self.branch_domains[name] = field_values_for_logic(
+                            node.branch_logic,
+                            field,
+                            enclosing.get(name, domain),
+                            other_tests_match=True,
+                        )
             if (
                 not (guard or uncertain)
                 and self.conditional_fields
@@ -853,27 +920,10 @@ class _Compiler:
                     "untranslated predicate; children included in the draft",
                 )
                 uncertain = uncertain or "Untranslated branch predicate"
-        elif node.type in ("block", "standard"):
-            self.block(node, guard, uncertain, arm_guard)
-        elif node.type == "end_survey":
-            if not (
-                self.source.flow.children
-                and node is selected_single_child(self.source.flow.children[-1])
-                and not node.raw.get("Options")
-                and not node.raw.get("EndingType")
-            ):
-                self.report(
-                    node.id, "EndSurvey", "termination or ending options require review"
-                )
-        elif node.type not in ("root", "group"):
-            self.report(
-                node.id,
-                node.raw.get("Type") or "Flow",
-                "flow action requires translation",
-            )
-            uncertain = uncertain or "Untranslated enclosing flow action"
-        for child in node.children:
-            self.visit(child, guard, uncertain)
+            for child in node.children:
+                self.visit(child, guard, uncertain)
+        finally:
+            self.branch_domains = enclosing
 
     def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -1009,11 +1059,10 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
-        literal_writes = not self.scripted and known_field_writers(root)
-        if literal_writes:
+        if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
         for child in children:
-            values = initial_literals(child, writers) if literal_writes else None
+            values = initial_literals(child, writers) if self.literal_writes else None
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
             else:
@@ -1515,7 +1564,7 @@ class _Compiler:
         options = block.raw.get("Options") or {}
         draw = None
         try:
-            draw = question_draw(block, self.raw)
+            block, draw = question_layout(block, self.raw)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
@@ -1689,7 +1738,16 @@ class _Compiler:
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
         self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
-        self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
+        # Snapshot the values available at this placement. A later assignment
+        # or another placement of the same block can have a different domain.
+        domains = {
+            field: self.branch_domains.get(name, values)
+            for field, (name, values) in self.fields.items()
+            if not self.scripted and self.guaranteed_field_domains.get(field) == values
+        }
+        self.occurrences.append(
+            (block, node.id, len(self.items), rows, eligibility, domains)
+        )
         if draw is not None:
             if (
                 uncertain
@@ -1917,6 +1975,16 @@ class _Compiler:
                     {c.id: label for c, label in zip(q.choices, item.question_options)},
                     item.num_selections,
                     item.choice_fields,
+                    optional_on_interaction=(
+                        not (q.validation and q.validation.force_response)
+                        if raw.get("Selector") == "DND"
+                        and not item.choice_fields
+                        and (
+                            not q.validation
+                            or q.validation.type in (None, "None", "Consecutive")
+                        )
+                        else None
+                    ),
                 )
                 if shuffles_all_choices(raw):
                     self.shuffled_questions.append(name)
