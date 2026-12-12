@@ -191,6 +191,16 @@ def import_qsf_command(
         archive = report.archived_questions
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
+            "timed_blocks": {
+                block_id: {
+                    "survey": block.survey.to_dict(),
+                    "humanize_schema": block.humanize_schema,
+                    "questions": block.questions,
+                    "page_timers": block.page_timers,
+                    "diagnostics": [asdict(item) for item in block.diagnostics],
+                }
+                for block_id, block in archive.timed_blocks.items()
+            },
             "humanize_schema": archive.humanize_schema,
             "questions": archive.questions,
             "diagnostics": [asdict(item) for item in archive.diagnostics],
