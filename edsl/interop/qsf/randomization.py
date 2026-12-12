@@ -1,18 +1,46 @@
 """Conservative recognition of QSF randomization with native equivalents."""
 
+from dataclasses import dataclass
 
-def block_arm_members(node):
-    """Return the ordered block placements in one arm of a one-of-N draw."""
-    if node.type in ("block", "standard") and not node.children and node.block_id:
-        return [node]
-    if node.type != "group" or node.raw.keys() - {
+
+@dataclass
+class QuestionDraw:
+    qids: list[str]
+    count: int
+    single_page: bool = False
+
+
+def block_arm_steps(node, blocks, allocation_scope):
+    """Keep the executable draws in an arm while unwrapping ordered groups."""
+    if node.type in ("block", "standard") and not node.children:
+        return [node] if node.block_id in blocks else []
+    if node.type == "randomizer":
+        if node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        }:
+            return []
+        if len(node.children) < 2 or not (
+            full_block_shuffle(node)
+            or (
+                allocation_scope
+                and node.randomizer.evenly is True
+                and node.randomizer.present == 1
+            )
+        ):
+            return []
+    elif node.type != "group" or node.raw.keys() - {
         "Type",
         "FlowID",
         "Flow",
         "Description",
     }:
         return []
-    blocks = []
+    steps = []
     for child in node.children:
         if child.type in ("block", "standard") and any(
             value
@@ -20,11 +48,11 @@ def block_arm_members(node):
             if key not in {"Type", "ID", "FlowID"}
         ):
             return []
-        members = block_arm_members(child)
+        members = block_arm_steps(child, blocks, allocation_scope)
         if not members:
             return []
-        blocks.extend(members)
-    return blocks
+        steps.extend(members)
+    return [node] if node.type == "randomizer" else steps
 
 
 def full_block_shuffle(node):
@@ -77,6 +105,10 @@ def fully_fixed_page(block, layout):
     ):
         return False
     qids = [element.question_id for element in block.elements]
+    return bool(qids) and len(set(qids)) == len(qids) and fixed_slots(layout) == qids
+
+
+def fixed_slots(layout):
     fixed = layout.get("FixedOrder")
     if isinstance(fixed, dict):
         # Exports can leave holes in the position keys after deleting an item.
@@ -87,17 +119,45 @@ def fully_fixed_page(block, layout):
             and (key == "0" or not key.startswith("0"))
             for key in fixed
         ):
-            return False
+            return None
         fixed = [fixed[key] for key in sorted(fixed, key=lambda k: (len(k), k))]
-    return bool(qids) and len(set(qids)) == len(qids) and fixed == qids
+    return fixed
 
 
-def question_draw(block):
-    """Recognize an Advanced layout consisting entirely of one random pool.
+def timed_page_draw(block, layout, raw_questions):
+    """Only move authored pool members. The page boundary and timer stay fixed."""
+    if not raw_questions or layout.get("RandomSubSet") or layout.get("Undisplayed"):
+        return None
+    if any(e.kind != "question" for e in block.elements):
+        return None
+    qids = [e.question_id for e in block.elements]
+    pool = layout.get("RandomizeAll")
+    if (
+        not isinstance(pool, list)
+        or not all(isinstance(q, str) for q in pool)
+        or len(pool) < 2
+        or len(set(pool)) != len(pool)
+        or len(set(qids)) != len(qids)
+        or not set(pool).issubset(qids)
+    ):
+        return None
+    timers = [
+        q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
+    ]
+    if len(timers) != 1 or timers[0] in pool:
+        return None
+    if fixed_slots(layout) != ["{~Randomized~}" if q in pool else q for q in qids]:
+        return None
+    visible_slots = [q for q in qids if q != timers[0]]
+    first = next(i for i, q in enumerate(visible_slots) if q in pool)
+    members = visible_slots[first : first + len(pool)]
+    if set(members) != set(pool):
+        return None
+    return QuestionDraw(members, len(members), single_page=True)
 
-    One question per page has an exact sequential native equivalent. Mixed
-    fixed/random positions and other page sizes deliberately remain findings.
-    """
+
+def question_draw(block, raw_questions=None):
+    """Recognize native sequential draws and shuffles within one timed page."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
         return None
@@ -122,6 +182,10 @@ def question_draw(block):
     if fully_fixed_page(block, advanced):
         return None
     per_page = advanced.get("QuestionsPerPage")
+    if str(per_page) == "0":
+        page_draw = timed_page_draw(block, advanced, raw_questions)
+        if page_draw:
+            return page_draw
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
@@ -158,4 +222,4 @@ def question_draw(block):
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if not isinstance(fixed, list) or fixed != [marker] * count:
         raise ValueError("fixed positions or mixed randomization require review")
-    return count
+    return QuestionDraw(qids, count)

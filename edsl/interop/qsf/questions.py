@@ -20,7 +20,7 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
-from .choices import choice_definitions, flagged
+from .choices import choice_definitions, flagged, shuffles_matrix_statements
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -469,6 +469,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 question_items=opts,
                 question_options=choices,
                 allow_partial=allow_partial,
+                randomize_items=shuffles_matrix_statements(q, raw),
             )
         ]
     if q.type in ("single_choice", "multi_choice"):

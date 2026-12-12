@@ -1,6 +1,6 @@
 """Bind a Qualtrics Timing item to the Humanize page that will actually be served."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 import re
 
@@ -11,7 +11,7 @@ from ...coop.coop_humanize_schema import (
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .questions import source_number
 from .randomization import uses_source_order
-from .skips import skip_statements
+from .skips import skip_statements, source_page_elements
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -310,7 +310,15 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
         )
 
 
-def bind_timers(survey, occurrences, raw_questions, survey_options, field_domains):
+def bind_timers(
+    survey,
+    occurrences,
+    raw_questions,
+    survey_options,
+    field_domains,
+    shuffled_pages,
+    bound_metadata=(),
+):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
     question_names = survey.question_names
@@ -321,14 +329,11 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
     }
     records = []
     for block, flow_id, _, rows, eligibility in occurrences:
-        pages = [[]]
-        for element in block.elements:
-            if element.kind == "page_break":
-                pages.append([])
-            else:
-                pages[-1].append(element)
+        pages = defaultdict(list)
+        for page_number, element in source_page_elements(block, raw_questions):
+            pages[page_number].append(element)
         source_order = uses_source_order(block)
-        for page_number, page in enumerate(pages, 1):
+        for page_number, page in pages.items():
             timed = [
                 e
                 for e in page
@@ -336,7 +341,11 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
             ]
             if not timed:
                 continue
-            members = [e for e in page if e not in timed]
+            members = [
+                e
+                for e in page
+                if e not in timed and e.question_id not in bound_metadata
+            ]
             native = tuple(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )
@@ -356,7 +365,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
                     timer = controls(raw, element)
                     if len(timed) != 1:
                         raise ValueError("Multiple timers share the source page")
-                    if not source_order:
+                    if not source_order and names not in shuffled_pages:
                         raise ValueError(
                             "Randomized questions require a resolved page order"
                         )
@@ -394,20 +403,51 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
                     record["reason"] = str(exc)
     if not records:
         return records
-    tags = Counter(r["export_tag"] for r in records if isinstance(r["export_tag"], str))
-    keys = Counter(r["qid"] for r in records)
-    layout_error = None
+    by_qid = defaultdict(list)
+    for record in records:
+        by_qid[record["qid"]].append(record)
+    reserved_keys = {r["timer"]["key"] for r in records if "timer" in r}
+    for placements in by_qid.values():
+        if len(placements) > 1:
+            bind_repeated_placements(placements, reserved_keys, occupied)
     if any("timer" in r for r in records):
         try:
             validate_humanize_schema(survey, {"survey": {"presentation": "group"}})
         except HumanizeSchemaValidationError as exc:
-            layout_error = str(exc).splitlines()[0]
-    for r in records:
-        if "timer" in r and (
-            layout_error or tags[r["export_tag"]] > 1 or keys[r["qid"]] > 1
-        ):
-            r.pop("timer")
-            r["reason"] = (
-                layout_error or "Timing QID or export tag is repeated across placements"
-            )
+            for r in records:
+                if "timer" in r:
+                    del r["timer"]
+                    r["reason"] = str(exc).splitlines()[0]
     return records
+
+
+def bind_repeated_placements(placements, reserved_keys, question_names):
+    """Keep each visit to the same authored block under its source flow ID."""
+    flow_ids = [r["flow_id"] for r in placements]
+    resolved = [r for r in placements if "timer" in r]
+    keys = [f"{r['timer']['key']}_{r['flow_id']}" for r in resolved]
+    if (
+        len(resolved) != len(placements)
+        or len({(r["block_id"], r["source_page"]) for r in resolved}) != 1
+        or not all(isinstance(fid, str) and fid.strip() for fid in flow_ids)
+        or len(set(flow_ids)) != len(placements)
+        or len({r["timer"]["page"]["group"] for r in resolved}) != len(placements)
+        or any(
+            k in reserved_keys or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", k)
+            for k in keys
+        )
+        or any(
+            f"timing_{key}_{metric}" in question_names
+            for key, r in zip(keys, resolved)
+            for metric in [*r["timer"]["metrics"], "visit"]
+        )
+    ):
+        for r in resolved:
+            del r["timer"]
+            r["reason"] = "Timing QID is repeated across placements"
+        return
+    for key, record in zip(keys, placements, strict=True):
+        timer = record["timer"]
+        timer["key"] = key
+        timer["source"]["placement"] = record["flow_id"]
+    reserved_keys.update(keys)
