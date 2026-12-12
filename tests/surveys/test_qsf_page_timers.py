@@ -914,3 +914,103 @@ def test_similar_randomization_layouts_require_review(case):
         )
     result = import_qsf(data)
     assert "resolved page order" in result.page_timers[0]["reason"]
+
+
+def shuffled_prompts_page():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument(groups=[("intro", "a", "b", "outro"), ("next_page",)])
+    elements = data["SurveyElements"]
+    block = elements[-2]["Payload"][0]
+    timer = source()[2]
+    elements.append({"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": timer})
+    block["BlockElements"].insert(2, {"Type": "Question", "QuestionID": "QID3"})
+    layout = {
+        "QuestionsPerPage": 0,
+        "RandomizeAll": ["QIDb", "QIDa"],
+        "RandomSubSet": [],
+        "Undisplayed": [],
+        "FixedOrder": [
+            "QIDintro",
+            "{~Randomized~}",
+            "QID3",
+            "{~Randomized~}",
+            "QIDoutro",
+        ],
+    }
+    block["Options"] = {
+        "RandomizeQuestions": "Advanced",
+        "Randomization": {"Advanced": layout},
+    }
+    return data, block, layout
+
+
+def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(tmp_path):
+    data, _, _ = shuffled_prompts_page()
+    result = import_qsf(data)
+    (timer,) = result.humanize_schema["survey"]["page_timers"]
+    (plan,) = result.assignments
+    assert plan["questions"] == ["a", "b"]
+    path = str(tmp_path / "page.ep")
+    result.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    seen = set()
+    for seed in range(32):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        page = survey.next_group(order=order)
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == order[:4]
+        seen.add(tuple(page["question_names"]))
+        assert survey.next_group(page["group_name"], order=order)["question_names"] == [
+            "next_page"
+        ]
+    assert seen == {("intro", "a", "b", "outro"), ("intro", "b", "a", "outro")}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "timer_in_pool",
+        "noncontiguous",
+        "page_break",
+        "script",
+        "unmapped",
+        "different_slots",
+    ],
+)
+def test_unresolved_pool_cannot_activate_the_timer(case):
+    data, block, layout = shuffled_prompts_page()
+    if case == "timer_in_pool":
+        layout["RandomizeAll"].append("QID3")
+        layout["FixedOrder"][2] = "{~Randomized~}"
+    elif case == "noncontiguous":
+        layout["RandomizeAll"] = ["QIDa", "QIDoutro"]
+        layout["FixedOrder"][3:] = ["QIDb", "{~Randomized~}"]
+    elif case == "page_break":
+        block["BlockElements"].insert(2, {"Type": "Page Break"})
+    elif case == "script":
+        data["SurveyElements"][1]["Payload"]["QuestionJS"] = "custom();"
+    elif case == "unmapped":
+        data["SurveyElements"][1]["Payload"]["QuestionType"] = "UnknownType"
+    else:
+        layout["FixedOrder"][0], layout["FixedOrder"][1] = (
+            layout["FixedOrder"][1],
+            layout["FixedOrder"][0],
+        )
+    result = import_qsf(data)
+    assert not result.assignments
+    assert result.humanize_schema is None
+
+
+def test_shuffled_subgroup_cannot_move_out_of_its_page():
+    from edsl.surveys.exceptions import SurveyError
+
+    data, block, layout = shuffled_prompts_page()
+    block["BlockElements"].pop()
+    layout["FixedOrder"].pop()
+    survey = import_qsf(data).survey
+    before = survey.question_order
+    name = before["blocks"][0]["name"]
+    with pytest.raises(SurveyError, match="split display group"):
+        survey.randomize_block_order("move", {name: ["a", "b"], "tail": ["next_page"]})
+    assert survey.question_order == before

@@ -335,6 +335,11 @@ class _Compiler:
             self.raw,
             self.source.options.raw,
             {} if self.scripted else self.guaranteed_field_domains,
+            {
+                tuple(p["page_questions"])
+                for p in self.assignments
+                if p.get("page_questions")
+            },
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -535,21 +540,31 @@ class _Compiler:
                         raise ValueError(
                             "multiple independent question-sampling pools are not supported"
                         )
-                    positions = candidate.question_name_to_index
-                    indices = {positions[name] for name in names}
-                    candidate.question_groups = {
-                        name: window
-                        for name, window in candidate.question_groups.items()
-                        if window[0] == window[1]
-                        or not indices.intersection(range(window[0], window[1] + 1))
-                    }
-                    covered = set(candidate.question_groups.values())
-                    used_names = self.names | set(candidate.question_groups)
-                    for name in names:
-                        page = (positions[name], positions[name])
-                        if page not in covered:
-                            group = make_name(f"{name}_page", name, used_names)
-                            candidate.question_groups[group] = page
+                    if plan.get("page_questions"):
+                        page_names = plan["page_questions"]
+                        if not any(
+                            candidate.question_names[a : b + 1] == page_names
+                            for a, b in candidate.question_groups.values()
+                        ):
+                            raise ValueError(
+                                "The shuffled prompts require their original page group"
+                            )
+                    else:
+                        positions = candidate.question_name_to_index
+                        indices = {positions[name] for name in names}
+                        candidate.question_groups = {
+                            name: window
+                            for name, window in candidate.question_groups.items()
+                            if window[0] == window[1]
+                            or not indices.intersection(range(window[0], window[1] + 1))
+                        }
+                        covered = set(candidate.question_groups.values())
+                        used_names = self.names | set(candidate.question_groups)
+                        for name in names:
+                            page = (positions[name], positions[name])
+                            if page not in covered:
+                                group = make_name(f"{name}_page", name, used_names)
+                                candidate.question_groups[group] = page
                     candidate.randomize_question_order(plan["name"], names)
                     if plan["sample_size"] < len(names):
                         candidate.sample_questions(names, plan["sample_size"])
@@ -1056,7 +1071,7 @@ class _Compiler:
         options = block.raw.get("Options") or {}
         draw = None
         try:
-            draw = question_draw(block)
+            draw = question_draw(block, self.raw)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
@@ -1140,9 +1155,18 @@ class _Compiler:
         if draw is not None:
             if (
                 uncertain
-                or guard
-                or len(self.diagnostics) != findings_start
-                or any(len(items) != 1 for _, items in rows.values())
+                or (guard and not draw.single_page)
+                or (not draw.single_page and len(self.diagnostics) != findings_start)
+                or eligibility
+                or any(self.raw[qid].get("QuestionJS") for qid in rows)
+                or any(
+                    len(items) != 1
+                    for qid, (_, items) in rows.items()
+                    if not (
+                        draw.single_page
+                        and self.raw[qid].get("QuestionType") == "Timing"
+                    )
+                )
                 or len(rows) != sum(e.kind == "question" for e in block.elements)
             ):
                 self.report(
@@ -1157,8 +1181,17 @@ class _Compiler:
                         source_id=block.id,
                         flow_id=node.id,
                         name=make_name("qsf_questions", block.id, self.names),
-                        questions=[q.question_name for q in self.items[block_start:]],
-                        sample_size=draw,
+                        questions=[rows[qid][1][0].question_name for qid in draw.qids],
+                        sample_size=draw.count,
+                        **(
+                            {
+                                "page_questions": [
+                                    q.question_name for q in self.items[block_start:]
+                                ]
+                            }
+                            if draw.single_page
+                            else {}
+                        ),
                     )
                 )
 

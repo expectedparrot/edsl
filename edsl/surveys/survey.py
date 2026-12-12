@@ -2248,6 +2248,7 @@ class Survey(Base):
         sequence_names = [getattr(item, "question_name", None) for item in sequence]
         all_names = [name for name in sequence_names if name is not None]
         blocks_seen: set[str] = set()
+        within_page = {}
         for block in plan["blocks"]:
             if not isinstance(block, dict) or set(block) != {
                 "name",
@@ -2304,6 +2305,9 @@ class Survey(Base):
                 intersection = grouped.intersection(members)
                 if block["method"] == "fixed" and grouped.issubset(members):
                     continue
+                if block["method"] == "permute" and set(members) < grouped:
+                    within_page[name] = group_name
+                    continue
                 if len(grouped) > 1 and intersection and grouped != set(members):
                     raise SurveyError(
                         f"Question-order block {name!r} intersects display group "
@@ -2313,6 +2317,12 @@ class Survey(Base):
         self._validate_block_nesting(plan)
         if version == 2:
             validate_block_order(plan, sequence_names)
+            for policy in plan["block_order"]:
+                for name in policy["blocks"]:
+                    if name in within_page:
+                        raise SurveyError(
+                            f"Moving block {name!r} would split display group {within_page[name]!r}."
+                        )
             self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:

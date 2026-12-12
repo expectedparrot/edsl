@@ -52,7 +52,13 @@ full-shuffle randomizers are supported. Each block travels as a unit.
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
 
-Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
+When an Advanced block displays all its questions on one timed page, the importer
+can permute a contiguous run of prompts between fixed items. The saved native
+order policy names the pool and the Humanize timer stays bound to the whole page.
+The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
+and shuffles that cross an answer dependency require review.
+
+For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and
 `QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
@@ -71,8 +77,8 @@ The native policies currently require local EDSL execution; full remote job
 offload and Humanize reject unsupported policies.
 
 Balanced allocation outside the opt-in one-of-N case below, selecting K of N
-whole blocks (1 < K < N), mixed
-fixed/random question positions, other randomized page layouts, and multiple
+whole blocks (1 < K < N), noncontiguous
+random question positions, other randomized page layouts, and multiple
 independent question-sampling pools still require review. Sampling members
 of a moving whole block is also unsupported. Native routing and dependency
 validation may reject an otherwise recognized layout; a rejected mapping does
