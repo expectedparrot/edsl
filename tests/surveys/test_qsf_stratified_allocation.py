@@ -665,3 +665,93 @@ def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
         d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
         for d in result.diagnostics
     )
+
+
+def entry_recipient():
+    return {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_input",
+        "EmbeddedData": [
+            {"Type": "Recipient", "Field": "code", "VariableType": "String"}
+        ],
+    }
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_entry_recipient_is_overwritten_only_at_the_authored_draw(at_entry, tmp_path):
+    from edsl import ScenarioList
+
+    data, _ = field_and_block_source(at_entry)
+    root = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if not at_entry:
+        intro, eligible, end = root
+        root[:] = [intro, eligible["Flow"][0], end]
+    root.insert(0 if at_entry else 1, entry_recipient())
+    report = import_qsf(data, allocation_scope="study")
+    (plan,) = report.assignments
+    assert any(
+        d.source_id == "FL_input" and d.feature == "EmbeddedData"
+        for d in report.diagnostics
+    )
+    survey_path = str(tmp_path / "survey.ep")
+    report.survey.save(survey_path, sync_coop=False)
+    survey = Survey.git.load(survey_path, sync_coop=False)
+    if at_entry:
+        assert report.scenario_list_method == "balanced"
+        path = str(tmp_path / "fields.ep")
+        report.scenario_list.save(path, sync_coop=False)
+        rows = ScenarioList.git.load(path, sync_coop=False)
+        results = (
+            survey.by(rows)
+            .by(Model("test", canned_response="ok"))
+            .run(
+                disable_remote_cache=True,
+                disable_remote_inference=True,
+                cache=False,
+                progress_bar=False,
+            )
+        )
+    else:
+        assert report.scenario_list is None
+        assert survey.question_names.index(plan["question"]) > 0
+        results = run(survey, [(str(i), "Woman", "Younger") for i in range(4)])
+    for result in results:
+        selected = int(result.answer[plan["question"]])
+        assert (
+            result.answer[plan["fields"]["code"]]
+            == plan["alternatives"][selected]["values"]["code"]
+        )
+        assert (result.answer.get("control") == "ok") == (selected == 0)
+        assert (result.answer.get("treatment") == "ok") == (selected == 1)
+
+
+@pytest.mark.parametrize(
+    "variant", ["guarded", "late_recipient", "extra_write", "scripted", "private"]
+)
+def test_recipient_overwrite_does_not_mask_other_sources(variant):
+    data, _ = field_and_block_source(variant != "guarded")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    incoming = entry_recipient()
+    flow.insert(0, incoming)
+    if variant == "late_recipient":
+        flow.insert(-1, {**incoming, "FlowID": "FL_late"})
+    elif variant == "extra_write":
+        flow.insert(
+            -1,
+            {
+                **incoming,
+                "FlowID": "FL_late",
+                "EmbeddedData": [{"Type": "Custom", "Field": "code", "Value": "later"}],
+            },
+        )
+    elif variant == "scripted":
+        next(
+            e["Payload"]
+            for e in data["SurveyElements"]
+            if e.get("PrimaryAttribute") == "QIDcontrol"
+        )["QuestionJS"] = "custom"
+    elif variant == "private":
+        incoming["EmbeddedData"][0]["DataVisibility"] = {"Private": True}
+    report = import_qsf(data, allocation_scope="study")
+    assert report.scenario_list is None
+    assert not any(plan.get("flow_id") == "FL_draw" for plan in report.assignments)
