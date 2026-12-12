@@ -13,7 +13,7 @@ from pydantic import (
 )
 from typing import List, Literal, Annotated, Union
 
-from .exceptions import QuestionAnswerValidationError, QuestionValueError
+from .exceptions import QuestionAnswerValidationError
 from ..scenarios import Scenario
 
 from . import markdown_layout as md
@@ -86,7 +86,6 @@ def create_checkbox_response_model(
     min_selections: Optional[int] = None,
     max_selections: Optional[int] = None,
     permissive: bool = False,
-    exclusive_choices: Optional[list] = None,
 ):
     """
     Dynamically create a CheckboxResponse model with a predefined list of choices.
@@ -149,8 +148,6 @@ def create_checkbox_response_model(
         >>> len(response.answer)
         3
     """
-    exclusive_choices = exclusive_choices or []
-
     # Convert the choices list to a tuple for use with Literal
     choice_tuple = tuple(choices)
 
@@ -187,11 +184,6 @@ def create_checkbox_response_model(
                             model=self.__class__,
                             pydantic_error=validation_error,
                         )
-                if any(choice in exclusive_choices for choice in self.answer):
-                    if len(self.answer) != 1:
-                        raise ValueError(
-                            "Exclusive options must be selected by themselves"
-                        )
                 return self
 
         return PermissiveCheckboxResponse
@@ -208,15 +200,6 @@ def create_checkbox_response_model(
             @model_validator(mode="after")
             def validate_selection_count(self):
                 """Validate that the number of selections meets constraints."""
-                has_exclusive_choice = any(
-                    choice in exclusive_choices for choice in self.answer
-                )
-                if has_exclusive_choice:
-                    if len(self.answer) != 1:
-                        raise ValueError(
-                            "Exclusive options must be selected by themselves"
-                        )
-                    return self
                 if min_selections is not None and len(self.answer) < min_selections:
                     validation_error = ValidationError.from_exception_data(
                         title="CheckboxResponse",
@@ -335,7 +318,6 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         "permissive",
         "probabilistic_response",
         "probabilistic_seed_context",
-        "exclusive_options",
     ]
 
     def _post_process(self, edsl_answer_dict):
@@ -380,30 +362,18 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         return edsl_answer_dict
 
     valid_examples = [
-        (
-            {"answer": [1, 2]},
-            {
-                "question_options": ["Good", "Great", "OK", "Bad"],
-                "exclusive_options": [],
-            },
-        )
+        ({"answer": [1, 2]}, {"question_options": ["Good", "Great", "OK", "Bad"]})
     ]
 
     invalid_examples = [
         (
             {"answer": [-1]},
-            {
-                "question_options": ["Good", "Great", "OK", "Bad"],
-                "exclusive_options": [],
-            },
+            {"question_options": ["Good", "Great", "OK", "Bad"]},
             "Invalid choice",
         ),
         (
             {"answer": 1},
-            {
-                "question_options": ["Good", "Great", "OK", "Bad"],
-                "exclusive_options": [],
-            },
+            {"question_options": ["Good", "Great", "OK", "Bad"]},
             "value is not a valid list",
         ),
         (
@@ -412,7 +382,6 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
                 "question_options": ["Good", "Great", "OK", "Bad"],
                 "min_selections": 1,
                 "max_selections": 2,
-                "exclusive_options": [],
             },
             "Must select at most 2",
         ),
@@ -443,11 +412,6 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         """
         if verbose:
             print("Invalid response of QuestionCheckBox was: ", response)
-
-        if self.exclusive_options:
-            # Generic repair extracts a subset of recognizable options. Doing so
-            # could turn a contradictory selection into an exclusive answer.
-            return response
 
         # Check if answer exists and is a comma-separated string (common LLM output format)
         if (
@@ -714,11 +678,6 @@ class QuestionCheckBox(QuestionBase):
     _response_model = None
     response_validator_class = CheckBoxResponseValidator
 
-    @property
-    def exclusive_options(self) -> list[str]:
-        """Options that are valid only when selected by themselves."""
-        return list(getattr(self, "_exclusive_options", []))
-
     def __init__(
         self,
         question_name: str,
@@ -732,7 +691,6 @@ class QuestionCheckBox(QuestionBase):
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
-        exclusive_options: Optional[list[str]] = None,
     ):
         """
         Initialize a new checkbox question.
@@ -786,28 +744,6 @@ class QuestionCheckBox(QuestionBase):
         self.min_selections = min_selections
         self.max_selections = max_selections
         self.question_options = question_options
-        if exclusive_options is not None and (
-            not isinstance(exclusive_options, list)
-            or not all(isinstance(label, str) for label in exclusive_options)
-        ):
-            raise QuestionValueError(
-                "exclusive_options must be a list of option labels"
-            )
-        exclusive_options = list(exclusive_options or [])
-        if len(exclusive_options) != len(set(exclusive_options)):
-            raise QuestionValueError("exclusive_options must not contain duplicates")
-        unknown_exclusive_options = (
-            [option for option in exclusive_options if option not in question_options]
-            if isinstance(question_options, list)
-            else []
-        )
-        if unknown_exclusive_options:
-            raise QuestionValueError(
-                "exclusive_options must exactly match question_options; unknown: "
-                f"{unknown_exclusive_options}"
-            )
-        if exclusive_options:
-            self._exclusive_options = exclusive_options
 
         self._include_comment = include_comment
         self._use_code = use_code
@@ -816,11 +752,10 @@ class QuestionCheckBox(QuestionBase):
             probabilistic_response
         )
         if self._probabilistic_response is not None:
-            if self.exclusive_options:
-                raise QuestionValueError(
-                    "exclusive_options cannot be combined with probabilistic_response"
-                )
-            if self._probabilistic_response.representation != "inclusion_probabilities":
+            if (
+                self._probabilistic_response.representation
+                != "inclusion_probabilities"
+            ):
                 raise ValueError(
                     "Checkbox probabilistic responses require "
                     "representation='inclusion_probabilities'."
@@ -860,7 +795,6 @@ class QuestionCheckBox(QuestionBase):
                 min_selections=self.min_selections,
                 max_selections=self.max_selections,
                 permissive=self.permissive,
-                exclusive_choices=self.exclusive_options,
             )
         else:
             # Use option indices (0, 1, 2...) as valid choices
@@ -869,10 +803,6 @@ class QuestionCheckBox(QuestionBase):
                 min_selections=self.min_selections,
                 max_selections=self.max_selections,
                 permissive=self.permissive,
-                exclusive_choices=[
-                    self.question_options.index(option)
-                    for option in self.exclusive_options
-                ],
             )
 
     @property
@@ -950,27 +880,31 @@ class QuestionCheckBox(QuestionBase):
         """
         from edsl.utilities.utilities import random_string
 
-        options = list(self.question_options)
-        minimum = self.min_selections if self.min_selections is not None else 1
-        maximum = (
-            self.max_selections if self.max_selections is not None else len(options)
-        )
-        regular = [
-            i
-            for i, option in enumerate(options)
-            if option not in self.exclusive_options
-        ]
-        exclusive = [
-            i for i, option in enumerate(options) if option in self.exclusive_options
-        ]
-        upper = min(maximum, len(regular))
-        if exclusive and (minimum > upper or random.choice([True, False])):
-            indices = [random.choice(exclusive)]
+        min_sel = self.min_selections or 1
+        max_sel = self.max_selections or len(self.question_options)
+        # Ensure we don't try to select more options than available
+        max_sel = min(max_sel, len(self.question_options))
+        min_sel = min(min_sel, max_sel)
+
+        num_selections = random.randint(min_sel, max_sel)
+
+        if human_readable:
+            # Select a random number of options from self.question_options
+            selected_options = random.sample(self.question_options, num_selections)
+            answer = {
+                "answer": selected_options,
+                "comment": random_string(),
+            }
         else:
-            count = random.randint(min(minimum, upper), upper)
-            indices = random.sample(regular, count)
-        answer = [options[i] for i in indices] if human_readable else indices
-        return {"answer": answer, "comment": random_string()}
+            # Select a random number of indices from the range of self.question_options
+            selected_indices = random.sample(
+                range(len(self.question_options)), num_selections
+            )
+            answer = {
+                "answer": selected_indices,
+                "comment": random_string(),
+            }
+        return answer
 
     def _markdown_answer(self, view):
         if self.probabilistic_response is not None:

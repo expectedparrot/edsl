@@ -262,11 +262,17 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             {"option_sample_size": option_sample_size} if option_sample_size else {}
         )
         if q.type == "multi_choice":
-            kwargs["exclusive_options"] = [
-                label
-                for choice, label in zip(q.choices, opts)
+            exclusive = [
+                choice.id
+                for choice in q.choices
                 if flagged(values.get(choice.id, {}).get("ExclusiveAnswer"))
             ]
+            if exclusive:
+                notes.append(
+                    "Choices that must be selected alone are imported as ordinary "
+                    f"choices. Source IDs: {', '.join(exclusive)}. For human surveys, "
+                    "set exclusive_options in the humanize schema"
+                )
         if entry:
             cls = (
                 QuestionMultipleChoiceWithOther
@@ -276,12 +282,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             other = opts[entry[0]]
             kwargs["other_option_text"] = other
             if q.type == "multi_choice" and len(opts) > 1:
-                if other in kwargs["exclusive_options"]:
-                    notes.append(
-                        "Exclusive write-in choice requires human-runner review"
-                    )
-                else:
-                    opts = [label for label in opts if label != other]
+                opts = [label for label in opts if label != other]
         return [
             cls(
                 question_name=name,

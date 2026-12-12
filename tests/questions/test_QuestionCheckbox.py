@@ -1,7 +1,6 @@
 import pytest
 from edsl.questions.exceptions import (
     QuestionAnswerValidationError,
-    QuestionValueError,
 )
 from edsl.questions import QuestionBase
 from edsl.questions import Settings
@@ -287,7 +286,7 @@ def test_int_options():
         question_text="Select all the numbers that are prime.",
         question_options=[0, 1, 2, 3, 5, 7, 9],
     )
-    results = q.by(m).run(disable_remote_inference=True)
+    results = q.by(m).run(disable_remote_inference = True)
 
 
 def test_QuestionCheckBox_answers():
@@ -333,96 +332,6 @@ def test_QuestionCheckBox_answers():
     q._validate_answer({"answer": [1, 2, 3, 4]})
 
 
-def test_exclusive_options_are_serialized_and_enforced():
-    q = QuestionCheckBox(
-        question_name="weekdays",
-        question_text="Which weekdays do you like?",
-        question_options=["Mon", "Tue", "None"],
-        min_selections=2,
-        exclusive_options=["None"],
-    )
-
-    assert q._validate_answer({"answer": ["None"]})["answer"] == ["None"]
-    assert q._validate_answer({"answer": ["Mon", "Tue"]})["answer"] == [
-        "Mon",
-        "Tue",
-    ]
-    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
-        q._validate_answer({"answer": ["Mon", "None"]})
-
-    serialized = q.to_dict()
-    assert serialized["exclusive_options"] == ["None"]
-    restored = QuestionBase.from_dict(serialized)
-    assert restored.exclusive_options == ["None"]
-    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
-        restored._validate_answer({"answer": ["Tue", "None"]})
-
-
-def test_exclusive_options_use_codes_and_remain_strict_when_permissive():
-    q = QuestionCheckBox(
-        question_name="weekdays",
-        question_text="Which weekdays do you like?",
-        question_options=["Mon", "Tue", "None"],
-        min_selections=2,
-        use_code=True,
-        permissive=True,
-        exclusive_options=["None"],
-    )
-
-    assert q._validate_answer({"answer": [2]})["answer"] == [2]
-    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
-        q._validate_answer({"answer": [0, 2]})
-
-    instructions = q.answering_instructions.render(q.data)
-    assert "selected by itself" in instructions
-    assert "[2]" in instructions
-    assert "['None']" not in instructions
-
-
-def test_exclusive_option_is_a_complete_answer_when_regular_maximum_is_zero():
-    q = QuestionCheckBox(
-        question_name="weekdays",
-        question_text="Which weekdays do you like?",
-        question_options=["Mon", "None"],
-        max_selections=0,
-        exclusive_options=["None"],
-    )
-
-    assert q._validate_answer({"answer": ["None"]})["answer"] == ["None"]
-    with pytest.raises(QuestionAnswerValidationError, match="at most 0"):
-        q._validate_answer({"answer": ["Mon"]})
-
-
-def test_dynamic_options_allow_deferred_exclusive_option_membership():
-    q = QuestionCheckBox(
-        question_name="weekdays",
-        question_text="Which weekdays do you like?",
-        question_options="{{ scenario.options }}",
-        exclusive_options=["None"],
-    )
-
-    assert q.exclusive_options == ["None"]
-
-
-def test_exclusive_options_must_be_exact_unique_question_options():
-    kwargs = {
-        "question_name": "weekdays",
-        "question_text": "Which weekdays do you like?",
-        "question_options": ["Mon", "Tue", "None"],
-    }
-    with pytest.raises(QuestionValueError, match="exactly match"):
-        QuestionCheckBox(**kwargs, exclusive_options=["none"])
-    with pytest.raises(QuestionValueError, match="duplicates"):
-        QuestionCheckBox(**kwargs, exclusive_options=["None", "None"])
-
-
-def test_exclusive_options_are_omitted_when_not_configured():
-    q = QuestionCheckBox(**valid_question_wo_extras)
-
-    assert q.exclusive_options == []
-    assert "exclusive_options" not in q.data
-
-
 def test_QuestionCheckBox_extras():
     """Test QuestionFreeText extra functionalities."""
     q = QuestionCheckBox(**valid_question)
@@ -440,33 +349,3 @@ def test_QuestionCheckBox_extras():
     assert isinstance(simulated_answer["answer"], list)
     assert len(simulated_answer["answer"]) <= Settings.MAX_OPTION_LENGTH
     assert len(simulated_answer["answer"]) > 0
-
-
-def test_shuffled_exclusive_codes_follow_the_displayed_option():
-    from unittest.mock import patch
-    import random
-    from edsl import Model, Survey
-
-    q = QuestionCheckBox(
-        "diet",
-        "Which apply?",
-        ["A", "None", "Skip"],
-        use_code=True,
-        exclusive_options=["None", "Skip"],
-    )
-    survey = Survey([q], questions_to_randomize=["diet"])
-    with patch.object(
-        random.Random,
-        "sample",
-        side_effect=lambda items, k: list(reversed(items))[:k],
-    ):
-        row = survey.by(Model("test", canned_response="[0]")).run(
-            cache=False,
-            disable_remote_cache=True,
-            disable_remote_inference=True,
-            progress_bar=False,
-        )[0]
-    assert row.answer["diet"] == ["Skip"]
-    assert "[0] (Skip)" in row["prompt"]["diet_user_prompt"].text
-    with pytest.raises(QuestionAnswerValidationError):
-        q._validate_answer({"answer": [1, 2]})

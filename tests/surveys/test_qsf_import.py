@@ -422,13 +422,8 @@ def test_chou_matrix_source_columns():
     assert counts == {"complete": 633, "partial": 25, "blank": 115}, counts
 
 
-def test_exclusive_checkbox_writein_uses_source_choice_ids(tmp_path):
+def test_checkbox_writein_uses_source_choice_ids(tmp_path):
     from edsl import Results
-    from edsl.questions.exceptions import QuestionAnswerValidationError
-    from edsl.coop.coop_humanize_schema import (
-        with_native_question_defaults,
-        validate_humanize_schema,
-    )
 
     data = rank_instrument()
     raw = data["SurveyElements"][1]["Payload"]
@@ -445,10 +440,9 @@ def test_exclusive_checkbox_writein_uses_source_choice_ids(tmp_path):
     report.survey.save(path)
     survey = Survey.load(path)
     q = survey.questions[0]
-    assert q.exclusive_options == ["Tea"] and q.other_option_text == "Water"
-    schema = with_native_question_defaults(survey, None)
-    validate_humanize_schema(survey, schema)
-    assert schema["questions"][q.question_name] == {"exclusive_options": ["Tea"]}
+    assert q.other_option_text == "Water" and "Tea" in q.question_options
+    # "Tea" must be selected alone in the source, which the question can't enforce.
+    assert any("Source IDs: 19" in d.message for d in report.diagnostics)
     q.use_code = True
     reply = [q.question_options.index("Juice"), "Water: sparkling"]
     run = survey.by(
@@ -467,12 +461,6 @@ def test_exclusive_checkbox_writein_uses_source_choice_ids(tmp_path):
         "selected": ["2", "8"],
         "write_ins": {"8": "sparkling"},
     }
-    mixed = {"answer": [q.question_options.index("Tea"), "Water: sparkling"]}
-    with pytest.raises(QuestionAnswerValidationError) as invalid:
-        q._validate_answer(mixed)
-    assert invalid.value.data == mixed
-    for _ in range(20):
-        q._validate_answer(q._simulate_answer(human_readable=False))
 
 
 def test_rank_attached_values_follow_labels_in_shuffled_interview(tmp_path):
@@ -564,7 +552,11 @@ def test_osf_attached_rank_and_checkbox_examples():
         (name,) = next(q["edsl_names"] for q in report.questions if q["qid"] == qid)
         q = report.survey[name]
         if qid == "QID125":
-            assert q.exclusive_options == ["None of the above"]
+            assert "None of the above" in q.question_options
+            assert any(
+                d.source_id == qid and "selected alone" in d.message
+                for d in report.diagnostics
+            )
             assert "social support" in q.other_option_text
             assert q.other_option_text not in q.question_options
             mapping = report.checkboxes[name]
