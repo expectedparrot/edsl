@@ -10,8 +10,24 @@ class QuestionDraw:
     single_page: bool = False
 
 
+def selected_single_child(node):
+    """Return the effective element once a one-of-one draw has been reached."""
+    while (
+        node.type == "randomizer"
+        and len(node.children) == 1
+        and node.randomizer.present == 1
+        and node.randomizer.evenly is not None
+        and not node.raw.keys()
+        - {"Type", "FlowID", "Flow", "SubSet", "Count", "EvenPresentation"}
+        and ("Count" not in node.raw or str(node.raw["Count"]).strip() == "1")
+    ):
+        node = node.children[0]
+    return node
+
+
 def block_arm_steps(node, blocks, allocation_scope):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
+    node = selected_single_child(node)
     if node.type in ("block", "standard") and not node.children:
         return [node] if node.block_id in blocks else []
     if node.type == "randomizer":
@@ -57,6 +73,9 @@ def block_arm_steps(node, blocks, allocation_scope):
 
 def full_block_shuffle(node):
     """Only static block trees can move as units without executing flow actions."""
+    node = selected_single_child(node)
+    if node.type == "randomizer" and len(node.children) < 2:
+        return False
     if node.type in ("block", "standard"):
         return not node.children
     if node.type == "randomizer":
