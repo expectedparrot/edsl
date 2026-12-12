@@ -1,0 +1,105 @@
+"""No credentials or Docker needed. The original sibling catalog supplies cases."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import run
+from collect import snapshot
+from review import unpack
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+
+    @unittest.skipUnless(
+        (run.ROOT.parent / "harness-evaluation/catalog.json").exists(),
+        "requires sibling harness-evaluation",
+    )
+    def test_catalog(self):
+        ev = run.catalog(run.ROOT.parent / "harness-evaluation")
+        names = ev.read(ev.ROOT / "catalog.json")["numbers"]
+        self.assertTrue(set(run.AUTHORING) <= set(names))
+        for name in names:
+            with self.subTest(name=name):
+                digest = run.generate(ev, self.work, name)
+                task = self.work / "tasks" / name
+                private = self.work / "private" / name
+                self.assertEqual(ev.case_digest(private), digest)
+                self.assertEqual(
+                    (private / "grade.py").read_bytes(),
+                    (ev.CASES / name / "grade.py").read_bytes(),
+                )
+                self.assertEqual(
+                    ev.messages_for(private)[0]["content"],
+                    (task / "instruction.md").read_text().removesuffix("\n"),
+                )
+                self.assertEqual(
+                    ev.messages_for(private),
+                    ev.read(self.work / "scripts" / f"{name}.json")["messages"],
+                )
+                self.assertFalse(any(task.rglob("grade.py")))
+                self.assertFalse(any(task.rglob("case.json")))
+                expected = {
+                    p.relative_to(private / "fixtures"): p.read_bytes()
+                    for p in (private / "fixtures").rglob("*")
+                    if p.is_file()
+                }
+                packet = task / "environment/packet"
+                late = self.work / "late" / name
+                delivered = {
+                    p.relative_to(packet): p.read_bytes()
+                    for p in packet.rglob("*")
+                    if p.is_file()
+                }
+                for turn in late.glob("*"):
+                    for p in turn.rglob("*"):
+                        if p.is_file():
+                            self.assertNotIn(p.relative_to(turn), delivered)
+                            delivered[p.relative_to(turn)] = p.read_bytes()
+                self.assertEqual(delivered, expected)
+        self.assertTrue(
+            (self.work / "late/workshop-blind-signoff/2/pilot.ep").is_file()
+        )
+        self.assertTrue(
+            (
+                self.work / "tasks/fare-receipt/environment/service/remote-job.json"
+            ).is_file()
+        )
+
+    def test_reject_unrelated_session(self):
+        messages = [{"role": "user", "content": s} for s in ("draft", "change")]
+
+        def emit(i, thread):
+            events = [
+                dict(type="thread.started", thread_id=thread),
+                dict(
+                    type="item.completed",
+                    item=dict(id="1", type="agent_message", text=str(i)),
+                ),
+                dict(type="turn.completed"),
+            ]
+            (self.work / f"turn-{i}.jsonl").write_text(
+                "\n".join(map(json.dumps, events))
+            )
+
+        emit(1, "a")
+        emit(2, "b")
+        with self.assertRaises(ValueError):
+            unpack(self.work, messages)
+        emit(2, "a")
+        _, transcript, final = unpack(self.work, messages)
+        self.assertEqual(final, "2")
+        self.assertEqual([r["text"] for r in transcript], ["draft", "1", "change", "2"])
+
+    def test_capture_ignores_links(self):
+        ws = self.work / "ws"
+        ws.mkdir()
+        (ws / "redirect").symlink_to(self.work)
+        (ws / "real").write_text("expected")
+        snapshot(ws, self.work / "out")
+        self.assertEqual([p.name for p in (self.work / "out").iterdir()], ["real"])

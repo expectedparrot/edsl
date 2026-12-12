@@ -1,0 +1,163 @@
+"""Materialize the original case catalog as Harbor tasks, with private snapshots."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from build import HERE, ROOT, IMAGE, fingerprint
+
+AUTHORING = [
+    "bakery-exit",
+    "library-tradeoffs",
+    "bus-pass-routing",
+    "library-service-ratings",
+    "missed-bus-interview",
+    "depot-forecast",
+    "repair-triage",
+    "transit-reliability",
+    "delivery-auditor",
+    "museum-ballot",
+    "ferry-interview-guide",
+    "repair-intake-pages",
+]
+
+
+def catalog(path):
+    sys.path.insert(0, str(path))
+    import evaluate
+
+    if evaluate.ROOT != path:
+        raise ValueError("Wrong evaluation source")
+    return evaluate
+
+
+def generate(ev, work, name):
+    case = work / "private" / name
+    shutil.copytree(ev.CASES / name, case, ignore=shutil.ignore_patterns("__pycache__"))
+    messages = ev.messages_for(case)
+    task = work / "tasks" / name
+    env = task / "environment"
+    packet = env / "packet"
+    packet.mkdir(parents=True)
+    service = env / "service"
+    service.mkdir()
+    shutil.copy(HERE / "start.py", service)
+    remote = (case / "remote-job.json").exists()
+    if remote:
+        shutil.copy(ev.ROOT / "remote_job_fixture.py", case)
+        for f in ["remote_job_fixture.py", "remote-job.json"]:
+            shutil.copy(case / f, service)
+    schedule = {}
+    if (case / "fixture-turns.json").exists():
+        from turn_fixtures import TurnFixtures
+
+        schedule = TurnFixtures(case, len(messages)).schedule
+    for f in (case / "fixtures").rglob("*"):
+        if f.is_file():
+            rel = f.relative_to(case / "fixtures")
+            turn = schedule.get(rel, 1)
+            dest = (packet if turn == 1 else work / "late" / name / str(turn)) / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, dest)
+    shutil.copy(HERE / "docker-compose.yaml", env)
+    (work / "scripts").mkdir(exist_ok=True)
+    ev.write(work / "scripts" / f"{name}.json", dict(messages=messages, remote=remote))
+    (task / "instruction.md").write_text(messages[0]["content"] + "\n")
+    (task / "task.toml").write_text(f'''schema_version = "1.4"
+[agent]
+user = "node"
+timeout_sec = {900 * len(messages)}
+[environment]
+docker_image = "{IMAGE}"
+workdir = "/study"
+skills_dir = "/opt/edsl/edsl/skills"
+[verifier]
+user = "root"
+timeout_sec = 90
+''')
+    tests = task / "tests"
+    tests.mkdir()
+    shutil.copy(HERE / "collect.py", tests)
+    (tests / "test.sh").write_text(
+        "#!/bin/bash\nset -eu\npython -I /tests/collect.py\n"
+    )
+    return ev.case_digest(case)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("action", choices=["prepare", "run", "grade"])
+    ap.add_argument("output", type=Path)
+    ap.add_argument("--catalog", type=Path, default=ROOT.parent / "harness-evaluation")
+    ap.add_argument("--model", default="gpt-6-luna")
+    ap.add_argument("--parallel", type=int, default=4)
+    opts = ap.add_mutually_exclusive_group()
+    opts.add_argument("--case", action="append")
+    opts.add_argument("--all", action="store_true")
+    args = ap.parse_args()
+    work = args.output.resolve()
+    ev = catalog(args.catalog.resolve())
+    if args.parallel < 1:
+        ap.error("--parallel must be positive")
+    if args.action == "grade":
+        from review import grade
+
+        return grade(ev, work, args.parallel)
+    ids = ev.read(ev.ROOT / "catalog.json")["numbers"]
+    names = list(ids) if args.all else (args.case or AUTHORING)
+    if set(names) - set(ids) or len(set(names)) != len(names):
+        ap.error("Unknown or duplicate case")
+    meta = ev.edsl_provenance(ROOT)
+    if args.action == "run":
+        info = json.loads(
+            subprocess.check_output(["docker", "image", "inspect", IMAGE])
+        )[0]
+        meta["source_sha256"] = fingerprint()
+        if (
+            info["Config"]["Labels"].get("edsl.source") != meta["source_sha256"]
+            or info["Config"]["Labels"].get("org.expectedparrot.edsl.revision")
+            != meta["edsl_revision"]
+        ):
+            ap.error("EDSL source changed. Run build.py first.")
+        meta["container_image_id"] = info["Id"]
+    work.mkdir(parents=True)
+    tasks = {n: generate(ev, work, n) for n in names}
+    ev.write(work / "plan.json", dict(tasks=tasks, model=args.model, **meta))
+    print(f"Prepared {len(tasks)} Harbor tasks.", flush=True)
+    if args.action == "prepare":
+        return
+    env = dict(os.environ, PYTHONPATH=str(HERE))
+    env.setdefault("CODEX_AUTH_JSON_PATH", str(Path.home() / ".codex/auth.json"))
+    subprocess.run(
+        [
+            str(Path(sys.executable).parent / "harbor"),
+            "run",
+            "-p",
+            str(work / "tasks"),
+            "-o",
+            str(work / "jobs"),
+            "--job-name",
+            "vignettes",
+            "--no-force-build",
+            "-n",
+            str(args.parallel),
+            "--agent",
+            "vignette_agent:ResearchCodex",
+            "-m",
+            "openai/" + args.model,
+            "--ak",
+            "skip_install=true",
+            "--ak",
+            "web_search=disabled",
+        ],
+        env=env,
+        check=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

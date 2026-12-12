@@ -1,0 +1,3 @@
+/runs/
+!/history/*.csv
+!/requirements.txt
