@@ -65,6 +65,14 @@ disabled becomes a persisted `QuestionRandom` draw and equal-probability routing
 Simple alternatives that assign fixed embedded-data tuples can also be
 translated; their source IDs and assignments are recorded in the report.
 
+When a flow draws several complete blocks without replacement, uniform sampling
+uses `randomize_block_order(..., sample_size=k)`. With even presentation, the
+shared-state allocator selects the `k` least-assigned alternatives at draw
+entry. Native block randomization determines the presentation order for each
+interview. Pages inside a selected block stay together. An unreached draw
+contributes no allocation counts, and retrying a respondent ID in the same
+allocation scope reuses the selected members.
+
 A flow randomizer that presents **all** child blocks maps to native
 `randomize_block_order()`. With even presentation enabled, every draw includes
 each child once. Its order still varies by respondent. Static groups and nested

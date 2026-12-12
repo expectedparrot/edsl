@@ -2368,6 +2368,27 @@ class _Compiler:
                 return self.balanced_fields(node, rows, guard)
 
         if (
+            not uncertain
+            and policy.evenly is not None
+            and 1 < (policy.present or 0) < len(node.children)
+            and self.plain_draw(node)
+            and all(
+                full_block_shuffle(child)
+                and block_arm_steps(
+                    child, self.blocks, self.allocation_scope, nested=True
+                )
+                for child in node.children
+            )
+        ):
+            if policy.evenly and not self.allocation_scope:
+                self.report(
+                    node.id,
+                    "Randomizer",
+                    "balanced block sampling requires allocation_scope",
+                )
+                return False
+            return self.shuffle_flow_blocks(node, guard, sample_size=policy.present)
+        if (
             len(node.children) >= 2
             and (
                 full_block_shuffle(node)
@@ -2377,47 +2398,7 @@ class _Compiler:
             and not uncertain
             and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
-            blocks = {}
-            first_occurrence = len(self.occurrences)
-            before = len(self.diagnostics)
-            for child in node.children:
-                start = len(self.items)
-                self.visit(child, guard)
-                name = make_name("qsf_block", child.id, self.names)
-                blocks[name] = [q.question_name for q in self.items[start:]]
-            locations = self.occurrences[first_occurrence:]
-            # These findings concern a question's presentation or validation.
-            # They remain visible in the report and do not change block order.
-            content_findings = {
-                "Media",
-                "RequestResponse",
-                "StimulusContext",
-                "Validation",
-            }
-            unresolved = any(
-                d.feature not in content_findings and d.category != "question_content"
-                for d in self.diagnostics[before:]
-            )
-            if unresolved or not all(blocks.values()):
-                self.unresolved_order(locations)
-                self.report(
-                    node.id,
-                    "Randomizer",
-                    "shuffled subtree contains unresolved or empty blocks",
-                )
-            else:
-                name = make_name("qsf_order", node.id, self.names)
-                self.order_occurrences[name] = locations
-                self.order_plans.append(
-                    dict(
-                        kind="block_order",
-                        source_id=node.id,
-                        flow_id=node.id,
-                        name=name,
-                        blocks=blocks,
-                    )
-                )
-            return True
+            return self.shuffle_flow_blocks(node, guard)
         if (
             policy.evenly is not False
             or policy.present != 1
@@ -2474,6 +2455,80 @@ class _Compiler:
             self.report(node.id, "Randomizer", str(exc))
             return False
         return self.uniform_fields(node, draw, rows, guard)
+
+    def shuffle_flow_blocks(self, node, guard, *, sample_size=None):
+        allocation = None
+        if sample_size and node.randomizer.evenly:
+            allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
+        blocks = {}
+        first_occurrence = len(self.occurrences)
+        before = len(self.diagnostics)
+        for index, child in enumerate(node.children):
+            start = len(self.items)
+            child_guard = guard
+            if allocation:
+                draw = allocation["question"]
+                answer = "{{ " + draw + ".answer if " + draw + " else None }}"
+                child_guard = exclude_when(
+                    guard, f"'|{index}|' not in ({answer} or '')"
+                )
+            before_arm = len(self.occurrences)
+            self.visit(child, child_guard)
+            if sample_size and not allocation:
+                # A later predicate cannot assume an answer from an omitted block.
+                for _, _, _, rows, _, _ in self.occurrences[before_arm:]:
+                    for qid in rows:
+                        self.earlier_answers.pop(qid, None)
+            name = make_name("qsf_block", child.id, self.names)
+            blocks[name] = [q.question_name for q in self.items[start:]]
+        locations = self.occurrences[first_occurrence:]
+        # These findings concern a question's presentation or validation.
+        # They remain visible in the report and do not change block order.
+        content_findings = {
+            "Media",
+            "RequestResponse",
+            "StimulusContext",
+            "Validation",
+        }
+        unresolved = any(
+            d.feature not in content_findings and d.category != "question_content"
+            for d in self.diagnostics[before:]
+        )
+        if unresolved or not all(blocks.values()):
+            self.unresolved_order(locations)
+            self.report(
+                node.id,
+                "Randomizer",
+                "shuffled subtree contains unresolved or empty blocks",
+            )
+        else:
+            name = make_name("qsf_order", node.id, self.names)
+            self.order_occurrences[name] = locations
+            plan = dict(
+                kind="block_order",
+                source_id=node.id,
+                flow_id=node.id,
+                name=name,
+                blocks=blocks,
+            )
+            if sample_size and not allocation:
+                plan["sample_size"] = sample_size
+            self.order_plans.append(plan)
+        if allocation:
+            # The ledger selects members. The native block permutation gives
+            # the selected members a uniform order, pinned for the interview.
+            allocation.update(
+                kind="balanced_block_subset",
+                sample_size=sample_size,
+                alternatives=[
+                    dict(alternative=str(i), flow_id=arm.id, questions=members)
+                    for i, (arm, members) in enumerate(
+                        zip(node.children, blocks.values())
+                    )
+                ],
+            )
+            self.assignments.append(allocation)
+        return True
 
     def uniform_fields(self, node, draw, rows, guard, *, preserve=()):
         self.items.append(QuestionRandom(question_name=draw))
