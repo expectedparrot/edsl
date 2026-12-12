@@ -323,3 +323,27 @@ def test_single_column_export_codes_in_cli_report(tmp_path):
     assert result.exit_code == 0
     report = json.loads((tmp_path / "table.ep.qsf-report.json").read_text())
     assert report["side_by_side"]["feedback"]["recodes"] == {"7": "0", "1": "-5"}
+
+
+def test_versioned_graphic_in_archived_cli_report(source, tmp_path):
+    from edsl import ScenarioList
+    from PIL import Image
+    import base64
+
+    data = json.loads(source.read_text())
+    q = dict(QuestionID="QID3", DataExportTag="archived_picture", QuestionType="DB", Selector="GRB",
+             SubSelector="WOTXB", Graphics="IM_archive", GraphicVersion=2, QuestionText="",
+             GraphicsDescription="Library picture")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=q))
+    source.write_text(json.dumps(data))
+    image = tmp_path / "picture.png"
+    Image.new("RGB", (5, 3), "purple").save(image)
+    out = tmp_path / "draft.json"
+    result, _ = invoke(source, out, "--include-archived-questions", "--graphic", "IM_archive@2", str(image))
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "draft.json.qsf-report.json").read_text())
+    archive = report["archived_questions"]
+    assert "scenario_list" not in report
+    assert archive["scenario_list_method"] == "single_scenario"
+    field = ScenarioList.from_dict(archive["scenario_list"])[0]["qsf_graphic_IM_archive_2"]
+    assert base64.b64decode(field.base64_string) == image.read_bytes()
