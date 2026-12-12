@@ -417,7 +417,9 @@ class _Compiler:
                 self.service_text[child.id] = child.raw.get("StringifyValues", True)
                 child = replace(child, type="embedded_data", raw=fields)
             children.append(child)
-        self.execution_flow = replace(parsed.flow, children=children) if self.service_text else parsed.flow
+        self.execution_flow = (
+            replace(parsed.flow, children=children) if self.service_text else parsed.flow
+        )
         self.known_entry_fields = known_field_writers(self.execution_flow) and all(
             isinstance(script, str) and _NEXT_BUTTON_DELAY.fullmatch(script)
             for script in scripts
@@ -1750,13 +1752,15 @@ class _Compiler:
             text_result = self.service_text.get(node.id, False)
             self.items.append(QuestionRandom(question_name=draw))
             width = high - low + 1
+            # Work in integers after recovering the draw's 53-bit numerator.
+            # Float multiplication can round a large range into the next bucket.
+            precision = 2**53
+            bucket = f"((({draw}.answer * {precision}) | int) * {width} // {precision})"
             self.items.append(
                 QuestionCompute(
                     question_name=name,
                     result_type="text" if text_result else "auto",
-                    question_text="{{ "
-                    + f"{low} + (({draw}.answer * {width}) | int)"
-                    + " }}",
+                    question_text="{{ " + f"{low} + {bucket}" + " }}",
                 )
             )
             self.field_windows.append((len(self.items) - 1, len(self.items) - 1))

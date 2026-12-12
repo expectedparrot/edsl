@@ -97,3 +97,15 @@ def test_legacy_random_service_returns_its_configured_response_type(stringify):
     result = import_qsf(data)
     assert not any(p.get("kind") == "random_integer" for p in result.assignments)
     assert any(d.source_id == "FL_code" for d in result.diagnostics)
+
+
+def test_large_range_preserves_adjacent_integer_buckets():
+    low, high = 0, 2**53 - 2
+    result = import_qsf(with_fields("${rand://int/%d:%d}" % (low, high)))
+    (plan,) = [p for p in result.assignments if p.get("kind") == "random_integer"]
+    for numerator in (2**52, 2**52 + 1, 2**53 - 1):
+        sample = numerator / 2**53
+        answer = result.survey[plan["question"]].answer_question_directly(
+            {plan["draw"]: {"answer": sample}}
+        )
+        assert answer["answer"] == numerator * (high + 1) // 2**53
