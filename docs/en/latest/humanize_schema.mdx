@@ -68,7 +68,7 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 
       Set `show_timer` to `{"direction": "up"}` for elapsed time or `{"direction": "down", "start_seconds": 30}` for a countdown from 30 seconds. A countdown stops at zero. Its starting value has no effect on navigation or the elapsed times recorded in exports. With `show_timer: true`, an automatic deadline supplies the countdown starting value and a page without a deadline shows elapsed time.
       With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
-      For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs.
+      For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs. If distinct timers share a tag, response tables use the Qualtrics ImportId, such as `timing.QID21_PAGE_SUBMIT`, for each source column. A unique tag keeps its readable alias, such as `timing.ReadTime_Page Submit`.
 
       ```python
       from edsl import QuestionFreeText, Survey
