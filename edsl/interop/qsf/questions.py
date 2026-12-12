@@ -21,6 +21,12 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
+from .static_messages import (
+    markdown_passage,
+    render_styled_passage,
+    styled_passage,
+    supported_markup,
+)
 from .choices import choice_definitions, flagged, shuffles_matrix_statements
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
@@ -167,12 +173,17 @@ def is_static_choice_message(raw):
     if (
         raw.get("Selector") not in ("SAVR", "SAHR", "MAVR", "MAHR", "MACOL", "SACOL")
         or raw.get("SubSelector") not in (None, "TX")
-        or raw.get("Choices") not in ([], {})
+        or raw.get("Choices", {}) not in ([], {})
     ):
         return False
+    return _static_message_content(raw)
+
+
+def _static_message_content(raw):
     # Unknown nonempty settings can supply choices or behavior outside the stem.
     metadata = {
         "QuestionID",
+        "Choices",
         "QuestionText",
         "QuestionDescription",
         "QuestionType",
@@ -214,15 +225,43 @@ def is_static_choice_message(raw):
         return False
     for key in ("QuestionText", "QuestionText_Unsafe", "QuestionText_Safe"):
         text = raw.get(key, "")
-        if not isinstance(text, str):
-            return False
-        # Only paragraph boundaries can be represented without losing markup behavior.
-        plain = re.sub(r"</?(?:p|div|br)\s*/?>", "", text, flags=re.I)
-        if re.search(r"<[a-zA-Z!/?]|\$\{|\{[\{%#]", plain):
+        if not supported_markup(text):
             return False
         if text and display(text) != display(raw.get("QuestionText")):
             return False
     return True
+
+
+def static_message_text(raw, plain, name, css):
+    text = raw.get("QuestionText") or ""
+    if not plain:
+        if "<" not in text and not unescape(text).strip():
+            return unescape(text) or "\u00a0"
+        if re.fullmatch(r"<hr\s*/?>", text.strip(), re.I):
+            return "---"
+    elif not re.search(
+        r"<[a-zA-Z!/]", re.sub(r"</?(?:p|div|br)\s*/?>", "", text, flags=re.I)
+    ):
+        return plain
+    elif (markdown := markdown_passage(text)) is not None:
+        return markdown
+    lines = styled_passage(text)
+    if lines is None:
+        return None
+    markdown, rules = render_styled_passage(name, lines)
+    if css is not None:
+        css[name] = rules
+    return markdown
+
+
+def static_spacer(raw):
+    return (
+        raw.get("Selector") == "TB"
+        and not raw.get("Choices")
+        and not raw.get("DisplayLogic")
+        and _static_message_content(raw)
+        and not display(raw.get("QuestionText"))
+    )
 
 
 def bounded_budget_prompt(raw, validation, total, prompt):
@@ -272,7 +311,9 @@ def bounded_budget_prompt(raw, validation, total, prompt):
     return prompt
 
 
-def convert_item(q, raw, name, notes, *, option_sample_size=None):
+def convert_item(
+    q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None
+):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
     qtype = raw.get("QuestionType")
@@ -285,6 +326,9 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
         notes.append(
             "Optional multiple-choice stem with no choices retained as a display step"
         )
+        prompt = static_message_text(raw, prompt, name, message_css)
+        if prompt is None:
+            return []
         return [SurveyMessage(question_name=name, question_text=prompt)]
     if qtype == "FileUpload":
         # Only the plain upload has the standard one-file contract. Recording,
@@ -423,6 +467,10 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             )
         ]
     if q.type == "descriptive":
+        if not prompt and archived and static_spacer(raw):
+            text = static_message_text(raw, prompt, name, message_css)
+            if text is not None:
+                return [SurveyMessage(question_name=name, question_text=text)]
         if not prompt:
             notes.append("Display item omitted because it has no static text")
             return []

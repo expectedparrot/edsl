@@ -147,3 +147,71 @@ def test_unentered_arm_skips_its_result_even_when_the_source_answer_is_missing()
         "Untranslated question display predicate"
         in import_qsf(data).page_timers[0]["reason"]
     )
+
+
+def conditional_choice_branches():
+    from tests.surveys.test_qsf_page_timers import source as timed_source
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data, block, _ = timed_source()
+    elements = data["SurveyElements"]
+    entry = deepcopy(next(e for e in elements if e.get("PrimaryAttribute") == "QID1"))
+    entry.update(PrimaryAttribute="QIDroute")
+    entry["Payload"].update(QuestionID="QIDroute", DataExportTag="route")
+    elements.append(entry)
+    blocks = elements[2]["Payload"]
+    blocks.extend(
+        [
+            {
+                "ID": "BL_entry",
+                "BlockElements": [{"Type": "Question", "QuestionID": "QIDroute"}],
+            },
+            {"ID": "BL_result", "BlockElements": block["BlockElements"][2:]},
+        ]
+    )
+    block["BlockElements"] = block["BlockElements"][:1]
+    flow = elements[3]["Payload"]["Flow"]
+    (first,) = flow
+    source_arm = branch("QIDroute", 7, [first], "FL_arm")
+    result = {"Type": "Block", "FlowID": "FL_results", "ID": "BL_result"}
+    result_arm = branch("QID1", 7, [result], "FL_followup")
+    flow[:] = [
+        {"Type": "Block", "FlowID": "FL_enter", "ID": "BL_entry"},
+        source_arm,
+        result_arm,
+    ]
+    return data, result_arm["BranchLogic"]["0"]["0"]
+
+
+def test_flow_branch_reads_selection_from_conditionally_visited_page():
+    data, _ = conditional_choice_branches()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    first = survey.next_group()
+    assert first["question_names"] == ["route"]
+    assert survey.next_group(first["group_name"], {"route": "Non"})["is_end"]
+    choice = survey.next_group(first["group_name"], {"route": "Oui"})
+    assert choice["question_names"] == ["consent"]
+    for answer in ({}, {"consent": None}, {"consent": "Non"}, {"consent": "Oui"}):
+        page = survey.next_group(choice["group_name"], {"route": "Oui", **answer})
+        if answer.get("consent") == "Oui":
+            assert page["question_names"] == ["feedback"]
+            assert page["group_name"] == timer["page"]["group"]
+        else:
+            assert page["is_end"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"Operator": "NotSelected"},
+        {"QuestionIDFromLocator": "QIDroute"},
+        {"QuestionIsInLoop": "yes"},
+        {"ChoiceLocator": "q://QIDroute/SelectableChoice/7"},
+    ],
+)
+def test_ambiguous_conditional_choice_branch_keeps_review_finding(change):
+    data, test = conditional_choice_branches()
+    test.update(change)
+    assert import_qsf(data).page_timers[0]["reason"] == "Untranslated branch predicate"
