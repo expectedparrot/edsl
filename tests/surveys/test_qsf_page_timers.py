@@ -1418,6 +1418,52 @@ def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(tmp_path):
     assert seen == {("intro", "a", "b", "outro"), ("intro", "b", "a", "outro")}
 
 
+def test_sampled_timed_page_keeps_fixed_slots_and_does_not_ask_omitted_questions(
+    tmp_path,
+):
+    data, _, layout = shuffled_prompts_page()
+    layout.update(
+        RandomSubSet=layout.pop("RandomizeAll"),
+        TotalRandSubset="1",
+        FixedOrder=["QIDoutro", "{~SubSet~}", "QID3", "QIDintro"],
+    )
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    path = str(tmp_path / "subset.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.question_sampling["eligible_questions"] == ["a", "b"]
+    seen = set()
+    for seed in range(24):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        route = {"order": plan["order"], "unselected": plan["unselected"]}
+        page = survey.next_group(**route)
+        assert page["question_names"] == ["outro", *plan["sampled"], "intro"]
+        assert len(plan["sampled"]) == len(plan["unselected"]) == 1
+        assert page["group_name"] == timer["page"]["group"]
+        assert survey.next_group(page["group_name"], **route)["question_names"] == [
+            "next_page"
+        ]
+        seen.update(plan["sampled"])
+    assert seen == {"a", "b"}
+
+
+@pytest.mark.parametrize("count,balanced", [(0, False), (2, False), (1, True)])
+def test_invalid_or_balanced_sample_does_not_activate_single_page_timer(
+    count, balanced
+):
+    data, block, layout = shuffled_prompts_page()
+    layout.update(
+        RandomSubSet=layout.pop("RandomizeAll"),
+        TotalRandSubset=count,
+        FixedOrder=["QIDintro", "{~SubSet~}", "QID3", "QIDoutro"],
+    )
+    block["Options"]["Randomization"]["EvenPresentation"] = balanced
+    report = import_qsf(data)
+    assert not report.assignments
+    assert "resolved page order" in report.page_timers[0]["reason"]
+
+
 def test_advanced_shuffle_uses_authored_slots_and_overrides_manual_breaks():
     data, block, layout = shuffled_prompts_page()
     block["BlockElements"].insert(2, {"Type": "Page Break"})

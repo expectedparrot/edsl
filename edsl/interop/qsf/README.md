@@ -72,6 +72,9 @@ no pagination keeps its original single page, including its timer.
 When an Advanced block displays all its questions on one timed page, the importer
 can permute a contiguous run of prompts between fixed items. The saved native
 order policy names the pool and the Humanize timer stays bound to the whole page.
+A uniform subset on one timed page uses the same order policy plus
+`sample_questions()`. The bank keeps every eligible question. Each respondent
+sees the requested count without replacement between the authored fixed items.
 The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
 and shuffles that cross an answer dependency require review.
 

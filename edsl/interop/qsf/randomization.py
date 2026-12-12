@@ -222,30 +222,50 @@ def position_list(fixed):
 
 def timed_page_draw(block, layout, raw_questions):
     """Only move authored pool members. The page boundary and timer stay fixed."""
-    if not raw_questions or layout.get("RandomSubSet") or layout.get("Undisplayed"):
+    if not raw_questions or layout.get("Undisplayed"):
+        return None
+    all_pool, subset = layout.get("RandomizeAll"), layout.get("RandomSubSet")
+    if bool(all_pool) == bool(subset):
         return None
     qids = [e.question_id for e in block.elements if e.kind == "question"]
-    pool = position_list(layout.get("RandomizeAll"))
+    pool = position_list(all_pool or subset)
     slots = position_list(layout.get("FixedOrder"))
-    marker = "{~Randomized~}"
+    marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if (
         not isinstance(pool, list)
         or not all(isinstance(q, str) for q in pool)
         or len(pool) < 2
         or len(set(pool)) != len(pool)
         or not isinstance(slots, list)
-        or slots.count(marker) != len(pool)
         or not set(pool).issubset(qids)
     ):
+        return None
+    count = slots.count(marker)
+    if subset:
+        if not 1 <= count <= len(pool) or str(layout.get("TotalRandSubset")) != str(
+            count
+        ):
+            return None
+        # A timed page needs a visible prompt for every possible subset.
+        if count < len(pool) and any(
+            raw_questions.get(q, {}).get(key)
+            for q in pool
+            for key in ("DisplayLogic", "InPageDisplayLogic")
+        ):
+            return None
+    elif count != len(pool):
         return None
     timers = [
         q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
     ]
     if len(timers) != 1 or timers[0] in pool:
         return None
-    # A full draw can use the original question order as its seeded base.
+    # Keep every eligible question in the bank, including the unselected ones.
     # Fixed items take their positions from FixedOrder, including the hidden timer.
     members = [q for q in qids if q in pool]
+    # Extra candidates share the last sample slot until the respondent draws.
+    last = len(slots) - 1 - slots[::-1].index(marker)
+    slots = slots[:last] + [marker] * (len(pool) - count) + slots[last:]
     shuffled = iter(members)
     order = [next(shuffled) if slot == marker else slot for slot in slots]
     resolved = materialize_slots(block, order, 0)
@@ -255,7 +275,7 @@ def timed_page_draw(block, layout, raw_questions):
     first = visible.index(members[0])
     if visible[first : first + len(members)] != members:
         return None
-    return resolved, QuestionDraw(members, len(members), single_page=True)
+    return resolved, QuestionDraw(members, count, single_page=True)
 
 
 def question_layout(block, raw_questions=None):
