@@ -201,7 +201,8 @@ class _Compiler:
         self.state_prefixes = {}
         self.allocation_gates = []
         self.scenario_list = None
-        self.scenario_window = None
+        self.field_windows = []
+        self.positioned_fields = {}
         self.rankings = {}
         self.checkboxes = {}
         self.shuffled_questions = []
@@ -296,9 +297,9 @@ class _Compiler:
             index = survey.question_names.index(name)
             group = make_name(f"{name}_page", name, self.names)
             survey.question_groups[group] = (index, index)
-        if self.scenario_window is not None:
+        for window in self.field_windows:
             group = make_name("qsf_scenario_fields", "fields", self.names)
-            survey.question_groups[group] = self.scenario_window
+            survey.question_groups[group] = window
         survey = self.install_randomization(survey)
         timers = bind_timers(
             survey, self.occurrences, self.raw, self.source.options.raw
@@ -565,7 +566,7 @@ class _Compiler:
                 )
             )
             self.fields[field] = name, {row[field] for row in rows}
-        self.scenario_window = start, len(self.items) - 1
+        self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
             dict(
                 kind="scenario_list",
@@ -597,6 +598,18 @@ class _Compiler:
                 )
             ):
                 return self.balanced_randomizer(node, guard)
+            if (
+                not (guard or uncertain or node.raw.get("BranchLogic"))
+                and any(node is child for child in self.source.flow.children)
+                and all(child.type == "embedded_data" for child in node.children)
+            ):
+                try:
+                    rows = treatment_rows(node, self.writers, scenario_rows=True)
+                except ValueError as exc:
+                    self.report(node.id, "Randomizer", str(exc))
+                    return False
+                return self.balanced_fields(node, rows)
+
         if (
             len(node.children) >= 2
             and full_block_shuffle(node)
@@ -686,7 +699,7 @@ class _Compiler:
         )
         return True
 
-    def balanced_randomizer(self, node, guard=None):
+    def allocate_at_entry(self, node, guard):
         from ...sharedstate import (
             SharedState,
             SharedStateMap,
@@ -715,8 +728,57 @@ class _Compiler:
         self.allocation_gates.append((name, alternatives))
         if guard:
             self.rules.append((name, guard))
+        return dict(
+            kind="balanced_allocation",
+            flow_id=node.id,
+            question=name,
+            state_id=states.state_id,
+            machine=machine_name,
+            scope=self.allocation_scope,
+            respondent_id_field="respondent_id",
+            count_basis="allocation_at_randomizer_entry",
+            initial_counts="zero",
+            eligibility=None if guard is None else f"not ({guard})",
+        )
+
+    def balanced_fields(self, node, rows):
+        audit = self.allocate_at_entry(node, None)
+        draw = audit["question"]
+        fields = {}
+        start = len(self.items)
+        for key in rows[0]:
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            values = [row[key] for row in rows]
+            text = (
+                "{{ "
+                + json.dumps(values, ensure_ascii=False)
+                + "["
+                + draw
+                + ".answer | int] }}"
+            )
+            self.items.append(
+                QuestionCompute(
+                    question_name=name, question_text=text, result_type="text"
+                )
+            )
+            self.fields[key] = name, set(values)
+            fields[key] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.positioned_fields.update(fields)
+        audit["fields"] = fields
+        audit["alternatives"] = [
+            dict(alternative=str(i), flow_id=child.id, values=row)
+            for i, (child, row) in enumerate(zip(node.children, rows))
+        ]
+        self.assignments.append(audit)
+        return True
+
+    def balanced_randomizer(self, node, guard=None):
+        audit = self.allocate_at_entry(node, guard)
+        name = audit["question"]
         mapping = []
-        for alternative, child in zip(alternatives, node.children):
+        for index, child in enumerate(node.children):
+            alternative = str(index)
             start = len(self.items)
             rules_start = len(self.rules)
             self.visit(child, "{{ " + name + ".answer }} != " + repr(alternative))
@@ -738,21 +800,8 @@ class _Compiler:
                     questions=members,
                 )
             )
-        self.assignments.append(
-            dict(
-                kind="balanced_allocation",
-                flow_id=node.id,
-                question=name,
-                state_id=states.state_id,
-                machine=machine_name,
-                scope=self.allocation_scope,
-                respondent_id_field="respondent_id",
-                count_basis="allocation_at_randomizer_entry",
-                initial_counts="zero",
-                eligibility=None if guard is None else f"not ({guard})",
-                alternatives=mapping,
-            )
-        )
+        audit["alternatives"] = mapping
+        self.assignments.append(audit)
         return True
 
     def block(self, node, guard, uncertain):
@@ -964,18 +1013,17 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
-        if self.scenario_list is not None and "${e://Field/" in q.raw_text:
-            keys = self.scenario_list[0]
+        if self.fields and "${e://Field/" in q.raw_text:
 
-            def render_scenario_field(match):
-                name = match.group(1)
-                return (
-                    "{{ scenario[" + repr(name) + "] }}" if name in keys else match[0]
-                )
+            def render_field(match):
+                field = match.group(1)
+                if self.scenario_list is not None and field in self.scenario_list[0]:
+                    return "{{ scenario[" + repr(field) + "] }}"
+                if field in self.positioned_fields:
+                    return "{{ " + self.positioned_fields[field] + ".answer }}"
+                return match[0]
 
-            text = re.sub(
-                r"\$\{e://Field/([^{}]+)\}", render_scenario_field, q.raw_text
-            )
+            text = re.sub(r"\$\{e://Field/([^{}]+)\}", render_field, q.raw_text)
             q = replace(q, raw_text=text)
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if "${" in content:

@@ -206,3 +206,19 @@ questions. Imported randomization is checked against those routing constraints.
 Exact top-three and top-five ranks already work in `QuestionRank`. The importer reads equal consecutive-choice bounds, applies simple all-choice shuffling per interview, and maps the ordered labels to source IDs. Unequal or missing bounds need review. For source CSVs, associate the columns with the original choice IDs before calling `report.rankings[name].decode(cells)`; specify `blank="NA"` for an export that uses that sentinel.
 
 For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)
+
+### Balanced embedded-data rows later in the flow
+
+An eligible initial draw still produces an attached ScenarioList. When a later
+unconditional root randomizer selects one balanced row of literal embedded
+fields, an explicit `allocation_scope` enables the shared-state allocator at
+that point in the survey. Each draw has its own ledger. Someone who exits
+before a draw consumes no row. Returning to it with the same respondent ID
+recovers the same alternative.
+
+The assignment report records the selected alternative's source flow ID,
+field values and native compute question names. The native fields preserve text
+such as `01` and can drive subsequent branch conditions and question text.
+The source arms must define the same fields, with no additional writers.
+Human respondents require a Coopr deployment supporting state steps on
+background pages. [Coopr #4814](https://github.com/expectedparrot/coopr/pull/4814)
