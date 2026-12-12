@@ -349,3 +349,48 @@ def test_native_draws_have_background_groups_and_the_timed_source_page_survives(
     (timer,) = report.humanize_schema["survey"]["page_timers"]
     start, end = survey.question_groups[timer["page"]["group"]]
     assert survey.question_names[start : end + 1] == ["feedback"]
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "submit", "count"),
+    [
+        (
+            "#EditSection, TimingFirstClick#",
+            "#EditSection, TimingLastClick#",
+            "#EditSection, TimingPageSubmit#",
+            "#EditSection, TimingClickCount#",
+        ),
+        ("最初のクリック", "最後のクリック", "ページ滞在時間", "クリック数"),
+        ("Erster Klick", "Letzter Klick", "Seite absenden", "Auf Anzahl klicken"),
+        ("Premier clic", "Dernier clic", "Envoi de page", "Cliquer sur le compte"),
+        ("Primer clic", "Último clic", "Envío de página", "Recuento de clics"),
+        ("Eerste klik", "Laatste klik", "Pagina Indienen", "Aantal klikken"),
+        ("Primo clic", "Ultimo clic", "Inoltra pagina", "Conteggio clic"),
+    ],
+)
+def test_localized_timer_metrics_keep_original_export_ids(first, last, submit, count):
+    data, _, raw = source()
+    raw["Choices"] = {
+        key: {"Display": label}
+        for key, label in [("7", count), ("11", last), ("5", submit), ("8", first)]
+    }
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert timer["source"] == {
+        "qid": "QID3",
+        "export_tag": "ReadTime",
+        "choice_ids": {
+            "first_click": "8",
+            "last_click": "11",
+            "page_submit": "5",
+            "click_count": "7",
+        },
+    }
+
+
+@pytest.mark.parametrize("label", ["#EditSection, OtherMetric#", "Envoi de page"])
+def test_unrecognized_or_duplicate_localized_metrics_require_review(label):
+    data, _, raw = source()
+    raw["Choices"]["4"]["Display"] = label
+    result = import_qsf(data)
+    assert result.humanize_schema is None
+    assert "Unrecognized or duplicate timing metric" in result.page_timers[0]["reason"]
