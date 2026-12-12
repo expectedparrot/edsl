@@ -1,0 +1,10 @@
+{{ question_text }}
+
+Rows:
+{% for row in question_items %}- {{ row }}
+{% endfor %}
+Columns:
+{% for col in question_columns %}- {{ col.key | tojson }}: {{ col.label }} ({{ col.kind }}, {{ 'required' if col.required else 'optional' }})
+{% if col.options %}  Options: {{ col.options | tojson }}
+{% endif %}{% if col.fields %}  Input fields (keys and labels): {{ col.fields | tojson }}
+{% endif %}{% endfor %}
