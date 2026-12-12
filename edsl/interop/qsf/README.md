@@ -308,3 +308,18 @@ An unconditional timer can share a page with condition-specific prompts when the
 imported assignment guarantees at least one visible prompt for every field value.
 This includes an attached ScenarioList and unconditional in-flow draws. A field
 set only on some branches cannot establish that guarantee.
+
+### Randomized embedded-field write order
+
+When a randomizer runs every child and the children write literal embedded
+data, the importer records the shuffled source Flow IDs in a text answer such
+as `FL_24_DO`. Each field takes its value from the last child that wrote it.
+The assignment report maps the order and the resulting fields to their native
+question names. A skipped randomizer has no recorded order.
+
+At entry, when every child sets the same attachable fields, each ScenarioList
+row identifies a possible last writer and its values. Sample with
+`scenario_list_method="randomize"`. Every child runs once per visit, so even
+presentation gives each child one presentation regardless of which finishes
+last. The survey shuffles the remaining children without replacement.
+For a later randomizer the order is drawn where it occurs in the flow.

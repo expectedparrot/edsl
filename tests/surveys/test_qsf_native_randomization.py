@@ -713,3 +713,77 @@ def test_nonconstant_embedded_writes_are_not_initial_scenario_values(variant):
     else:
         node["EmbeddedData"][0]["VariableType"] = "Scale"
     assert import_qsf(data).scenario_list is None
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_full_embedded_shuffle_keeps_the_order_and_last_assignment(tmp_path, at_entry):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("intro",), ("followup",)))
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    ids = ["FL_alpha", "FL_beta", "FL_gamma"]
+    writes = [
+        {"code": "01", "color": "red"},
+        {"code": "02", "color": "red"},
+        {"code": "01", "color": "blue"},
+    ]
+    if not at_entry:
+        del writes[1]["color"]
+    children = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": flow_id,
+            "EmbeddedData": [
+                {"Field": key, "Type": "Custom", "Value": value}
+                for key, value in row.items()
+            ],
+        }
+        for flow_id, row in zip(ids, writes)
+    ]
+    flow.insert(0 if at_entry else 1, randomizer(children, EvenPresentation=True))
+    report = import_qsf(data)
+    (plan,) = report.assignments
+    path = str(tmp_path / "survey.ep")
+    report.survey.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    if at_entry:
+        assert (
+            report.scenario_list_method == "randomize"
+            and len(report.scenario_list) == 3
+        )
+        rows = ScenarioList.from_dict(report.scenario_list.to_dict())
+    else:
+        assert report.scenario_list is None
+    for order in permutations(ids):
+        pool = ids.copy()
+        answers = {}
+        if at_entry:
+            pool.remove(order[-1])
+            answers["scenario"] = next(
+                row for row in rows if row[plan["last_writer_field"]] == order[-1]
+            )
+        for name, flow_id in zip(plan["order_draws"], order):
+            answers[name] = {"answer": (pool.index(flow_id) + 0.5) / len(pool)}
+            pool.remove(flow_id)
+        order_name = plan["write_order"]
+        answers[order_name] = saved[order_name].answer_question_directly(answers)
+        assert answers[order_name]["answer"] == "|".join(order)
+        expected = {}
+        for flow_id in order:
+            expected.update(writes[ids.index(flow_id)])
+        for key, name in plan["fields"].items():
+            assert (
+                saved[name].answer_question_directly(answers)["answer"] == expected[key]
+            )
+
+    for malformed in ("duplicate_id", "external_writer", "dynamic"):
+        bad = deepcopy(data)
+        nodes = bad["SurveyElements"][-1]["Payload"]["Flow"]
+        group = next(n for n in nodes if n["Type"] == "BlockRandomizer")
+        if malformed == "duplicate_id":
+            group["Flow"][0]["FlowID"] = group["Flow"][1]["FlowID"]
+        elif malformed == "external_writer":
+            nodes.append(deepcopy(group["Flow"][0]))
+        else:
+            group["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/external}"
+        assert not any("write_order" in a for a in import_qsf(bad).assignments)

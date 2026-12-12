@@ -257,9 +257,9 @@ def test_declined_answer_creates_no_allocation_events():
     assert all(not binding["events"] for binding in results.shared_state["bindings"])
 
 
-@pytest.mark.parametrize("even", [True, False])
+@pytest.mark.parametrize(("even", "count"), [(True, 1), (False, 1), (True, 2)])
 def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
-    tmp_path, even
+    tmp_path, even, count
 ):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
@@ -275,7 +275,9 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
         }
         for code, label in [("01", "red"), ("02", "blue")]
     ]
-    eligible["Flow"] = [randomizer(options, "FL_draw", SubSet=1, EvenPresentation=even)]
+    eligible["Flow"] = [
+        randomizer(options, "FL_draw", SubSet=count, EvenPresentation=even)
+    ]
     chosen = branch(
         "QIDgender",
         1,
@@ -302,7 +304,11 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
     (allocation,) = report.assignments
     assert allocation["eligibility"]
     fields = allocation["fields"]
-    draw = allocation["question" if even else "draw"]
+    draw = (
+        allocation["write_order"]
+        if count == 2
+        else allocation["question" if even else "draw"]
+    )
     path = str(tmp_path / "conditional.ep")
     report.survey.save(path, sync_coop=False)
     profiles = [(str(i), "Woman" if i < 4 else "Man", None) for i in range(8)]
@@ -321,7 +327,7 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
             assert code == row.answer[fields["label"]] == ""
             assert row.answer.get(draw) is None
     assert sum(codes.values()) == 4
-    if even:
+    if even and count == 1:
         assert codes == {"01": 2, "02": 2}
         events = results.shared_state["bindings"][0]["events"]
         assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
