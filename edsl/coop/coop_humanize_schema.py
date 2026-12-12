@@ -409,6 +409,15 @@ class TimerSource(TimingModel):
     choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
 
 
+class ElapsedClock(TimingModel):
+    direction: Literal["up"]
+
+
+class CountdownClock(TimingModel):
+    direction: Literal["down"]
+    start_seconds: TimingSeconds
+
+
 class PageTimer(TimingModel):
     key: TimerKey
     page: QuestionPage | GroupPage
@@ -418,7 +427,7 @@ class PageTimer(TimingModel):
     min_seconds: TimingSeconds = 0
     auto_advance_seconds: TimingSeconds | None = None
     end_if_submit_before_seconds: TimingSeconds | None = None
-    show_timer: bool = False
+    show_timer: bool | ElapsedClock | CountdownClock = False
     source: TimerSource | None = None
 
     @model_validator(mode="after")
