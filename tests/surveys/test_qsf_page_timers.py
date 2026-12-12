@@ -308,3 +308,44 @@ def test_balanced_draw_has_its_own_background_page_before_timed_arms():
         assert page["group_name"] == timer["page"]["group"]
         assert page["question_names"] == arm["questions"]
         assert survey.next_group(page["group_name"], answers)["is_end"]
+
+
+@pytest.mark.parametrize("draw_fields", [False, True])
+def test_native_draws_have_background_groups_and_the_timed_source_page_survives(draw_fields):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+    from edsl.coop.coop_humanize_schema import _is_background_question
+
+    data, block, _ = source()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    if draw_fields:
+        arms = [{"Type": "EmbeddedData", "FlowID": f"FL_arm{i}", "EmbeddedData": [
+            {"Type": "Custom", "Field": "treatment", "Value": v}
+        ]} for i, v in enumerate(("Blue", "Green"))]
+        flow.insert(0, randomizer(arms, SubSet=1))
+    else:
+        second = deepcopy(block)
+        second.update(ID="BL_2", BlockElements=[{"Type":"Question","QuestionID":"QID4"}])
+        extra = deepcopy(data["SurveyElements"][0])
+        extra.update(PrimaryAttribute="QID4")
+        extra["Payload"].update(QuestionID="QID4", DataExportTag="alternative")
+        data["SurveyElements"].append(extra)
+        data["SurveyElements"][2]["Payload"].append(second)
+        flow[:] = [randomizer([flow[0], {"Type":"Block", "FlowID":"FL_new", "ID":"BL_2"}], SubSet=1)]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    draw = report.assignments[0]
+    controls = [draw["draw"], *draw.get("fields", {}).values()]
+    for name in controls:
+        idx = survey.question_names.index(name)
+        (group,) = [
+            window
+            for window in survey.question_groups.values()
+            if window[0] <= idx <= window[1]
+        ]
+        assert all(
+            _is_background_question(q)
+            for q in survey.questions[group[0] : group[1] + 1]
+        )
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    start, end = survey.question_groups[timer["page"]["group"]]
+    assert survey.question_names[start : end + 1] == ["feedback"]

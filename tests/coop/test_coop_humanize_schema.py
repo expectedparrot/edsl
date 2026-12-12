@@ -1410,12 +1410,13 @@ class TestValidateGroupPresentation:
         survey.question_groups = {"g0": (0, 0), "g1": (1, 1)}
         validate_humanize_schema(survey, self.GROUP)
 
-    @pytest.mark.parametrize("background_type", ["compute", "detect_ai"])
+    @pytest.mark.parametrize("background_type", ["compute", "detect_ai", "random"])
     def test_instruction_on_a_background_only_group_raises(self, background_type):
         """That group is run and passed over, taking the instruction with it."""
-        from edsl.questions import QuestionCompute, QuestionDetectAI
+        from edsl.questions import QuestionCompute, QuestionDetectAI, QuestionRandom
 
         background = {
+            "random": QuestionRandom(question_name="c0"),
             "compute": QuestionCompute(question_name="c0", question_text="{{ 1 + 1 }}"),
             "detect_ai": QuestionDetectAI(
                 question_name="c0", question_text="{{ a.answer }}"
