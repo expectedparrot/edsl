@@ -17,6 +17,7 @@ from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
+from .heat_maps import heat_map
 from .logic import boolean_expression
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
@@ -293,6 +294,7 @@ def import_qsf(
     allocation_scope=None,
     include_archived_questions=False,
     attach_random_rows=True,
+    graphics=None,
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
@@ -303,6 +305,9 @@ def import_qsf(
     to collect native definitions outside the source flow in a separate bank.
     A uniform entry draw over literal fields becomes a randomly sampled
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
+    Supply graphics as a mapping from Qualtrics GraphicID to raster FileStore
+    for Heat Map questions. A (GraphicID, str(GraphicVersion)) key takes
+    precedence for a version-specific image. The saved survey embeds those bytes.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -322,9 +327,10 @@ def import_qsf(
         raw_questions,
         allocation_scope=allocation_scope,
         attach_random_rows=attach_random_rows,
+        graphics=graphics,
     ).build(survey_class)
     if include_archived_questions:
-        result.archived_questions = _Compiler(parsed, raw_questions).archived_bank(
+        result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
             survey_class
         )
     return result
@@ -332,8 +338,9 @@ def import_qsf(
 
 class _Compiler:
     def __init__(
-        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True
+        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None
     ):
+        self.graphics = {} if graphics is None else graphics
         self.source = parsed
         self.raw = raw_questions
         self.block_placements = _block_placements(parsed)
@@ -614,7 +621,7 @@ class _Compiler:
                 ),
             )
             try:
-                result = _Compiler(standalone, {q: self.raw[q] for q in qids}).build(
+                result = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics).build(
                     survey_class
                 )
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
@@ -2514,7 +2521,9 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            if q.type == "side_by_side":
+            if raw.get("QuestionType") == "HeatMap":
+                items = [heat_map(q, raw, name, self.graphics, self.message_css)]
+            elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes)
                 self.side_by_side[name] = mapping
                 items = [item]
