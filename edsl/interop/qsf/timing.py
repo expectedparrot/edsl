@@ -259,9 +259,18 @@ def bind_timer_to_group(template, group):
     return deepcopy(template) | {"page": {"group": group}}
 
 
-def covers_assigned_values(guards, field_domains):
-    """Can at least one visible prompt be shown for every possible assignment?"""
+COMPLEMENTARY_TESTS = (
+    {"EqualTo", "NotEqualTo"},
+    {"Empty", "NotEmpty"},
+    {"Selected", "NotSelected"},
+    {"Displayed", "NotDisplayed"},
+)
+
+
+def covers_page_conditions(guards, field_domains):
+    """Does at least one prompt appear for every outcome of these translated tests?"""
     covered = defaultdict(set)
+    predicates = defaultdict(set)
     for logic in guards:
         # Each predicate was already compiled against fields in scope at the
         # source block. A conjunction with another test cannot prove coverage.
@@ -271,11 +280,20 @@ def covers_assigned_values(guards, field_domains):
         if set(group) != {"Type", "0"}:
             continue
         test = group["0"]
-        if (
-            test.get("LogicType") == "EmbeddedField"
-            and test.get("Operator") == "EqualTo"
-        ):
-            covered[test["LeftOperand"]].add(test["RightOperand"])
+        kind, op = test.get("LogicType"), test.get("Operator")
+        if kind == "EmbeddedField":
+            field, value = test["LeftOperand"], test.get("RightOperand")
+            if op == "EqualTo":
+                covered[field].add(value)
+            operand = (kind, field, value)
+        elif kind == "Question":
+            operand = (kind, test["QuestionID"], test["ChoiceLocator"])
+        else:
+            continue
+        operators = predicates[operand]
+        operators.add(op)
+        if any(pair <= operators for pair in COMPLEMENTARY_TESTS):
+            return True
     return any(
         domain and domain <= covered[field] for field, domain in field_domains.items()
     )
@@ -305,7 +323,7 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
         ):
             raise ValueError("Display predicate reads an answer from the timed page")
     if guard is None:
-        if None not in member_guards and not covers_assigned_values(
+        if None not in member_guards and not covers_page_conditions(
             member_guards, field_domains
         ):
             raise ValueError("Unconditional timer has no always-visible page member")

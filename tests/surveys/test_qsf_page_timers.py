@@ -906,6 +906,47 @@ def test_conditional_assignment_can_leave_the_timed_page_empty():
     assert "no always-visible" in result.page_timers[0]["reason"]
 
 
+def test_opposite_embedded_field_tests_share_a_timer_without_exhausting_the_domain():
+    data = assigned_page(values=("left", "right", "other"))
+    second = data["SurveyElements"][1]["Payload"]["DisplayLogic"]["0"]["0"]
+    second.update(Operator="NotEqualTo", RightOperand="left")
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for arm in ("left", "right", "other"):
+        page = survey.next_group(survey.next_group()["group_name"], {"qsf_arm": arm})
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == ["left" if arm == "left" else "right"]
+
+
+@pytest.mark.parametrize("same_choice", [True, False])
+def test_selected_and_not_selected_must_test_the_same_choice(same_choice):
+    data, block, timer, feedback = conditional_source()
+    del timer["DisplayLogic"]
+    del feedback["DisplayLogic"]["0"]["1"]
+    other = deepcopy(feedback)
+    other.update(QuestionID="QID5", DataExportTag="alternative")
+    second = other["DisplayLogic"]["0"]["0"]
+    second["Operator"] = "NotSelected"
+    if not same_choice:
+        second["ChoiceLocator"] = "q://QID1/SelectableChoice/3"
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID5", "Payload": other}
+    )
+    block["BlockElements"].insert(-2, {"Type": "Question", "QuestionID": "QID5"})
+    report = import_qsf(data)
+    if not same_choice:
+        assert "no always-visible" in report.page_timers[0]["reason"]
+        return
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    for answer, prompt in [("Oui", "feedback"), ("Non", "alternative")]:
+        page = survey.next_group(survey.next_group()["group_name"], {"consent": answer})
+        assert page["group_name"] == timer["page"]["group"] and page[
+            "question_names"
+        ] == [prompt]
+
+
 def fully_fixed_page():
     data, block, _ = source()
     block["BlockElements"] = [
