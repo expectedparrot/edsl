@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a simple descriptive report, count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
@@ -13,15 +13,21 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-For study design, instrument review, or analysis of existing responses, start with
-`ep search "<decision or method>"`. Search before previewing rows if the method
-requires blind judgments. For a routine count, export, or question rename,
-go directly to the relevant CLI or skill.
+Match the method to the requested deliverable. For a simple descriptive report,
+counts, a brief summary of a small set of responses, an export, or a question
+rename, go directly to the relevant CLI or skill. Do not turn these tasks into
+a qualitative-coding study or add a model panel unless the user asks for it or
+the analysis requires it. A discovery suggestion does not expand the task.
+
 For counts of human respondents who logged a particular browser event, use
 `ep results event-summary --help` with the saved Results and full event downloads.
 For a custom report joining saved Results to other Results, CSVs, or JSON Lines event
 logs, use `ep results sql --help`. It can run a saved query and write the full
 report from the original files.
+
+When study design, instrument review, or substantive analysis needs a research
+method, start with `ep search "<decision or method>"`. Search before previewing
+rows if the chosen method requires blind judgments.
 
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
@@ -51,6 +57,23 @@ available in the current mode, ask in chat. Group questions the user can
 answer together. When one answer
 determines the next question, ask them in sequence. Wait for the answers
 before making decisions that depend on them.
+
+If the host advertises EDSL user-input cards, build a small local `.ep` Survey
+with native `ep surveys` commands and run `ep ask brief.ep --output brief.answers.json`.
+This asks the person in the current conversation, not simulated respondents.
+The command returns `data.state: awaiting_user`; stop dependent work until the
+host resumes the conversation with the saved response. Never supply answers on
+the user's behalf. Inspect the response's `status`, `answers` keyed by question
+name, and `skipped` names. Cancellation and skipping are not consent or answers.
+The receipt includes the frozen EDSL Survey and its SHA-256. It is JSON, not an
+EDSL Results object. Keep this clarification survey separate from the study's
+participant questionnaire.
+
+The initial cards support static free-text, multiple-choice and checkbox
+questions with string options. They reject custom routing, memory, templating,
+randomization, sampling, shared-state steps and probabilistic responses.
+Without a connected host, `ep ask` returns
+`USER_INPUT_UNAVAILABLE`; ask in ordinary chat or use an available host tool.
 
 For a more involved brief, offer a tailored web questionnaire the researcher
 can complete on their own time. For example, ask whom they want to hear from,
