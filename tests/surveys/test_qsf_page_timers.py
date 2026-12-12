@@ -118,10 +118,10 @@ def test_hidden_clock_settings_preserve_navigation_and_metrics(display_settings)
         {"CountDirection": "unexpected"},
         {"Seconds": -5},
         {"Seconds": 720, "OtherTimerControl": 1},
-        {"ShowTimer": True, "Seconds": 720, "CountDirection": "Decrementing"},
+        {"ShowTimer": True, "Seconds": 720},
     ],
 )
-def test_unknown_or_visible_legacy_clock_settings_remain_in_review(settings):
+def test_unknown_clock_settings_remain_in_review(settings):
     data, _, raw = source()
     raw["Configuration"] = settings
     report = import_qsf(data)
@@ -308,26 +308,39 @@ def test_balanced_draw_has_its_own_background_page_before_timed_arms():
 
 
 @pytest.mark.parametrize("draw_fields", [False, True])
-def test_native_draws_have_background_groups_and_the_timed_source_page_survives(draw_fields):
+def test_native_draws_have_background_groups_and_the_timed_source_page_survives(
+    draw_fields,
+):
     from tests.surveys.test_qsf_native_randomization import randomizer
     from edsl.coop.coop_humanize_schema import _is_background_question
 
     data, block, _ = source()
     flow = data["SurveyElements"][3]["Payload"]["Flow"]
     if draw_fields:
-        arms = [{"Type": "EmbeddedData", "FlowID": f"FL_arm{i}", "EmbeddedData": [
-            {"Type": "Custom", "Field": "treatment", "Value": v}
-        ]} for i, v in enumerate(("Blue", "Green"))]
+        arms = [
+            {
+                "Type": "EmbeddedData",
+                "FlowID": f"FL_arm{i}",
+                "EmbeddedData": [{"Type": "Custom", "Field": "treatment", "Value": v}],
+            }
+            for i, v in enumerate(("Blue", "Green"))
+        ]
         flow.insert(0, randomizer(arms, SubSet=1))
     else:
         second = deepcopy(block)
-        second.update(ID="BL_2", BlockElements=[{"Type":"Question","QuestionID":"QID4"}])
+        second.update(
+            ID="BL_2", BlockElements=[{"Type": "Question", "QuestionID": "QID4"}]
+        )
         extra = deepcopy(data["SurveyElements"][0])
         extra.update(PrimaryAttribute="QID4")
         extra["Payload"].update(QuestionID="QID4", DataExportTag="alternative")
         data["SurveyElements"].append(extra)
         data["SurveyElements"][2]["Payload"].append(second)
-        flow[:] = [randomizer([flow[0], {"Type":"Block", "FlowID":"FL_new", "ID":"BL_2"}], SubSet=1)]
+        flow[:] = [
+            randomizer(
+                [flow[0], {"Type": "Block", "FlowID": "FL_new", "ID": "BL_2"}], SubSet=1
+            )
+        ]
     report = import_qsf(data)
     survey = Survey.from_dict(report.survey.to_dict())
     draw = report.assignments[0]
@@ -432,23 +445,50 @@ def test_explicit_clock_controls_match_native_display(
     [
         ("I", {"CountDirection": "Incrementing"}),
         ("D", {"ShowTimer": False, "CountDirection": "Incrementing"}),
-        ("I", {"ShowTimer": True, "CountDirection": "Incrementing", "MaxSeconds": 20}),
-        ("D", {"ShowTimer": True, "CountDirection": "Decrementing", "Seconds": 20}),
-        (
-            "D",
-            {
-                "ShowTimer": True,
-                "CountDirection": "Decrementing",
-                "Seconds": 19,
-                "MaxSeconds": 20,
-            },
-        ),
+        ("D", {"ShowTimer": True, "CountDirection": "Decrementing"}),
     ],
 )
 def test_ambiguous_or_independent_legacy_clocks_require_review(selector, config):
     data, _, raw = source()
     raw.update(Selector=selector, Configuration=config)
     assert import_qsf(data).humanize_schema is None
+
+
+@pytest.mark.parametrize(
+    ("selector", "direction", "maximum", "start", "display"),
+    [
+        ("I", "Incrementing", 20, 30, {"direction": "up"}),
+        ("PageTimer", "Incrementing", 5, 0, {"direction": "up"}),
+        ("D", "Decrementing", 20, 19, {"direction": "down", "start_seconds": 19}),
+        (
+            "PageTimer",
+            "Decrementing",
+            0,
+            30,
+            {"direction": "down", "start_seconds": 30},
+        ),
+        ("D", "Decrementing", 5, 0, {"direction": "down", "start_seconds": 0}),
+    ],
+)
+def test_visible_clock_independent_from_navigation(
+    selector, direction, maximum, start, display
+):
+    data, _, raw = source()
+    raw.update(
+        Selector=selector,
+        Configuration={
+            "MinSeconds": 2,
+            "MaxSeconds": maximum,
+            "ShowTimer": True,
+            "CountDirection": direction,
+            "Seconds": start,
+        },
+    )
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] == display
+    assert timer["auto_advance_seconds"] == (maximum or None)
+    assert timer["min_seconds"] == 2
+    assert timer["source"]["choice_ids"] == {"page_submit": "3", "click_count": "4"}
 
 
 def archived_source():

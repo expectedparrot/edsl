@@ -93,16 +93,20 @@ def controls(raw, element):
     minimum = seconds(config.get("MinSeconds", 0))
     maximum = seconds(config.get("MaxSeconds", 0))
     start = seconds(config["Seconds"]) if "Seconds" in config else None
-    # The current Humanize clock shows elapsed time without auto-advance, or
-    # counts down from the auto-advance deadline. Only bind equivalent settings.
-    if (
-        clock in {"0", "false"}
-        or (direction == "Incrementing" and not maximum)
-        or (direction == "Decrementing" and maximum and start == maximum)
-    ):
+    visible = clock in {"1", "true"}
+    display = visible
+    if not visible:
         unknown.discard("Seconds")
         if direction in ("Incrementing", "Decrementing"):
             unknown.discard("CountDirection")
+    elif direction == "Incrementing":
+        unknown.difference_update(("Seconds", "CountDirection"))
+        if maximum:
+            display = {"direction": "up"}
+    elif direction == "Decrementing" and start is not None:
+        unknown.difference_update(("Seconds", "CountDirection"))
+        if not maximum or start != maximum:
+            display = {"direction": "down", "start_seconds": start}
     if unknown:
         raise ValueError("Review source timing settings: " + ", ".join(sorted(unknown)))
     visibility = raw.get("DataVisibility") or {}
@@ -149,7 +153,7 @@ def controls(raw, element):
         metrics=list(ids),
         min_seconds=minimum,
         auto_advance_seconds=maximum or None,
-        show_timer=clock in {"1", "true"},
+        show_timer=display,
     )
     rules = skip_statements(element)
     if rules:
