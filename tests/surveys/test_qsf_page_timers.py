@@ -1566,3 +1566,92 @@ def test_reused_block_retains_separate_timed_group_at_each_placement():
     assert first["min_seconds"] == second["min_seconds"] == 2
     flow[1]["FlowID"] = flow[0]["FlowID"]
     assert import_qsf(data).humanize_schema is None
+
+
+def timed_choice_source(explicit_break=False):
+    data, block, timer = source()
+    elements = data["SurveyElements"]
+    elements[1]["Payload"]["Validation"] = {"Settings": {"ForceResponse": "ON"}}
+    follow = elements[0]["Payload"]
+    guard = {
+        "Type": "BooleanExpression",
+        "0": {
+            "Type": "If",
+            "0": {
+                "Type": "Expression",
+                "LogicType": "Question",
+                "Operator": "Selected",
+                "QuestionID": "QID1",
+                "ChoiceLocator": "q://QID1/SelectableChoice/7",
+            },
+        },
+    }
+    follow["DisplayLogic"] = guard
+    other = deepcopy(follow)
+    other.update(QuestionID="QID4", DataExportTag="other")
+    other["DisplayLogic"]["0"]["0"]["ChoiceLocator"] = "q://QID1/SelectableChoice/3"
+    for raw in (other, dict(timer, QuestionID="QID5", DataExportTag="ChoiceTime")):
+        elements.append(
+            {"Element": "SQ", "PrimaryAttribute": raw["QuestionID"], "Payload": raw}
+        )
+    block["BlockElements"] = [
+        {"Type": "Question", "QuestionID": qid}
+        for qid in ("QID1", "QID5", "QID2", "QID4", "QID3")
+    ]
+    if explicit_break:
+        block["BlockElements"].insert(2, {"Type": "Page Break"})
+    return data
+
+
+@pytest.mark.parametrize("explicit_break", [False, True])
+def test_exhaustive_answer_followups_keep_two_timed_stages(explicit_break, tmp_path):
+    result = import_qsf(timed_choice_source(explicit_break))
+    timers = result.humanize_schema["survey"]["page_timers"]
+    assert [t["source"]["qid"] for t in timers] == ["QID5", "QID3"]
+    assert [r["source_page"] for r in result.page_timers] == [1, 2]
+    path = str(tmp_path / "choice.ep")
+    result.survey.save(path, sync_coop=False)
+    survey = Survey.load(path)
+    first, second = (t["page"]["group"] for t in timers)
+    assert survey.question_groups[first] == (0, 0)
+    assert survey.question_groups[second] == (1, 2)
+    for answer, name in (("Oui", "feedback"), ("Non", "other")):
+        page = survey.next_group(first, {"consent.answer": answer})
+        assert (page["group_name"], page["question_names"]) == (second, [name])
+
+
+@pytest.mark.parametrize(
+    "case", ["optional", "in_page", "overlap", "script", "checkbox", "uncovered"]
+)
+def test_uncertain_followup_visits_withhold_timer(case):
+    data = timed_choice_source()
+    definitions = {
+        e["PrimaryAttribute"]: e["Payload"]
+        for e in data["SurveyElements"]
+        if e["Element"] == "SQ"
+    }
+    if case == "optional":
+        definitions["QID1"].pop("Validation")
+    elif case == "in_page":
+        definitions["QID2"]["DisplayLogic"]["inPage"] = True
+    elif case == "overlap":
+        definitions["QID4"]["DisplayLogic"] = deepcopy(
+            definitions["QID2"]["DisplayLogic"]
+        )
+    elif case == "script":
+        definitions["QID2"]["QuestionJS"] = "this.hideNextButton();"
+    elif case == "checkbox":
+        definitions["QID1"]["Selector"] = "MAVR"
+    else:
+        definitions["QID1"]["Choices"]["8"] = {"Display": "Other"}
+        definitions["QID1"]["ChoiceOrder"].append("8")
+    report = import_qsf(data)
+    assert all("reason" in t for t in report.page_timers)
+
+
+def test_untimed_decision_can_lead_to_a_timed_followup():
+    data = timed_choice_source()
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(1)
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert report.survey.question_groups[timer["page"]["group"]] == (1, 2)
