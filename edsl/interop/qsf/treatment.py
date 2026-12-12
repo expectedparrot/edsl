@@ -334,7 +334,7 @@ def field_values_for_logic(logic, field, domain, *, other_tests_match):
     return unknown if values is None else values
 
 
-def field_predicate(test, fields, guaranteed_domains):
+def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
     field, value, op = (
         test.get("LeftOperand"),
         test.get("RightOperand"),
@@ -361,7 +361,15 @@ def field_predicate(test, fields, guaranteed_domains):
     if not isinstance(value, str):
         return None
     # Match a declared arm label without assuming unspecified Qualtrics coercion.
-    if value not in domain or any(
+    if field in recipient_fields:
+        if (
+            not value
+            or value.strip() != value
+            or any(c in value for c in "{}")
+            or not any(c.isalpha() for c in value)
+        ):
+            return None
+    elif value not in domain or any(
         x.casefold() == value.casefold() and x != value for x in domain
     ):
         return None
