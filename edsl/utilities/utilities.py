@@ -51,11 +51,16 @@ def time_all_functions(module_or_class):
 
 def _hash_view(data):
     """Build the existing abbreviated hash representation without modifying its input."""
-    return {
-        key: value[:1000] if key == "base64_string" and isinstance(value, str)
-        else _hash_view(value) if isinstance(value, dict) else value
-        for key, value in data.items()
-    }
+    if not isinstance(data, dict):
+        return data
+    view = {}
+    for key, value in data.items():
+        if key == "base64_string" and isinstance(value, str):
+            value = value[:1000]
+        elif isinstance(value, dict):
+            value = _hash_view(value)
+        view[key] = value
+    return view
 
 
 def _hash_json_default(value):
