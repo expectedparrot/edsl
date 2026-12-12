@@ -194,10 +194,10 @@ class OrderLayout:
             return False
         return self.positions[parent] < self.positions[child]
 
-    def same_questions_between(self, source, target):
+    def same_questions_between(self, source, target, *, block_exit=False, block_entry=False):
         """Whether a jump from source to target passes over the same questions,
         in the same direction, in every permitted order."""
-        if self._shuffled(source) or self._shuffled(target):
+        if (self._shuffled(source) and not block_exit) or (self._shuffled(target) and not block_entry):
             return False
         for policy in self.orders:
             start, end = self._place(policy, source), self._place(policy, target)
@@ -247,11 +247,17 @@ def validate_order_rules(plan, sequence, rule_collection, names):
     from .base import EndOfSurvey
 
     layout = OrderLayout(plan, sequence)
+    shuffled = [b["questions"] for b in plan["blocks"] if b["method"] == "permute"]
     for rule in rule_collection.non_default_rules:
         question = names[rule.current_q]
+        exit_members = next((members for members in shuffled if members[-1] == question), ())
+        if rule.block_exit and (not exit_members or rule.before_rule):
+            raise SurveyError(f"Block exit rule on {question!r} must follow a shuffled block.")
+        if rule.before_rule and rule.current_q in rule.named_questions_by_index:
+            raise SurveyError(f"A before-rule on {question!r} reads its own answer before delivery.")
         for index in rule.named_questions_by_index:
             read = names[index]
-            if read == question or layout.always_before(read, question):
+            if read == question or (rule.block_exit and read in exit_members) or layout.always_before(read, question):
                 continue
             if skips_only_itself(rule):
                 raise SurveyError(
@@ -270,7 +276,10 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         ):
             continue
         target = names[rule.next_q]
-        if not layout.same_questions_between(question, target):
+        if any(target in members[1:] for members in shuffled):
+            raise SurveyError(f"{question!r} jumps to {target!r}, which jumps into the middle of a shuffled block.")
+        entry = any(target == members[0] and question not in members for members in shuffled)
+        if not layout.same_questions_between(question, target, block_exit=rule.block_exit, block_entry=entry):
             raise SurveyError(
                 f"{question!r} jumps to {target!r}, but the questions between "
                 "them differ across permitted orders."
