@@ -29,3 +29,10 @@ def test_filesystem_method_refused_on_replay():
 
 def test_legitimate_transform_still_runs():
     _formatter("select", {}).render(Results.example())
+
+
+def test_example_does_not_replace_results_formatter():
+    from edsl.macros.macro_run_output import MacroRunOutput
+
+    MacroRunOutput.example()
+    assert type(_formatter("select", {})) is OutputFormatter

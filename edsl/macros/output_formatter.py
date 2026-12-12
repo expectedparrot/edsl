@@ -265,7 +265,8 @@ class ObjectFormatter(ABC):
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
-        target = getattr(cls, "target", None)
+        # Inheriting a target must not replace its deserializer.
+        target = vars(cls).get("target")
         if target is not None:
             # Last definition wins if duplicates occur
             ObjectFormatter._subclass_registry[target] = cls  # type: ignore[assignment]
