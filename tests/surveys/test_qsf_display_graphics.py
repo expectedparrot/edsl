@@ -41,3 +41,16 @@ def test_missing_or_wrong_version_keeps_question_in_review():
     report = import_qsf(data, graphics={("IM_abc", "1"): None})
     assert report.questions[-1]["edsl_names"] == []
     assert report.scenario_list is None
+
+
+def test_unconfigured_graphic_only_slot_keeps_its_position():
+    data = graphic_source("WOTXB")
+    q = data["SurveyElements"][0]["Payload"]
+    del q["Graphics"], q["GraphicsDescription"], q["GraphicVersion"]
+    q["QuestionText"] = "Click to write the question text"
+    report = import_qsf(data)
+    assert report.survey.question_names == ["consent", "feedback"]
+    assert report.survey["feedback"].question_text == "\u00a0"
+    assert report.scenario_list is None
+    q["QuestionText"] = '<img src="https://example.org/map.png">'
+    assert import_qsf(data).questions[-1]["edsl_names"] == []

@@ -25,6 +25,14 @@ def graphic_message(raw, name, graphics, fields, used, css):
     ):
         raise ValueError("Graphic layout, file or visibility settings require review")
     graphic = raw.get("Graphics")
+    # An unconfigured graphic-only element still occupies a survey position.
+    # Qualtrics stores editor text even when the respondent text box is disabled.
+    if (
+        raw["SubSelector"] == "WOTXB"
+        and not any(raw.get(k) for k in ("Graphics", "GraphicsDescription", "FilesDescription"))
+        and (raw.get("QuestionText") or "").strip() in ("", "&nbsp;", "Click to write the question text")
+    ):
+        return SurveyMessage(question_name=name, question_text="\u00a0")
     if not isinstance(graphic, str) or not re.fullmatch(r"IM_[A-Za-z0-9]+", graphic):
         raise ValueError("A graphic display needs its source library image ID")
     key = (graphic, str(raw.get("GraphicVersion", "")))
