@@ -191,6 +191,7 @@ def import_qsf_command(
         archive = report.archived_questions
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
+            "timer_templates": archive.timer_templates,
             "timed_blocks": {
                 block_id: {
                     "survey": block.survey.to_dict(),

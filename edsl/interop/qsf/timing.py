@@ -1,6 +1,7 @@
 """Bind a Qualtrics Timing item to the Humanize page that will actually be served."""
 
 from collections import Counter
+from copy import deepcopy
 import re
 
 from ...coop.coop_humanize_schema import (
@@ -212,6 +213,46 @@ def controls(raw, element):
     return timer
 
 
+def deleted_timer_template(raw, element):
+    """Translate a discarded timer without inventing its former page or eligibility."""
+    if element.raw.keys() - {"Type", "QuestionID", "SkipLogic"} or any(
+        raw.get(k)
+        for k in (
+            "DisplayLogic",
+            "ChoiceDisplayLogic",
+            "DynamicChoices",
+            "DynamicChoicesData",
+            "ChoiceDataExportTags",
+            "DefaultChoices",
+            "GradingData",
+        )
+    ):
+        raise ValueError("Deleted timer has additional placement or question behavior")
+    choices = raw.get("Choices")
+    if isinstance(choices, dict) and any(
+        not isinstance(choice, dict) or set(choice) != {"Display"}
+        for choice in choices.values()
+    ):
+        raise ValueError("Deleted timer has custom metric settings")
+    order = raw.get("ChoiceOrder")
+    if order is not None and (
+        not isinstance(order, list)
+        or not isinstance(choices, dict)
+        or sorted(map(str, order)) != sorted(choices)
+    ):
+        raise ValueError("Deleted timer has an unresolved metric order")
+    return controls(raw, element)
+
+
+def bind_timer_to_group(template, group):
+    """Build a Humanize page timer for an explicitly chosen native question group."""
+    if not isinstance(group, str) or not group.strip():
+        raise ValueError("Choose a named survey group for the timer")
+    if "page" in template:
+        raise ValueError("The timer already has a page")
+    return deepcopy(template) | {"page": {"group": group}}
+
+
 def check_page_visibility(timer, members, rows, raw_questions):
     """A group timer runs on every visit, so its visibility must match the page."""
     guard = timer.get("DisplayLogic") or None
@@ -326,8 +367,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options):
                         raise ValueError(
                             "Timing field collides with an existing survey item"
                         )
-                    timer["page"] = {"group": groups[names]}
-                    record["timer"] = timer
+                    record["timer"] = bind_timer_to_group(timer, groups[names])
                 except (ValueError, TypeError) as exc:
                     record["reason"] = str(exc)
     if not records:

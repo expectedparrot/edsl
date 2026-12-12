@@ -2,4 +2,6 @@
 
 from .importer import QSFDiagnostic, QSFImportResult, QSFImportWarning, import_qsf
 
+from .timing import bind_timer_to_group
+
 __all__ = ["import_qsf", "QSFDiagnostic", "QSFImportResult", "QSFImportWarning"]

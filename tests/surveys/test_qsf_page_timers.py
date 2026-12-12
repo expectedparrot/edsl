@@ -657,3 +657,102 @@ def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
         changed = deepcopy(data)
         changed["SurveyElements"][-1]["Payload"][key] = value
         assert import_qsf(changed).humanize_schema is None
+
+
+def test_discarded_timer_round_trips_and_binds_only_to_chosen_group(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+    from edsl.interop.qsf import bind_timer_to_group
+
+    data, block, raw = archived_source()
+    block["Type"] = "Trash"
+    block["BlockElements"][-1]["SkipLogic"] = [
+        {
+            "Condition": "LessThan",
+            "Value": "4.5",
+            "QuestionID": "QID3",
+            "ChoiceLocator": "q://QID3/ChoiceNumericEntryValue/3",
+            "SkipToDestination": "ENDOFSURVEY",
+        }
+    ]
+    path, output = tmp_path / "source.qsf", tmp_path / "live.ep"
+    path.write_text(json.dumps(data))
+    receipt = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(path),
+            "-o",
+            str(output),
+            "--include-archived-questions",
+        ],
+    )
+    assert receipt.exit_code == 0, receipt.output
+    doc = json.loads((tmp_path / "live.ep.qsf-report.json").read_text())
+    archived = doc["archived_questions"]
+    assert doc["page_timers"] == [] and doc["humanize_schema"] == {"questions": {}}
+    assert not archived["timed_blocks"] and archived["humanize_schema"] == {
+        "questions": {}
+    }
+    ((qid, template),) = archived["timer_templates"].items()
+    assert qid == "QID3" and "page" not in template
+    assert template["min_seconds"] == 2 and template["auto_advance_seconds"] == 10.5
+    assert (
+        template["show_timer"] is True
+        and template["end_if_submit_before_seconds"] == 4.5
+    )
+    assert template["source"] == {
+        "qid": qid,
+        "export_tag": "ReadTime",
+        "choice_ids": {"page_submit": "3", "click_count": "4"},
+    }
+    assert template["metrics"] == ["page_submit", "click_count"]
+    active = bind_timer_to_group(template, "chosen")
+    assert active["page"] == {"group": "chosen"} and "page" not in template
+    active["source"]["choice_ids"].clear()
+    assert template["source"]["choice_ids"]
+    with pytest.raises(ValueError):
+        bind_timer_to_group(template, "")
+    with pytest.raises(ValueError):
+        bind_timer_to_group(active, "different")
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "active",
+        "unused",
+        "unplaced",
+        "shared",
+        "conditional",
+        "script",
+        "custom_skip",
+        "unknown_choice",
+    ],
+)
+def test_deleted_timer_templates_require_unambiguous_discarded_controls(kind):
+    data, block, raw = archived_source()
+    block["Type"] = "Trash"
+    element = block["BlockElements"][-1]
+    if kind == "active":
+        data["SurveyElements"][3]["Payload"]["Flow"].append(
+            {"Type": "Block", "ID": "BL_1"}
+        )
+    elif kind == "unused":
+        block["Type"] = "Standard"
+    elif kind == "unplaced":
+        block["BlockElements"].pop()
+    elif kind == "shared":
+        data["SurveyElements"][2]["Payload"][-1]["BlockElements"].append(dict(element))
+    elif kind == "conditional":
+        raw["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif kind == "script":
+        raw["QuestionJS"] = "customTimer()"
+    elif kind == "custom_skip":
+        element["SkipLogic"] = [{"Condition": "Other"}]
+    else:
+        raw["Choices"]["4"]["DisplayLogic"] = {"custom": True}
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.archived_questions.timer_templates
