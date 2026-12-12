@@ -22,7 +22,7 @@ from edsl.sharedstate import (
 )
 
 
-def counter_job():
+def counter_scope():
     machine = Machine(
         name="Counter",
         constants={},
@@ -36,7 +36,11 @@ def counter_job():
         complete_when=field("count") >= 2,
     )
     states = SharedStateMap(SharedState(counter=machine), state_id=str(uuid4()))
-    counter = states.by("room").counter
+    return states.by("room").counter
+
+
+def counter_job():
+    counter = counter_scope()
     question = QuestionFreeText(
         question_name="answer", question_text="Count: {{ shared_state.counter.count }}"
     )
@@ -47,6 +51,34 @@ def counter_job():
     )
     job.run_config.parameters.interview_schedule = "serial"
     return job
+
+
+@pytest.mark.parametrize("step", ["write", "read"])
+def test_block_order_respects_shared_state_prerequisites(step):
+    from edsl.surveys.exceptions import SurveyError
+
+    counter = counter_scope()
+    a, b, c = [QuestionFreeText(question_name=q, question_text=q) for q in "abc"]
+    # A write after a, or a read anchored to a, makes b and c wait for a.
+    items = (
+        [a, counter.increment(), b, c] if step == "write" else [counter.read(), a, b, c]
+    )
+    survey = Survey(items)
+    blocks = {"A": ["a"], "B": ["b"], "C": ["c"]}
+    with pytest.raises(SurveyError, match="depends on 'a'"):
+        survey.randomize_block_order("blocks", blocks, allowed_orders=[list("ABC"), list("BCA")])
+    with pytest.raises(SurveyError, match="depends on 'a'"):
+        survey.randomize_question_order("pair", ["a", "b"])
+
+    survey.randomize_block_order("blocks", blocks, allowed_orders=[list("ACB")])
+    restored = Survey.from_dict(survey.to_dict())
+    results = restored.by(Model("test", canned_response="ok")).run(
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+    )
+    assert results[0]["randomization"]["exposure_order"] == list("acb")
+    assert results[0].answer == dict.fromkeys("abc", "ok")
 
 
 def test_runner_wire_preserves_schedule_and_steps():

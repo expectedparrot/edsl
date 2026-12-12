@@ -10,6 +10,7 @@ import shlex
 import click
 
 from edsl.cli_shared import (
+    cli_object_type,
     coop_content_identifier,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
@@ -28,7 +29,7 @@ def object_search_options(command):
     command = click.option("--page", default=1, type=int, help="Page number.")(command)
     command = click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")(command)
     command = click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")(command)
-    command = click.option("--type", "obj_type", default=None, help="Filter by object type.")(command)
+    command = click.option("--type", "obj_type", type=cli_object_type, metavar="TEXT", default=None, help="Filter by object type.")(command)
     command = click.option("--query", "-q", default=None, help="Search by description.")(command)
     return command
 
@@ -503,22 +504,26 @@ objects that have no package format, such as prompts. Other regular files
                 )
 
             before = obj.git.commit
-            git_info = obj.git.pull(remote=gitpkg.REMOTE_NAME) if has_origin else None
-            coop_info = None
-            info = None
-            if _object_has_coop_info(obj):
-                info = obj.git._coop_pull_if_remote_updated(
-                    message=f"Pull {source_path.name} from Expected Parrot"
-                )
-                coop_info = obj.git._read_coop_info()
-            changed = info is not None or obj.git.commit != before
+            binding = obj.git._read_coop_info() if _object_has_coop_info(obj) else None
+            git_info = info = None
+            if type(obj).__name__ == "FileTree" and binding:
+                info = obj.git.coop_pull()
+                changed = obj.git.commit != before
+            else:
+                git_info = obj.git.pull(remote=gitpkg.REMOTE_NAME) if has_origin else None
+                if _object_has_coop_info(obj):
+                    info = obj.git._coop_pull_if_remote_updated(
+                        message=f"Pull {source_path.name} from Expected Parrot"
+                    )
+                    binding = obj.git._read_coop_info()
+                changed = info is not None or obj.git.commit != before
             output(
                 {
                     "object_type": type(obj).__name__,
                     "source": str(source_path),
                     "path": str(obj.git.path) if getattr(obj.git, "path", None) else str(source_path),
                     "operation": "updated" if changed else "unchanged",
-                    "coop_info": coop_info,
+                    "coop_info": binding,
                     "commit": obj.git.commit,
                     "branch": obj.git.current_branch,
                     "git": git_info,

@@ -286,9 +286,16 @@ class SurveyNavigator:
         current_group: Optional[str] = None,
         answers: Optional[Dict[str, Any]] = None,
         include_instructions: bool = True,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Return the next renderable page when presenting a survey by group."""
         answer_dict = answers if answers is not None else {}
+        if order is not None or unselected:
+            return self._next_group_in_order(
+                current_group, answer_dict, include_instructions, order, unselected
+            )
 
         if not self.survey.questions:
             return {
@@ -485,10 +492,42 @@ class SurveyNavigator:
                 return self.next_question_group(item, answers)
         return None
 
+    def _next_group_in_order(
+        self, current_group, answers, include_instructions, order, unselected
+    ) -> Dict[str, Any]:
+        """``next_group`` in one respondent's order; see ``RespondentSequence``."""
+        from .ordered_route import RespondentSequence
+
+        sequence = RespondentSequence(self.survey, order, unselected)
+        end = {
+            "group_name": None,
+            "items": [EndOfSurvey],
+            "question_names": [],
+            "is_end": True,
+        }
+        if not self.survey.questions:
+            return end
+        if not self.survey.question_groups:
+            next_item = sequence.next_item(None, answers)
+            if next_item == EndOfSurvey:
+                return end
+            return {
+                "group_name": None,
+                "items": [next_item],
+                "question_names": (
+                    [next_item.question_name] if hasattr(next_item, "question_name") else []
+                ),
+                "is_end": False,
+            }
+        return sequence.next_page(current_group, answers, include_instructions)
+
     def next_question_with_instructions(
         self,
         current_item: Optional[Union[str, "QuestionBase", "Instruction"]] = None,
         answers: Optional[Dict[str, Any]] = None,
+        *,
+        order: Optional[List[str]] = None,
+        unselected: Optional[List[str]] = None,
     ) -> Union["QuestionBase", "Instruction", EndOfSurveyParent]:
         """
         Return the next question or instruction in a survey, including instructions in sequence.
@@ -524,6 +563,15 @@ class SurveyNavigator:
             >>> hasattr(next_item, 'question_name')  # Questions have question_name attribute
             True
         """
+        if order is not None or unselected:
+            from .ordered_route import RespondentSequence
+
+            if not self.survey._recombined_questions_and_instructions():
+                return EndOfSurvey
+            return RespondentSequence(self.survey, order, unselected).next_item(
+                current_item, answers
+            )
+
         # Get the combined and ordered list of questions and instructions
         combined_items = self.survey._recombined_questions_and_instructions()
 

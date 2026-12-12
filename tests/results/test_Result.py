@@ -161,3 +161,33 @@ def test_colliding_keys_keep_both_qualified_columns():
     assert "randomization.sample_size" in results.columns
     selected = results.select("scenario.sample_size", "randomization.sample_size")
     assert selected.to_list() == [(37, 1)]
+
+
+@pytest.mark.parametrize("authored", [{}, {"scenario_index": "007"}])
+def test_index_columns_do_not_change_the_shared_scenario(tmp_path, authored):
+    import json
+    from click.testing import CliRunner
+    from edsl import Model
+    from edsl.__main__ import app
+
+    shared = Scenario({"pier": "north", **authored})
+    survey = Survey([QuestionFreeText(question_name="comment", question_text="What did you see?")])
+    rows = [
+        Result(agent=Agent(), model=Model("test"), scenario=shared,
+               answer={"comment": "Clear"}, survey=survey, iteration=0,
+               indices={"agent": 0, "model": 0, "scenario": i})
+        for i in [1, 4]
+    ]
+    results = Results(survey=survey, data=rows)
+    original = shared.to_dict()
+    assert "scenario.scenario_index" in results.columns
+    assert results.select("scenario.scenario_index").to_list() == [1, 4]
+    assert [row.sub_dicts["scenario"]["scenario_index"] for row in rows] == [1, 4]
+    assert shared.to_dict() == original
+
+    path = tmp_path / "saved.ep"
+    results.git.save(path, sync_coop=False)
+    reopened = Results.git.load(path, sync_coop=False).to_dict()
+    exported = CliRunner().invoke(app, ["inspect", str(path), "--ref", "HEAD", "--save", "-"])
+    assert exported.exit_code == 0, exported.output
+    assert json.loads(exported.stdout) == reopened

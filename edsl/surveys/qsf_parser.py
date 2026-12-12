@@ -49,10 +49,10 @@ class Choice:
 
 @dataclass
 class Validation:
-    force_response: bool = False
+    force_response: Optional[bool] = False
     force_type: Optional[str] = None
     type: Optional[str] = None
-    raw: Dict[str, Any] = field(default_factory=dict)
+    raw: Dict[str, Any] | str = field(default_factory=dict)
 
 
 @dataclass
@@ -110,7 +110,21 @@ class SurveyOptions:
 @dataclass
 class FlowRandomizer:
     present: Optional[int] = None
-    evenly: bool = False
+    evenly: Optional[bool] = False
+
+    @classmethod
+    def from_qsf(cls, raw: Dict[str, Any]) -> "FlowRandomizer":
+        count = raw.get("SubSet", raw.get("Count"))
+        if isinstance(count, str) and count.strip().isdecimal():
+            count = int(count)
+        if type(count) is not int or count < 0:
+            count = None
+
+        flag = raw.get("EvenPresentation", False)
+        evenly = {"true": True, "1": True, "false": False, "0": False}.get(
+            str(flag).strip().lower()
+        )
+        return cls(present=count, evenly=evenly)
 
 
 @dataclass
@@ -319,12 +333,17 @@ class QSFParser:
         scale_norm: List[Choice] = []
 
         # MC choices or matrix column/row choices
+        # A single-answer Likert matrix uses Choices to name the response
+        # columns and RecodeValues to encode the selected Answers in them.
+        recodes = payload.get("RecodeValues") or {}
+        recodes_scale = (qtype, selector, subselector) == ("Matrix", "Likert", "SingleAnswer")
         if payload.get("Choices"):
             choices_norm = self._normalize_choice_dict(
                 payload.get("Choices") or {},
                 payload.get("ChoiceOrder"),
-                payload.get("RecodeValues") or {},
+                {} if recodes_scale else recodes,
                 payload.get("ChoiceDataExportTags") or {},
+                context=f"{qid} Choices",
             )
 
         # Matrix "Answers" / "AnswerOrder" (one axis of the matrix)
@@ -332,14 +351,15 @@ class QSFParser:
             answers_norm = self._normalize_choice_dict(
                 payload.get("Answers") or {},
                 payload.get("AnswerOrder"),
-                {},  # rarely recoded at this level
+                recodes if recodes_scale else {},
                 {},  # rarely export tags at this level
+                context=f"{qid} Answers",
             )
             # Decide convention: treat Answers as "scale" and Choices as "choices"
             # or vice versa. Here, we put Answers into scale.
             scale_norm = answers_norm
 
-        validation_norm = self._normalize_validation(payload.get("Validation") or {})
+        validation_norm = self._normalize_validation(payload.get("Validation") or {}, qid)
         randomization = payload.get("Randomization") or {}
 
         metadata = {
@@ -349,6 +369,12 @@ class QSFParser:
             "qsf_configuration": payload.get("Configuration"),
             "qsf_language": payload.get("Language"),
         }
+
+        if isinstance(payload.get("Validation"), str):
+            metadata["qsf_validation"] = payload["Validation"]
+        for axis in ("Choices", "Answers"):
+            if isinstance(payload.get(axis), list) and payload[axis]:
+                metadata["qsf_" + axis.lower()] = payload[axis]
 
         return Question(
             id=payload.get("QuestionID", qid),
@@ -371,6 +397,8 @@ class QSFParser:
         Map Qualtrics QuestionType/Selector/SubSelector into a small
         set of logical types.
         """
+        if qtype == "RO":
+            return "rank"
         if qtype == "TE":
             return "text"
         if qtype == "DB":
@@ -399,15 +427,26 @@ class QSFParser:
 
     @staticmethod
     def _normalize_choice_dict(
-        choices: Dict[str, Any],
+        choices: Dict[str, Any] | List[Dict[str, Any]],
         order: Optional[List[Any]],
-        recode_values: Dict[str, Any],
-        export_tags: Dict[str, Any],
+        recode_values: Dict[str, Any] | List[Any],
+        export_tags: Dict[str, Any] | List[Any],
+        context: str = "QSF choices",
     ) -> List[Choice]:
         """
         Normalize Qualtrics Choices/Answers to a list of Choice objects.
         """
         result: List[Choice] = []
+
+        if isinstance(choices, list):
+            choices = {str(i): choice for i, choice in enumerate(choices)}
+            for cid in order or []:
+                if str(cid) not in choices:
+                    raise ValueError(f"{context}: source array has no choice at index {cid!r}")
+        if isinstance(recode_values, list):
+            recode_values = {str(i): value for i, value in enumerate(recode_values)}
+        if isinstance(export_tags, list):
+            export_tags = {str(i): value for i, value in enumerate(export_tags)}
 
         if order is None:
             # fall back to key order
@@ -435,7 +474,13 @@ class QSFParser:
         return result
 
     @staticmethod
-    def _normalize_validation(raw_validation: Dict[str, Any]) -> Optional[Validation]:
+    def _normalize_validation(raw_validation: Dict[str, Any] | str, qid: str = "QSF") -> Optional[Validation]:
+        if raw_validation == "None":
+            return None
+        if isinstance(raw_validation, str):
+            return Validation(force_response=None, type=raw_validation, raw=raw_validation)
+        if not isinstance(raw_validation, dict):
+            raise ValueError(f"{qid}: unrecognized Validation value {raw_validation!r}")
         settings = raw_validation.get("Settings")
         if not settings:
             return None
@@ -498,6 +543,8 @@ class QSFParser:
         result: List[BlockElement] = []
 
         for be in block_elements:
+            if be is None:
+                continue
             etype = be.get("Type")
 
             if etype == "Question":
@@ -563,7 +610,7 @@ class QSFParser:
         # Root node: contains a Flow list
         if node_type == "Root":
             children = [
-                self._normalize_flow_node(ch) for ch in node_raw.get("Flow", [])
+                self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])
             ]
             return FlowNode(
                 id=flow_id,
@@ -604,7 +651,7 @@ class QSFParser:
         # Branch logic node
         if node_type == "Branch":
             children = [
-                self._normalize_flow_node(ch) for ch in node_raw.get("Flow", [])
+                self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])
             ]
             return FlowNode(
                 id=flow_id,
@@ -615,18 +662,15 @@ class QSFParser:
             )
 
         # Randomizer node
-        if node_type == "Randomizer":
+        if node_type in ("Randomizer", "BlockRandomizer"):
             children = [
-                self._normalize_flow_node(ch) for ch in node_raw.get("Flow", [])
+                self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])
             ]
-            rand = FlowRandomizer(
-                present=node_raw.get("Count"),
-                evenly=node_raw.get("EvenPresentation", False),
-            )
             return FlowNode(
                 id=flow_id,
                 type="randomizer",
-                randomizer=rand,
+                block_id=node_raw.get("ID"),
+                randomizer=FlowRandomizer.from_qsf(node_raw),
                 children=children,
                 raw=node_raw,
             )
@@ -640,7 +684,7 @@ class QSFParser:
             )
 
         # Group, Authenticator, Loop & Merge, etc.
-        children = [self._normalize_flow_node(ch) for ch in node_raw.get("Flow", [])]
+        children = [self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])]
         return FlowNode(
             id=flow_id,
             type=(node_type or "unknown").lower(),

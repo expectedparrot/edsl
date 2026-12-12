@@ -8,7 +8,6 @@ Handles:
 """
 
 import logging
-import hashlib
 import uuid
 import time
 from datetime import datetime
@@ -53,7 +52,18 @@ from .models import (
 # EDSL imports - relative since this module lives inside edsl package
 from ..language_models import LanguageModel
 from ..surveys import Survey
-from ..surveys.base import EndOfSurvey
+from ..surveys.dag.execution import execution_dependencies
+from ..surveys.option_draw import (
+    draw_deferred_options,
+    draw_option_permutations,
+    draw_row_seeds,
+    draw_scale_directions,
+    present_scale,
+    replay_option_draw,
+    replay_row_draw,
+)
+from ..surveys.ordered_route import OrderedRoute
+from ..surveys.question_plan import draw_question_plan
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -643,18 +653,33 @@ class JobService:
         # Extract components from the EDSL Job
         t0 = time.time()
         survey = job.survey if hasattr(job, "survey") else job._survey
+        option_sample_sizes = {
+            q.question_name: q.option_sample_size
+            for q in survey.questions
+            if getattr(q, "option_sample_size", None) is not None
+        }
+        for name in option_sample_sizes:
+            if survey.options_to_pin.get(name):
+                from ..surveys.exceptions import SurveyError
+
+                raise SurveyError(
+                    f"{name!r}: option sampling cannot be combined with pinned choices."
+                )
         if survey.question_sampling is not None:
             survey._validate_question_sampling(survey.question_sampling)
         if survey.question_order["blocks"]:
-            survey._validate_question_order(survey.question_order)
-        if getattr(survey, "question_order", {}).get("blocks"):
             survey._validate_question_order(survey.question_order)
         scenarios = list(job.scenarios)
         agents = list(job.agents)
         models = list(job.models)
 
         # Get the DAG from the survey
-        dag = self._extract_dag(survey)
+        # Shuffled surveys ask questions one at a time in each respondent's
+        # order (edges added per interview below), so rule edges in written
+        # order would contradict it.
+        dag = execution_dependencies(
+            survey, written_order=not survey.question_order["blocks"]
+        )
 
         # Get questions from survey
         questions = self._extract_questions(survey)
@@ -770,6 +795,7 @@ class JobService:
 
         # Get questions to randomize (if any)
         questions_to_randomize = getattr(survey, "questions_to_randomize", []) or []
+        full_shuffles = [name for name in questions_to_randomize if name not in option_sample_sizes]
         scale_policy = getattr(survey, "scale_direction_randomization", None)
         scale_question_names = (scale_policy or {}).get("questions", [])
         scale_assignments = {}
@@ -782,10 +808,22 @@ class JobService:
         all_task_definitions = []  # Collect for job_data cache
         all_direct_task_info = []  # Collect all direct-answer task info
         total_tasks_created = 0
-        question_sampling_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ] = {}
-        order_seeds_by_unit: dict[tuple[int, int, int], int] = {}
+        # One question plan per respondent/scenario/iteration, shared by every
+        # model: draw_question_plan, the same function Humanize draws with.
+        plans_by_unit: dict[tuple[int, int, int], dict] = {}
+        order_plan = survey.question_order
+        members_of = {
+            block["name"]: block["questions"] for block in order_plan["blocks"]
+        }
+        # For each block order, which of its blocks holds each question.
+        block_by_question = {
+            policy["name"]: {
+                question: block
+                for block in policy["blocks"]
+                for question in members_of[block]
+            }
+            for policy in order_plan.get("block_order", [])
+        }
 
         for agent_index, scenario_index, model_index in assignment_plan.iter_indices():
             scenario_id = scenario_ids[scenario_index]
@@ -806,14 +844,13 @@ class JobService:
                 interview_id = generate_id()
                 interview_ids.append(interview_id)
 
-                sampled_questions, unselected_questions, question_sampling_seed = (
-                    self._realize_question_sample(
-                        survey,
-                        questions,
-                        question_sampling_by_unit,
-                        (agent_index, scenario_index, iteration),
-                    )
-                )
+                unit = (agent_index, scenario_index, iteration)
+                if unit not in plans_by_unit:
+                    plans_by_unit[unit] = draw_question_plan(survey)
+                question_plan = plans_by_unit[unit]
+                sampled_questions = list(question_plan["sampled"])
+                unselected_questions = list(question_plan["unselected"])
+                question_sampling_seed = question_plan["sampling_seed"]
                 unselected_set = set(unselected_questions)
                 interview_questions = [
                     question
@@ -822,24 +859,26 @@ class JobService:
                 ]
 
                 # Generate randomized question options for this interview
-                question_option_permutations = self._generate_question_permutations(
+                option_permutation_draws = draw_option_permutations(
                     interview_questions,
-                    questions_to_randomize,
+                    full_shuffles,
                     getattr(survey, "options_to_pin", None),
                 )
+                question_option_permutations = {
+                    name: order for name, (_, order) in option_permutation_draws.items()
+                }
+                question_option_permutation_seeds = {
+                    name: seed for name, (seed, _) in option_permutation_draws.items()
+                }
                 scale_directions = {}
                 scale_direction_seeds = {}
                 assignment_key = (agent_index, scenario_index, iteration)
                 if scale_question_names:
                     if assignment_key not in scale_assignments:
                         scale_assignment_ids[assignment_key] = generate_id()
-                        scale_assignments[assignment_key] = {
-                            name: (
-                                seed := random.getrandbits(64),
-                                random.Random(seed).choice(("forward", "reverse")),
-                            )
-                            for name in scale_question_names
-                        }
+                        scale_assignments[assignment_key] = draw_scale_directions(
+                            scale_question_names
+                        )
                     questions_by_name = {
                         self._get_question_name(question): question
                         for question in questions
@@ -847,46 +886,33 @@ class JobService:
                     for name, (seed, direction) in scale_assignments[
                         assignment_key
                     ].items():
-                        options = list(questions_by_name[name].question_options)
                         scale_directions[name] = direction
                         scale_direction_seeds[name] = seed
-                        question_option_permutations[name] = (
-                            options
-                            if direction == "forward"
-                            else list(reversed(options))
+                        question_option_permutations[name] = present_scale(
+                            questions_by_name[name].question_options, direction
                         )
-                question_item_randomization_seeds = {
-                    self._get_question_name(question): random.getrandbits(64)
-                    for question in interview_questions
-                    if self._to_dict(question).get("randomize_items")
-                }
+                question_item_randomization_seeds = draw_row_seeds(interview_questions)
                 # Whole-list templates cannot be permuted until their inputs exist.
                 # Persist the draw now so rendering/retries/validation use one order.
-                question_option_randomizations = {
-                    q_name: {
-                        "seed": random.getrandbits(64),
-                        "pin_options": list(survey.options_to_pin.get(q_name, [])),
-                    }
-                    for question in interview_questions
-                    if (
-                        q_name := self._get_question_name(question)
-                    ) in questions_to_randomize
-                    and isinstance(
-                        self._to_dict(question).get("question_options"), (str, dict)
-                    )
-                }
-
-                question_order, question_order_seeds = self._realize_question_order(
-                    survey,
-                    questions,
-                    order_seeds_by_unit,
-                    (agent_index, scenario_index, iteration),
+                question_option_randomizations = draw_deferred_options(
+                    interview_questions,
+                    full_shuffles,
+                    option_sample_sizes,
+                    survey.options_to_pin,
                 )
+
+                # A survey that orders nothing keeps its written order, recorded as
+                # no planned order.
+                if survey.question_order["blocks"]:
+                    question_order = list(question_plan["order"])
+                else:
+                    question_order = []
+                question_order_seeds = dict(question_plan["question_order_seeds"])
+                question_order_root_seed = question_plan["question_order_root_seed"]
                 interview_dag = {name: set(parents) for name, parents in dag.items()}
                 if question_order:
                     for before, after in zip(question_order, question_order[1:]):
                         interview_dag.setdefault(after, set()).add(before)
-
 
                 # Create tasks for this interview
                 # Pass agent and scenario objects for direct answer detection
@@ -940,6 +966,7 @@ class JobService:
                     task_ids=task_ids,
                     iteration=iteration,
                     question_option_permutations=question_option_permutations,
+                    question_option_permutation_seeds=question_option_permutation_seeds,
                     question_item_randomization_seeds=question_item_randomization_seeds,
                     treatment_assignment=(
                         treatment_realization.to_dict()
@@ -958,8 +985,17 @@ class JobService:
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
                         if survey.question_sampling is not None else None
                     ),
+                    planned_block_order={
+                        order_name: list(
+                            dict.fromkeys(
+                                blocks[q] for q in question_order if q in blocks
+                            )
+                        )
+                        for order_name, blocks in block_by_question.items()
+                    },
                     question_order=question_order,
                     question_order_seeds=question_order_seeds,
+                    question_order_root_seed=question_order_root_seed,
                     question_order_blocks={block["name"]: list(block["questions"]) for block in survey.question_order["blocks"]},
                     randomization_assignment_id=(
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
@@ -1309,6 +1345,7 @@ class JobService:
         cached_scenario_data: dict | None = None,
         cached_agent_data: dict | None = None,
         cached_task_def: Any = None,
+        cached_interview_def: Any = None,
     ) -> tuple[bool, str | None]:
         """
         Check if a task should be skipped based on survey rules and current answers.
@@ -1326,6 +1363,8 @@ class JobService:
         - cached_scenario_data: Scenario dict for this task
         - cached_agent_data: Agent dict for this task
         - cached_task_def: TaskDefinition for this task
+        - cached_interview_def: InterviewDefinition for this task's interview
+          (read only when the survey shuffles or samples questions)
         """
         # Track fallback operations (when cache not used)
         fallback_ops = {
@@ -1335,6 +1374,7 @@ class JobService:
             "answers": 0,
             "scenario": 0,
             "agent": 0,
+            "interview_def": 0,
         }
 
         # Use cached task_def or fetch
@@ -1486,64 +1526,36 @@ class JobService:
         if debug:
             print(f"  [skip] Combined answers: {len(combined_answers)} keys")
 
-        # Simulate the survey's navigation from the start to see whether
-        # `question_index` is reached at all. We need a full walk (not a single
-        # 1-step lookahead) because before-rules and after-rules can chain: a
-        # before-rule on question A can jump to D, skipping B and C in between.
-        # Mirrors SurveyNavigator's traversal but only asks "do we visit Q?".
+        # Walk the rules from the start, in this respondent's own order, to see
+        # whether the question is reached at all. A full walk is needed because
+        # rules chain: a before-rule on A can jump to D, passing over B and C.
+        # The order is the interview's planned order when blocks or questions are
+        # shuffled, and written order otherwise; questions left out by sampling
+        # are never on the route.
         #
-        # PERFORMANCE NOTE — O(Q^2) per interview when skip rules exist.
-        # Each task at index Q triggers a walk of up to Q steps. Across the Q
-        # tasks of one interview, total work is ~Q^2 / 2 walk steps. For surveys
-        # WITHOUT user-defined skip rules this code is gated out at render.py
-        # (`_has_skip_rules`) and at service.py:649 (`if not has_skip_rules`),
-        # so the cost is zero. With skip rules:
-        #   - small/medium surveys (<100 Q): negligible (<10 ms per batch)
-        #   - large surveys (1000+ Q with rules): seconds per batch
-        # The walk is correct but un-cached. The intended optimization, when
-        # this becomes a bottleneck, is to compute the set of skipped indices
-        # ONCE per interview in render.py (before the task loop) and pass it
-        # via a new `cached_skipped_indices: frozenset[int]` kwarg, reducing
-        # the per-task check to O(1) and the per-batch cost to O(Q * I).
-        rc = survey.rule_collection
-        pos = 0
-        guard = len(survey.questions) + 1  # cycle guard
-        while guard > 0 and pos < question_index:
-            guard -= 1
-
-            # Does a before-rule at `pos` fire? If yes, follow the FIRST matching
-            # before-rule's next_q (its "jump target"); the questions in
-            # [pos, jump_target) are skipped.
-            jumped = False
-            for rule in rc.applicable_rules(pos, before_rule=True):
-                try:
-                    if rule.evaluate(combined_answers):
-                        pos = rule.next_q
-                        jumped = True
-                        break
-                except Exception:
-                    continue
-
-            if not jumped:
-                # No before-rule fired -> use after-rule navigation from pos
-                # (default rule sends pos -> pos+1).
-                try:
-                    nxt = rc.next_question(pos, combined_answers).next_q
-                except Exception:
-                    nxt = pos + 1
-                pos = nxt
-
-            if pos == EndOfSurvey:
-                return True, "EndOfSurvey reached during navigation"
-            if pos > question_index:
-                return True, f"Skip rule: navigation jumped past {question_index}"
-
-        # We arrived exactly at question_index. One last check: does Q itself
-        # have a before-rule that fires?
-        if pos == question_index and rc.skip_question_before_running(
-            question_index, combined_answers
+        # PERFORMANCE NOTE: O(Q^2) per interview when rules exist, since each
+        # task walks up to Q steps. Surveys without user-defined rules return
+        # early above, so the cost is zero for them. If this becomes a
+        # bottleneck, compute the reached questions once per interview in
+        # render.py and pass them in.
+        order, unselected = None, ()
+        if getattr(survey, "_question_order", {}).get("blocks") or getattr(
+            survey, "_question_sampling", None
         ):
-            return True, "Skip rule evaluated to true before running"
+            # Only a shuffled or sampled survey needs the interview's own order.
+            interview_def = cached_interview_def
+            if interview_def is None:
+                fallback_ops["interview_def"] = 1
+                interview_def = self._interviews.get_definition(job_id, interview_id)
+            order = getattr(interview_def, "question_order", None) or None
+            unselected = getattr(interview_def, "unselected_questions", None) or ()
+        # Lenient, as the runner has always been: a rule that can't be evaluated
+        # doesn't fire.
+        route = OrderedRoute(
+            survey, order=order, unselected=unselected, strict=False
+        )
+        if not route.reaches(task_def.question_name, combined_answers):
+            return True, "Skip rule: the respondent's route does not reach this question"
 
         if debug:
             print(f"  [skip] No skip condition met for {task_def.question_name}")
@@ -3166,6 +3178,7 @@ class JobService:
         # Build the answer dict (matches EDSL's answer_dict structure)
         # Include None for failed/skipped questions so all questions appear in results
         _t_dicts = _time.time()
+        answer_by_name = {a.question_name: a for a in answers}
         answer_dict = {a.question_name: a.answer for a in answers}
         for qname in question_names:
             if qname not in answer_dict:
@@ -3375,9 +3388,15 @@ class JobService:
                 q_data = questions_data.get(q_id)
                 if q_data:
                     q_name = q_data.get("question_name", q_id)
-                    q_options = self._resolve_interview_options(
-                        q_data, interview_def, answer_dict, scenario, strict=False
-                    )
+                    # A skipped question has no displayed sample to reconstruct.
+                    q_options = None
+                    if (
+                        option_randomizations.get(q_name, {}).get("sample_size") is None
+                        or q_name in answer_by_name
+                    ):
+                        q_options = self._resolve_interview_options(
+                            q_data, interview_def, answer_dict, scenario, strict=False
+                        )
                     question_to_attributes[q_name] = {
                         "question_text": q_data.get("question_text", ""),
                         "question_type": q_data.get("question_type", ""),
@@ -3438,7 +3457,6 @@ class JobService:
             for name in item_randomization_seeds
             if question_to_attributes.get(name, {}).get("question_items") is not None
         }
-        answer_by_name = {a.question_name: a for a in answers}
         completion_order = sorted(answers, key=lambda a: a.created_at)
         scale_randomized_questions = set(scale_directions)
         ordinary_option_randomized_questions = (
@@ -3482,7 +3500,11 @@ class JobService:
                 "agent_scenario_iteration" if scale_directions else None
             ),
             "option_seeds": {
-                name: draw["seed"] for name, draw in option_randomizations.items()
+                **(
+                    getattr(interview_def, "question_option_permutation_seeds", {})
+                    or {}
+                ),
+                **{name: draw["seed"] for name, draw in option_randomizations.items()},
             },
             "matrix_row_seeds": dict(item_randomization_seeds),
             "planned_question_order": list(
@@ -3490,6 +3512,9 @@ class JobService:
             ),
             "question_order_seeds": dict(
                 getattr(interview_def, "question_order_seeds", {}) or {}
+            ),
+            "question_order_root_seed": getattr(
+                interview_def, "question_order_root_seed", None
             ),
             "question_order_blocks": dict(
                 getattr(interview_def, "question_order_blocks", {}) or {}
@@ -3506,6 +3531,10 @@ class JobService:
                         (
                             name in scale_randomized_questions,
                             "randomized_scale_direction",
+                        ),
+                        (
+                            option_randomizations.get(name, {}).get("sample_size") is not None,
+                            "sampled_options",
                         ),
                         (name in matrix_row_orders, "randomized_matrix_row_order"),
                     )
@@ -3541,6 +3570,11 @@ class JobService:
                 for name in question_to_attributes
             },
         }
+        if interview_def.planned_block_order:
+            randomization["planned_block_order"] = {
+                name: list(blocks)
+                for name, blocks in interview_def.planned_block_order.items()
+            }
         treatment_assignment = getattr(interview_def, "treatment_assignment", None)
         if treatment_assignment is not None:
             randomization["treatment_assignment"] = {
@@ -3978,180 +4012,6 @@ class JobService:
     # Helper Methods
     # =========================================================================
 
-    def _realize_question_sample(
-        self,
-        survey: Any,
-        questions: list,
-        samples_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], list[str], int | None]:
-        """Draw an exact-size sample once per respondent/scenario/iteration unit."""
-        policy = getattr(survey, "question_sampling", None)
-        if policy is None:
-            return [], [], None
-        if assignment_unit not in samples_by_unit:
-            eligible = list(policy["eligible_questions"])
-            required = set(policy["required_questions"])
-            seed = random.getrandbits(64)
-            optional = [name for name in eligible if name not in required]
-            chosen = set(required)
-            chosen.update(
-                random.Random(seed).sample(
-                    optional, policy["sample_size"] - len(required)
-                )
-            )
-            sampled = [name for name in eligible if name in chosen]
-            unselected = [name for name in eligible if name not in chosen]
-            samples_by_unit[assignment_unit] = (seed, sampled, unselected)
-
-        seed, sampled, unselected = samples_by_unit[assignment_unit]
-        return list(sampled), list(unselected), seed
-    def _realize_question_order(
-        self, survey: Any, questions: list,
-        seeds_by_unit: dict[tuple[int, int, int], int],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], dict[str, int]]:
-        """Draw and persist one independent permutation per declared order block."""
-        blocks = (getattr(survey, "question_order", {}) or {}).get("blocks", [])
-        if not blocks:
-            return [], {}
-        names = [self._get_question_name(q) for q in questions]
-        seeds_by_unit.setdefault(assignment_unit, random.getrandbits(64))
-        seed = seeds_by_unit[assignment_unit]
-        order = list(names)
-        block_seeds = {}
-        for block in blocks:
-            block_seed = int.from_bytes(hashlib.sha256(f"question-order-v1:{seed}:{block['name']}".encode()).digest()[:8], "big")
-            block_seeds[block["name"]] = block_seed
-            available = [name for name in block["questions"] if name in order]
-            permutation = list(available)
-            random.Random(block_seed).shuffle(permutation)
-            positions = [order.index(name) for name in available]
-            for position, name in zip(positions, permutation):
-                order[position] = name
-        return order, block_seeds
-
-    def _extract_dag(self, survey: Any) -> dict[str, set[str]]:
-        """Extract the dependency DAG from an EDSL Survey.
-
-        The DAG includes dependencies from:
-        - Memory plan (prior questions referenced)
-        - Skip logic rules (questions that may be skipped based on prior answers)
-        - Piping (questions that reference prior answers in their text)
-        """
-        # survey.dag() is a method that returns a DAG combining memory, rules, and piping
-        # The DAG uses question indices as keys, which we need to convert to names
-        if hasattr(survey, "dag"):
-            # Call the method to get the DAG
-            raw_dag = survey.dag()  # Returns index-based DAG like {1: {0}, 2: {0}}
-
-            # Build index-to-name mapping
-            index_to_name = {}
-            for i, q in enumerate(survey.questions):
-                index_to_name[i] = q.question_name
-
-            # Convert index-based DAG to name-based DAG
-            dag = {}
-            for child_idx, parent_indices in raw_dag.items():
-                if child_idx in index_to_name:
-                    child_name = index_to_name[child_idx]
-                    parent_names = set()
-                    for parent_idx in parent_indices:
-                        if parent_idx in index_to_name:
-                            parent_names.add(index_to_name[parent_idx])
-                    if parent_names:
-                        dag[child_name] = parent_names
-
-            # Add implicit dependencies from skip/stop rules
-            # If question q0 has a rule that can affect q1 (stop, jump), then q1
-            # must wait for q0 to complete so skip logic can evaluate properly.
-            if (
-                hasattr(survey, "rule_collection")
-                and survey.rule_collection is not None
-            ):
-                non_default = getattr(survey.rule_collection, "non_default_rules", None)
-                if non_default:
-                    for rule in non_default:
-                        source_idx = rule.current_q
-                        if source_idx not in index_to_name:
-                            continue
-                        source_name = index_to_name[source_idx]
-                        # All questions after the source depend on it
-                        for target_idx in range(source_idx + 1, len(survey.questions)):
-                            target_name = index_to_name[target_idx]
-                            if target_name not in dag:
-                                dag[target_name] = set()
-                            dag[target_name].add(source_name)
-
-            # A shared-state write is part of its interview's question sequence.
-            # Later questions must not be rendered until preceding writes from that
-            # same interview have committed. This adds no dependencies between
-            # interviews, so respondents still run concurrently and observe
-            # whichever complete log prefix exists when each question becomes ready.
-            shared_steps = getattr(survey, "_state_writes", {})
-            if shared_steps:
-                preceding_writes = []
-                for question in survey.questions:
-                    question_name = question.question_name
-                    if preceding_writes:
-                        dag.setdefault(question_name, set()).update(preceding_writes)
-                    anchored = shared_steps.get(question_name, [])
-                    for step in anchored:
-                        for ref in getattr(step, "answer_refs", []):
-                            if ref.question_name != question_name:
-                                dag.setdefault(question_name, set()).add(
-                                    ref.question_name
-                                )
-                    if anchored:
-                        preceding_writes.append(question_name)
-
-            # Before-question operations and read scopes can reference earlier
-            # answers too, without a template mentioning those answers.
-            for mapping in (
-                getattr(survey, "_state_before_writes", {}),
-                getattr(survey, "_state_reads", {}),
-            ):
-                for question_name, steps in mapping.items():
-                    for step in steps:
-                        dag.setdefault(question_name, set()).update(
-                            ref.question_name
-                            for ref in step.answer_refs
-                            if ref.question_name != question_name
-                        )
-
-            # Explicit reads divide an interview into snapshot phases. Every
-            # question in a phase waits for its read anchor, and the next read
-            # waits for the preceding phase to finish. This makes snapshot
-            # identity follow Survey order rather than renderer timing.
-            read_steps = getattr(survey, "_state_reads", {})
-            read_indices = [
-                index
-                for index, question in enumerate(survey.questions)
-                if read_steps.get(question.question_name)
-            ]
-            for position, anchor_index in enumerate(read_indices):
-                anchor_name = index_to_name[anchor_index]
-                next_index = (
-                    read_indices[position + 1]
-                    if position + 1 < len(read_indices)
-                    else len(survey.questions)
-                )
-                for target_index in range(anchor_index + 1, next_index):
-                    dag.setdefault(index_to_name[target_index], set()).add(anchor_name)
-                if next_index < len(survey.questions):
-                    next_name = index_to_name[next_index]
-                    dag.setdefault(next_name, set()).update(
-                        index_to_name[index]
-                        for index in range(anchor_index, next_index)
-                    )
-
-            return dag
-
-        # Fallback: no dependencies
-        return {}
-
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""
         if hasattr(survey, "questions"):
@@ -4184,7 +4044,7 @@ class JobService:
 
     @staticmethod
     def _resolve_question_options(
-        options: Any, answer_dict: dict, scenario: Any
+        options: Any, answer_dict: dict, scenario: Any, *, require_base: bool = False
     ) -> Any:
         """Resolve template variables in question_options.
 
@@ -4208,7 +4068,9 @@ class JobService:
                     if option not in resolved:
                         resolved.append(option)
                 return resolved
-            # Couldn't resolve the "from" template
+            # A sample requires the full population, including its dynamic part.
+            if require_base:
+                return base
             return additional if additional else options
 
         # String template: "{{ q1.answer }}"
@@ -4290,54 +4152,6 @@ class JobService:
         # Fallback: store the repr
         return {"_repr": repr(obj), "_type": type(obj).__name__}
 
-    def _generate_question_permutations(
-        self,
-        questions: list,
-        questions_to_randomize: list[str],
-        options_to_pin: dict[str, list] | None = None,
-    ) -> dict[str, list]:
-        """
-        Generate randomized question option permutations.
-
-        For each question in questions_to_randomize that has question_options,
-        generates a random permutation of those options.
-
-        Args:
-            questions: List of question objects from the survey
-            questions_to_randomize: List of question names that should have
-                                    their options randomized
-            options_to_pin: Option values to retain at their original positions,
-                            keyed by question name.
-
-        Returns:
-            Dict mapping question_name -> permuted options list
-        """
-        import random
-
-        if not questions_to_randomize:
-            return {}
-
-        permutations = {}
-        for question in questions:
-            q_name = self._get_question_name(question)
-            if q_name not in questions_to_randomize:
-                continue
-
-            # Get question options
-            options = None
-            if hasattr(question, "question_options"):
-                options = question.question_options
-            elif isinstance(question, dict) and "question_options" in question:
-                options = question["question_options"]
-
-            if options and isinstance(options, list) and len(options) > 1:
-                # Generate a random permutation
-                permutations[q_name] = self._shuffle_pinned(
-                    options, (options_to_pin or {}).get(q_name, []), random
-                )
-
-        return permutations
-
     @staticmethod
     def _resolve_interview_options(
         question_data: dict,
@@ -4356,28 +4170,20 @@ class JobService:
         permutations = (
             interview_def.question_option_permutations if interview_def else {}
         )
-        options = JobService._resolve_question_options(
-            permutations.get(name, question_data.get("question_options")),
-            answer_dict,
-            scenario,
-        )
         draw = (
             interview_def.question_option_randomizations.get(name)
             if interview_def
             else None
         )
+        options = JobService._resolve_question_options(
+            permutations.get(name, question_data.get("question_options")),
+            answer_dict,
+            scenario,
+            require_base=draw is not None and draw.get("sample_size") is not None,
+        )
         if draw is None:
             return options
-        if not isinstance(options, list):
-            if strict:
-                raise ValueError(
-                    f"Randomized options for question {name!r} must resolve to a list; "
-                    f"got {type(options).__name__}."
-                )
-            return options
-        return JobService._shuffle_pinned(
-            options, draw["pin_options"], random.Random(draw["seed"])
-        )
+        return replay_option_draw(name, options, draw, strict=strict)
 
     @staticmethod
     def _resolve_question_items(
@@ -4394,24 +4200,9 @@ class JobService:
             return items
         if not question_data.get("randomize_items") or randomization_seed is None:
             return items
-        return JobService._shuffle_pinned(
-            items,
-            question_data.get("items_to_pin") or [],
-            random.Random(randomization_seed),
+        return replay_row_draw(
+            items, question_data.get("items_to_pin") or [], randomization_seed
         )
-
-    @staticmethod
-    def _shuffle_pinned(items: list, pinned_values: list, rng) -> list:
-        pinned = {i: value for i, value in enumerate(items) if value in pinned_values}
-        movable = rng.sample(
-            [value for value in items if value not in pinned_values],
-            len(items) - len(pinned),
-        )
-        result = [None] * len(items)
-        for index, value in pinned.items():
-            result[index] = value
-        movable_iter = iter(movable)
-        return [next(movable_iter) if value is None else value for value in result]
 
     # =========================================================================
     # FileStore Blob Handling

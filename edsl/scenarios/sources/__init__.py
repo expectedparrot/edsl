@@ -24,7 +24,6 @@ from .wikipedia_source import WikipediaSource
 from .stata_source import StataSource
 from .parquet_source import ParquetSource
 from .huggingface_source import HuggingFaceSource
-from .pdf_sources import PDFSource, PDFImageSource
 
 __all__ = [
     # Base
@@ -48,6 +47,4 @@ __all__ = [
     "StataSource",
     "ParquetSource",
     "HuggingFaceSource",
-    "PDFSource",
-    "PDFImageSource",
 ]

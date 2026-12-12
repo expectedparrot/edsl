@@ -6,6 +6,8 @@ tags: [edsl, harness, routing]
 
 # EDSL harness guide
 
+If a documented command is missing, run `ep info` in the same environment and check the installation paths and source revision. Use the group's `--help` to see the available commands.
+
 Use this skill when the task involves EDSL APIs, EDSL CLI commands, or an
 Expected Parrot research package.
 
@@ -15,6 +17,11 @@ For study design, instrument review, or analysis of existing responses, start wi
 `ep search "<decision or method>"`. Search before previewing rows if the method
 requires blind judgments. For a routine count, export, or question rename,
 go directly to the relevant CLI or skill.
+For counts of human respondents who logged a particular browser event, use
+`ep results event-summary --help` with the saved Results and full event downloads.
+For a custom report joining saved Results to other Results, CSVs, or JSON Lines event
+logs, use `ep results sql --help`. It can run a saved query and write the full
+report from the original files.
 
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
@@ -69,6 +76,8 @@ catalog for the active `ep` environment. The CLI returns the skills bundled
 with that installed EDSL version. If a relevant skill is missing, check the
 installed version and use that version's CLI help and documentation rather
 than guessing command flags.
+
+A project with `.ep-workflow/` has a saved approval history. Use `ep workflow status` to inspect sign-offs and `ep workflow audit-files` to compare the present files with the active receipts. Add `--csv review.csv` for a handoff. The audit returns all file findings, including on a mismatch, without rerunning the study.
 
 For durable EDSL objects and source conventions, use `edsl:edsl-study-files`.
 For question construction, use `edsl:edsl-surveys`; for a CLI or API edge case,

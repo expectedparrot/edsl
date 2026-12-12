@@ -11,7 +11,9 @@ Defines the core domain objects:
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, TypedDict
+from typing import Any
+
+from ..surveys.option_draw import OptionRandomization
 import uuid
 
 
@@ -259,13 +261,6 @@ class JobStatus:
 # =============================================================================
 
 
-class OptionRandomization(TypedDict):
-    """Persisted draw parameters for an option list resolved at interview time."""
-
-    seed: int
-    pin_options: list
-
-
 @dataclass
 class InterviewDefinition:
     """
@@ -287,6 +282,9 @@ class InterviewDefinition:
     # Randomized question options per question (question_name -> permuted options list)
     # Only populated for questions in survey.questions_to_randomize
     question_option_permutations: dict[str, list] = field(default_factory=dict)
+    # The seed each fixed list's permutation was shuffled from. A reversed scale is
+    # a permutation too, but its seed is in scale_direction_seeds.
+    question_option_permutation_seeds: dict[str, int] = field(default_factory=dict)
     question_item_randomization_seeds: dict[str, int] = field(default_factory=dict)
     treatment_assignment: dict | None = None
 
@@ -299,8 +297,12 @@ class InterviewDefinition:
     question_sampling_assignment_id: str | None = None
     question_order: list[str] = field(default_factory=list)
     question_order_seeds: dict[str, int] = field(default_factory=dict)
+    # The order's root seed: it draws every block order and derives each
+    # question_order_seeds entry, so it replays the whole order.
+    question_order_root_seed: int | None = None
     question_order_blocks: dict[str, list[str]] = field(default_factory=dict)
     randomization_assignment_id: str | None = None
+    planned_block_order: dict[str, list[str]] = field(default_factory=dict)
     indices: dict[str, int] | None = None
     question_option_randomizations: dict[str, OptionRandomization] = field(
         default_factory=dict
@@ -318,6 +320,7 @@ class InterviewDefinition:
             "task_ids": self.task_ids,
             "iteration": self.iteration,
             "question_option_permutations": self.question_option_permutations,
+            "question_option_permutation_seeds": self.question_option_permutation_seeds,
             "question_item_randomization_seeds": self.question_item_randomization_seeds,
             "treatment_assignment": self.treatment_assignment,
 
@@ -328,8 +331,10 @@ class InterviewDefinition:
             "unselected_questions": self.unselected_questions,
             "question_sampling_seed": self.question_sampling_seed,
             "question_sampling_assignment_id": self.question_sampling_assignment_id,
+            "planned_block_order": self.planned_block_order,
             "question_order": self.question_order,
             "question_order_seeds": self.question_order_seeds,
+            "question_order_root_seed": self.question_order_root_seed,
             "question_order_blocks": self.question_order_blocks,
             "randomization_assignment_id": self.randomization_assignment_id,
             "indices": self.indices,
@@ -350,6 +355,9 @@ class InterviewDefinition:
             task_ids=data["task_ids"],
             iteration=data.get("iteration", 0),
             question_option_permutations=data.get("question_option_permutations", {}),
+            question_option_permutation_seeds=data.get(
+                "question_option_permutation_seeds", {}
+            ),
             question_item_randomization_seeds=data.get(
                 "question_item_randomization_seeds", {}
             ),
@@ -364,8 +372,10 @@ class InterviewDefinition:
             question_sampling_assignment_id=data.get(
                 "question_sampling_assignment_id"
             ),
+            planned_block_order=data.get("planned_block_order") or {},
             question_order=data.get("question_order", []),
             question_order_seeds=data.get("question_order_seeds", {}),
+            question_order_root_seed=data.get("question_order_root_seed"),
             question_order_blocks=data.get("question_order_blocks", {}),
             randomization_assignment_id=data.get("randomization_assignment_id"),
             indices=data.get("indices"),

@@ -17,6 +17,9 @@ from edsl.cli_shared import (
 def _outcome(row, question):
     from edsl.results.completion_summary import _answer_present
 
+    from edsl.results.exposure_order import recorded_exposure
+
+    presented = recorded_exposure(row, question)["presented"]
     answer = (row.get("answer") or {}).get(question)
     raw = row.get("raw_model_response") or {}
     metadata = raw.get(f"{question}_response_metadata") or {}
@@ -46,7 +49,7 @@ def _outcome(row, question):
         status = "failed"
     elif (
         task is None and answer is None and validated is not True
-        and raw.get(f"{question}_question_presented") is False
+        and presented is False
         and raw.get(f"{question}_raw_model_response") is None
         and metadata.get("provider_calls_attempted") in (0, None)
     ):
@@ -61,6 +64,8 @@ def _outcome(row, question):
     return {
         "question": question,
         "status": status,
+        "presented": presented,
+        "has_answer": _answer_present(answer),
         "answer": answer,
         "validated": validated,
         "task_status": task,
@@ -68,6 +73,24 @@ def _outcome(row, question):
         "failure_code": failure_details.get("code"),
         "provider_calls_attempted": metadata.get("provider_calls_attempted"),
     }
+
+
+def recorded_questions(results):
+    available_questions = dict.fromkeys(
+        getattr(results.survey, "question_names", [])
+    )
+    for row in results:
+        available_questions.update(dict.fromkeys(row.get("answer") or {}))
+        available_questions.update(dict.fromkeys((row.get("randomization") or {}).get("exposure_events") or {}))
+        for key in row.get("validated_dict") or {}:
+            if key.endswith("_validated"):
+                available_questions[key.removesuffix("_validated")] = None
+        for key in row.get("raw_model_response") or {}:
+            if key.endswith("_question_presented"):
+                available_questions[key.removesuffix("_question_presented")] = None
+            if key.endswith("_response_metadata"):
+                available_questions[key.removesuffix("_response_metadata")] = None
+    return available_questions
 
 
 def _interview_failures(row, questions):
@@ -124,19 +147,7 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
                 exit_code=EXIT_USAGE,
             )
         results = load_results_object(file_path or file_option, sync_coop=False)
-        available_questions = dict.fromkeys(
-            getattr(results.survey, "question_names", [])
-        )
-        for row in results:
-            available_questions.update(dict.fromkeys(row.get("answer") or {}))
-            for key in row.get("validated_dict") or {}:
-                if key.endswith("_validated"):
-                    available_questions[key.removesuffix("_validated")] = None
-            for key in row.get("raw_model_response") or {}:
-                if key.endswith("_question_presented"):
-                    available_questions[key.removesuffix("_question_presented")] = None
-                if key.endswith("_response_metadata"):
-                    available_questions[key.removesuffix("_response_metadata")] = None
+        available_questions = recorded_questions(results)
         selected = list(dict.fromkeys(questions)) or list(available_questions)
         unknown = [q for q in selected if q not in available_questions]
         if unknown:

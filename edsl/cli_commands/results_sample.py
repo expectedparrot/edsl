@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 
 import click
+from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -24,7 +25,7 @@ def _draw(source, eligible, fields, rows, seed):
         return rng.sample(range(len(eligible)), min(count, len(eligible))), {}
 
     for field in fields:
-        if field not in source.columns:
+        if stored_column_name(field) not in source.columns:
             error(
                 "USAGE_ERROR",
                 f"Unknown grouping column: {field}.",
@@ -32,7 +33,7 @@ def _draw(source, eligible, fields, rows, seed):
                 exit_code=EXIT_USAGE,
             )
 
-    qualified = [field.split(".", 1) for field in fields]
+    qualified = [stored_column_name(field).split(".", 1) for field in fields]
 
     def group_keys(results):
         for record in results:

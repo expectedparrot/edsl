@@ -178,6 +178,7 @@ def register(app: click.Group) -> None:
         \b
         Examples:
           ep models
+          ep compare approved-models.ep proposed-models.ep
           ep models --service openai
           ep models --search gpt --text --sort input-price --limit 10
           ep models --vision --sort name

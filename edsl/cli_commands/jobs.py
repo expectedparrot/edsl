@@ -24,8 +24,17 @@ from edsl.cli_shared import (
     output,
     raw_output_written,
     save_edsl_object,
+    save_new_edsl_object,
     save_results,
 )
+
+
+JOB_COMPONENTS = {
+    "survey": "survey",
+    "agent_list": "agents",
+    "scenario_list": "scenarios",
+    "model_list": "models",
+}
 
 
 def scenario_field_warnings(job):
@@ -104,25 +113,27 @@ def register(jobs_group: click.Group) -> None:
     jobs_group.add_command(audit_receipts)
     from . import job_prompt_preview
     from .job_test_case import test_case
+    from .job_assignment_comparison import compare_assignments
     from .job_variants import variants
 
     jobs_group.add_command(variants)
+    jobs_group.add_command(compare_assignments)
     job_prompt_preview.register(jobs_group)
     jobs_group.add_command(test_case)
 
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")
-    @click.option("--agents", "agents_path", default=None, type=click.Path(exists=True), help="AgentList object package/file.")
+    @click.option("--agents", "--personas", "agents_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList package/file.")
     @click.option("--scenarios", "scenarios_path", default=None, type=click.Path(exists=True), help="ScenarioList object package/file.")
     @click.option("--models", "models_path", default=None, type=click.Path(exists=True), help="ModelList object package/file.")
     @click.option("--output", "-o", "output_path", required=True, help="Output Jobs .ep package or serialized file.")
     @click.option(
-        "--pair-agents-scenarios", is_flag=True,
+        "--pair-agents-scenarios", "--pair-personas-scenarios", is_flag=True,
         help="Pair agent and scenario rows by position. Supply equal lengths in matching order. Each pair uses every selected model.",
     )
     @click.option(
-        "--match-agents-scenarios", nargs=2, metavar="AGENT_FIELD SCENARIO_FIELD",
-        help="Assign each scenario to the agent with the matching trait or agent.name. Multiple scenarios can match one agent. Each match uses every model.",
+        "--match-agents-scenarios", "--match-personas-scenarios", nargs=2, multiple=True, metavar="AGENT_FIELD SCENARIO_FIELD",
+        help="Match a scenario field to an agent trait or agent.name. Repeat for compound keys: all pairs must match the same agent. Each assigned scenario uses every model.",
     )
     @click.option(
         "--expect-interviews", type=click.IntRange(min=0),
@@ -191,7 +202,7 @@ def register(jobs_group: click.Group) -> None:
             if match_agents_scenarios:
                 from .job_matching import match_scenario_owners
 
-                match_summary["matching"] = match_scenario_owners(job, *match_agents_scenarios)
+                match_summary["matching"] = match_scenario_owners(job, match_agents_scenarios)
             plan = job.assignment_summary()
             if expect_interviews is not None and expect_interviews != plan["interviews_per_iteration"]:
                 error(
@@ -233,14 +244,38 @@ def register(jobs_group: click.Group) -> None:
 
     local_file = click.Path(exists=True, dir_okay=False)
 
+    @jobs_group.command("extract")
+    @click.argument("path", type=local_file)
+    @click.argument("component", type=click.Choice([*JOB_COMPONENTS.values(), "personas"]))
+    @click.option("--output", "-o", "destination", required=True, type=click.Path(dir_okay=False),
+                  help="New .ep, .json, or .json.gz file, or - for raw JSON.")
+    @click.option("--ref", help="Read a specific revision of a local .ep job.")
+    def extract_component(path, component, destination, ref):
+        """Save the job's complete survey, roster, scenarios or model list for reuse."""
+        from edsl import Jobs
+
+        try:
+            job = load_any_object(path, preview=True, ref=ref)
+            if not isinstance(job, Jobs):
+                error("UNSUPPORTED_OBJECT", f"Expected Jobs, got {type(job).__name__}.",
+                      suggestion="Pass the saved Jobs file containing the component.", exit_code=EXIT_USAGE)
+            if component == "personas":
+                component = "agents"
+            saved = save_new_edsl_object(getattr(job, component), destination)
+            if not raw_output_written(saved):
+                output({"source": path, "component": component, "saved": saved})
+        except Exception as exc:
+            error("JOBS_EXTRACT_ERROR", str(exc), exit_code=EXIT_ERROR)
+
     @jobs_group.command("edit")
     @click.argument("path", type=local_file)
     @click.option("--survey", type=local_file, help="Replace the survey from a local file.")
-    @click.option("--agents", type=local_file, help="Replace the entire agent list.")
+    @click.option("--agents", "--personas", type=local_file, help="Replace the entire respondent list.")
     @click.option("--scenarios", type=local_file, help="Replace the entire scenario list.")
     @click.option("--models", type=local_file, help="Replace the entire model list.")
     @click.option("--output", "-o", "destination", type=click.Path(dir_okay=False), help="Defaults to the input file.")
-    def edit_job(path, survey, agents, scenarios, models, destination):
+    @click.option("--cross-models", is_flag=True, help="Use each replacement model once per distinct assigned agent/scenario pair, in first-seen pair order.")
+    def edit_job(path, survey, agents, scenarios, models, destination, cross_models):
         """Replace components of a saved job locally without running it."""
         from edsl import AgentList, Jobs, ModelList, ScenarioList, Survey
 
@@ -248,6 +283,8 @@ def register(jobs_group: click.Group) -> None:
             ("survey", survey, Survey), ("agents", agents, AgentList),
             ("scenarios", scenarios, ScenarioList), ("models", models, ModelList),
         )
+        if cross_models and (not models or agents or scenarios):
+            error("USAGE_ERROR", "--cross-models requires --models and the existing agents and scenarios.", exit_code=EXIT_USAGE)
         if not any(source for _, source, _ in components):
             error("USAGE_ERROR", "Supply at least one component to replace.", exit_code=EXIT_USAGE)
         try:
@@ -261,13 +298,27 @@ def register(jobs_group: click.Group) -> None:
                 component = load_any_object(source, preview=True)
                 if not isinstance(component, expected):
                     raise ValueError(f"--{name} requires {expected.__name__}, got {type(component).__name__}.")
-                setattr(job, name, component)
+                if name == "models" and cross_models:
+                    job.cross_models_with_assigned_pairs(component)
+                elif (name == "models" and len(component) != len(job.models)
+                      and job.assignment_summary()["assignment_mode"] in ("explicit", "zip")):
+                    error(
+                        "VALIDATION_ERROR", "Changing the panel size requires a new interview assignment.",
+                        suggestion="Add --cross-models to use each model once per existing agent/scenario pair. For model-specific assignments, build a new assignment plan.",
+                        exit_code=EXIT_VALIDATION,
+                    )
+                else:
+                    setattr(job, name, component)
                 changed.append(name)
             if job.treatment_assignment is not None:
                 job.set_treatment_assignment(job.treatment_assignment)
+            summary = job.assignment_summary()
             saved = save_edsl_object(job, destination or path, sync_coop=False)
             if not raw_output_written(saved):
-                output({"object_type": "Jobs", "replaced": changed, "saved": saved}, warnings=scenario_field_warnings(job))
+                output(
+                    {"object_type": "Jobs", "replaced": changed, "saved": saved, **summary},
+                    warnings=scenario_field_warnings(job),
+                )
         except Exception as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 

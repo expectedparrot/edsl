@@ -8,6 +8,8 @@ from edsl import (
     Agent,
     AgentList,
     Collection,
+    FileTree,
+    ResearchAgentSession,
     JudgmentModel,
     Jobs,
     Model,
@@ -91,6 +93,8 @@ def test_all_package_types_and_prompt(tmp_path):
         job.scenarios,
         job.survey,
         collection,
+        FileTree.example(),
+        ResearchAgentSession.example(),
         job.survey.to_evaluation().by(JudgmentModel()),
         Results.example(),
     ]

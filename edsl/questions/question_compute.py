@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, Any
+from typing import Optional, Any, Literal
 from jinja2.exceptions import SecurityError
 
 from pydantic import BaseModel
@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from .question_base import QuestionBase
 from .response_validator_abc import ResponseValidatorABC
 from .decorators import inject_exception
+from .exceptions import QuestionCreationValidationError
 
 
 class ComputeResponse(BaseModel):
@@ -102,6 +103,7 @@ class QuestionCompute(QuestionBase):
         question_text: str,
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
+        result_type: Literal["auto", "text"] = "auto",
     ):
         """
         Initialize a new compute question.
@@ -112,11 +114,26 @@ class QuestionCompute(QuestionBase):
             question_text: The text to render and return as the answer.
             answering_instructions: Optional instructions (not used for compute questions).
             question_presentation: Optional presentation template (not used for compute questions).
+            result_type: "auto" keeps numeric conversion; "text" preserves the
+                         rendered string, including whitespace and empty strings.
         """
         self.question_name = question_name
         self.question_text = question_text
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
+        self.result_type = result_type
+
+    @property
+    def result_type(self) -> str:
+        return self._result_type
+
+    @result_type.setter
+    def result_type(self, value: str) -> None:
+        if value not in ("auto", "text"):
+            raise QuestionCreationValidationError(
+                "result_type must be 'auto' or 'text'."
+            )
+        self._result_type = value
 
     def answer_question_directly(self, scenario, agent_traits=None):
         """
@@ -141,11 +158,18 @@ class QuestionCompute(QuestionBase):
                 render_context = scenario
             else:
                 render_context = scenario
-            rendered_question = self.render(render_context)
-            rendered_text = rendered_question.question_text
+            # A computed value can be empty even though an authored question
+            # cannot. Read the rendered fields without constructing a second
+            # question whose question_text descriptor would reject that value.
+            rendered_text = self.render(render_context, return_dict=True)[
+                "question_text"
+            ]
 
-            # Try to convert to numeric type if possible
-            answer_value = self._try_numeric_conversion(rendered_text)
+            answer_value = (
+                rendered_text
+                if self.result_type == "text"
+                else self._try_numeric_conversion(rendered_text)
+            )
 
             result = {"answer": answer_value, "comment": None, "generated_tokens": None}
 

@@ -70,6 +70,7 @@ class Rule:
         question_name_to_index: dict[str, int],
         priority: int,
         before_rule: bool = False,
+        block_exit: bool = False,
     ):
         """Represent a rule for determining the next question presented to an agent.
 
@@ -87,6 +88,7 @@ class Rule:
         self.question_name_to_index = question_name_to_index
         self.priority = priority
         self.before_rule = before_rule
+        self.block_exit = block_exit
 
         if not self.next_q == EndOfSurvey:
             if self.next_q <= self.current_q:
@@ -134,7 +136,7 @@ class Rule:
             )
 
         # make sure all the variables in the expression are known questions
-        context_names = {"agent", "scenario"}
+        context_names = {"agent", "persona", "scenario"}
         invalid_question_names = [
             q
             for q in extracted_question_names
@@ -200,6 +202,8 @@ class Rule:
         if include_question_name_to_index:
             result["question_name_to_index"] = self.question_name_to_index
         result["before_rule"] = self.before_rule
+        if self.block_exit:
+            result["block_exit"] = True
         return result
 
     @classmethod
@@ -224,6 +228,7 @@ class Rule:
             priority=rule_dict["priority"],
             question_name_to_index=rule_dict["question_name_to_index"],
             before_rule=rule_dict["before_rule"],
+            block_exit=rule_dict.get("block_exit", False),
         )
 
     def __repr__(self):
@@ -343,6 +348,7 @@ class Rule:
         ...     assert len(w) == 1  # Verify warning was issued
         ...     assert result == True
         """
+        from ..._persona_aliases import add_persona_alias
         from ...utilities.jinja import safe_template as Template
 
         def jinja_ize_dictionary(dictionary):
@@ -405,6 +411,8 @@ class Rule:
                     if passed_name in self.question_name_to_index:
                         jinja_dict[passed_name][value_type] = formatted_value
 
+            if "persona" not in self.question_name_to_index:
+                add_persona_alias(jinja_dict)
             return jinja_dict
 
         def substitute_in_answers(expression, current_info_env):

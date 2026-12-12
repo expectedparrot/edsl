@@ -1644,3 +1644,132 @@ class TestQuestionJavaScript:
                 }
             },
         )
+
+
+def test_rank_choice_fields_are_refused_for_preview_and_create():
+    from unittest.mock import Mock
+    from edsl import QuestionRank, Survey
+    from edsl.coop.coop import Coop
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    c = Mock(spec=Coop)
+    rank = Survey(
+        [
+            QuestionRank(
+                "r", "Rank both.", ["X", "Y"], choice_fields={"X": {"type": "text"}}
+            )
+        ]
+    )
+    for call in (Coop.create_human_survey, Coop.get_survey_preview_url):
+        c.reset_mock()
+        with pytest.raises(HumanizeSchemaValidationError, match="rank values"):
+            call(c, rank)
+        c.push.assert_not_called()
+        c._send_server_request.assert_not_called()
+
+
+def test_option_sampling_is_allowed_for_humanize():
+    from edsl import QuestionMultipleChoice
+    from edsl.coop.coop_humanize_schema import refuse_rank_choice_fields
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+            )
+        ]
+    )
+
+    refuse_rank_choice_fields(survey)
+    validate_humanize_schema(survey, {"questions": {"pick": {}}})
+
+
+def test_an_attention_check_cannot_sit_on_a_sampled_question():
+    attention_check = {"custom_validation": {"select_exact_answer": "B"}}
+    sampled = QuestionMultipleChoice(
+        "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+    )
+    with pytest.raises(HumanizeSchemaValidationError, match="may leave out"):
+        validate_humanize_schema(
+            Survey([sampled]), {"questions": {"pick": attention_check}}
+        )
+
+    # Either one alone is fine.
+    validate_humanize_schema(Survey([sampled]), {"questions": {"pick": {}}})
+    whole = QuestionMultipleChoice("pick", "Which one?", ["A", "B", "C", "D"])
+    validate_humanize_schema(Survey([whole]), {"questions": {"pick": attention_check}})
+
+
+def test_describe_assistant_page_permissions_and_stale_override_names():
+    from edsl import QuestionFreeText, QuestionInterview, Survey
+    from edsl.instructions import Instruction
+    from edsl.coop.coop_humanize_schema import (
+        describe_humanize_layout,
+        validate_humanize_schema,
+    )
+
+    survey = Survey(
+        [
+            Instruction(name="directions", text="Read the sign."),
+            QuestionFreeText(
+                question_name="meaning", question_text="What does it mean?"
+            ),
+            QuestionFreeText(
+                question_name="confidence", question_text="How sure are you?"
+            ),
+            QuestionInterview(
+                question_name="followup",
+                question_text="How was the trip?",
+                interview_guide="Ask about the trip.",
+            ),
+            QuestionFreeText(question_name="comments", question_text="Anything else?"),
+        ]
+    )
+    survey.add_question_group("meaning", "confidence", "check")
+    survey.add_question_group("followup", "followup", "follow_up")
+    survey.add_question_group("comments", "comments", "end")
+    overrides = {
+        "directions": {"chat": False},
+        "confidence": {"context": False},
+        "confidence_old": {"context": False, "instructions": "private rubric"},
+        "comments": {"fillable": False},
+    }
+    settings = {
+        "enabled": True,
+        "presentation": {"type": "sidebar"},
+        "question_overrides": overrides,
+    }
+    schema = {"survey": {"presentation": "group", "assistant": settings}}
+    warnings = []
+    validate_humanize_schema(survey, schema, warnings=warnings)
+    assert len(warnings) == 1
+    assert "confidence_old" in warnings[0] and "'confidence'" in warnings[0]
+    assert "private rubric" not in warnings[0]
+    layout = describe_humanize_layout(survey, schema)
+    assert "private rubric" not in str(layout)
+    first, interview, last = [p["assistant"] for p in layout["pages"]]
+    assert first == {
+        "chat": False,
+        "context": False,
+        "chat_disabled_by": ["directions"],
+        "context_excluded_by": ["confidence"],
+        "interview_questions": [],
+    }
+    assert interview["chat"] is False and interview["context"] is True
+    assert interview["interview_questions"] == ["followup"]
+    assert last["chat"] is True and last["context"] is True
+    schema["survey"]["presentation"] = "question"
+    records = [
+        p["assistant"] for p in describe_humanize_layout(survey, schema)["pages"]
+    ]
+    assert [(p["chat"], p["context"]) for p in records] == [
+        (False, True),
+        (True, True),
+        (True, False),
+        (False, True),
+        (True, True),
+    ]
+    settings["enabled"] = False
+    assert all(
+        "assistant" not in p for p in describe_humanize_layout(survey, schema)["pages"]
+    )

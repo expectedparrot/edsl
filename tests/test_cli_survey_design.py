@@ -294,6 +294,70 @@ def test_instruction_scope_survives_reopening_and_preserves_blind_questions(tmp_
         assert revised.read_bytes() == before
 
 
+def test_rolling_memory_replaces_the_old_plan_and_renders_exceptions(tmp_path):
+    survey = Survey([choice(n, n.capitalize() + "?") for n in ("opening", "entry", "level", "exit", "relief")])
+    survey.set_full_memory_mode()
+    source, dest = tmp_path / "radio.ep", tmp_path / "rehearsal.ep"
+    survey.git.save(source, sync_coop=False)
+    untouched = source.read_bytes()
+    args = ["--lags", "2", "--clear-for", "relief", "--target", "relief=opening", "--target", "relief=exit"]
+    receipt = invoke("set-memory", source, *args, "--output", dest)
+    assert receipt["memory_plan"] == {
+        "entry": ["opening"], "level": ["opening", "entry"],
+        "exit": ["entry", "level"], "relief": ["opening", "exit"],
+    }
+    assert invoke("set-memory", dest, *args)["memory_plan"] == receipt["memory_plan"]
+    assert source.read_bytes() == untouched
+    answers = {name: f"MARK_{i}" for i, name in enumerate(survey.question_names)}
+    for question, previous in [("exit", ["entry", "level"]), ("relief", ["opening", "exit"])]:
+        earlier = survey.question_names[:survey.question_names.index(question)]
+        history = {name: answers[name] for name in earlier}
+        prompt = invoke("preview-prompt", dest, question, "--answers", json.dumps(history))["user_prompt"]
+        assert [name for name, marker in answers.items() if marker in prompt] == previous
+    # The window for exit is entry and level. If entry was skipped, opening stays outside it.
+    incomplete = {"opening": answers["opening"], "level": answers["level"]}
+    prompt = invoke("preview-prompt", dest, "exit", "--answers", json.dumps(incomplete))["user_prompt"]
+    assert answers["level"] in prompt and answers["opening"] not in prompt
+
+    saved = dest.read_bytes()
+    for invalid in (["--full", "--lags", "2"], ["--lags", "-1"], ["--lags", "1", "--target", "entry=unknown"]):
+        invoke("set-memory", dest, *invalid, ok=False)
+        assert dest.read_bytes() == saved
+    assert invoke("set-memory", dest, "--lags", "0")["memory_plan"] == {}
+
+
+def test_memory_mode_switches_are_idempotent_and_validate_before_replacing():
+    survey = Survey.example()
+    original_plan = survey.memory_plan
+    survey.set_full_memory_mode()
+    survey.set_lagged_memory(1).set_lagged_memory(1)
+    assert dict(original_plan) == {"q1": ["q0"], "q2": ["q1"]}
+    with pytest.raises(ValueError):
+        survey.set_lagged_memory(-1)
+    assert dict(original_plan) == {"q1": ["q0"], "q2": ["q1"]}
+    survey.set_full_memory_mode().set_full_memory_mode()
+    assert dict(original_plan) == {"q1": ["q0"], "q2": ["q0", "q1"]}
+    assert dict(survey.set_lagged_memory(20).memory_plan) == {"q1": ["q0"], "q2": ["q0", "q1"]}
+    assert survey.set_lagged_memory(0).memory_plan == {}
+
+
+@pytest.mark.parametrize("policy", ["sample", "shuffle"])
+def test_memory_edits_validate_randomization_before_writing(tmp_path, policy):
+    survey = Survey([choice(name, name) for name in ("a", "b", "c")])
+    if policy == "sample":
+        survey.sample_questions(["a", "b"], sample_size=1)
+    else:
+        survey.randomize_question_order("block", ["a", "b"])
+    path = tmp_path / "policy.ep"
+    survey.git.save(path, sync_coop=False)
+    original = path.read_bytes()
+    problem = invoke("set-memory", path, "--lags", "1", ok=False)
+    assert problem["code"] == "VALIDATION_ERROR"
+    assert path.read_bytes() == original
+    edited = invoke("set-memory", path, "--lags", "1", "--clear-for", "b", "--clear-for", "c")
+    assert invoke("show", path)["memory_plan"] == edited["memory_plan"] == {}
+
+
 def test_update_instruction_reuses_name_and_preserves_other_scopes(tmp_path):
     from edsl import ChangeInstruction
 

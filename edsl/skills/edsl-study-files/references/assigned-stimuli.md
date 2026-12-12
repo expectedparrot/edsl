@@ -31,8 +31,17 @@ Supply the agent trait first (or `agent.name`), then the scenario field.
 ep jobs build --survey survey.ep --agents reviewers.ep --scenarios cases.ep --models models.ep --match-agents-scenarios desk_code assigned_desk --output assigned.ep
 ```
 
+If an owner is identified by several fields, repeat the option, for example
+`--match-agents-scenarios home_branch branch --match-agents-scenarios desk assigned_desk`.
+The same agent must satisfy every field. Check the named combinations and scenario
+IDs in assignment errors when a local code occurs at several sites.
+
 Each scenario must have exactly one matching agent. A successful build keeps
 the full source lists, including unused agents. It schedules every selected
 model for each matched scenario. A failed match reports the affected scenario
 indices and available ID fields, with roster indices and names for competing
 matches. Check the returned details before changing the inputs.
+
+## Compare a new model panel on the same assigned work
+
+When a saved job has explicit or zipped assignments, use `ep jobs edit pilot.ep --models panel.ep --cross-models -o comparison.ep` to give each distinct agent/scenario pair every new model once. Read `interviews_per_iteration` in the receipt. This deliberately replaces model-specific allocation and collapses repeated pairs. For a same-size model swap that preserves the original model positions and repetitions, omit `--cross-models`.

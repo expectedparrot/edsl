@@ -340,7 +340,7 @@ Memory controls which previous question-answer pairs an agent sees when answerin
 | Piping | `{{ q_name.answer }}` in `question_text` | One or two specific prior answers are needed — **preferred over memory modes** |
 | Targeted | `survey.add_targeted_memory(focal_q, prior_q)` | A specific question needs context from one specific prior question, and piping is impractical |
 | Memory collection | `survey.add_memory_collection(focal_q, [prior_qs])` | A specific question needs context from several specific prior questions |
-| Lagged | `survey.set_lagged_memory(lags=N)` | Rolling conversational context — each question sees only the N most recent exchanges |
+| Lagged | `survey.set_lagged_memory(lags=N)` | Recall answers from the preceding N questions in saved order. Skipped questions do not extend the window. Zero clears the plan. |
 | Full memory | `survey.set_full_memory_mode()` | True interview/dialogue where every prior exchange is genuinely relevant |
 
 **Do not apply `set_full_memory_mode()` as a default.** It increases token cost proportionally to survey length, introduces carry-over bias, and creates unintended order effects. See `references/survey-reference.md` for the full decision guide, cost warnings, and documentation requirements.

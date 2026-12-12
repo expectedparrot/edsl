@@ -28,6 +28,18 @@ def _start_instant(value):
     return whole_second, (fraction or "").rstrip("0")
 
 
+def recorded_exposure(row, question):
+    """Use the recorded event first, falling back to the legacy entry per field."""
+    events = (row.get("randomization") or {}).get("exposure_events") or {}
+    event = events.get(question) or {}
+    raw = row.get("raw_model_response") or {}
+    flag = event.get("presented", raw.get(f"{question}_question_presented"))
+    return {
+        "presented": flag if isinstance(flag, bool) else None,
+        "started_at": event.get("started_at", raw.get(f"{question}_started_at")),
+    }
+
+
 def presentation_order(events, questions):
     """Group equal starts. Only identify a first among a fully observed set."""
     times = defaultdict(list)

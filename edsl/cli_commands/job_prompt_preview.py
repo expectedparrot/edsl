@@ -43,7 +43,7 @@ def _attachment_summary(file):
     content = b64decode(file.base64_string)
     name = file.get("path")
     return {
-        "name": PureWindowsPath(name).name if name else None,
+        "name": file.get("display_name") or (PureWindowsPath(name).name if name else None),
         "mime_type": file.mime_type,
         "size_bytes": len(content),
         "sha256": sha256(content).hexdigest(),
@@ -52,12 +52,26 @@ def _attachment_summary(file):
 
 def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
     """Expand the saved job once in its normal assignment and iteration order."""
+    job, interviews, count = load_assignment_schedule(jobs_path, iterations=iterations, skip_retry=skip_retry)
+    return job.survey, interviews, count
+
+
+def load_assignment_schedule(jobs_path, *, iterations=None, skip_retry=False):
+    """Load the source collections and the iterator over their realized schedule."""
     from edsl.jobs import Jobs
     from edsl.jobs.async_interview_runner import AsyncInterviewRunner
 
     job = load_any_object(jobs_path, preview=True)
     if not isinstance(job, Jobs):
         raise ValueError(f"Expected Jobs, found {type(job).__name__}.")
+    if any(getattr(q, "option_sample_size", None) for q in job.survey.questions) or (
+        job.survey.question_order["blocks"] and job.survey.rule_collection.non_default_rules
+    ):
+        raise ValueError(
+            "Assigned-interview preview and test-case cannot reproduce option sampling "
+            "or routed question-order blocks. Use ep run --local with a test model "
+            "and inspect the recorded Results."
+        )
     job.run_config.parameters.skip_retry = skip_retry
     job.replace_missing_objects()
     if job.treatment_assignment:
@@ -73,7 +87,7 @@ def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
             job.run_config.parameters.n = iterations
         planned_interviews = len(job) * job.run_config.parameters.n
     interviews = AsyncInterviewRunner(job, job.run_config)._expand_interviews()
-    return job.survey, interviews, planned_interviews
+    return job, interviews, planned_interviews
 
 
 def assigned_interview(jobs_path, interview_index, *, skip_retry=False):
