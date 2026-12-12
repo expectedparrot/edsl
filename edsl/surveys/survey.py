@@ -2333,8 +2333,6 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
-        for block, positions in page_slot_blocks:
-            self._validate_fixed_page_slots(plan, block, sequence_names, positions)
         self._validate_block_nesting(plan)
         if version == 2:
             validate_block_order(plan, sequence_names)
@@ -2351,12 +2349,15 @@ class Survey(Base):
             self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:
+            dependencies = execution_dependencies(self, written_order=False)
+            for block, positions in page_slot_blocks:
+                self._validate_fixed_page_slots(
+                    plan, block, sequence_names, positions, dependencies
+                )
             validate_order_rules(
                 plan, sequence_names, self.rule_collection, self.question_names
             )
-            validate_order_dependencies(
-                plan, sequence_names, execution_dependencies(self, written_order=False)
-            )
+            validate_order_dependencies(plan, sequence_names, dependencies)
 
     def add_block_exit_rule(
         self,
@@ -2415,9 +2416,10 @@ class Survey(Base):
         self._question_order = candidate
         return self
 
-    def _validate_fixed_page_slots(self, plan, block, sequence, positions):
+    def _validate_fixed_page_slots(
+        self, plan, block, sequence, positions, dependencies
+    ):
         from .block_order import skips_only_itself
-        from .dag.execution import execution_dependencies
         from .exceptions import SurveyError
 
         if (
@@ -2450,7 +2452,7 @@ class Survey(Base):
         # A fixed prompt between slots can appear before or after any pool
         # member. Even a prerequisite just outside the pool can share its page.
         affected = region.union(*pages)
-        for child, parents in execution_dependencies(self, written_order=False).items():
+        for child, parents in dependencies.items():
             for parent in parents:
                 if (child in members and parent in affected) or (
                     parent in members and child in affected
