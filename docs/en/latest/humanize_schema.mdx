@@ -65,6 +65,8 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
       Each entry names a rendered page with `page.question` under question presentation or `page.group` under group presentation. Give the timer a unique identifier in `key`.
       By default Coopr records `first_click`, `last_click`, `page_submit` (seconds since the page opened), and `click_count`. Select a subset with `metrics`.
       Use `min_seconds` to delay Next, `auto_advance_seconds` to submit automatically, and `show_timer` to display the clock. When the automatic deadline comes first, the page advances while Next is still disabled. An omitted or zero auto-advance deadline leaves Next under respondent control.
+
+      Set `show_timer` to `{"direction": "up"}` for elapsed time or `{"direction": "down", "start_seconds": 30}` for a countdown from 30 seconds. A countdown stops at zero. Its starting value has no effect on navigation or the elapsed times recorded in exports. With `show_timer: true`, an automatic deadline supplies the countdown starting value and a page without a deadline shows elapsed time.
       With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
       For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs.
 
