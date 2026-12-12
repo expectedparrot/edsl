@@ -1,8 +1,9 @@
+import hashlib
 import os
 from typing import Any, List, Optional, TYPE_CHECKING
-import boto3
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
+from ..dependencies import load_sdk
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
 if TYPE_CHECKING:
@@ -51,7 +52,9 @@ class AwsBedrockService(InferenceServiceABC):
         steering users to the profile ID for everything that requires one.
         """
         region = os.getenv("AWS_REGION", "us-east-1")
-        client = boto3.client("bedrock", region_name=region)
+        client = load_sdk("boto3", cls._inference_service_).client(
+            "bedrock", region_name=region
+        )
 
         # 1) Inference profiles (cross-region routing IDs).
         profiles: list = []
@@ -113,9 +116,76 @@ class AwsBedrockService(InferenceServiceABC):
                 return []
         return result
 
-    # Cache: region -> {bare_model_id: profile_id}. Populated lazily on first
-    # resolve call per region and reused for the rest of the process.
+    # Cache: (region, access_key_id, secret fingerprint) -> {bare_model_id:
+    # profile_id}. Populated lazily on the first successful lookup and reused for
+    # the rest of the process. Keyed by account as well as region: different AWS
+    # accounts can be granted different inference profiles, so one account's map
+    # must not serve another. The secret's fingerprint is part of the key because
+    # an access key ID is not secret: without it, anyone who knows a user's ID
+    # could pair it with a wrong secret and occupy that user's cache entry.
+    # Failed lookups are never cached.
     _profile_cache_by_region: dict = {}
+
+    @staticmethod
+    def _profile_cache_key(region: str, credentials: dict) -> tuple:
+        secret = credentials.get("aws_secret_access_key")
+        fingerprint = (
+            hashlib.sha256(secret.encode()).hexdigest()[:16] if secret else None
+        )
+        return (region, credentials.get("aws_access_key_id"), fingerprint)
+
+    # Key sources that mean "read from this process's own environment/config"
+    # (see KeyLookupBuilder). Keys from anywhere else (e.g. injected per job by a
+    # remote-inference worker) belong to a user.
+    _PROCESS_KEY_SOURCES = frozenset({"env", "config"})
+
+    @classmethod
+    def _client_credentials(cls, key_info: Any) -> dict:
+        """boto3 client kwargs for a model's key pair (``key_info`` is its
+        ``LanguageModelInput``: secret = ``api_token``, ID = ``api_id``).
+
+        A process can run models for many users at once (a remote-inference
+        worker), each carrying its own key pair in its key_lookup, so a user's
+        pair must be passed to boto3 explicitly; boto3 otherwise uses the
+        process's credentials for everyone.
+
+        The decision is made by where the key came from, never by comparing
+        values: an access key ID is not secret, so a user-supplied key whose ID
+        matches the process's must not unlock the process's credentials.
+
+        * Both halves from the process's own env/config: nothing is passed and
+          boto3's default chain applies as before (keeps AWS_SESSION_TOKEN,
+          profiles and instance roles working).
+        * Any other key must be a complete pair and is passed explicitly; a
+          missing half raises instead of falling back to the process's
+          credentials.
+        """
+        if key_info is None:
+            # No key_lookup entry for the service (e.g. the token was set on
+            # the model directly): this is not a user-supplied pair, so keep
+            # boto3's default chain as before. A user's key always arrives as
+            # a key_lookup entry, which the checks below handle.
+            return {}
+        access_key_id = getattr(key_info, "api_id", None)
+        secret_access_key = getattr(key_info, "api_token", None)
+        token_source = getattr(key_info, "token_source", None)
+        id_source = getattr(key_info, "id_source", None)
+
+        if token_source in cls._PROCESS_KEY_SOURCES and (
+            access_key_id is None or id_source in cls._PROCESS_KEY_SOURCES
+        ):
+            return {}
+        if not access_key_id or not secret_access_key:
+            # A plain ValueError (not edsl's BaseException-derived service
+            # errors) so callers' ordinary ``except Exception`` handling sees it.
+            raise ValueError(
+                "A Bedrock key supplied for this model needs both "
+                "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY."
+            )
+        return {
+            "aws_access_key_id": access_key_id,
+            "aws_secret_access_key": secret_access_key,
+        }
 
     # Prefixes that mark an ID as already an inference profile (or ARN); these
     # are passed through to the Converse API untouched.
@@ -127,20 +197,25 @@ class AwsBedrockService(InferenceServiceABC):
     _PROFILE_PREFERENCE = ("us.", "global.", "eu.", "apac.")
 
     @classmethod
-    def _load_profile_map(cls, region: str) -> dict:
+    def _load_profile_map(cls, region: str, credentials: Optional[dict] = None) -> dict:
         """Return {bare_model_id: profile_id} for `region`, caching per process.
 
         Builds the map by listing all inference profiles in the region and
         stripping the routing prefix from each profile ID. When several
         profiles map to the same bare ID (e.g. both ``us.X`` and ``global.X``),
-        ``_PROFILE_PREFERENCE`` decides which one wins.
+        ``_PROFILE_PREFERENCE`` decides which one wins. ``credentials`` are the
+        boto3 kwargs from ``_client_credentials``; the map is cached per account.
         """
-        if region in cls._profile_cache_by_region:
-            return cls._profile_cache_by_region[region]
+        credentials = credentials or {}
+        cache_key = cls._profile_cache_key(region, credentials)
+        if cache_key in cls._profile_cache_by_region:
+            return cls._profile_cache_by_region[cache_key]
 
         mapping: dict = {}
         try:
-            client = boto3.client("bedrock", region_name=region)
+            client = load_sdk("boto3", cls._inference_service_).client(
+                "bedrock", region_name=region, **credentials
+            )
             profiles = client.list_inference_profiles().get(
                 "inferenceProfileSummaries", []
             )
@@ -160,11 +235,12 @@ class AwsBedrockService(InferenceServiceABC):
                         mapping[bare] = match
                         break
         except Exception:
-            # On failure leave the cache empty for this region; resolve() will
-            # return the original ID and AWS will produce its native error.
-            pass
+            # Don't cache a failure (bad credentials, throttling, a network
+            # blip): resolve() returns the original ID, AWS produces its native
+            # error, and the next call retries the lookup.
+            return {}
 
-        cls._profile_cache_by_region[region] = mapping
+        cls._profile_cache_by_region[cache_key] = mapping
         return mapping
 
     @classmethod
@@ -283,7 +359,9 @@ class AwsBedrockService(InferenceServiceABC):
             return client.converse(**params)
 
     @classmethod
-    def _resolve_inference_profile(cls, model_id: str, region: str) -> str:
+    def _resolve_inference_profile(
+        cls, model_id: str, region: str, credentials: Optional[dict] = None
+    ) -> str:
         """Translate a bare Bedrock foundation-model ID into the inference
         profile ID the account can invoke on-demand.
 
@@ -308,7 +386,7 @@ class AwsBedrockService(InferenceServiceABC):
         """
         if not model_id or model_id.startswith(cls._PROFILE_PREFIXES):
             return model_id
-        return cls._load_profile_map(region).get(model_id, model_id)
+        return cls._load_profile_map(region, credentials).get(model_id, model_id)
 
     @classmethod
     def create_model(
@@ -352,8 +430,17 @@ class AwsBedrockService(InferenceServiceABC):
             ) -> dict[str, Any]:
                 """Calls the AWS Bedrock API and returns the API response."""
 
-                # Ensure credentials are available
-                _ = self.api_token  # call to check if env variables are set.
+                # Load the SDK first so a missing boto3 reports the dependency
+                # error before anything else.
+                boto3 = load_sdk("boto3", cls._inference_service_)
+
+                # This model's own key pair: the secret is api_token and the
+                # access key ID is api_id (see key_lookup_builder). Raises if
+                # no key is available, as before.
+                _ = self.api_token
+                credentials = cls._client_credentials(
+                    self.key_lookup.get(self._inference_service_)
+                )
 
                 region = os.getenv("AWS_REGION", "us-east-1")
                 # Translate a bare foundation-model ID (e.g.
@@ -362,9 +449,11 @@ class AwsBedrockService(InferenceServiceABC):
                 # "us.meta.llama3-1-70b-instruct-v1:0"). Profile IDs and ARNs
                 # pass through unchanged.
                 effective_model_id = cls._resolve_inference_profile(
-                    self._model_, region
+                    self._model_, region, credentials
                 )
-                client = boto3.client("bedrock-runtime", region_name=region)
+                client = boto3.client(
+                    "bedrock-runtime", region_name=region, **credentials
+                )
 
                 # Build content array for the user message
                 content = []

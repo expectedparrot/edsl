@@ -94,3 +94,17 @@ def test_nonfinite_nested_value_does_not_replace_a_prior_csv(tmp_path):
         message = json.loads(failure.output)["error"]["message"]
         assert "data row 2" in message and "scenario.choices" in message
     assert dest.read_text() == "previous complete report\n"
+
+
+def test_count_receipt_uses_the_json_cell_written_to_csv(tmp_path):
+    source, dest = tmp_path / "pilot.ep", tmp_path / "choices.csv"
+    package(source, [(["Tea"], {}, "one"), (["Tea"], {}, "two"), ([], {}, "three")])
+    reply = CliRunner().invoke(app, [
+        "results", "export", str(source), "--field", "scenario.choices", "Choices",
+        "--output", str(dest), "--count-by", "Choices",
+    ])
+    assert reply.exit_code == 0, reply.output
+    receipt = json.loads(reply.stdout)["data"]["count_by"]
+    assert receipt["counts"] == [{"value": '["Tea"]', "rows": 2}, {"value": "[]", "rows": 1}]
+    with dest.open(newline="") as stream:
+        assert [row["Choices"] for row in csv.DictReader(stream)] == ['["Tea"]', '["Tea"]', '[]']

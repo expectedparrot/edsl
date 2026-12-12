@@ -56,14 +56,12 @@ class QSFSurveyFormatter(OutputFormatter):
         if not qsf_file_path:
             raise ValueError("No QSF file path provided")
 
-        # Use the existing Survey.from_qsf() method
         try:
-            survey = Survey.from_qsf(qsf_file_path, encoding=encoding)
-            return survey
+            return Survey.from_qsf(qsf_file_path, encoding=encoding or "utf-8")
         except Exception as e:
             raise RuntimeError(
                 f"Failed to convert QSF file '{qsf_file_path}': {str(e)}"
-            )
+            ) from e
 
 
 # Define the input survey to collect QSF file and options
@@ -100,20 +98,9 @@ qsf_to_survey_macro = Macro(
     long_description="""
     This macro converts Qualtrics Survey Format (QSF) files into EDSL Survey objects.
 
-    **Features:**
-    - Supports both local QSF files and URLs
-    - Handles various encoding formats
-    - Preserves question structure, logic, and metadata
-    - Returns a ready-to-use EDSL Survey object
-    - No LLM calls required - pure file conversion
-
-    **Supported QSF Features:**
-    - Multiple choice questions
-    - Text entry questions
-    - Rating scales
-    - Question groups/blocks
-    - Basic branching logic
-    - Question randomization
+    The importer follows the survey flow, maps supported interactions to native
+    EDSL questions, and reports source IDs for features that need review.
+    It accepts local files, uploaded FileStore objects and HTTP(S) URLs.
 
     **Usage:**
     1. Provide path to your QSF file (or URL)
@@ -134,8 +121,8 @@ qsf_to_survey_macro = Macro(
     results = survey.by(Agent()).run()
     ```
 
-    **Note:** Complex QSF features like advanced branching may require manual
-    adjustment after conversion. The macro handles most common survey formats.
+    Use edsl.interop.qsf.import_qsf in Python for the source crosswalk
+    and structured diagnostics, including omitted questions and draft flow.
     """,
     initial_survey=initial_survey,
     jobs_object=dummy_survey.to_jobs(),  # References scenario vars to satisfy compatibility

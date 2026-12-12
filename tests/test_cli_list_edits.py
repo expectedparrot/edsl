@@ -218,6 +218,76 @@ def test_agent_patch_receipt_distinguishes_absent_and_null(tmp_path):
     }
 
 
+@pytest.mark.parametrize("suffix", [".ep", ".json"])
+def test_agent_variants_copy_complete_source_independently(tmp_path, suffix):
+    source = Agent(name="007", traits={"shift": "day", "desk": "A"},
+                   codebook={"desk": "Assigned desk"}, trait_categories={"assignment": ["desk", "shift"]},
+                   instruction="Use your assigned shift.", traits_presentation_template="Desk {{ desk }}")
+    panel = AgentList([Agent(name=7), source])
+    path = tmp_path / ("panel" + suffix)
+    if suffix == ".ep":
+        panel.git.save(path, sync_coop=False)
+    else:
+        path.write_text(json.dumps(panel.to_dict()))
+    before = path.read_bytes()
+    out = tmp_path / "study.ep"
+    spec = tmp_path / "late.json"
+    spec.write_text(json.dumps({"name": "late", "instruction": "Use the trial shift."}))
+    runner = CliRunner()
+    result = runner.invoke(app, ["agents", "variants", str(path), "--name", "007",
+        "--variant", str(spec), "--variant", '{"name":"night","traits":{"shift":"night"}}', "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.stdout)["data"]
+    assert receipt["source"] == {"name": "007", "index": 1}
+    assert receipt["added"] == [
+        {"name": "late", "index": 2, "patch": {
+            "before": {"instruction": "Use your assigned shift."}, "after": {"instruction": "Use the trial shift."}}},
+        {"name": "night", "index": 3, "patch": {
+            "before": {"traits": {"shift": "day"}}, "after": {"traits": {"shift": "night"}}}},
+    ]
+    saved = [a.to_dict(False) for a in AgentList.git.load(out, sync_coop=False)]
+    original = source.to_dict(False)
+    assert saved == [panel[0].to_dict(False), original, {**original, "name": "late", "instruction": "Use the trial shift."},
+                     {**original, "name": "night", "traits": {"shift": "night", "desk": "A"}}]
+    assert path.read_bytes() == before
+
+
+def test_agent_variants_reject_whole_invalid_batch_and_support_unnamed_source(tmp_path):
+    path = tmp_path / "panel.ep"
+    AgentList([Agent(name=7), Agent(name="7"), Agent(traits={"shift": "day"})]).git.save(path, sync_coop=False)
+    before = path.read_bytes()
+    runner = CliRunner()
+    command = ["agents", "variants", str(path)]
+    for selector, variant in [
+        (["--name", "7"], '{"name":"a"}'), (["--name", "007"], '{"name":"a"}'),
+        (["--index", "2"], '{"name":"7"}'), (["--index", "2"], '{"name":"first"}'),
+        (["--index", "2"], '{"name":" "}'), (["--index", "2"], '{"name":"b","typo":true}'),
+    ]:
+        result = runner.invoke(app, [*command, *selector, "--variant", '{"name":"first"}', "--variant", variant])
+        assert result.exit_code in (3, 5), result.output
+        assert json.loads(result.output)["status"] == "error"
+        assert path.read_bytes() == before
+    args = [*command, "--index", "2", "--variant", '{"name":"swing"}']
+    assert runner.invoke(app, args).exit_code == 0
+    after = path.read_bytes()
+    assert runner.invoke(app, args).exit_code == 5
+    assert path.read_bytes() == after
+
+
+def test_agent_variant_error_suggests_a_replayable_variant(tmp_path):
+    path = tmp_path / "panel.ep"
+    AgentList([Agent(name="007", traits={"shift": "day"})]).git.save(path, sync_coop=False)
+    cli = CliRunner()
+    args = ["agents", "variants", str(path), "--name", "007"]
+    failed = cli.invoke(app, [*args, "--variant", '{"name":"late","shift":"evening"}'])
+    assert failed.exit_code == 5
+    flag, spec = shlex.split(json.loads(failed.output)["error"]["suggestion"].removeprefix("Use "))
+    assert flag == "--variant"
+    assert cli.invoke(app, [*args, flag, spec]).exit_code == 0
+    late = AgentList.git.load(path, sync_coop=False)[1]
+    assert late.name == "late" and late.traits == {"shift": "evening"}
+
+
 @pytest.mark.parametrize("mode", ["explicit", "zip"])
 def test_cross_models_on_saved_pairs(tmp_path, mode):
     from edsl import Jobs, QuestionFreeText, Survey
@@ -278,3 +348,27 @@ def test_cross_models_requires_assigned_pairs_and_nonempty_panel(tmp_path):
     assert refused.exit_code == 5
     assert "at least one model" in json.loads(refused.output)["error"]["message"]
     assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("patch", [
+    {"codebook": {"desk": "Variant desk"}},
+    {"traits_presentation_template": "Variant {{ desk }}"},
+    {"traits": {"desk": "B"}},
+])
+def test_agent_variants_preserve_shared_and_individual_settings_on_reopen(tmp_path, patch):
+    path = tmp_path / "panel.ep"
+    panel = AgentList([Agent(name="source", traits={"desk": "A"})],
+                      codebook={"desk": "Shared desk"},
+                      traits_presentation_template="Shared {{ desk }}")
+    panel.git.save(path, sync_coop=False)
+    original = panel[0].to_dict(False)
+    spec = {"name": "variant", **patch}
+    result = CliRunner().invoke(app, ["agents", "variants", str(path), "--name", "source",
+                                      "--variant", json.dumps(spec)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+    loaded = AgentList.git.load(path, sync_coop=False)
+    assert loaded[0].to_dict(False) == original
+    assert loaded[1].to_dict(False) == {**original, **spec}
+    loaded.git.save(path, sync_coop=False)
+    assert AgentList.git.load(path, sync_coop=False)[1].to_dict(False) == {**original, **spec}

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import click
 
+from .results_csv import write_csv
 from .results_pairs import add_pairs
 from edsl.cli_shared import (
     EXIT_ERROR,
@@ -16,7 +17,6 @@ from edsl.cli_shared import (
     EXIT_VALIDATION,
     error,
     output,
-    private_output,
     read_package_manifest,
     read_serialized_object,
 )
@@ -127,6 +127,13 @@ def _add_results_table(database, name, results, selected=(), exposure=()):
 
 
 def _add_named_table(database, name, path, selected=(), exposure=()):
+    if path.suffix.lower() in {".jsonl", ".ndjson"}:
+        if selected:
+            raise ValueError("--column selects fields on a Results file. Select JSON properties in the query.")
+        if exposure:
+            raise ValueError("--exposure reads a Results file. The primary table is JSON Lines.")
+        return _add_jsonl_table(database, name, path)
+
     if path.suffix.lower() == ".csv":
         if selected:
             raise ValueError("--column selects fields on a Results file. Select CSV fields in the query.")
@@ -150,7 +157,7 @@ def _add_named_table(database, name, path, selected=(), exposure=()):
             kind = "ScenarioList"
     classes = {"Results": Results, "AgentList": AgentList, "ScenarioList": ScenarioList}
     if kind not in classes:
-        raise ValueError(f"Table {name!r}: expected Results, AgentList, ScenarioList or a CSV. Found {kind!r}.")
+        raise ValueError(f"Table {name!r}: expected Results, AgentList, ScenarioList, CSV or JSON Lines. Found {kind!r}.")
     cls = classes[kind]
     obj = cls.git.load(path, sync_coop=False) if package else cls.from_dict(data)
     if isinstance(obj, Results):
@@ -217,6 +224,28 @@ def _sql_identifier(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def _add_jsonl_table(database, name, path):
+    """Stream one JSON object per row into a stable, possibly empty record column."""
+    table = _sql_identifier(name)
+    # Validate with the same SQLite JSON functions the analysis will use.
+    database.execute(
+        f"CREATE TABLE {table} (record TEXT NOT NULL CHECK "
+        "(CASE WHEN json_valid(record) THEN json_type(record) = 'object' ELSE 0 END))"
+    )
+    insert = f"INSERT INTO {table} VALUES (?)"
+    with path.open(encoding="utf-8-sig") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                database.execute(insert, (line.strip(),))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(
+                    f"Cannot load {path} as table {name!r}: expected one JSON object on line {number}."
+                ) from exc
+    return ["record"]
+
+
 def _column_hint(missing, columns_by_table):
     qualifier, dot, suffix = missing.partition(".")
     source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
@@ -257,7 +286,7 @@ def _column_hint(missing, columns_by_table):
 
 @click.command(
     "sql",
-    short_help="Join Results with rosters, scenarios or CSVs using SQLite.",
+    short_help="Expand checkbox or matrix answers and join Results, rosters, scenarios, CSVs or JSON Lines using SQLite.",
 )
 @click.argument("file_path", type=click.Path(exists=True, path_type=Path), required=False)
 @click.option(
@@ -271,7 +300,7 @@ def _column_hint(missing, columns_by_table):
     type=(str, click.Path(exists=True, path_type=Path)),
     multiple=True,
     metavar="NAME FILE",
-    help="Add an AgentList, ScenarioList, Results or UTF-8 CSV as a named table. Repeat for additional inputs.",
+    help="Add an AgentList, ScenarioList, Results, UTF-8 CSV or JSON Lines (.jsonl/.ndjson) as a named table. Repeat for additional inputs. Use json_extract(record, ...) for JSON fields.",
 )
 @click.option("--exposure", multiple=True, metavar="QUESTION", help="Add presented.QUESTION (1/0/NULL) and has_answer.QUESTION (1/0) to the primary table. Repeat for more questions.")
 @click.option("--pair", metavar="ANSWER", help="Compare two models' answers for the same keys. Supply a qualified answer field and repeat --on for the matching fields.")
@@ -307,11 +336,12 @@ def _column_hint(missing, columns_by_table):
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
+@click.option("--count-by", metavar="HEADER", help="Count exported CSV rows by an output header or SQL alias (top 20 in receipt).")
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels, exposure, describe, preview_rows,
+    pair, pair_keys, across, levels, exposure, describe, count_by, preview_rows,
 ):
-    """Query saved EDSL tables or CSV files locally using SQLite.
+    """Query saved EDSL tables, CSV or JSON Lines files locally using SQLite.
 
     An unnamed positional input is self by default. Use --as spring to run an
     existing query that calls it spring. For another wave or recruitment roster,
@@ -324,6 +354,9 @@ def results_sql(
     order (ORDER BY rowid). Use --describe to list the columns of every input.
     Results keep native types. CSV cells are text, including leading zeros and
     empty strings. Cast numeric measures in your query when needed.
+    Each JSON Lines object is one row with a JSON column named record. For
+    --table events events.jsonl, json_extract(events.record, '$.response_uuid')
+    joins to self.[agent.response_uuid]. Missing properties return SQL NULL.
 
     To count answers only among people shown a question, use --exposure NAME
     and the fields [presented.NAME] and [has_answer.NAME]. Unknown display
@@ -336,9 +369,27 @@ def results_sql(
     Use brackets or double quotes around column names, and single quotes for text.
     A missing quoted column is an error.
     To see available fields, use ep results columns --file RESULTS.ep.
+    Pass --count-by HEADER with -o report.csv to include group totals.
     Use AS to name calculated columns in the exported report. List answers are
     JSON arrays. For individual choices join json_each([answer.choices]); its
-    key is the zero-based position and its value is the choice.
+    key is the zero-based position and its value is the choice. For a matrix
+    answer, json_each returns the row label as key and its rating as value.
+    To keep selected items that have no rating, start with the checkbox list
+    and left join the matrix by label within the same response:
+
+    \b
+    SELECT r.[agent.id] AS ID, item.value AS Item, score.value AS Rating
+    FROM self AS r
+    JOIN json_each(r.[answer.items]) AS item
+    LEFT JOIN json_each(r.[answer.scores]) AS score ON score.key = item.value
+
+    Save the SELECT in a file and use --query-file report.sql -o report.csv
+    to repeat the export on another Results package.
+
+    When counting nonblank comments, SQLite's one-argument trim removes only
+    ordinary spaces. To exclude empty replies, tabs, and line breaks, use
+    WHERE trim([answer.comment], char(9,10,11,12,13,32)) <> ''. NULL also
+    falls out of this filter. Keep site and respondent identifiers as recorded.
 
     Compare answers for matched participants, conditions and simulation tries:
 
@@ -369,6 +420,9 @@ def results_sql(
             "Supply exactly one of --query or --query-file.",
             exit_code=EXIT_USAGE,
         )
+    if count_by is not None and not output_path:
+        error("USAGE_ERROR", "--count-by requires --output FILE.csv.", exit_code=EXIT_USAGE)
+
     if preview_rows is not None and not output_path:
         error("USAGE_ERROR", "--preview-rows requires --output. For a preview without a CSV, use --limit.",
               exit_code=EXIT_USAGE)
@@ -441,22 +495,8 @@ def results_sql(
             if len(set(names)) != len(names):
                 raise ValueError("Use unique AS aliases for duplicate output columns.")
             if output_path:
-                with private_output(output_path) as temporary, temporary.open(
-                    "w", encoding="utf-8", newline=""
-                ) as stream:
-                    writer = csv.writer(stream)
-                    writer.writerow(names)
-                    count = 0
-                    preview = []
-                    for row in cursor:
-                        writer.writerow(row)
-                        count += 1
-                        if preview_rows and count <= preview_rows:
-                            preview.append({name: "" if cell is None else str(cell)
-                                            for name, cell in zip(names, row)})
-                data = {"columns": names, "row_count": count, "path": str(output_path)}
-                if preview_rows:
-                    data["preview"] = {"rows": preview, "truncated": count > preview_rows}
+                receipt = write_csv(output_path, names, cursor, count_by, preview_rows=preview_rows)
+                data = {"columns": names, "path": str(output_path), **receipt}
             else:
                 limit = limit or 20
                 rows = cursor.fetchmany(limit + 1)
@@ -476,6 +516,14 @@ def results_sql(
                 missing = missing.split(' - should this be a string literal in single-quotes?')[0]
                 missing = missing.removeprefix('"').removesuffix('"').replace('""', '"')
             suggestion = _column_hint(missing, columns_by_table)
+            json_tables = [name for name, path in inputs if path.suffix.lower() in {".jsonl", ".ndjson"}]
+            if json_tables:
+                field = missing.rsplit(".", 1)[-1]
+                key = field if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field) else "field"
+                suggestion += (
+                    f" JSON Lines inputs ({', '.join(json_tables)}) expose one column, record."
+                    f" For JSON properties use json_extract(table_alias.record, '$.{key}')."
+                )
         elif str(exc).startswith("no such table: "):
             missing = str(exc).removeprefix("no such table: ")
             loaded = ", ".join(repr(name) for name in columns_by_table)

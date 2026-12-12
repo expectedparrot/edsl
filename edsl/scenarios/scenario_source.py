@@ -8,7 +8,7 @@ across different classmethods in the ScenarioList class.
 
 Key features include:
 - A unified from_source method that dispatches to appropriate source-specific methods
-- Support for various data sources (CSV, Excel, PDF, directories, URLs, etc.)
+- Support for various data sources (CSV, Excel, directories, URLs, etc.)
 - Deprecation decorators for backward compatibility with ScenarioList class methods
 
 All source implementations are now organized in the sources/ subdirectory.
@@ -18,7 +18,6 @@ from __future__ import annotations
 import warnings
 from typing import (
     List,
-    Literal,
     Optional,
 )
 
@@ -41,8 +40,6 @@ from .sources import (
     CSVSource,
     TSVSource,
     ParquetSource,
-    PDFSource,
-    PDFImageSource,
 )
 
 # Local imports
@@ -74,7 +71,7 @@ class ScenarioSource:
                          Valid values include: 'urls', 'directory', 'list', 'list_of_tuples',
                          'sqlite', 'latex', 'google_doc', 'pandas', 'dta', 'wikipedia',
                          'excel', 'google_sheet', 'delimited_file', 'csv', 'tsv', 'dict',
-                         'nested_dict', 'parquet', 'huggingface', 'pdf', 'pdf_to_image'.
+                         'nested_dict', 'parquet', 'huggingface'.
             *args: Positional arguments to pass to the source-specific method.
             **kwargs: Keyword arguments to pass to the source-specific method.
 
@@ -84,6 +81,15 @@ class ScenarioSource:
         Raises:
             ValueError: If the source_type is not recognized.
         """
+        if source_type in ("pdf", "pdf_to_image"):
+            raise UnsupportedSourceTypeError(
+                "Built-in PDF extraction and page conversion have been removed. "
+                "Attach the PDF with Scenario({'doc': FileStore('document.pdf')}) "
+                "or Scenario.from_file('document.pdf', field_name='doc'). "
+                "For page text or images, use an external PDF library and build "
+                "Scenario/ScenarioList objects from its output. See "
+                "https://docs.expectedparrot.com/en/latest/scenarios#pdf-text"
+            )
         try:
             source_class = Source.get_source_class(source_type)
         except ValueError:
@@ -376,44 +382,6 @@ class ScenarioSource:
         source = ParquetSource(file_path)
         return source.to_scenario_list()
 
-    @staticmethod
-    def _from_pdf(
-        file_path: str,
-        chunk_type: Literal["page", "text"] = "page",
-        chunk_size: int = 1,
-        chunk_overlap: int = 0,
-    ):
-        """Create a ScenarioList from a PDF file."""
-        warnings.warn(
-            "_from_pdf is deprecated. Use PDFSource directly or ScenarioSource.from_source('pdf', ...) instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        source = PDFSource(
-            file_path=file_path,
-            chunk_type=chunk_type,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-        )
-        return source.to_scenario_list()
-
-    @staticmethod
-    def _from_pdf_to_image(
-        file_path: str,
-        base_width: int = 2000,
-        include_text: bool = True,
-    ):
-        """Create a ScenarioList containing images extracted from a PDF file."""
-        warnings.warn(
-            "_from_pdf_to_image is deprecated. Use PDFImageSource directly or ScenarioSource.from_source('pdf_to_image', ...) instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        source = PDFImageSource(
-            file_path=file_path, base_width=base_width, include_text=include_text
-        )
-        return source.to_scenario_list()
-
 
 # Re-export all source classes for backward compatibility
 __all__ = [
@@ -435,6 +403,4 @@ __all__ = [
     "CSVSource",
     "TSVSource",
     "ParquetSource",
-    "PDFSource",
-    "PDFImageSource",
 ]

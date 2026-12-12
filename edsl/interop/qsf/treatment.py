@@ -1,0 +1,96 @@
+"""Recognize literal Qualtrics treatment tuples and equality predicates over those fields."""
+
+from collections import Counter
+import json
+
+
+def writer_counts(flow):
+    counts = Counter()
+    pending = [flow]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        for field in node.raw.get("EmbeddedData") or []:
+            if isinstance(field, dict) and isinstance(field.get("Field"), str):
+                counts[field["Field"]] += 1
+    return counts
+
+
+def treatment_rows(node, writers):
+    if node.randomizer.present != 1 or len(node.children) < 2:
+        raise ValueError("selection count is not one of two or more alternatives")
+    if node.randomizer.evenly is not False:
+        raise ValueError("even presentation requires allocation across interviews")
+    rows = []
+    for child in node.children:
+        if child.type != "embedded_data" or child.children:
+            raise ValueError("arm contains additional flow")
+        row = {}
+        for field in child.raw.get("EmbeddedData") or []:
+            if not isinstance(field, dict):
+                raise ValueError("unrecognized embedded field")
+            name, value = field.get("Field"), field.get("Value")
+            if not isinstance(name, str) or not name or name in row:
+                raise ValueError("missing or repeated field in arm")
+            if field.get("Type") not in (None, "Custom") or field.get(
+                "VariableType"
+            ) not in (None, "String"):
+                raise ValueError("field type requires translation")
+            if not isinstance(value, str) or not value or value.strip() != value:
+                raise ValueError("field value is not a nonempty literal string")
+            if any(token in value for token in ("${", "{{", "{%", "{#", "<", "}}")):
+                raise ValueError("field value contains markup or dynamic text")
+            try:
+                float(value)
+            except ValueError:
+                pass
+            else:
+                raise ValueError("native compute would coerce a numeric-looking string")
+            row[name] = value
+        if not row or (rows and row.keys() != rows[0].keys()):
+            raise ValueError("arms write different sets of fields")
+        rows.append(row)
+    if any(writers[field] != len(rows) for field in rows[0]):
+        raise ValueError("field is also written elsewhere")
+    return rows
+
+
+def field_template(draw_name, values):
+    # Use a single persisted draw to choose an entire tuple, including repeated values.
+    literals = json.dumps(values, ensure_ascii=False)
+    return (
+        "{{ "
+        + literals
+        + "[("
+        + draw_name
+        + ".answer * "
+        + str(len(values))
+        + ") | int] }}"
+    )
+
+
+def field_predicate(test, fields):
+    field, value, op = (
+        test.get("LeftOperand"),
+        test.get("RightOperand"),
+        test.get("Operator"),
+    )
+    if (
+        not isinstance(field, str)
+        or field not in fields
+        or op not in ("EqualTo", "NotEqualTo")
+        or not isinstance(value, str)
+    ):
+        return None
+    # Matching a declared arm label avoids assuming unspecified Qualtrics coercion rules.
+    name, domain = fields[field]
+    if value not in domain or any(
+        x.casefold() == value.casefold() and x != value for x in domain
+    ):
+        return None
+    operation = "==" if op == "EqualTo" else "!="
+    return "{{ " + name + ".answer }} " + operation + " " + repr(value)
+
+
+def exclude_when(parent, child):
+    return f"({parent}) or ({child})" if parent else child

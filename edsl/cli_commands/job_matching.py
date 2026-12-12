@@ -23,7 +23,7 @@ def match_scenario_owners(job, field_pairs):
     agent_fields, scenario_fields = zip(*field_pairs)
     owners = defaultdict(list)
     for index, agent in enumerate(job.agents):
-        key = tuple(agent.name if field == "agent.name" else agent.traits.get(field)
+        key = tuple(agent.name if field in ("agent.name", "persona.name") else agent.traits.get(field)
                     for field in agent_fields)
         if all(_usable_key(value) for value in key):
             owners[key].append(index)

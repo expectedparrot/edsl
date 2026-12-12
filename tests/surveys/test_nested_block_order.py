@@ -13,8 +13,6 @@ respondent got in randomization.planned_block_order, as
 import pytest
 
 from edsl import Model, QuestionFreeText, Results, Survey
-from edsl.runner.service import JobService
-from edsl.runner.storage import InMemoryStorage
 from edsl.surveys.exceptions import SurveyError
 
 
@@ -71,13 +69,7 @@ def nested(**pages_options):
 
 
 def draws(survey, count):
-    service = JobService(InMemoryStorage())
-    return [
-        service._realize_question_order(
-            survey, survey.questions, {(0, 0, 0): seed}, (0, 0, 0)
-        )[0]
-        for seed in range(count)
-    ]
+    return [survey.draw_question_plan(order_seed=seed)["order"] for seed in range(count)]
 
 
 def sequence(order, blocks):

@@ -123,6 +123,12 @@ def test_exhaustion_keeps_evidence_without_identical_retry(monkeypatch, tmp_path
     assert summary["failed_interviews"] == 1
     assert summary["placeholder_rows"] == 0
     assert summary["truncated_responses"] == 1
+    assert summary["reasoning_only_responses"] == 1
+    health = results.answer_health()[0]
+    assert health["status"] == "failed"
+    assert health["reasoning_only"] is True
+    assert health["possibly_truncated"] is True
+    assert health["failure"]["code"] == "OUTPUT_TOKEN_LIMIT"
     restored = Results.from_dict(json.loads(json.dumps(results.to_dict())))
     assert restored[0]["raw_model_response"] == row["raw_model_response"]
     assert restored.completion_summary() == summary
@@ -160,6 +166,12 @@ def test_provider_error_keeps_prompts_and_retry_count(monkeypatch):
     assert metadata["provider_calls_attempted"] == 3
     assert row["prompt"]["q_user_prompt"].text
     assert results.completion_summary()["failed_interviews"] == 1
+    health = results.answer_health()[0]
+    assert health["status"] == "failed"
+    assert health["exception_or_refusal"] is True
+    assert health["empty_answer"] is False
+    assert health["failure"]["code"] == "SERVER_ERROR"
+    assert health["provider_calls_attempted"] == 3
 
 
 def test_cached_exhaustion_does_not_count_a_new_provider_call(monkeypatch):

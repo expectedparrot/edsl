@@ -19,6 +19,7 @@ from edsl.cli_shared import (
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
     EXIT_USAGE,
+    EXIT_VALIDATION,
     error,
     output,
     private_output,
@@ -167,6 +168,58 @@ def _extract_session_archive(archive_path: Path, output_dir: Path) -> int:
     return extracted_files
 
 
+def _pull_files(client, session_id, output_dir):
+    try:
+        response = client.research_agent_get(
+            f"sessions/{session_id}/download-zip",
+            stream=True,
+        )
+    except requests.RequestException as exc:
+        error(
+            "REMOTE_ERROR",
+            f"Could not reach the Research Agent service: {exc}",
+            suggestion="Check your network connection and Expected Parrot URL.",
+            exit_code=EXIT_REMOTE,
+        )
+
+    archive_bytes = 0
+    with response:
+        _check_response(response)
+        with tempfile.TemporaryDirectory(prefix="ep-session-pull-") as temp_dir:
+            archive_path = Path(temp_dir) / "session.zip"
+            archive_descriptor = os.open(
+                archive_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+            with os.fdopen(archive_descriptor, "wb") as archive_file:
+                try:
+                    for chunk in response.iter_content(chunk_size=1024 * 64):
+                        if chunk:
+                            archive_file.write(chunk)
+                            archive_bytes += len(chunk)
+                except requests.RequestException as exc:
+                    error(
+                        "REMOTE_ERROR",
+                        f"Research Agent download interrupted: {exc}",
+                        suggestion="Retry the pull.",
+                        exit_code=EXIT_REMOTE,
+                    )
+            try:
+                extracted_files = _extract_session_archive(
+                    archive_path, output_dir.expanduser()
+                )
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                error(
+                    "REMOTE_ERROR",
+                    f"Could not safely extract the Research Agent session: {exc}",
+                    suggestion="Retry the pull or contact Expected Parrot support.",
+                    exit_code=EXIT_REMOTE,
+                )
+
+    return archive_bytes, extracted_files
+
+
 def register(research_agent: click.Group) -> None:
     @research_agent.command("sessions")
     @click.option(
@@ -304,7 +357,6 @@ def register(research_agent: click.Group) -> None:
             }
         )
 
-
     @research_agent.command("pull")
     @click.argument("session_id")
     @click.option(
@@ -318,53 +370,7 @@ def register(research_agent: click.Group) -> None:
         """Pull a complete session, including files and chat_history.md, locally."""
         _validate_session_id(session_id)
         client = _coop_client()
-        try:
-            response = client.research_agent_get(
-                f"sessions/{session_id}/download-zip",
-                stream=True,
-            )
-        except requests.RequestException as exc:
-            error(
-                "REMOTE_ERROR",
-                f"Could not reach the Research Agent service: {exc}",
-                suggestion="Check your network connection and Expected Parrot URL.",
-                exit_code=EXIT_REMOTE,
-            )
-
-        archive_bytes = 0
-        with response:
-            _check_response(response)
-            with tempfile.TemporaryDirectory(prefix="ep-session-pull-") as temp_dir:
-                archive_path = Path(temp_dir) / "session.zip"
-                archive_descriptor = os.open(
-                    archive_path,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                )
-                with os.fdopen(archive_descriptor, "wb") as archive_file:
-                    try:
-                        for chunk in response.iter_content(chunk_size=1024 * 64):
-                            if chunk:
-                                archive_file.write(chunk)
-                                archive_bytes += len(chunk)
-                    except requests.RequestException as exc:
-                        error(
-                            "REMOTE_ERROR",
-                            f"Research Agent download interrupted: {exc}",
-                            suggestion="Retry the pull.",
-                            exit_code=EXIT_REMOTE,
-                        )
-                try:
-                    extracted_files = _extract_session_archive(
-                        archive_path, output_dir.expanduser()
-                    )
-                except (OSError, ValueError, zipfile.BadZipFile) as exc:
-                    error(
-                        "REMOTE_ERROR",
-                        f"Could not safely extract the Research Agent session: {exc}",
-                        suggestion="Retry the pull or contact Expected Parrot support.",
-                        exit_code=EXIT_REMOTE,
-                    )
+        archive_bytes, extracted_files = _pull_files(client, session_id, output_dir)
 
         output(
             {
@@ -375,6 +381,133 @@ def register(research_agent: click.Group) -> None:
                 "output": str(output_dir.expanduser()),
             }
         )
+
+    @research_agent.command("capture")
+    @click.argument("session_id")
+    @click.option(
+        "--output", "-o", "package", type=click.Path(path_type=Path), required=True
+    )
+    @click.option(
+        "--description", default="", help="Description to index along with the title."
+    )
+    def capture(session_id, package, description):
+        """Capture the visible transcript and files into a Git-backed .ep object."""
+        from filelock import FileLock, Timeout
+
+        _validate_session_id(session_id)
+        if package.suffix != ".ep":
+            error(
+                "USAGE_ERROR",
+                "Capture requires a .ep output path.",
+                exit_code=EXIT_USAGE,
+            )
+        client = _coop_client()
+        try:
+            package.parent.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(package.with_name(f".{package.name}.lock")), timeout=0):
+                snapshot = _capture_snapshot(client, session_id, description)
+                saved = snapshot.git.save(package, sync_coop=False)
+        except Timeout:
+            error(
+                "PACKAGE_BUSY",
+                "Another capture is writing this package.",
+                exit_code=EXIT_USAGE,
+            )
+        except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile) as exc:
+            error("CAPTURE_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        output(
+            {
+                "object_type": "ResearchAgentSession",
+                "session_id": session_id,
+                "message_count": len(snapshot.messages),
+                "file_count": len(snapshot.files),
+                "saved": saved,
+            }
+        )
+
+
+def _capture_snapshot(client, session_id, description):
+    from datetime import datetime, timezone
+
+    from edsl import FileTree, ResearchAgentSession
+
+    endpoint = f"sessions/{session_id}"
+    before = _capture_history(client, endpoint)
+    listing = _capture_listing(client, endpoint)
+    with tempfile.TemporaryDirectory(prefix="ep-session-capture-") as tmp:
+        root = Path(tmp) / "workspace"
+        _pull_files(client, session_id, root)
+        if before != _capture_history(client, endpoint) or listing != _capture_listing(
+            client, endpoint
+        ):
+            error(
+                "SESSION_CHANGED",
+                "The session changed during capture.",
+                suggestion="Retry when the session is idle.",
+                exit_code=EXIT_REMOTE,
+            )
+        transcript_path = root / "chat_history.md"
+        transcript = transcript_path.read_bytes().decode("utf-8")
+        transcript_path.unlink()
+        # The download service omits empty directories and zero-byte files.
+        tree = FileTree.from_directory(root)
+        files = dict(tree.items())
+        directories = set(tree.directories)
+        for entry in listing:
+            name = entry["path"]
+            if entry["is_dir"]:
+                directories.add(name)
+            elif name not in files:
+                if entry["size"] != 0:
+                    raise ValueError(f"Session archive is missing {name!r}")
+                files[name] = ""
+        return ResearchAgentSession(
+            session_id=session_id,
+            title=before[0],
+            captured_at=datetime.now(timezone.utc).isoformat(),
+            messages=before[1],
+            transcript=transcript,
+            files=FileTree(
+                files, directories=directories, executables=tree.executables
+            ),
+            description=description,
+        )
+
+
+def _capture_listing(client, endpoint):
+    return sorted(
+        _get_json(client, f"{endpoint}/files")["files"], key=lambda item: item["path"]
+    )
+
+
+def _capture_history(client, endpoint):
+    data = _get_json(client, f"{endpoint}/history")
+    if data.get("turn_state") == "running":
+        error(
+            "SESSION_CHANGED",
+            "The Research Agent session is running.",
+            suggestion="Retry after the current turn finishes.",
+            exit_code=EXIT_REMOTE,
+        )
+    messages = []
+    for row in data["history"]:
+        content = row["content"]
+        if isinstance(content, list):
+            content = "".join(
+                block["text"]
+                for block in content
+                if isinstance(block, dict)
+                and isinstance(block.get("text"), str)
+                and block.get("type", "text") == "text"
+            )
+        messages.append(
+            {
+                "role": row["role"],
+                "created_at": row.get("created_at"),
+                "content": content or "",
+            }
+        )
+    return data.get("title") or "Research Agent session", messages
 
 
 def _add_share_urls(data: dict, client) -> None:

@@ -103,7 +103,7 @@ def test_inspect_constraint_prevents_saving_entire_job_as_roster(tmp_path, job):
     revised.git.save(path, sync_coop=False)
     assert runner.invoke(app, command[1:]).exit_code == 0
     assert AgentList.git.load(dest, sync_coop=False).to_dict() == job.agents.to_dict()
-    for spelling in ("AgentList", "agent_list"):
+    for spelling in ("AgentList", "agent_list", "PersonaList", "persona_list"):
         result = runner.invoke(app, ["inspect", str(dest), "--type", spelling])
         assert result.exit_code == 0
         assert json.loads(result.stdout)["data"]["object_type"] == "AgentList"

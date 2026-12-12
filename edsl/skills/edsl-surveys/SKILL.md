@@ -24,11 +24,17 @@ EDSL questions are stateless by default. To reuse an earlier answer in later wor
 
 When a respondent must **explain a rating or decision**, give the follow-up targeted memory of the question that elicited it. For example, after adding a free-text question named `why` following `rating`, run `ep surveys set-memory survey.ep --target why=rating` (Python: `survey.add_targeted_memory("why", "rating")`). The follow-up receives the earlier question and its answer, including scenario details rendered in that question. If essential details appeared elsewhere, include those details explicitly. Inspect a saved follow-up prompt and check for both the actual answer and the evidence the respondent saw.
 
+For a rolling conversation, `ep surveys set-memory diary.ep --lags 2 -o rehearsal.ep` replaces the existing plan with the two preceding questions in saved order. Set `--lags 0` for independent questions. Apply `--clear-for` and `--target` in the same command for an exception such as a closing summary.
+
 To edit an existing memory plan, inspect `memory_plan` with `ep surveys show`. Use `ep surveys set-memory survey.ep --clear-for rating --forget followup=region --output revised.ep` to blind one question and remove one answer from another. To replace all memories of a question, combine `--clear-for` with repeated `--target FOCAL=PRIOR`. Verify the rendered prompts with `ep surveys preview-prompt`, supplying earlier `--answers` and repeating `--expect-text` or `--forbid-text` for distinctive sample values.
 
 For a separate auditor or judge on one item, keep the original question type. Use `ep surveys set-question-model survey.ep audit --service openai --model gpt-4o-mini --system-prompt "Apply the eligibility criteria."`. Pipe the earlier choice into the audit question or configure targeted memory. Reopen the package with `ep surveys preview-prompt survey.ep audit --answers '{"application":"renewal"}'` and check the model, system prompt, and actual choice in the user prompt.
 
 For directions on a grouped browser page, use `ep surveys add-instruction survey.ep --name directions --text "Count visits during the past month." --before clinic_visits`. Group the questions using their names. Inspect `item_order` in `ep surveys show survey.ep` to verify that the instruction precedes the first question on the intended page.
+
+When a researcher asks for randomization, identify what varies and who shares the draw. Use `questions_to_randomize` for answer order, `option_sample_size` for a subset of choices, and `randomize_items` / `items_to_pin` for matrix rows. For matched model comparisons, `sample_questions`, `randomize_question_order`, and `randomize_scale_direction` share draws by agent/scenario/iteration. For a probabilistic path, route on a named `QuestionRandom` answer. For exact arm counts or a stable treatment per respondent, assign a precomputed schedule with `Jobs.set_treatment_assignment`. Verify the displayed choices, planned order, omitted questions, or treatment exposure in Results according to the design. See the [survey randomization recipes](https://docs.expectedparrot.com/en/latest/guides/survey_randomization).
+
+For model surveys that branch on answers from shuffled questions, declare the named block with `survey.randomize_question_order("filters", ["natural", "rating"])`, then call `survey.add_block_exit_rule("filters", expression, next_question)`. The expression sees both named answers after either presentation order. Use an ordinary rule on an earlier question to bypass the entire block. Check the join with `ep surveys check-paths` and an `expected_path` such as `[{"any_order":["natural","rating"]},"followup","closing"]`. For actual presentation order, inspect `randomization.exposure_order` alongside the saved answers.
 
 For a web rating scale that should run forward or backward, use `ep surveys set-scale-direction-randomization`. Its `scale_direction_results.human_results_example` selects the response ID, assigned directions, and displayed options from retrieved Results. Read the entry for the requested question. An assigned direction alone does not establish that the person reached the scale.
 
@@ -61,6 +67,8 @@ for individually specified rows. Test with someone who picked two services and c
 that they can give each service a different rating. A `NESTED_MATRIX_ROWS` warning
 includes a JSON patch for `ep surveys update-question`.
 
+To rename a fixed text choice, use `ep surveys rename-option pickup.ep method "Counter" "Staffed desk" -o revised.ep`. This updates its slot, its pin, direct routing comparisons, and simple Jinja wording comparisons. The receipt lists the wording fields changed. Inspect `data.option_rename` and use `ep surveys check-paths` to rehearse the routes. For a `REVIEW_OPTION_WORDING` warning, inspect `wording_to_review` and update the comparison in each affected field. Keep its respondent-facing text intact, then check each branch with `ep surveys check-wording revised.ep --answers '{"method":"Staffed desk"}' --expect followup "Did the Counter 4 sign match your ticket?"`. Use the question names and approved wording from the actual survey.
+
 For local edits, start with `ep surveys questions survey.ep`. Change wording or choices with `ep surveys update-question survey.ep NAME --question-text "..."` or repeated `--option` flags (the full ordered list). Use `--patch` for other fields, and `rename-question` for names used in piping, memory, or rules. Add `--output revised.ep` to keep the source. Use `ep surveys set-groups` to replace page boundaries, `ep humanize schema create --base-schema existing.json` to preserve browser settings, and `ep surveys check-paths survey.ep --schema humanize.json --routes routes.json --page-csv screens.csv` to trace the visible pages for named sets of sample answers, including fixed outcomes for staff-only routing questions.
 
 For a fixed allocation such as 60 points across three programs, use `budget` with `budget_sum=60`. Check a valid split such as 0/20/40 and a split totaling 59. Use `distribution` for probability shares and `demand` for quantities at specified prices. Get the installed example with `ep schema show --question_type budget`.
@@ -82,7 +90,7 @@ answer is accepted because `permissive` is true, the observation explains why.
 For a hard limit, change that question's `permissive` setting to false and
 repeat the checks against the saved survey.
 
-For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
+For an integration or codebook, `ep surveys response-schema survey.ep QUESTION...` shows the saved response records, including nested fields and option values. Use `--output contracts.json` for a mapping of question names to independent JSON Schemas. For choices piped from a scenario or earlier answer, pass `--displayed-options menus.json` to either command. Key the JSON by question name and supply each interview's actual ordered options, for example `{"repair":["07","007"],"faults":["Hinge","Bell"]}`. Export once per distinct menu. Keep the generated raw answer records and the saved question's code/label settings. Cross-field rules such as ordered endpoints and allocation totals can require `check-answers`.
 
 Choose the grid type by the answer you need for **each row**. For one rating per row,
 use `matrix`. Its rows can come from an earlier checkbox through
@@ -104,6 +112,12 @@ python -c "from edsl import Survey; q = Survey.git.load('priorities.ep', sync_co
 ```
 
 To retire a question, use `ep surveys drop-question source.ep --question entrance --output revised.ep`. Remaining questions keep their section membership. The editor updates sampling and shuffle settings and preserves the requested draw size. If the remaining pool is too small, or a surviving rule reads the removed answer, the edit returns a validation error and preserves the source and any existing output. Read the affected rule expressions or the remaining pool and draw counts before revising the design.
+
+To swap or harmonize question identifiers, use one mapping of original to final
+names: `ep surveys rename-questions pilot.ep --rename homeward outbound --rename outbound homeward -o field.ep`.
+This keeps the original question order and updates routing, answer piping and
+memory references together. Check distinct answer paths with `ep surveys check-paths`.
+Use `ep surveys rename-question pilot.ep old new` for a single field rename.
 
 To move a question in a saved survey, use its neighbor's name. For example, `ep surveys move-question source.ep --question entrance --before closing --output revised.ep` keeps the source and writes the new order, routing, and memory to the output. Use `--after` for the other side of a neighbor or `--index` for a zero-based position.
 
@@ -142,7 +156,9 @@ Repeating `--for-question` sets its complete new scope. Omit it for a wording-on
 
 When field notes identify an older draft by wording or ordered choices, use `ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}' --output appendix.ep`. Include all known fields for one question in the same JSON object. Repeat `--question` for another question. Check `match_count` and cite the original commit. Only a unique match can be exported.
 
-For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`.
+When someone supplies sample answers and asks what changed for those respondents, use `ep surveys diff survey.ep --routes answers.json`. The file maps respondent names to answer dictionaries. Read each route’s before and after question names. Add `--route-csv paths.csv` for a spreadsheet handoff. Use `--route-headers applicant previous current` when the recipient specifies those column names. For one version use `ep surveys check-paths survey.ep --routes answers.json`.
+
+For a review of the last survey save, run `ep surveys diff SURVEY.ep`. To compare two supplied versions, use `ep surveys diff approved.ep revision.ep`. For several incoming copies, run `ep surveys diff approved.ep north.ep east.ep west.ep`. For a reviewer checking reminders, `ep surveys diff approved.ep revised.ep --instruction-csv changes.csv` lists each question where a named reminder was added, removed or reworded. Use `--instructions` for JSON.
 In each comparison, `before` is the master and `after` is the named copy.
 Read `removed_fields` as fields the named copy has already removed. To undo
 an unauthorized removal, restore the value in `fields.FIELD.before`. An empty change

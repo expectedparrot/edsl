@@ -5,8 +5,6 @@ import pytest
 
 from edsl import Agent, Model, QuestionFreeText, Results, Survey
 from edsl.instructions import Instruction
-from edsl.runner.service import JobService
-from edsl.runner.storage import InMemoryStorage
 from edsl.surveys.exceptions import SurveyError
 
 
@@ -31,15 +29,12 @@ def test_all_permutations_and_independent_within_block_draw():
         .randomize_question_order("A", BLOCKS["A"])
         .randomize_block_order("blocks", BLOCKS)
     )
-    service = JobService(InMemoryStorage())
     sequences = set()
     internal = set()
     for seed in range(64):
 
         def draw(s):
-            return service._realize_question_order(
-                s, s.questions, {(0, 0, 0): seed}, (0, 0, 0)
-            )[0]
+            return s.draw_question_plan(order_seed=seed)["order"]
 
         names = draw(survey)
         order = tuple(sorted(BLOCKS, key=lambda b: names.index(BLOCKS[b][0])))
@@ -67,7 +62,7 @@ def test_one_job_one_results_with_order_and_stable_answers(tmp_path, monkeypatch
         [Model("test", temperature=t, canned_response=answers) for t in (0.1, 0.9)]
     )
     monkeypatch.setattr(
-        "edsl.runner.service.secrets.randbits", random.Random(17).getrandbits
+        "edsl.surveys.question_plan.secrets.randbits", random.Random(17).getrandbits
     )
     results = job.run(
         n=4,

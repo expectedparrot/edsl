@@ -1,5 +1,7 @@
 import aiohttp
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 import requests
@@ -29,6 +31,7 @@ from ..caching import CacheEntry
 from ..logger import get_logger
 
 if TYPE_CHECKING:
+    from ..file_trees import FileTree
     from ..agents import AgentList
     from ..dataset import Dataset
     from ..jobs import Jobs
@@ -37,6 +40,7 @@ if TYPE_CHECKING:
     from ..surveys import Survey
     from ..results import Results
     from ..tasks import TaskHistory
+    from .coop_humanize_notifications import AnswerCondition
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
@@ -63,6 +67,19 @@ from .ep_key_handling import ExpectedParrotKeyHandler
 from .coop_humanize_notifications import DeliveryMap
 
 # from ..inference_services.data_structures import ServiceToModelsMapping
+
+
+_interactive_prompts = ContextVar("coop_interactive_prompts", default=True)
+
+
+@contextmanager
+def noninteractive_requests():
+    """Perform Coop requests without starting browser login or asking about upgrades."""
+    token = _interactive_prompts.set(False)
+    try:
+        yield
+    finally:
+        _interactive_prompts.reset(token)
 
 
 class JobRunExpense(TypedDict):
@@ -503,7 +520,7 @@ class Coop(CoopFunctionsMixin):
         # Get EDSL version from header
         server_edsl_version = response.headers.get("X-EDSL-Version")
 
-        if server_edsl_version:
+        if server_edsl_version and _interactive_prompts.get():
             if self._user_version_is_outdated(
                 user_version_str=self._edsl_version,
                 server_version_str=server_edsl_version,
@@ -550,7 +567,7 @@ class Coop(CoopFunctionsMixin):
                 )
                 raise CoopServerResponseError(decode_error, status_code=response.status_code)
             # print(response.text)
-            if "The API key you provided is invalid" in message and check_api_key and self.interactive:
+            if "The API key you provided is invalid" in message and check_api_key and self.interactive and _interactive_prompts.get():
                 import secrets
 
                 self._logger.info("Invalid API key detected, starting login flow")
@@ -1639,6 +1656,30 @@ class Coop(CoopFunctionsMixin):
         :param git_repo: True for an ``.ep`` package: Coop then returns its git
             repo's ``git_remote_url``, creating the repo the first time
         """
+        from edsl.file_trees import FileTree
+        from edsl.research_agent_sessions import ResearchAgentSession
+
+        if isinstance(value, ResearchAgentSession) and description is None:
+            description = value.search_description
+
+        return self._patch_with_content(
+            url_or_uuid=url_or_uuid,
+            description=description,
+            alias=alias,
+            value=value if value is None or isinstance(value, FileTree) else value.to_dict(),
+            visibility=visibility,
+            git_repo=git_repo,
+        )
+
+    def _patch_with_content(
+        self,
+        url_or_uuid: Union[str, UUID],
+        description: Optional[str],
+        alias: Optional[str],
+        value: Optional[Union[dict, "FileTree"]],
+        visibility: Optional[VisibilityType],
+        git_repo: bool,
+    ) -> dict:
         # Validate alias before attempting to patch
         self._validate_alias(alias)
 
@@ -1687,6 +1728,8 @@ class Coop(CoopFunctionsMixin):
                     obj_uuid, description, alias, value, visibility, git_repo
                 )
 
+        from edsl.file_trees import FileTree
+
         # Handle traditional format objects or metadata-only updates
         if obj_uuid:
             uri = "api/v0/object"
@@ -1704,7 +1747,7 @@ class Coop(CoopFunctionsMixin):
                 "alias": alias,
                 "json_string": (
                     json.dumps(
-                        value.to_dict(),
+                        value.to_dict() if isinstance(value, FileTree) else value,
                         default=self._json_handle_none,
                         allow_nan=False,
                     )
@@ -1723,7 +1766,7 @@ class Coop(CoopFunctionsMixin):
         obj_uuid: UUID,
         description: Optional[str],
         alias: Optional[str],
-        value: EDSLObject,
+        value: Union[dict, "FileTree"],
         visibility: Optional[VisibilityType],
         git_repo: bool = False,
     ) -> dict:
@@ -1765,7 +1808,7 @@ class Coop(CoopFunctionsMixin):
             from edsl.file_trees.asset_transport import publish
             content = publish(value, self, obj_uuid)
         else:
-            content = value.to_dict()
+            content = value
         json_content = json.dumps(
             content,
             default=self._json_handle_none,
@@ -2957,10 +3000,6 @@ class Coop(CoopFunctionsMixin):
         Create a human survey on Coop, first creating any linked agent list,
         then the survey and scenario list (if scenarios are used).
         """
-        if getattr(survey, "question_sampling", None) is not None:
-            raise CoopValueError("Humanize does not yet support question sampling. Remove the question_sampling policy before publishing this survey.")
-        if getattr(survey, "question_order", {}).get("blocks"):
-            raise CoopValueError("Humanize does not yet support question-order randomization. Remove the question_order blocks before publishing this survey.")
         if scenario_list is None and scenario_list_method is not None:
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
@@ -2969,6 +3008,9 @@ class Coop(CoopFunctionsMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
             survey_entry = humanize_schema.get("survey") or {}
@@ -3637,22 +3679,36 @@ class Coop(CoopFunctionsMixin):
         callback_type: str,
         routes: Optional[List] = None,
         max_fires: Optional[int] = None,
+        answer_condition: Optional[Union[dict, "AnswerCondition"]] = None,
     ) -> dict:
         """
         Create an event-triggered callback for a human survey.
 
-        Only ``"human_survey_respondent.completed"`` is supported.
-        The survey must have an agent list with an email delivery channel configured.
+        human_survey.answer_matched requires an answer_condition, and
+        human_survey.response_submitted accepts one (checked against the final
+        answers). With a condition, the default route emails the survey owner,
+        including for anonymous responses.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
-        from .coop_humanize_notifications import serialize_routes
+        from .coop_humanize_notifications import AnswerCondition, serialize_routes
 
         payload: Dict[str, Any] = {"name": name, "callback_type": callback_type}
+        if callback_type == "human_survey.answer_matched" and answer_condition is None:
+            raise ValueError("human_survey.answer_matched requires an answer_condition.")
+        if answer_condition is not None and callback_type not in (
+            "human_survey.answer_matched", "human_survey.response_submitted"
+        ):
+            raise ValueError(
+                "answer_condition is only supported for human_survey.answer_matched "
+                "and human_survey.response_submitted."
+            )
+        if answer_condition is not None:
+            payload["answer_condition"] = AnswerCondition.model_validate(answer_condition).model_dump()
         if routes is not None:
-            payload["routes"] = serialize_routes(routes)
+            payload["routes"] = serialize_routes(routes, callback=True)
         if max_fires is not None:
             payload["max_fires"] = max_fires
         response = self._send_server_request(
@@ -5833,6 +5889,9 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()
@@ -7370,7 +7429,7 @@ class Coop(CoopFunctionsMixin):
         def _collect_filestores(d: dict, path: str = ""):
             if self._scenario_is_file_store(d):
                 b64 = d.get("base64_string", "")
-                if b64 and b64 != "offloaded" and isinstance(b64, str):
+                if isinstance(b64, str) and b64 != "offloaded" and (b64 or not path):
                     pending_uploads.append((d, path))
             else:
                 for key, value in d.items():
@@ -7462,6 +7521,10 @@ class Coop(CoopFunctionsMixin):
         for idx, (d, path) in enumerate(pending_uploads):
             upload_result = results_map.get(idx)
             if upload_result is None:
+                if not path:
+                    raise CoopServerResponseError(
+                        "FileStore upload failed before the object could be published."
+                    )
                 continue
 
             file_uuid = upload_result["file_uuid"]
@@ -7671,6 +7734,8 @@ class Coop(CoopFunctionsMixin):
         self._validate_alias(alias)
 
         object_type = ObjectRegistry.get_object_type_by_edsl_class(object)
+        if object_type == "research_agent_session" and description is None:
+            description = object.search_description
         object_dict = object_hash = None
         if object_type != "file_tree":
             object_dict = object.to_dict()
@@ -7709,13 +7774,13 @@ class Coop(CoopFunctionsMixin):
                 profile = self.get_profile()
                 username = profile["username"]
 
-                # Construct the alias URL and use patch instead
                 alias_url = f"{self.url}/content/{username}/{alias}"
-                patch_result = self.patch(
+                # Reuse the same payload as a new push, including uploaded file references.
+                patch_result = self._patch_with_content(
                     url_or_uuid=alias_url,
                     description=description,
                     alias=alias,
-                    value=object,
+                    value=object if object_type == "file_tree" else object_dict,
                     visibility=visibility,
                     git_repo=git_repo,
                 )

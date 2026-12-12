@@ -1,10 +1,9 @@
 import os
 from typing import Any, List, Optional, TYPE_CHECKING
-from mistralai import Mistral
-
 
 from ..inference_service_abc import InferenceServiceABC
 from ..decorators import report_errors_async
+from ..dependencies import load_sdk
 
 # Use TYPE_CHECKING to avoid circular imports at runtime
 if TYPE_CHECKING:
@@ -23,11 +22,14 @@ class MistralAIService(InferenceServiceABC):
     input_token_name = "prompt_tokens"
     output_token_name = "completion_tokens"
 
-    _sync_client_instance = None
-    _async_client_instance = None
+    # One client per API key. A single process (e.g. a remote-inference worker)
+    # serves many users at once, each with their own key in the model's
+    # key_lookup, so a client must never be shared across keys.
+    _sync_client_instances: dict = {}
+    _async_client_instances: dict = {}
 
-    _sync_client = Mistral
-    _async_client = Mistral
+    _sync_client = None
+    _async_client = None
 
     @classmethod
     def get_model_info(cls):
@@ -36,31 +38,39 @@ class MistralAIService(InferenceServiceABC):
         if not api_key:
             raise ValueError("MISTRAL_API_KEY environment variable not set.")
 
-        client = Mistral(api_key=api_key)
+        client = load_sdk("mistralai", cls._inference_service_).Mistral(api_key=api_key)
         models_response = client.models.list()
         return models_response.data
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         # so subclasses have to create their own instances of the clients
-        cls._sync_client_instance = None
-        cls._async_client_instance = None
+        cls._sync_client_instances = {}
+        cls._async_client_instances = {}
 
     @classmethod
-    def sync_client(cls):
-        if cls._sync_client_instance is None:
-            cls._sync_client_instance = cls._sync_client(
-                api_key=os.getenv(cls._env_key_name_)
-            )
-        return cls._sync_client_instance
+    def sync_client(cls, api_key: Optional[str] = None):
+        """Client for ``api_key``, falling back to ``MISTRAL_API_KEY``."""
+        key = api_key or os.getenv(cls._env_key_name_)
+        if key not in cls._sync_client_instances:
+            if cls._sync_client is None:
+                cls._sync_client = load_sdk(
+                    "mistralai", cls._inference_service_
+                ).Mistral
+            cls._sync_client_instances[key] = cls._sync_client(api_key=key)
+        return cls._sync_client_instances[key]
 
     @classmethod
-    def async_client(cls):
-        if cls._async_client_instance is None:
-            cls._async_client_instance = cls._async_client(
-                api_key=os.getenv(cls._env_key_name_)
-            )
-        return cls._async_client_instance
+    def async_client(cls, api_key: Optional[str] = None):
+        """Client for ``api_key``, falling back to ``MISTRAL_API_KEY``."""
+        key = api_key or os.getenv(cls._env_key_name_)
+        if key not in cls._async_client_instances:
+            if cls._async_client is None:
+                cls._async_client = load_sdk(
+                    "mistralai", cls._inference_service_
+                ).Mistral
+            cls._async_client_instances[key] = cls._async_client(api_key=key)
+        return cls._async_client_instances[key]
 
     @classmethod
     def available(cls) -> list[str]:
@@ -100,11 +110,14 @@ class MistralAIService(InferenceServiceABC):
                 "top_p": 0.9,
             }
 
+            # Use this model's own key (its key_lookup), not the process
+            # environment, so concurrent models with different keys never
+            # share a client.
             def sync_client(self):
-                return cls.sync_client()
+                return cls.sync_client(api_key=self.api_token)
 
             def async_client(self):
-                return cls.async_client()
+                return cls.async_client(api_key=self.api_token)
 
             @report_errors_async
             async def async_execute_model_call(

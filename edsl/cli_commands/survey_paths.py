@@ -1,5 +1,6 @@
 """Replay brief-derived expectations against a local Survey's routing rules."""
 
+import ast
 import json
 from itertools import combinations, permutations, product
 from math import comb, factorial, prod
@@ -18,11 +19,16 @@ from edsl.surveys.ordered_route import OrderedRoute
 MAX_ROUTES = 24
 
 
+class ShuffledStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    any_order: list[str] = Field(min_length=2)
+
+
 class PathCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
-    expected_path: list[str]
+    expected_path: list[str | ShuffledStep]
     answers: dict[str, Any] = Field(default_factory=dict)
     scenario: dict[str, Any] = Field(default_factory=dict)
     agent: dict[str, Any] = Field(default_factory=dict)
@@ -37,6 +43,24 @@ class PathSuite(BaseModel):
     cases: list[PathCase] = Field(min_length=1)
 
 
+def _question_sequence(survey, answers, context, routing_inputs):
+    """Ask the navigator for each reachable question using only answers seen so far."""
+    question = survey.next_question(answers=context)
+    while question != EndOfSurvey:
+        name = question.question_name
+        yield name
+        if name in answers:
+            context[f"{name}.answer"] = answers[name]
+        elif name in routing_inputs:
+            raise ValueError(f"Supply an answer for routing input {name!r}.")
+        question = survey.next_question(question, context)
+
+
+def _routing_inputs(survey):
+    names = survey.question_names
+    return {names[i] for rule in survey.rule_collection for i in rule.named_questions_by_index}
+
+
 class _WrittenRoute:
     """The survey's own navigation, for a survey asked in written order."""
 
@@ -47,13 +71,7 @@ class _WrittenRoute:
         return None if question == EndOfSurvey else question.question_name
 
     def first(self, context):
-        question = self.survey.next_question()
-        if (
-            question != EndOfSurvey
-            and self.survey.rule_collection.skip_question_before_running(0, context)
-        ):
-            question = self.survey.next_question(question, context)
-        return self._name(question)
+        return self._name(self.survey.next_question(answers=context))
 
     def next(self, current, context):
         return self._name(self.survey.next_question(current, context))
@@ -263,12 +281,23 @@ def _replay(survey, case, routing_inputs, route, labels=None):
     visited = []
     record = {"name": case.name, "passed": False, "visited": visited, **(labels or {})}
 
-    unknown = case.answers.keys() - set(survey.question_names) - set(case.expected_path)
+    expected_names = {
+        name for step in case.expected_path
+        for name in (step.any_order if isinstance(step, ShuffledStep) else [step])
+    }
+    unknown = case.answers.keys() - set(survey.question_names) - expected_names
     if unknown:
         return {
             **record,
             "message": f"Unknown answer keys: {', '.join(sorted(unknown))}.",
         }
+
+    def advance(current):
+        if current in case.answers:
+            context[f"{current}.answer"] = case.answers[current]
+        elif current in routing_inputs:
+            raise ValueError(f"Supply an answer for routing input {current!r}.")
+        return route.next(current, context)
 
     try:
         actual = route.first(context)
@@ -276,7 +305,29 @@ def _replay(survey, case, routing_inputs, route, labels=None):
         # Compare the end as a final step; a matching prefix alone cannot pass.
         for expected in [*case.expected_path, None]:
             previous = visited[-1] if visited else None
-            if actual is not None:
+            if isinstance(expected, ShuffledStep):
+                expected = expected.model_dump()
+                members = next(
+                    (b["questions"] for b in survey.question_order["blocks"]
+                     if b["method"] == "permute" and actual in b["questions"]),
+                    None,
+                )
+                if members:
+                    seen = []
+                    while actual in members and actual not in seen:
+                        seen.append(actual)
+                        actual = advance(actual)
+                    if set(seen) == set(members):
+                        visited.append({"any_order": members})
+                        if sorted(members) == sorted(expected["any_order"]):
+                            continue
+                        actual = visited[-1]
+                    else:
+                        actual = seen
+                        visited.extend(seen)
+                elif actual is not None:
+                    visited.append(actual)
+            elif actual is not None:
                 visited.append(actual)
             if actual != expected:
                 location = (
@@ -292,14 +343,7 @@ def _replay(survey, case, routing_inputs, route, labels=None):
                 }
             if actual is None:
                 break
-            if actual in case.answers:
-                context[f"{actual}.answer"] = case.answers[actual]
-            elif actual in routing_inputs:
-                return {
-                    **record,
-                    "message": f"Supply an answer for routing input {actual!r}.",
-                }
-            actual = route.next(actual, context)
+            actual = advance(actual)
     except Exception as exc:
         return {
             **record,
@@ -329,12 +373,7 @@ def check_question_paths(survey, cases_path: Path):
             EXIT_USAGE,
         )
 
-    names = survey.question_names
-    routing_inputs = {
-        names[index]
-        for rule in survey.rule_collection
-        for index in rule.named_questions_by_index
-    }
+    routing_inputs = _routing_inputs(survey)
 
     if not (survey.question_order.get("blocks") or survey.question_sampling):
         # A case can't ask for an order or sample this survey doesn't draw;
@@ -379,3 +418,41 @@ def check_question_paths(survey, cases_path: Path):
             details=failures,
         )
     output({"passed": len(checked), "cases": checked})
+
+
+def question_routes(survey, definitions, *, known_names=None):
+    """Trace named answer sheets in input order for a fixed questionnaire."""
+    if survey.question_order.get("blocks") or survey.question_sampling:
+        raise ValueError("Question-route rehearsal requires a fixed question order and selection.")
+    if not definitions:
+        raise ValueError("Provide at least one named set of sample answers.")
+    from jinja2 import nodes
+    from jinja2.meta import find_undeclared_variables
+    from edsl.utilities.jinja import make_environment
+
+    environment = make_environment()
+    for rule in survey.rule_collection.non_default_rules:
+        if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id in {"randint", "choice", "random", "uniform"}
+               for node in ast.walk(rule.ast_tree)):
+            raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
+        template = environment.parse(rule.expression)
+        if any(node.name == "random" for node in template.find_all(nodes.Filter)):
+            raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
+        if find_undeclared_variables(template) & {"scenario", "agent"}:
+            raise ValueError("This rule needs scenario or agent context. Use check-paths --cases with those inputs.")
+
+    names = set(survey.question_names) if known_names is None else known_names
+    inputs = _routing_inputs(survey)
+    paths = {}
+    for label, answers in definitions.items():
+        if not isinstance(answers, dict):
+            raise ValueError(f"Route {label!r} must map question names to sample answers.")
+        unknown = answers.keys() - names
+        if unknown:
+            raise ValueError(f"Route {label!r} has unknown answer keys: {', '.join(sorted(unknown))}.")
+        try:
+            paths[label] = list(_question_sequence(survey, answers, {}, inputs))
+        except Exception as exc:
+            raise ValueError(f"Route {label!r}: {exc}") from exc
+    return paths

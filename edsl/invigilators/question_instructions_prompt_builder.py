@@ -154,6 +154,8 @@ class QuestionInstructionPromptBuilder:
             scenario=self.scenario,
             prior_answers_dict={**self.prior_answers_dict, CONTEXT_KEY: fragments},
         )
+        self.ordered_items = enriched_prompt["data"].get("question_items")
+        self.fragments = fragments
         _t2 = _time.time()
 
         # Render prompt
@@ -180,6 +182,17 @@ class QuestionInstructionPromptBuilder:
             _build_timing_accum["call_count"] += 1
 
         return final_prompt
+
+    def render_question(self) -> dict:
+        """Render the answer schema using the matrix rows selected by build()."""
+        question = self.question
+        if self.ordered_items is not None:
+            # The survey question can be shared across interviews.
+            question = copy(question)
+            question.question_items = self.ordered_items
+        replacements = self.qtrb.build_replacement_dict(question.data)
+        rendered = question.render(replacements, return_dict=True)
+        return self.fragments.restore(rendered)
 
     def _create_base_prompt(self) -> Dict[str, Union["Prompt", Dict[str, Any]]]:
         """Creates the initial prompt with basic question data.

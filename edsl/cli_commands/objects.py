@@ -10,6 +10,7 @@ import shlex
 import click
 
 from edsl.cli_shared import (
+    cli_object_type,
     coop_content_identifier,
     EXIT_NOT_FOUND,
     EXIT_REMOTE,
@@ -28,7 +29,7 @@ def object_search_options(command):
     command = click.option("--page", default=1, type=int, help="Page number.")(command)
     command = click.option("--community", is_flag=True, default=False, help="Search other users' public objects.")(command)
     command = click.option("--visibility", default=None, help="Filter this scope by visibility (public, private, unlisted).")(command)
-    command = click.option("--type", "obj_type", default=None, help="Filter by object type.")(command)
+    command = click.option("--type", "obj_type", type=cli_object_type, metavar="TEXT", default=None, help="Filter by object type.")(command)
     command = click.option("--query", "-q", default=None, help="Search by description.")(command)
     return command
 

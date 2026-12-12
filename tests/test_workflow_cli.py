@@ -1,4 +1,7 @@
+import csv
+import hashlib
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -517,3 +520,85 @@ def test_repair_rejects_gate_semantic_changes(tmp_path: Path) -> None:
 
     assert code == 1
     assert result["error"]["code"] == "WORKFLOW_REPAIR_INVALID"
+
+
+def test_audit_active_file_receipts_in_relocated_folder(tmp_path):
+    runner = CliRunner()
+    root = tmp_path / "original"
+    root.mkdir()
+    card = root / "participant card.md"
+    card.write_bytes(b"Gate A")
+    (root / "sampling.csv").write_bytes(b"east,2")
+    gates = gate_spec(
+        {"name": "card", "verification": {"type": "file-exists", "path": card.name}},
+        {"name": "sheet", "verification": {"type": "artifact", "path": "sampling.csv"}},
+        {"name": "printed", "verification": {"type": "command", "command": "echo checked >> print.log"}},
+    )
+    def workflow(*args):
+        return invoke(runner, ["workflow", *args, "--root", str(root)])
+
+    assert workflow("setup", "--name", "release", "--json", gates, "--evidence", "Approved")[0] == 0
+    code, empty = workflow("audit-files")
+    assert code == cli_module.EXIT_VALIDATION
+    assert empty["error"]["code"] == "WORKFLOW_NO_FILE_RECEIPTS"
+    assert workflow("verify")[0] == 0
+    assert workflow("gate", "clear", "card", "--reason", "Revising the meeting point")[0] == 0
+    assert workflow("audit-files")[1]["error"]["code"] == "WORKFLOW_NO_FILE_RECEIPTS"
+    card.write_bytes(b"Gate B")
+    assert workflow("verify")[0] == 0
+    root = root.rename(tmp_path / "moved")
+    card = root / card.name
+    log = root / "print.log"
+    history = root / ".ep-workflow" / "events"
+    before = {p.name: p.read_bytes() for p in history.iterdir()}
+    code, clean = workflow("audit-files")
+    assert code == 0
+    rows = clean["data"]["files"]
+    assert [(r["gate"], r["finding"]) for r in rows] == [("card", "matches"), ("sheet", "matches")]
+    assert rows[0]["expected_sha256"] == hashlib.sha256(b"Gate B").hexdigest()
+
+    card.write_bytes(b"Gate A")
+    (root / "sampling.csv").unlink()
+    report = tmp_path / "review.csv"
+    code, audit = workflow("audit-files", "--csv", str(report))
+    with report.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [
+            ["file", "finding"], [card.name, "changed"], ["sampling.csv", "missing"],
+        ]
+    for target in (card, root / "sampling.csv", root / "sampling.csv/report.csv", root / ".ep-workflow/workflow.json"):
+        assert workflow("audit-files", "--csv", str(target))[1]["error"]["code"] == "WORKFLOW_REPORT_CONFLICT"
+    assert code == cli_module.EXIT_VALIDATION
+    assert audit["error"]["code"] == "WORKFLOW_FILE_MISMATCH"
+    card_row, sheet_row = audit["error"]["details"]
+    assert card_row["finding"] == "changed"
+    assert card_row["actual_sha256"] == hashlib.sha256(b"Gate A").hexdigest()
+    assert sheet_row["finding"] == "missing"
+    assert sheet_row["actual_sha256"] is None
+
+    outside = tmp_path / "other.md"
+    outside.write_bytes(b"Gate B")
+    card.unlink()
+    card.symlink_to(outside)
+    assert workflow("audit-files")[1]["error"]["details"][0]["finding"] == "outside_root"
+    status = workflow("status")[1]["data"]
+    assert status["all_gates_passed"] is True
+    assert shlex.split(status["file_audit_command"]) == ["ep", "workflow", "audit-files", "--root", str(root)]
+    assert log.read_text().splitlines() == ["checked", "checked"]
+    assert before == {p.name: p.read_bytes() for p in history.iterdir()}
+
+
+def test_audit_reports_unrecorded_hashes_and_non_files(tmp_path):
+    from edsl.cli_commands.workflow_gates.state import audit_files
+
+    directory = tmp_path / "figures"
+    directory.mkdir()
+    gate = {
+        "name": "proof", "passed": True,
+        "verification": {"type": "artifact", "path": directory.name},
+    }
+    rows = audit_files(tmp_path, [
+        {**gate, "evidence": None},
+        {**gate, "evidence": {"path": directory.name, "sha256": "0" * 64}},
+    ])
+    assert [row["finding"] for row in rows] == ["unrecorded", "not_a_file"]
+    assert all(row["actual_sha256"] is None for row in rows)

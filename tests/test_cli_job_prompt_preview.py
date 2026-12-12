@@ -14,7 +14,9 @@ def preview(path, *args, code=0):
 
 def test_preview_checks_rendered_text_and_saved_assignment(tmp_path):
     scenarios = ScenarioList([{"lesson": "Geometry"}, {"lesson": "Literature"}])
-    q = QuestionFreeText(question_name="clarity", question_text="Rate {{ lesson }}.")
+    q = QuestionFreeText(
+        question_name="clarity", question_text="Rate {{ lesson }} at level {{ persona.level }}."
+    )
     job = Jobs(
         survey=Survey([q]),
         scenarios=scenarios,
@@ -39,7 +41,7 @@ def test_preview_checks_rendered_text_and_saved_assignment(tmp_path):
         "--expect-text",
         "Geometry",
         "--expect-text",
-        "Advanced",
+        "at level Advanced",
         "--forbid-text",
         "Literature",
     )["data"]
