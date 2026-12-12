@@ -75,6 +75,10 @@ order policy names the pool and the Humanize timer stays bound to the whole page
 A uniform subset on one timed page uses the same order policy plus
 `sample_questions()`. The bank keeps every eligible question. Each respondent
 sees the requested count without replacement between the authored fixed items.
+With `allocation_scope`, an evenly presented one-of-N subset uses a shared
+allocator immediately before its page. Reaching the page counts once per
+respondent and block. Resuming returns the same source QID. Its native questions
+appear together in the subset slot, and the fixed items keep their positions.
 The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
 and shuffles that cross an answer dependency require review.
 
