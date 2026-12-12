@@ -549,3 +549,101 @@ def test_unsupported_inner_selection_is_reported():
         d.source_id == "FL_outer" and d.feature == "Randomizer"
         for d in result.diagnostics
     )
+
+
+def display_branch(marker, operator, block):
+    gate = branch(marker, 1, [block], "FL_" + operator)
+    gate["BranchLogic"]["0"]["0"].update(
+        LeftOperand=f"q://{marker}/QuestionDisplayed",
+        ChoiceLocator=f"q://{marker}/DisplayableQuestion/1",
+        Operator=operator,
+    )
+    return gate
+
+
+def display_source(even):
+    data = instrument([["before", "marker"], ["other"], ["shown"], ["hidden"]])
+    marker = data["SurveyElements"][1]["Payload"]
+    marker.update(QuestionType="DB", Selector="TB")
+    flow = data["SurveyElements"][-1]["Payload"]
+    a, b, shown, hidden = flow["Flow"]
+    flow["Flow"] = [
+        randomizer([a, b], SubSet=1, EvenPresentation=even),
+        display_branch("QIDmarker", "Displayed", shown),
+        display_branch("QIDmarker", "NotDisplayed", hidden),
+    ]
+    return data
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_display_of_allocated_message_routes_without_a_source_answer(tmp_path, even):
+    result = import_qsf(display_source(even), allocation_scope="display")
+    assert {d.feature for d in result.diagnostics} == {"StimulusContext"}
+    path = str(tmp_path / "arms.ep")
+    result.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    (plan,) = result.assignments
+    draw = plan["question"] if even else plan["draw"]
+    for value, expected in zip(("0", "1") if even else (0.0, 0.5), ("shown", "hidden")):
+        group = None
+        route = []
+        while True:
+            page = survey.next_group(group, {draw: value})
+            if page["is_end"]:
+                break
+            group = page["group_name"]
+            route.extend(page["question_names"])
+            assert len(route) <= len(survey.question_names)
+        assert ("marker" in route) == (expected == "shown")
+        assert [name for name in route if name in ("shown", "hidden")] == [expected]
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "earlier_skip",
+        "display_logic",
+        "repeat",
+        "loop",
+        "choice",
+        "script",
+        "sample",
+        "guarded_draw",
+    ],
+)
+def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
+    data = display_source(True)
+    blocks = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "BL")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    if variant == "earlier_skip":
+        blocks[0]["BlockElements"][0]["SkipLogic"] = [
+            {"Condition": "Displayed", "SkipToDestination": "ENDOFBLOCK"}
+        ]
+    elif variant == "display_logic":
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = {"Type": "Unrecognized"}
+    elif variant == "repeat":
+        blocks[1]["BlockElements"].append(deepcopy(blocks[0]["BlockElements"][1]))
+    elif variant == "loop":
+        blocks[0].setdefault("Options", {})["Looping"] = "Static"
+    elif variant == "script":
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "/* custom presentation */"
+    elif variant == "sample":
+        from tests.surveys.test_qsf_native_randomization import set_options
+
+        set_options(data, ["before", "marker"], 1)
+    elif variant == "choice":
+        test["ChoiceLocator"] = "q://QIDmarker/DisplayableChoice/1"
+    else:
+        # The inner balanced assignment can be absent when its parent chose the other arm.
+        flow[0] = randomizer(
+            [flow[0], deepcopy(flow[0]["Flow"][1])],
+            "FL_outer",
+            SubSet=1,
+            EvenPresentation=True,
+        )
+    result = import_qsf(data, allocation_scope="display")
+    assert any(
+        d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
+        for d in result.diagnostics
+    )

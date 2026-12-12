@@ -241,6 +241,7 @@ class _Compiler:
         self.guaranteed_field_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.earlier_answers = {}
+        self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
     def report(self, location, feature, message):
@@ -616,11 +617,25 @@ class _Compiler:
             return field_predicate(test, self.fields)
         if test.get("LogicType") != "Question":
             return None
+        qid = test.get("QuestionID")
+        if (
+            qid in self.arm_skip_by_qid
+            and self.referenced[qid] == 1
+            and test.get("QuestionIsInLoop") in (None, "no")
+            and test.get("QuestionIDFromLocator", qid) == qid
+            and test.get("ChoiceLocator") == f"q://{qid}/DisplayableQuestion/1"
+            and test.get("LeftOperand", test["ChoiceLocator"])
+            in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
+        ):
+            skipped = self.arm_skip_by_qid[qid]
+            if test.get("Operator") == "Displayed":
+                return f"not ({skipped})"
+            if test.get("Operator") == "NotDisplayed":
+                return skipped
         if test.get("LeftOperand", test.get("ChoiceLocator")) != test.get(
             "ChoiceLocator"
         ):
             return None
-        qid = test.get("QuestionID")
         if qid not in self.earlier_answers or test.get("QuestionIsInLoop") not in (
             None,
             "no",
@@ -635,7 +650,7 @@ class _Compiler:
         except ValueError:
             return None
 
-    def visit(self, node, guard=None, uncertain=False):
+    def visit(self, node, guard=None, uncertain=False, *, arm_guard=None):
         if node.type == "randomizer":
             if self.randomizer(node, guard, uncertain):
                 return
@@ -656,7 +671,7 @@ class _Compiler:
                 )
                 uncertain = uncertain or "Untranslated branch predicate"
         elif node.type in ("block", "standard"):
-            self.block(node, guard, uncertain)
+            self.block(node, guard, uncertain, arm_guard)
         elif node.type == "end_survey":
             if not (
                 self.source.flow.children
@@ -905,12 +920,12 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
+                skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 self.visit(
                     child,
-                    exclude_when(
-                        guard, f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
-                    ),
+                    exclude_when(guard, skip),
                     uncertain,
+                    arm_guard=skip if guard is None else None,
                 )
             return True
         try:
@@ -1038,8 +1053,9 @@ class _Compiler:
             start = len(self.items)
             rules_start = len(self.rules)
             first_occurrence = len(self.occurrences)
+            skip = "{{ " + name + ".answer }} != " + repr(alternative)
             for step in steps:
-                self.visit(step, "{{ " + name + ".answer }} != " + repr(alternative))
+                self.visit(step, skip, arm_guard=skip if guard is None else None)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -1072,7 +1088,7 @@ class _Compiler:
                 )
         return mapping
 
-    def block(self, node, guard, uncertain):
+    def block(self, node, guard, uncertain, arm_guard=None):
         block = self.blocks.get(node.block_id)
         if block is None:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
@@ -1096,6 +1112,22 @@ class _Compiler:
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
         rows, eligibility = {}, {}
+        # A respondent reaching a later branch has seen unconditional items in
+        # their selected arm up to the first jump. A sampled or scripted block
+        # cannot establish exposure from its assignment alone.
+        displayed_qids = []
+        track_display = (
+            arm_guard is not None
+            and not uncertain
+            and draw is None
+            and not any(
+                v for k, v in node.raw.items() if k not in {"Type", "ID", "FlowID"}
+            )
+            and not any(
+                self.raw.get(e.question_id, {}).get("QuestionJS")
+                for e in block.elements
+            )
+        )
         for element in block.elements:
             qid = element.question_id
             if element.kind == "page_break":
@@ -1104,6 +1136,7 @@ class _Compiler:
                 page_start = len(self.items)
                 continue
             if element.kind != "question":
+                track_display = False
                 self.report(
                     block.id,
                     element.raw.get("Type") or "BlockElement",
@@ -1112,6 +1145,7 @@ class _Compiler:
                 continue
             self.referenced[qid] += 1
             if qid not in self.questions:
+                track_display = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
                 )
@@ -1141,6 +1175,10 @@ class _Compiler:
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            if track_display and items and not (show or display_unknown):
+                displayed_qids.append(qid)
+            if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
+                track_display = False
             if (
                 items
                 and not (uncertain or current_guard or display_unknown)
@@ -1160,6 +1198,7 @@ class _Compiler:
             )
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
+        self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
         self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
         if draw is not None:
             if (
