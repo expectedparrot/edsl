@@ -18,7 +18,7 @@ from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
 from .logic import boolean_expression
-from .timing import bind_timers
+from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
@@ -68,6 +68,8 @@ class QSFArchivedQuestions:
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     optional_budgets: list[str] = field(default_factory=list)
+
+    timer_templates: dict[str, dict] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -377,6 +379,7 @@ class _Compiler:
 
         active_questions = set()
         locations = defaultdict(list)
+        discarded = {}
         for block in self.source.blocks:
             for element in block.elements:
                 if element.kind != "question":
@@ -384,6 +387,8 @@ class _Compiler:
                 if block.id in active_blocks:
                     active_questions.add(element.question_id)
                 else:
+                    if block.type == "trash":
+                        discarded[element.question_id] = element
                     locations[element.question_id].append(
                         {
                             "block_id": block.id,
@@ -454,12 +459,22 @@ class _Compiler:
                     f"Bound to its source page in archived timed block {block.id}"
                 )
 
+        templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
             if kind == "Timing":
+                if qid in discarded and len(locations[qid]) == 1:
+                    try:
+                        templates[qid] = deleted_timer_template(raw, discarded[qid])
+                    except (ValueError, TypeError) as exc:
+                        timer_notes[qid] = str(exc)
+                    else:
+                        timer_notes[qid] = (
+                            "Deleted timer retained for restoration to a chosen page"
+                        )
                 self.report(
                     qid,
                     kind,
@@ -490,6 +505,7 @@ class _Compiler:
             self.rankings,
             self.checkboxes,
             timed_blocks,
+            timer_templates=templates,
             optional_budgets=self.optional_budgets,
         )
 

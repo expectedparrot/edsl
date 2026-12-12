@@ -244,7 +244,13 @@ maps each supported unused source block ID to a standalone survey and its
 Humanize schema. A timer here measures the original block page if the block is
 fielded separately. The CLI includes the block surveys, settings and source
 page crosswalks under `archived_questions.timed_blocks` in the JSON report.
-Timers in Trash or without a surviving page retain a review diagnostic.
+When the sole placement of a supported timer is in Trash, its settings are saved
+in `archived_questions.timer_templates`, keyed by the original QID. The live
+survey never serves it. To restore the definition, choose a destination group
+and call `bind_timer_to_group(template, group_name)` from `edsl.interop.qsf`.
+Add the returned timer to the destination survey's Humanize `survey.page_timers`
+with group presentation. A timer lacking any source placement, with conflicting
+placements or unresolved behavior, retains a review diagnostic.
 
 
 A balanced draw of literal embedded-data rows inside a translated branch runs
