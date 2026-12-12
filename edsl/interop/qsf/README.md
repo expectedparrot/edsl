@@ -156,7 +156,8 @@ ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
 This path has been tested with local model execution, not Humanize or remote
 offload. Balanced randomizers whose alternatives are themselves branches or
-randomizers, balanced embedded-data tuples, and balanced subsets still need review.
+randomizers and balanced subsets still need review. Unconditional root draws
+of one balanced embedded-data row are supported as described below.
 
 ### Answer-based strata in conditional branches
 
