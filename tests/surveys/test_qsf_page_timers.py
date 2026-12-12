@@ -1073,6 +1073,7 @@ def test_embedded_comparisons_route_each_attached_row_on_the_timed_page(
     "values,op,bound,extra",
     [
         (["01", "10"], "GreaterThan", "2", {}),
+        (["2", "10"], ["LessThan"], "5", {}),
         (["2", "10"], "LessThanOrEqual", "02", {}),
         (["2", "unknown"], "LessThan", "10", {}),
         (["AIHI", "AILO"], "Contains", "${e://Field/suffix}", {}),

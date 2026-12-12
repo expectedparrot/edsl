@@ -255,7 +255,12 @@ def matching_field_values(test, domain):
     ):
         return None
     value, op = test.get("RightOperand"), test.get("Operator")
-    if not isinstance(value, str) or not value or any(c in value for c in "{}<>"):
+    if (
+        not isinstance(op, str)
+        or not isinstance(value, str)
+        or not value
+        or any(c in value for c in "{}<>")
+    ):
         return None
     if op in ("Contains", "DoesNotContain"):
         return {item for item in domain if (value in item) == (op == "Contains")}
