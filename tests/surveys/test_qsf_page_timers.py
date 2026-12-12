@@ -1032,3 +1032,17 @@ def test_same_timer_export_tag_preserves_distinct_source_questions():
     repeated = import_qsf(data)
     assert repeated.humanize_schema is None
     assert all("QID is repeated" in r["reason"] for r in repeated.page_timers)
+
+
+def test_reused_block_retains_separate_timed_group_at_each_placement():
+    data, _, _ = source()
+    flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow.append(dict(flow[0], FlowID="FL_again"))
+    report = import_qsf(data)
+    first, second = report.humanize_schema["survey"]["page_timers"]
+    assert first["key"] != second["key"] and first["page"] != second["page"]
+    assert [t["source"]["placement"] for t in (first, second)] == ["FL_2", "FL_again"]
+    assert first["source"] | {"placement": "FL_again"} == second["source"]
+    assert first["min_seconds"] == second["min_seconds"] == 2
+    flow[1]["FlowID"] = flow[0]["FlowID"]
+    assert import_qsf(data).humanize_schema is None
