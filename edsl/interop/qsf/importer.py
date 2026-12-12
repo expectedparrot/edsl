@@ -211,6 +211,7 @@ class _Compiler:
         self.pages = []
         self.crosswalk = []
         self.diagnostics = []
+        self.item_notes = {}
         self.assignments = []
         self.order_plans = []
         self.question_plans = []
@@ -834,6 +835,7 @@ class _Compiler:
                 self.earlier_answers.pop(qid, None)
             self.crosswalk.append(
                 dict(
+                    **({"notes": self.item_notes[qid]} if qid in self.item_notes else {}),
                     flow_id=node.id,
                     block_id=block.id,
                     qid=qid,
@@ -1003,8 +1005,12 @@ class _Compiler:
             return []
         if not items and not notes:
             notes.append("Source item yielded no questions")
-        for note in notes:
-            self.report(q.id, raw.get("QuestionType") or "Question", note)
+        if items and raw.get("Selector") == "NPS" and notes:
+            # Caption placement and derived export columns need no repair.
+            self.item_notes[q.id] = notes
+        else:
+            for note in notes:
+                self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
             if shuffle:
                 self.shuffled_questions.append(item.question_name)

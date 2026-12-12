@@ -494,3 +494,24 @@ def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
         restored = Survey.from_dict(document["survey"])
         assert restored.question_names == [name]
         assert restored[name].question_type == "survey_message"
+
+
+@pytest.mark.parametrize("sample", [True, False])
+def test_nps_export_note_preserves_randomization(sample):
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="MC",
+        Selector="NPS",
+        Choices=[{"Display": str(n)} for n in range(11)],
+        ChoiceOrder=list(range(11)),
+        ColumnLabels=[{"Display": "Recommend"}],
+    )
+    if sample:
+        set_options(data, ["a1", "a2"], size=1)
+    else:
+        shuffle(data)
+    report = import_qsf(data)
+    survey = report.as_survey(strict=True)
+    assert report.questions[0]["notes"]
+    orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(64)}
+    assert len(orders) == (2 if sample else 6)
