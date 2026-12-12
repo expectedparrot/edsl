@@ -81,3 +81,62 @@ def test_subset_loop_selects_whole_rows_without_replacement():
         assert len(row_ids) == 1
         selected.update(row_ids)
     assert selected == {"2", "10"}
+
+
+def current_row_condition():
+    locator = "q://QID1/SelectableChoice/7"
+    return {
+        "Type": "BooleanExpression", "inPage": False,
+        "0": {"Type": "If", "0": {
+            "Type": "Expression", "LogicType": "Question", "QuestionID": "QID1",
+            "QuestionIDFromLocator": "QID1", "QuestionIsInLoop": "yes",
+            "LoopAndMergeLoops": "current", "LoopTarget": "none",
+            "ChoiceLocator": locator, "LeftOperand": locator, "Operator": "Selected",
+        }},
+    }
+
+
+def test_current_loop_choice_rule_uses_only_its_own_row():
+    data = source("All")
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = current_row_condition()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert len(report.questions) == 4
+    for row in ("2", "10"):
+        target = f"loop_{row}_feedback"
+        rule, = [r for r in survey.rule_collection
+                 if r.before_rule and r.current_q == survey.question_name_to_index[target]]
+        other = "10" if row == "2" else "2"
+        assert rule.evaluate({f"loop_{row}_consent.answer": "Non", f"loop_{other}_consent.answer": "Oui"})
+        assert not rule.evaluate({f"loop_{row}_consent.answer": "Oui", f"loop_{other}_consent.answer": "Non"})
+    assert data["SurveyElements"][0]["Payload"]["DisplayLogic"] == current_row_condition()
+
+
+def test_other_iteration_remains_unresolved():
+    data = source("None")
+    condition = current_row_condition()
+    condition["0"]["0"]["LoopAndMergeLoops"] = "previous"
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = condition
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def test_loop_cell_reads_form_choice_id_across_a_page_submission():
+    import copy
+    data = source("All")
+    elements = data["SurveyElements"]
+    form = {"QuestionID": "QID3", "QuestionType": "TE", "Selector": "FORM",
+            "DataExportTag": "people", "QuestionText": "Names",
+            "ChoiceOrder": ["7", "4"], "Choices": {"4": {"Display": "Last"}, "7": {"Display": "First"}}}
+    elements.append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=form))
+    block = elements[2]["Payload"][0]
+    intake = dict(ID="BL_intake", Description="Roster", BlockElements=[dict(Type="Question", QuestionID="QID3")])
+    elements[2]["Payload"].insert(0, intake)
+    elements[3]["Payload"]["Flow"].insert(0, dict(Type="Block", ID="BL_intake", FlowID="FL_intake"))
+    for key, choice in [("10", "7"), ("2", "4")]:
+        block["Options"]["LoopingOptions"]["Static"][key]["1"] = "${q://QID3/ChoiceTextEntryValue/" + choice + "}"
+    original = copy.deepcopy(data)
+    report = import_qsf(data)
+    for row, choice in [("10", "7"), ("2", "4")]:
+        prompt = report.survey[f"loop_{row}_feedback"].question_text
+        assert prompt == "Why {{ people_" + choice + ".answer | default('', true) | verbatim }}?"
+    assert data == original

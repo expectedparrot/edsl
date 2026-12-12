@@ -401,10 +401,20 @@ class _Compiler:
         self.source = parsed
         self.raw = dict(raw_questions)
         self.loop_aliases = {}
-        self.loop_references = set()
+        self.loop_references = defaultdict(set)
         if any((b.raw.get("Options") or {}).get("LoopingOptions") for b in parsed.blocks):
-            for raw in [parsed.flow.raw, *raw_questions.values(), *(b.raw for b in parsed.blocks)]:
-                self.loop_references.update(re.findall(r'q://([^/}"\s]+)', json.dumps(raw)))
+            # Only a question's display condition can bind a choice to its own
+            # iteration. Other incoming references still require an explicit row.
+            def index_references(value, display_owner=None):
+                for target in re.findall(r'q://([^/}"\s]+)', json.dumps(value)):
+                    self.loop_references[target].add(display_owner)
+
+            index_references(parsed.flow.raw)
+            for block in parsed.blocks:
+                index_references(block.raw)
+            for qid, raw in raw_questions.items():
+                index_references({k: v for k, v in raw.items() if k != "DisplayLogic"})
+                index_references(raw.get("DisplayLogic"), qid)
 
         self.block_placements = _block_placements(parsed)
         self.question_placements = Counter()
@@ -2605,12 +2615,20 @@ class _Compiler:
                 and self.question_placements[qid] == 1
                 and not (display or reactive)
                 and raw.get("QuestionType") == "TE"
-                and len(items) == 1
-                and items[0].question_type == "free_text"
+                and items
+                and all(item.question_type == "free_text" for item in items)
             ):
-                page_text_answers[qid] = items[0].question_name
+                fields = {}
+                if raw.get("Selector") == "FORM" and len(items) == len(q.choices):
+                    fields = {
+                        (qid, choice.id): item.question_name
+                        for choice, item in zip(q.choices, items)
+                    }
+                elif len(items) == 1:
+                    fields[qid] = items[0].question_name
+                page_text_answers.update(fields)
                 if source_reachable and not current_guard:
-                    self.ordered_text_answers[qid] = items[0].question_name
+                    self.ordered_text_answers.update(fields)
             if items:
                 page_answers.add(qid)
             for item in items:
@@ -2855,14 +2873,15 @@ class _Compiler:
         if text_answers and "${q://" in q.raw_text:
 
             def pipe_text(match):
-                name = text_answers.get(match.group(1))
+                key = (match[1], match[2]) if match[2] else match[1]
+                name = text_answers.get(key)
                 if name is None:
                     return match[0]
                 return "{{ " + name + ".answer | default('', true) | verbatim }}"
 
             # Piping in a link, media URL or another tag attribute needs a different renderer.
             text = re.sub(
-                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/ChoiceTextEntryValue\}""",
+                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/ChoiceTextEntryValue(?:/([^/{}]+))?\}""",
                 pipe_text,
                 q.raw_text,
                 flags=re.S,

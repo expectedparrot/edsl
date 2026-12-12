@@ -1,11 +1,13 @@
 """Compile literal Qualtrics Loop & Merge rows while retaining their export identities."""
 
+from copy import deepcopy
 from dataclasses import replace
 from html import escape, unescape
 from math import isfinite
 import re
 
 from ...surveys.qsf_parser import QSFParser
+from .logic import boolean_expression
 from .questions import make_name
 
 
@@ -19,11 +21,52 @@ _TEXT_KEYS = {
 }
 
 
-def bind_text(value, cells, key=None):
+_FORM_ANSWER = re.compile(r"\$\{q://([^/{}]+)/ChoiceTextEntryValue/([^/{}]+)\}")
+
+
+def bind_display(logic, prior, row_id):
+    """Point each current-row choice test at the expanded source question."""
+    logic = deepcopy(logic)
+
+    def bind(test):
+        source = test.get("QuestionID")
+        locator = test.get("ChoiceLocator", "")
+        if (
+            source not in prior
+            or test.get("LogicType") != "Question"
+            or test.get("Type") != "Expression"
+            or test.get("QuestionIsInLoop") != "yes"
+            or test.get("LoopAndMergeLoops") != "current"
+            or test.get("LoopTarget", "none") != "none"
+            or test.get("Operator") not in ("Selected", "NotSelected")
+            or test.get("QuestionIDFromLocator", source) != source
+            or test.get("LeftOperand", locator) != locator
+            or not isinstance(locator, str)
+            or not locator.startswith(f"q://{source}/SelectableChoice/")
+            or locator.split("/")[-1] not in prior[source]
+        ):
+            return None
+        virtual = f"{source}_loop_{row_id}"
+        choice = locator.split("/")[-1]
+        if locator != f"q://{source}/SelectableChoice/{choice}":
+            return None
+        target = f"q://{virtual}/SelectableChoice/{choice}"
+        test.update(QuestionID=virtual, QuestionIDFromLocator=virtual,
+                    ChoiceLocator=target, LeftOperand=target, QuestionIsInLoop="no")
+        for key in ("Description", "LoopAndMergeLoops", "LoopTarget"):
+            test.pop(key, None)
+        return "True"
+
+    if not boolean_expression(logic, bind):
+        raise ValueError("Unsupported loop display condition")
+    return logic
+
+
+def bind_text(value, cells, key=None, *, form_answers=()):
     if isinstance(value, dict):
-        return {k: bind_text(v, cells, k) for k, v in value.items()}
+        return {k: bind_text(v, cells, k, form_answers=form_answers) for k, v in value.items()}
     if isinstance(value, list):
-        return [bind_text(v, cells, key) for v in value]
+        return [bind_text(v, cells, key, form_answers=form_answers) for v in value]
     if not isinstance(value, str) or "${lm://" not in value:
         return value
     if key not in _TEXT_KEYS or re.search(r"<[^>]*\$\{lm://", value):
@@ -39,6 +82,9 @@ def bind_text(value, cells, key=None):
             cell = str(cell)
         if not isinstance(cell, str):
             raise ValueError("Missing loop field")
+        source = _FORM_ANSWER.fullmatch(cell)
+        if source and source.groups() in form_answers and key in _TEXT_KEYS - {"Display"}:
+            return cell
         if re.search(r"<[!a-zA-Z/]|\$\{|\{[{%#]", unescape(cell)):
             raise ValueError("Loop field contains markup or another expression")
         return escape(unescape(cell), quote=True)
@@ -93,7 +139,7 @@ def prepare_rows(compiler, block):
     ):
         return None
     if any(
-        qid in compiler.loop_references or compiler.question_placements[qid] != 1
+        compiler.loop_references[qid].difference(qids) or compiler.question_placements[qid] != 1
         for qid in qids
     ):
         return None
@@ -109,7 +155,6 @@ def prepare_rows(compiler, block):
             or any(
                 raw.get(k)
                 for k in (
-                    "DisplayLogic",
                     "SkipLogic",
                     "ChoiceDisplayLogic",
                     "InPageDisplayLogic",
@@ -127,12 +172,19 @@ def prepare_rows(compiler, block):
     try:
         for row_id in sorted(table, key=int):
             row = {}
+            prior = {}
             for qid, raw in payloads.items():
                 virtual = f"{qid}_loop_{row_id}"
                 if virtual in compiler.questions:
                     return None
                 tag = f"{row_id}_{raw['DataExportTag']}"
-                payload = bind_text(raw, table[row_id])
+                if raw.get("DisplayLogic"):
+                    raw = {**raw, "DisplayLogic": bind_display(raw["DisplayLogic"], prior, row_id)}
+                payload = bind_text(raw, table[row_id], form_answers=compiler.ordered_text_answers)
+                if (raw.get("QuestionType") == "MC" and not raw.get("DisplayLogic")
+                        and not raw.get("Randomization") and isinstance(raw.get("Choices"), dict)):
+                    prior[qid] = raw["Choices"]
+
                 row[qid] = {
                     **payload,
                     "QuestionID": virtual,
