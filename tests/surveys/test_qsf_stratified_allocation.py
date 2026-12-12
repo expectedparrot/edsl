@@ -757,12 +757,17 @@ def test_recipient_overwrite_does_not_mask_other_sources(variant):
     assert not any(plan.get("flow_id") == "FL_draw" for plan in report.assignments)
 
 
-@pytest.mark.parametrize("message", [False, True])
-def test_screenout_stops_before_balanced_draw(tmp_path, message):
+@pytest.mark.parametrize("ending", ["plain", "library", "explicit_default"])
+def test_screenout_stops_before_balanced_draw(tmp_path, ending):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     end = {"Type": "EndSurvey", "FlowID": "FL_screened_out"}
-    if message:
+    if ending == "explicit_default":
+        end.update(
+            EndingType="Advanced",
+            Options={"Advanced": "true", "SurveyTermination": "DefaultMessage", "EOSRedirectURL": ""},
+        )
+    if ending == "library":
         end.update(
             EndingType="Advanced",
             Options={
@@ -774,7 +779,7 @@ def test_screenout_stops_before_balanced_draw(tmp_path, message):
     report = import_qsf(data, allocation_scope="screening")
     (exit_step,) = report.flow_endings
     assert exit_step["flow_id"] == end["FlowID"]
-    assert bool([d for d in report.diagnostics if d.feature == "EndSurvey"]) is message
+    assert bool([d for d in report.diagnostics if d.feature == "EndSurvey"]) == (ending == "library")
     path = str(tmp_path / "screening.ep")
     report.survey.save(path)
     survey = Survey.load(path)
@@ -789,7 +794,11 @@ def test_screenout_stops_before_balanced_draw(tmp_path, message):
 
 
 @pytest.mark.parametrize(
-    "extra", [{"DoNotRecord": "true"}, {"SurveyTermination": "Redirect"}]
+    "extra", [
+        {"DoNotRecord": "true"}, {"SurveyTermination": "Redirect"},
+        {"SurveyTermination": "DefaultMessage", "ResponseFlag": "ScreenedOut"},
+        {"SurveyTermination": "DefaultMessage", "EOSRedirectURL": "https://example.org/finish"},
+    ]
 )
 def test_unsupported_response_dispositions_stay_in_review(extra):
     data = source()

@@ -1199,6 +1199,16 @@ class _Compiler:
     def end_survey(self, node, guard, uncertain):
         options = node.raw.get("Options") or {}
         plain = not options and node.raw.get("EndingType") in (None, "Default")
+        # Qualtrics can serialize a standard completion as an explicit option.
+        # A redirect, custom library message, or response disposition needs its own mapping.
+        if isinstance(options, dict) and options.get("SurveyTermination") == "DefaultMessage":
+            plain = (
+                node.raw.get("EndingType") in (None, "Default", "Advanced")
+                and not options.keys() - {
+                    "Advanced", "SurveyTermination", "EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"
+                }
+                and not any(options.get(key) for key in ("EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"))
+            )
         message = (
             isinstance(options, dict)
             and node.raw.get("EndingType") == "Advanced"
