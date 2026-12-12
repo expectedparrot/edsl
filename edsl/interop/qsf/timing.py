@@ -152,12 +152,10 @@ def controls(raw, element):
                 "SkipLogic",
             )
         )
-        or raw.get("Randomization")
-        not in (
-            None,
-            {},
-            False,
-            {"Advanced": None, "Type": "None", "TotalRandSubset": ""},
+        or (
+            raw.get("Randomization")
+            and raw["Randomization"]
+            != {"Advanced": None, "Type": "None", "TotalRandSubset": ""}
         )
         or has_timer_translations(raw)
         or raw.get("Validation")
