@@ -448,7 +448,12 @@ def test_unsupported_group_assignment_keeps_its_finding(variant):
     elif variant == "dynamic":
         groups[0]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
     elif variant == "script":
-        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "changeStudyFields()"
+        control = next(
+            e
+            for e in data["SurveyElements"]
+            if e.get("PrimaryAttribute") == "QIDcontrol"
+        )
+        control["Payload"]["QuestionJS"] = "changeStudyFields()"
     else:
         data["SurveyElements"][-1]["Payload"]["Flow"].append(
             deepcopy(groups[0]["Flow"][0])
