@@ -49,6 +49,7 @@ from .skips import (
 )
 from .treatment import (
     random_integer_fields,
+    random_integer_service,
     numeric_field_predicate,
     slider_field_expressions,
     field_values_for_logic,
@@ -407,7 +408,17 @@ class _Compiler:
             and (script := raw_questions.get(element.question_id, {}).get("QuestionJS"))
         ]
         self.scripted = bool(scripts)
-        self.known_entry_fields = known_field_writers(parsed.flow) and all(
+        # Preserve the parsed document in the report, including the original URL.
+        self.service_text = {}
+        children = []
+        for child in parsed.flow.children:
+            fields = random_integer_service(child) if not self.scripted else None
+            if fields is not None:
+                self.service_text[child.id] = child.raw.get("StringifyValues", True)
+                child = replace(child, type="embedded_data", raw=fields)
+            children.append(child)
+        self.execution_flow = replace(parsed.flow, children=children) if self.service_text else parsed.flow
+        self.known_entry_fields = known_field_writers(self.execution_flow) and all(
             isinstance(script, str) and _NEXT_BUTTON_DELAY.fullmatch(script)
             for script in scripts
         )
@@ -453,10 +464,10 @@ class _Compiler:
         self.recipient_fields = set()
         self.guaranteed_field_domains = {}
         self.branch_domains = {}
-        self.writers = writer_counts(parsed.flow)
-        self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
+        self.writers = writer_counts(self.execution_flow)
+        self.literal_writes = not self.scripted and known_field_writers(self.execution_flow)
         self.stratified_fields = (
-            self.stratified_draw_fields(parsed.flow) if self.literal_writes else set()
+            self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
@@ -473,7 +484,7 @@ class _Compiler:
         )
 
     def build(self, survey_class):
-        root = self.source.flow
+        root = self.execution_flow
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
         for element in self.source.metadata["qsf_misc_elements"]:
@@ -1736,11 +1747,13 @@ class _Compiler:
         for key, (low, high) in draws.items():
             draw = make_name(f"qsf_draw_{key}", node.id, self.names)
             name = make_name(f"qsf_{key}", node.id, self.names)
+            text_result = self.service_text.get(node.id, False)
             self.items.append(QuestionRandom(question_name=draw))
             width = high - low + 1
             self.items.append(
                 QuestionCompute(
                     question_name=name,
+                    result_type="text" if text_result else "auto",
                     question_text="{{ "
                     + f"{low} + (({draw}.answer * {width}) | int)"
                     + " }}",
@@ -1753,7 +1766,8 @@ class _Compiler:
             self.fields[key] = name, domain
             if domain:
                 self.guaranteed_field_domains[key] = domain
-            self.numeric_fields[key] = name
+            if not text_result:
+                self.numeric_fields[key] = name
             fields[key] = name
             self.assignments.append(
                 dict(

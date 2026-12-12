@@ -108,6 +108,97 @@ def initial_literals(node, writers=None):
     return row
 
 
+def random_integer_service(node):
+    """Translate the documented Qualtrics randomNumGen GET form without making a request."""
+    raw = node.raw
+    if (
+        raw.get("Type") != "WebService"
+        or node.children
+        or raw.get("URL")
+        not in (
+            "http://reporting.qualtrics.com/projects/randomNumGen.php",
+            "https://reporting.qualtrics.com/projects/randomNumGen.php",
+        )
+    ):
+        return None
+    if (
+        raw.keys()
+        - {
+            "Type",
+            "FlowID",
+            "URL",
+            "Method",
+            "RequestParams",
+            "ResponseMap",
+            "EditBodyParams",
+            "Body",
+            "ContentType",
+            "Headers",
+            "FireAndForget",
+            "SchemaVersion",
+            "StringifyValues",
+        }
+        or raw.get("Method", "GET") != "GET"
+        or any(
+            raw.get(k) for k in ("EditBodyParams", "Body", "Headers", "FireAndForget")
+        )
+        or raw.get("SchemaVersion", 0) != 0
+        or raw.get("ContentType", "application/x-www-form-urlencoded")
+        != "application/x-www-form-urlencoded"
+        or not isinstance(raw.get("StringifyValues", True), bool)
+    ):
+        return None
+    params, mapping = raw.get("RequestParams"), raw.get("ResponseMap")
+    if (
+        not isinstance(params, list)
+        or len(params) != 2
+        or not isinstance(mapping, list)
+        or len(mapping) != 1
+    ):
+        return None
+    bounds = {}
+    for param in params:
+        if not isinstance(param, dict) or param.keys() != {"key", "value"}:
+            return None
+        key, value = param["key"], param["value"]
+        if (
+            key not in ("min", "max")
+            or not isinstance(value, str)
+            or not re.fullmatch(r"-?[0-9]{1,16}", value)
+        ):
+            return None
+        bounds[key] = int(value)
+    target = mapping[0]
+    if (
+        bounds.keys() != {"min", "max"}
+        or not (-(2**53) < bounds["min"] <= bounds["max"] < 2**53)
+        or bounds["max"] - bounds["min"] + 1 > 2**53
+        or not isinstance(target, dict)
+        or target.keys() != {"key", "value"}
+        or target["key"] != "random"
+    ):
+        return None
+    key = target["value"]
+    if (
+        not isinstance(key, str)
+        or not key.isidentifier()
+        or key.startswith("_")
+        or key in {"scenario", "agent", "model", "shared_state"}
+    ):
+        return None
+    return {
+        "Type": "EmbeddedData",
+        "FlowID": node.id,
+        "EmbeddedData": [
+            {
+                "Type": "Custom",
+                "Field": key,
+                "Value": "${rand://int/%d:%d}" % (bounds["min"], bounds["max"]),
+            }
+        ],
+    }
+
+
 def random_integer_fields(node, writers):
     """Read independent integer draws, preserving literal siblings and recipient declarations."""
     if node.type != "embedded_data" or node.children:

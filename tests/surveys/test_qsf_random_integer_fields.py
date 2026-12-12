@@ -72,3 +72,28 @@ def test_untranslated_expressions_keep_the_flow_finding(value):
     report = import_qsf(with_fields(value))
     assert not any(p.get("kind") == "random_integer" for p in report.assignments)
     assert any(d.source_id == "FL_draw" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("stringify", [True, False])
+def test_legacy_random_service_returns_its_configured_response_type(stringify):
+    data = instrument()
+    service = {
+        "Type": "WebService",
+        "FlowID": "FL_code",
+        "URL": "http://reporting.qualtrics.com/projects/randomNumGen.php",
+        "RequestParams": [{"key": "min", "value": "20"}, {"key": "max", "value": "30"}],
+        "ResponseMap": [{"key": "random", "value": "confirmation"}],
+        "StringifyValues": stringify,
+    }
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, service)
+    result = import_qsf(data)
+    (plan,) = [p for p in result.assignments if p.get("kind") == "random_integer"]
+    assert result.source.flow.children[0].raw == service
+    answer = result.survey[plan["question"]].answer_question_directly(
+        {plan["draw"]: {"answer": 0.5}}
+    )["answer"]
+    assert answer == ("25" if stringify else 25)
+    service["Headers"] = [{"key": "X-Custom", "value": "test"}]
+    result = import_qsf(data)
+    assert not any(p.get("kind") == "random_integer" for p in result.assignments)
+    assert any(d.source_id == "FL_code" for d in result.diagnostics)
