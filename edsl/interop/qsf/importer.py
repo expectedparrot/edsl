@@ -1073,6 +1073,10 @@ class _Compiler:
             field = test.get("LeftOperand")
             if isinstance(field, str) and field in self.numeric_fields:
                 return numeric_field_predicate(test, self.numeric_fields[field])
+            if flow_branch and test.get("Operator") in ("Contains", "DoesNotContain"):
+                value = test.get("RightOperand")
+                if isinstance(value, str) and "${" in value:
+                    return self.piped_contains(test)
             return field_predicate(
                 test,
                 self.fields,
@@ -1120,6 +1124,52 @@ class _Compiler:
             if source and test.get("QuestionIDFromLocator", qid) == qid:
                 return self.answer_test(test, source[3], allow_missing=True)
         return self.answer_test(test, previous)
+
+    def piped_contains(self, test):
+        """Compare an embedded string with the text produced by an earlier flow item."""
+        if test.keys() - {
+            "Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
+            "Conjunction", "Conjuction", "Description", "_HiddenExpression",
+        } or test.get("_HiddenExpression") not in (False, None):
+            return None
+        field = test.get("LeftOperand")
+        if not isinstance(field, str) or field not in self.fields:
+            return None
+        right = test["RightOperand"]
+        question = re.fullmatch(r"\$\{q://([^/{}]+)/ChoiceTextEntryValue\}", right)
+        embedded = re.fullmatch(r"\$\{e://Field/([^/{}]+)\}", right)
+        if question:
+            earlier = self.earlier_answers.get(question[1])
+            if not earlier:
+                return None
+            source, items = earlier
+            raw = self.raw[question[1]]
+            if (
+                len(items) != 1 or items[0].question_type != "free_text"
+                or raw.get("QuestionType") != "TE" or raw.get("Selector") == "FORM"
+                or not source.validation or not source.validation.force_response
+            ):
+                return None
+            needle = items[0].question_name
+        elif embedded and embedded[1] in self.fields:
+            key = embedded[1]
+            needle, domain = self.fields[key]
+            if key in self.numeric_fields or not domain or "" in domain or self.guaranteed_field_domains.get(key) != domain:
+                return None
+        else:
+            return None
+        # EDSL renders each .answer as a Python literal, retaining quotes,
+        # backslashes and leading zeros. Compare the actual submitted strings.
+        haystack = self.fields[field][0]
+        ready = " and ".join(
+            f"{name} is defined and {name}.answer is string" for name in (needle, haystack)
+        )
+        op = "in" if test["Operator"] == "Contains" else "not in"
+        def answer(name):
+            return "{{ " + name + ".answer if " + name + " and " + name + ".answer else 'None' }}"
+
+        search = answer(needle)
+        return f"('{{{{ {ready} }}}}' == 'True' and {search} != '' and {search} {op} {answer(haystack)})"
 
     @staticmethod
     def answer_test(test, answer, *, allow_missing=False):
