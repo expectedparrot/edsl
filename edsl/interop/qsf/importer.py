@@ -30,6 +30,9 @@ from .treatment import (
     field_predicate,
     field_template,
     initial_literals,
+    last_write_template,
+    shuffled_field_writes,
+    write_order_template,
     treatment_rows,
     writer_counts,
 )
@@ -744,7 +747,7 @@ class _Compiler:
 
         children = root.children[len(prefix) :]
         draw = children[0] if children else None
-        rows = arms = None
+        rows = arms = writes = last_field = None
         if (
             draw
             and draw.type == "randomizer"
@@ -761,8 +764,30 @@ class _Compiler:
                 if grouped:
                     rows, arms = grouped
 
+        if (
+            draw
+            and draw.type == "randomizer"
+            and self.attach_random_rows
+            and not self.scripted
+        ):
+            writes = shuffled_field_writes(draw, self.writers)
+            if writes:
+                candidates = list(writes.values())
+                names = candidates[0].keys()
+                if all(r.keys() == names for r in candidates) and all(
+                    name.isidentifier()
+                    and not name.startswith("_")
+                    and name not in {"agent", "scenario", "model", "shared_state"}
+                    for name in names
+                ):
+                    rows = candidates
+                    last_field = make_name("qsf_last_write", draw.id, set(self.writers))
+
         if constants or rows:
             combined = [constants | row for row in rows] if rows else [constants]
+            if last_field:
+                for row, flow_id in zip(combined, writes, strict=True):
+                    row[last_field] = flow_id
             if arms:
                 # Distinct alternatives can have identical authored field values.
                 # Carry the selected arm on the same row as those values.
@@ -774,7 +799,9 @@ class _Compiler:
             self.scenario_list_method = "single_scenario"
             if rows:
                 self.scenario_list_method = (
-                    "balanced" if draw.randomizer.evenly else "randomize"
+                    "balanced"
+                    if draw.randomizer.evenly and not last_field
+                    else "randomize"
                 )
         for node, values in prefix:
             if values:
@@ -785,6 +812,10 @@ class _Compiler:
                 )
         if rows:
             assignment = self.bind_scenario_fields(draw, rows)
+            if last_field:
+                assignment.update(
+                    self.shuffled_writes(draw, writes, last_field=last_field)
+                )
             if arms:
                 name = make_name("qsf_assignment", draw.id, self.names)
                 self.items.append(
@@ -828,8 +859,63 @@ class _Compiler:
         self.assignments.append(audit)
         return audit
 
+    def shuffled_writes(self, node, writes, guard=None, last_field=None):
+        # At entry the scenario identifies the last writer. At a later draw,
+        # every write is shuffled when the respondent reaches the randomizer.
+        start = len(self.items)
+        draws = []
+        for index in range(len(writes) - 1 - int(last_field is not None)):
+            name = make_name(f"qsf_{node.id}_draw_{index + 1}", node.id, self.names)
+            draws.append(name)
+            self.items.append(QuestionRandom(question_name=name))
+            if guard:
+                self.rules.append((name, guard))
+        order = make_name(f"{node.id}_DO", "qsf_write_order", self.names)
+        self.items.append(
+            QuestionCompute(
+                question_name=order,
+                question_text=write_order_template(writes, draws, last_field),
+                result_type="text",
+            )
+        )
+        if guard:
+            self.rules.append((order, guard))
+        self.field_windows.append((start, len(self.items) - 1))
+        audit = dict(write_order=order, writes=writes, order_draws=draws)
+        if last_field:
+            audit["last_writer_field"] = last_field
+            return audit
+
+        start = len(self.items)
+        fields = {}
+        for field in dict.fromkeys(key for row in writes.values() for key in row):
+            values = {flow: row[field] for flow, row in writes.items() if field in row}
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text=last_write_template(order, values),
+                    result_type="text",
+                )
+            )
+            fields[field] = name
+            self.fields[field] = name, set(values.values())
+            if guard is None:
+                self.guaranteed_field_domains[field] = set(values.values())
+        self.field_windows.append((start, len(self.items) - 1))
+        self.positioned_fields.update(fields)
+        audit.update(kind="shuffled_field_writes", flow_id=node.id, fields=fields)
+        if guard:
+            audit["eligibility"] = guard
+        return audit
+
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
+        if not (uncertain or self.scripted):
+            writes = shuffled_field_writes(node, self.writers)
+            if writes:
+                self.assignments.append(self.shuffled_writes(node, writes, guard))
+                return True
         if policy.evenly is True and policy.present == 1:
             if self.allocation_scope is None:
                 self.report(
