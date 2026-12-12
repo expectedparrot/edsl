@@ -38,6 +38,12 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 
 ## Randomization support at import time
 
+An unconditional literal embedded-field write after a page becomes a background
+compute question at that point. Later pages and branch conditions can read its
+text value, including leading zeros. The assignment report identifies the
+source flow ID and generated question for each field. Guarded writes, repeated
+writes, active question scripts and opaque flow actions require review.
+
 A randomizer that presents one of one child elements executes that child at
 the authored position. A wrapped branch still tests its condition. A wrapped
 embedded-data assignment at entry can supply attached scenario values. If the

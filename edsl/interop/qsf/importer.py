@@ -41,6 +41,7 @@ from .treatment import (
     field_predicate,
     field_template,
     initial_literals,
+    known_field_writers,
     last_write_template,
     shuffled_field_writes,
     write_order_template,
@@ -945,10 +946,57 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
+        literal_writes = not self.scripted and known_field_writers(root)
         for child in children:
-            self.visit(child, root_writers=writers)
+            values = initial_literals(child, writers) if literal_writes else None
+            if values and self.supports_positioned_literal(child):
+                self.bind_positioned_literals(child, values)
+            else:
+                self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    @staticmethod
+    def supports_positioned_literal(node):
+        if node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}:
+            return False
+        return all(
+            not field.keys()
+            - {
+                "Field",
+                "Type",
+                "Value",
+                "VariableType",
+                "DataVisibility",
+                "AnalyzeText",
+                "Description",
+            }
+            for field in node.raw["EmbeddedData"]
+        )
+
+    def bind_positioned_literals(self, node, values):
+        start = len(self.items)
+        fields = {}
+        for field, value in values.items():
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text="{{ " + json.dumps(value, ensure_ascii=False) + " }}",
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, {value}
+            fields[field] = name
+        self.positioned_fields.update(fields)
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(
+            dict(kind="literal_write", flow_id=node.id, fields=fields)
+        )
+        if len(values) != len(node.raw["EmbeddedData"]):
+            self.report(
+                node.id, "EmbeddedData", "recipient fields require external inputs"
+            )
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
