@@ -39,6 +39,7 @@ from .randomization import (
 from .side_by_side import side_by_side_question
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
+    field_values_for_logic,
     exclude_when,
     field_predicate,
     field_template,
@@ -337,6 +338,7 @@ class _Compiler:
         self.question_plans = []
         self.fields = {}
         self.guaranteed_field_domains = {}
+        self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
         self.earlier_answers = {}
@@ -395,7 +397,7 @@ class _Compiler:
             )
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
-        for block, flow_id, end, rows, eligibility in self.occurrences:
+        for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             install_block_skips(
                 survey, block, rows, end, repeated, eligibility, skip_audit
@@ -446,7 +448,6 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
-            {} if self.scripted else self.guaranteed_field_domains,
         )
         for record in metadata:
             self.report(
@@ -459,7 +460,6 @@ class _Compiler:
             self.occurrences,
             self.raw,
             self.source.options.raw,
-            {} if self.scripted else self.guaranteed_field_domains,
             {
                 tuple(p["page_questions"])
                 for p in self.assignments
@@ -666,7 +666,7 @@ class _Compiler:
         )
 
     def unresolved_order(self, locations):
-        for _, _, _, rows, eligibility in locations:
+        for _, _, _, rows, eligibility, _ in locations:
             for qid in rows:
                 eligibility.setdefault(
                     qid, "Timed page belongs to an unresolved block order"
@@ -851,22 +851,8 @@ class _Compiler:
                 else "Unresolved flow randomizer"
             )
         elif node.type == "branch":
-            expr = self.condition(node.branch_logic)
-            if (
-                not (guard or uncertain)
-                and self.conditional_fields
-                and self.visit_literal_branch(node, expr)
-            ):
-                return
-            if expr:
-                guard = exclude_when(guard, f"not ({expr})")
-            elif node.branch_logic:
-                self.report(
-                    node.id,
-                    "BranchLogic",
-                    "untranslated predicate; children included in the draft",
-                )
-                uncertain = uncertain or "Untranslated branch predicate"
+            self.visit_branch(node, guard, uncertain)
+            return
         elif node.type in ("block", "standard"):
             self.block(node, guard, uncertain, arm_guard)
         elif node.type == "end_survey":
@@ -888,6 +874,42 @@ class _Compiler:
             uncertain = uncertain or "Untranslated enclosing flow action"
         for child in node.children:
             self.visit(child, guard, uncertain)
+
+    def visit_branch(self, node, guard, uncertain):
+        expr = self.condition(node.branch_logic)
+        enclosing = self.branch_domains
+        self.branch_domains = enclosing.copy()
+        try:
+            if expr and self.literal_writes:
+                for field, domain in self.guaranteed_field_domains.items():
+                    binding = self.fields.get(field)
+                    if binding and binding[1] == domain:
+                        name = binding[0]
+                        self.branch_domains[name] = field_values_for_logic(
+                            node.branch_logic,
+                            field,
+                            enclosing.get(name, domain),
+                            other_tests_match=True,
+                        )
+            if (
+                not (guard or uncertain)
+                and self.conditional_fields
+                and self.visit_literal_branch(node, expr)
+            ):
+                return
+            if expr:
+                guard = exclude_when(guard, f"not ({expr})")
+            elif node.branch_logic:
+                self.report(
+                    node.id,
+                    "BranchLogic",
+                    "untranslated predicate; children included in the draft",
+                )
+                uncertain = uncertain or "Untranslated branch predicate"
+            for child in node.children:
+                self.visit(child, guard, uncertain)
+        finally:
+            self.branch_domains = enclosing
 
     def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -1702,7 +1724,16 @@ class _Compiler:
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
         self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
-        self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
+        # Snapshot the values available at this placement. A later assignment
+        # or another placement of the same block can have a different domain.
+        domains = {
+            field: self.branch_domains.get(name, values)
+            for field, (name, values) in self.fields.items()
+            if self.literal_writes and self.guaranteed_field_domains.get(field) == values
+        }
+        self.occurrences.append(
+            (block, node.id, len(self.items), rows, eligibility, domains)
+        )
         if draw is not None:
             if (
                 uncertain

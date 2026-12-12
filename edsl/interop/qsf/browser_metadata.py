@@ -78,7 +78,7 @@ def metadata_fields(raw, element):
     return fields, ids
 
 
-def bind_browser_metadata(survey, occurrences, raw_questions, options, domains):
+def bind_browser_metadata(survey, occurrences, raw_questions, options):
     if not any(q.get("QuestionType") == "Meta" for q in raw_questions.values()):
         return []
     names = survey.question_names
@@ -87,7 +87,7 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options, domains):
         for group, (a, b) in survey.question_groups.items()
     }
     records = []
-    for block, flow_id, _, rows, eligibility in occurrences:
+    for block, flow_id, _, rows, eligibility, domains in occurrences:
         pages = defaultdict(list)
         for number, element in source_page_elements(block, raw_questions):
             pages[number].append(element)

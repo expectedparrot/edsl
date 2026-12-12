@@ -1003,6 +1003,93 @@ def test_incomplete_assigned_page_stays_in_review(case):
     assert "no always-visible" in report.page_timers[0]["reason"]
 
 
+def branched_timed_page():
+    data = assigned_page(["1", "2", "3", "4"])
+    elements = data["SurveyElements"]
+    flow = next(e["Payload"]["Flow"] for e in elements if e["Element"] == "FL")
+    block = flow.pop()
+    for e, code in zip(elements[:2], ["2", "3"]):
+        e["Payload"]["DisplayLogic"]["0"]["0"]["RightOperand"] = code
+    logic = elements[0]["Payload"]["DisplayLogic"]
+
+    def wrap(child, op, bound, flow_id):
+        gate = deepcopy(logic)
+        gate["0"]["0"].update(Operator=op, RightOperand=bound)
+        return {
+            "Type": "Branch",
+            "FlowID": flow_id,
+            "BranchLogic": gate,
+            "Flow": [child],
+        }
+
+    flow.append(
+        wrap(wrap(block, "LessThan", "4", "FL_inner"), "GreaterThan", "1", "FL_outer")
+    )
+    return data, flow, block
+
+
+@pytest.mark.parametrize("kind", ["Timing", "Meta"])
+def test_nested_branch_domains_bind_only_the_reachable_prompts(kind):
+    data, _, _ = branched_timed_page()
+    if kind == "Meta":
+        from tests.surveys.test_qsf_browser_metadata import instrument as capture_source
+
+        data["SurveyElements"][-1]["Payload"] = capture_source()[2]
+    report = import_qsf(data)
+    schema = report.humanize_schema["survey"]
+    if kind == "Timing":
+        group = schema["page_timers"][0]["page"]["group"]
+    else:
+        group = schema["browser_metadata"][0]["page"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()["group_name"]
+    for row in report.scenario_list:
+        arm = row["arm"]
+        result = survey.next_group(first, {"qsf_arm": arm})
+        if arm in ("2", "3"):
+            assert result["group_name"] == group
+            assert result["question_names"] == (["left"] if arm == "2" else ["right"])
+        else:
+            assert not result or not result.get("question_names")
+
+
+def test_branch_constraints_do_not_reach_a_sibling_placement():
+    data, flow, block = branched_timed_page()
+    flow.append(dict(block, FlowID="FL_again"))
+    report = import_qsf(data)
+    outside = next(r for r in report.page_timers if r["flow_id"] == "FL_again")
+    assert "no always-visible" in outside["reason"]
+
+
+def test_disjunction_with_another_field_allows_the_excluded_arm_to_enter():
+    data, flow, _ = branched_timed_page()
+    for row in flow[0]["Flow"]:
+        row["EmbeddedData"].append({"Field": "gate", "Value": "yes"})
+    condition = flow[1]["BranchLogic"]["0"]
+    condition["1"] = dict(
+        condition["0"],
+        Conjunction="Or",
+        LeftOperand="gate",
+        Operator="EqualTo",
+        RightOperand="yes",
+    )
+    report = import_qsf(data)
+    assert "no always-visible" in report.page_timers[0]["reason"]
+
+
+def test_grouped_prompt_covers_all_remaining_branch_values():
+    data, flow, _ = branched_timed_page()
+    flow[1]["Flow"] = flow[1]["Flow"][0]["Flow"]  # Arms 2, 3 and 4 now reach the block.
+    group = data["SurveyElements"][1]["Payload"]["DisplayLogic"]["0"]
+    group["1"] = dict(group["0"], Conjunction="Or", RightOperand="4")
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    page = survey.next_group(survey.next_group()["group_name"], {"qsf_arm": "4"})
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["right"]
+
+
 def test_conditional_assignment_can_leave_the_timed_page_empty():
     data = assigned_page()
     elements = data["SurveyElements"]
