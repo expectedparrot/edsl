@@ -108,7 +108,9 @@ def _block_placements(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets, rankings, uploads):
+def _question_schema(
+    questions, protected, optional_budgets, rankings, uploads, message_css
+):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
@@ -128,7 +130,10 @@ def _question_schema(questions, protected, optional_budgets, rankings, uploads):
             for name in row["edsl_names"]
         }
     )
-    return {"questions": entries}
+    schema = {"questions": entries}
+    if message_css:
+        schema["survey"] = {"custom_css": "\n".join(message_css.values())}
+    return schema
 
 
 @dataclass
@@ -145,6 +150,7 @@ class QSFArchivedQuestions:
 
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_css: dict[str, str] = field(default_factory=dict)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
@@ -164,6 +170,7 @@ class QSFArchivedQuestions:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_css,
         )
 
 
@@ -188,6 +195,7 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_css: dict[str, str] = field(default_factory=dict)
 
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -215,15 +223,18 @@ class QSFImportResult:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_css,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
         if self.page_timers:
-            schema["survey"] = {
-                "presentation": "group",
-                "page_timers": [r["timer"] for r in self.page_timers],
-            }
+            schema.setdefault("survey", {}).update(
+                {
+                    "presentation": "group",
+                    "page_timers": [r["timer"] for r in self.page_timers],
+                }
+            )
         captures = [r["capture"] for r in self.browser_metadata if "capture" in r]
         if captures:
             schema.setdefault("survey", {})["presentation"] = "group"
@@ -350,6 +361,7 @@ class _Compiler:
         self.side_by_side = {}
         self.optional_budgets = []
         self.file_uploads = {}
+        self.message_css = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -532,6 +544,7 @@ class _Compiler:
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_css=self.message_css,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
@@ -696,6 +709,7 @@ class _Compiler:
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_css=self.message_css,
         )
 
     def unresolved_order(self, locations):
@@ -2072,6 +2086,7 @@ class _Compiler:
                     raw,
                     name,
                     notes,
+                    message_css=self.message_css,
                     option_sample_size=sample_size,
                     archived=archived,
                 )
