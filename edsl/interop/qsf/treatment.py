@@ -65,7 +65,7 @@ def recipient_inputs(node):
             yield field["Field"]
 
 
-def initial_literals(node, writers):
+def initial_literals(node, writers=None):
     """Read a root declaration whose only actions are static writes or recipient inputs."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
         return None
@@ -88,7 +88,8 @@ def initial_literals(node, writers):
             or not key.isidentifier()
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
-            or writers[key] != 1
+            or key in row
+            or (writers is not None and writers[key] != 1)
             or not isinstance(value, str)
             or value.strip() != value
             or any(token in value for token in ("{", "}", "<"))
