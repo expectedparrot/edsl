@@ -111,11 +111,12 @@ def _block_placements(source):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, map_prompts
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
+    entries.update({name: {"prompt_content": content} for name, content in map_prompts.items()})
     entries.update(uploads)
     entries.update(preselected_choices)
     entries.update(
@@ -151,6 +152,7 @@ class QSFArchivedQuestions:
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
+    map_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
@@ -176,6 +178,7 @@ class QSFArchivedQuestions:
             self.file_uploads,
             self.message_css,
             self.preselected_choices,
+            self.map_prompts,
         )
 
 
@@ -198,6 +201,7 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    map_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
@@ -231,6 +235,7 @@ class QSFImportResult:
             self.file_uploads,
             self.message_css,
             self.preselected_choices,
+            self.map_prompts,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -379,6 +384,7 @@ class _Compiler:
         self.rankings = {}
         self.checkboxes = {}
         self.side_by_side = {}
+        self.map_prompts = {}
         self.preselected_choices = {}
         self.optional_budgets = []
         self.file_uploads = {}
@@ -569,6 +575,7 @@ class _Compiler:
             flow_endings=self.flow_endings,
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
+            map_prompts=self.map_prompts,
             preselected_choices=self.preselected_choices,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
@@ -735,6 +742,7 @@ class _Compiler:
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
+            map_prompts=self.map_prompts,
             preselected_choices=self.preselected_choices,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
@@ -2580,7 +2588,7 @@ class _Compiler:
         notes = []
         try:
             if raw.get("QuestionType") == "HeatMap":
-                items = [heat_map(q, raw, name, self.graphics, self.message_css)]
+                items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif q.type == "side_by_side":
                 item, mapping = side_by_side_question(q, raw, name, notes)
                 self.side_by_side[name] = mapping
