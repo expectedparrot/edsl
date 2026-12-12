@@ -1547,9 +1547,8 @@ class _Compiler:
                 for e in block.elements
             )
         )
-        fixed_pages = (
-            block.id in self.ordered_blocks
-            and not self.scripted
+        fixed_within_block = (
+            not self.scripted
             and not uncertain
             and draw is None
             and not any(
@@ -1558,6 +1557,7 @@ class _Compiler:
                 if key not in {"Type", "ID", "FlowID"}
             )
         )
+        fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
         current_page = 1
         page_answers = set()
@@ -1623,7 +1623,7 @@ class _Compiler:
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(q, raw)
             )
-            if items and fixed_pages and show and not reactive:
+            if items and fixed_within_block and show and not reactive:
                 # An ordinary follow-up that reads an answer here needs a submit
                 # before it can render. Qualtrics also ends the follow-up's page.
                 # Keep all native items expanded from a source question together.

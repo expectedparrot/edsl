@@ -246,6 +246,39 @@ def test_ordinary_followups_leave_separate_timed_page_intact(consent, visible):
     assert (page["group_name"], page["question_names"]) == (timer_page, ["closing"])
 
 
+def test_followup_keeps_its_controlling_answer_in_a_shuffled_block():
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup]
+    data["SurveyElements"][2]["Payload"].append(
+        {"ID": "BL_2", "Description": "Timed block", "BlockElements": [closing, clock]}
+    )
+    root = data["SurveyElements"][3]["Payload"]
+    root["Flow"] = [
+        {
+            "Type": "BlockRandomizer",
+            "FlowID": "FL_draw",
+            "SubSet": 2,
+            "EvenPresentation": False,
+            "Flow": [*root["Flow"], {"Type": "Block", "ID": "BL_2", "FlowID": "FL_3"}],
+        }
+    ]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    assert survey.question_groups[group] == (2, 2)
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2)]
+    orders = {
+        tuple(survey.draw_question_plan(order_seed=seed, sampling_seed=seed)["order"])
+        for seed in range(16)
+    }
+    assert orders == {
+        ("consent", "feedback", "closing"),
+        ("closing", "consent", "feedback"),
+    }
+
+
 def test_known_displayed_status_does_not_create_an_answer_dependency():
     data, block, timer, feedback = conditional_source()
     group = feedback["DisplayLogic"]["0"]
