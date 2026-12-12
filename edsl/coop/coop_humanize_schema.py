@@ -794,9 +794,25 @@ class ComputeHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
+class PromptElement(HumanizeSchemaBase):
+    """A passive prompt element. Numbered styles are defined in survey custom_css."""
+
+    tag: Literal["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s"]
+    children: list[Union[str, "PromptElement"]] = Field(default_factory=list)
+    lang: Optional[str] = Field(default=None, pattern=r"^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$")
+    style_id: Optional[int] = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def check_line_break(self):
+        if self.tag == "br" and self.children:
+            raise ValueError("A line break cannot contain prompt content.")
+        return self
+
+
 class ImageClickHumanizeSchema(QuestionHumanizeSchemaBase):
     """Browser settings for selecting positions on a raster image."""
 
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None

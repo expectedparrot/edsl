@@ -1,10 +1,11 @@
 """Translate a Qualtrics Heat Map with a supplied raster stimulus."""
 
 from ...questions import QuestionImageClick
+from .prompt_content import styled_prompt
 from .questions import display, static_message_text
 
 
-def heat_map(q, raw, name, graphics, css):
+def heat_map(q, raw, name, graphics, css, prompts):
     if raw.get("Selector") != "Image" or raw.get("QuestionJS"):
         raise ValueError("Custom Heat Map interaction requires review")
     config = raw.get("Configuration") or {}
@@ -57,9 +58,11 @@ def heat_map(q, raw, name, graphics, css):
         ]
         regions.append({"name": region["Description"], "polygons": polygons})
     prompt = static_message_text(raw, display(q.raw_text), name, css)
+    content = None
     if prompt is None:
-        raise ValueError("Heat Map prompt formatting requires review")
-    return QuestionImageClick(
+        content, rules = styled_prompt(q.raw_text, name)
+        prompt = display(q.raw_text)
+    question = QuestionImageClick(
         name,
         prompt,
         image,
@@ -69,3 +72,7 @@ def heat_map(q, raw, name, graphics, css):
         max_clicks=clicks,
         regions=regions,
     )
+    if content is not None:
+        css[name] = rules
+        prompts[name] = content
+    return question
