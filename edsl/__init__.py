@@ -98,6 +98,7 @@ _EXPORT_TO_MODULE = {
     "QuestionExtract": "questions",
     "QuestionEmail": "questions",
     "QuestionMatrix": "questions",
+    "QuestionSideBySide": "questions",
     "QuestionMatrixWithText": "questions",
     "QuestionTopK": "questions",
     "QuestionFunctional": "questions",
