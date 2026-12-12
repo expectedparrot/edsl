@@ -282,8 +282,9 @@ class RespondentSequence:
         answers = answers or {}
         survey = self.survey
         groups = survey.question_groups
+        indices = survey.question_page_indices(self.route.order)
         members = {
-            group: [n for n in self.route.order if start <= survey.question_name_to_index[n] <= end]
+            group: [n for n in self.route.order if start <= indices[n] <= end]
             for group, (start, end) in groups.items()
         }
         group_of = {n: group for group, page in members.items() for n in page}

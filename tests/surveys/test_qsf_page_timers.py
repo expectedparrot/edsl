@@ -1608,6 +1608,55 @@ def test_shuffled_subgroup_cannot_move_out_of_its_page():
     assert survey.question_order == before
 
 
+def test_fixed_timer_slots_stay_on_their_authored_pages_after_reload(tmp_path):
+    data, block, layout = shuffled_prompts_page()
+    layout.update(
+        QuestionsPerPage=2,
+        FixedOrder=["{~Randomized~}", "QID3", "QIDintro", "{~Randomized~}", "QIDoutro"],
+    )
+    result = import_qsf(data)
+    (timer,) = result.humanize_schema["survey"]["page_timers"]
+    (plan,) = result.assignments
+    assert plan["slot_pages"] == [["a"], ["intro", "b"], ["outro"]]
+    path = str(tmp_path / "slots.ep")
+    result.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    observed = set()
+    for seed in range(16):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        first = survey.next_group(order=order)
+        second = survey.next_group(first["group_name"], order=order)
+        third = survey.next_group(second["group_name"], order=order)
+        assert first["group_name"] == timer["page"]["group"]
+        assert second["question_names"][0] == "intro"
+        assert third["question_names"] == ["outro"]
+        observed.add((first["question_names"][0], second["question_names"][1]))
+        assert survey.next_group(third["group_name"], order=order)[
+            "question_names"
+        ] == ["next_page"]
+    assert observed == {("a", "b"), ("b", "a")}
+
+
+def test_fixed_page_slots_reject_a_dependency_on_an_intervening_prompt():
+    from edsl import QuestionFreeText
+    from edsl.surveys.exceptions import SurveyError
+
+    survey = Survey(
+        [
+            QuestionFreeText(question_name=n, question_text=n)
+            for n in ["first", "middle", "last"]
+        ]
+    )
+    survey.add_question_group("first", "middle", "page_one")
+    survey.add_question_group("last", "last", "page_two")
+    survey.add_skip_rule("last", "{{ middle.answer }} == 'skip'")
+    with pytest.raises(SurveyError, match="dependency"):
+        survey.randomize_question_order(
+            "pool", ["first", "last"], fixed_page_slots=True
+        )
+    assert not survey.question_order["blocks"]
+
+
 def test_same_timer_export_tag_preserves_distinct_source_questions():
     data, block, raw = source()
     other = dict(raw, QuestionID="QID4")

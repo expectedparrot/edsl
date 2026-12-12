@@ -2260,12 +2260,12 @@ class Survey(Base):
         all_names = [name for name in sequence_names if name is not None]
         blocks_seen: set[str] = set()
         within_page = {}
+        page_slot_blocks = []
         for block in plan["blocks"]:
-            if not isinstance(block, dict) or set(block) != {
-                "name",
-                "questions",
-                "method",
-            }:
+            if not isinstance(block, dict) or set(block) not in (
+                {"name", "questions", "method"},
+                {"name", "questions", "method", "fixed_page_slots"},
+            ):
                 raise SurveyError(
                     "Each question-order block needs name, questions, and method."
                 )
@@ -2296,6 +2296,14 @@ class Survey(Base):
                     f"{sorted(missing)}."
                 )
             positions = [sequence_names.index(q) for q in members]
+            if "fixed_page_slots" in block:
+                if (
+                    block["fixed_page_slots"] is not True
+                    or block["method"] != "permute"
+                ):
+                    raise SurveyError("fixed_page_slots requires a permuted block.")
+                page_slot_blocks.append((block, positions))
+                continue
             if positions != list(range(min(positions), max(positions) + 1)):
                 raise SurveyError(
                     f"Question-order block {name!r} must be contiguous in the declared survey."
@@ -2325,11 +2333,17 @@ class Survey(Base):
                         f"{group_name!r}; the group must contain exactly the block members."
                     )
 
+        for block, positions in page_slot_blocks:
+            self._validate_fixed_page_slots(plan, block, sequence_names, positions)
         self._validate_block_nesting(plan)
         if version == 2:
             validate_block_order(plan, sequence_names)
             for policy in plan["block_order"]:
                 for name in policy["blocks"]:
+                    if name in {block["name"] for block, _ in page_slot_blocks}:
+                        raise SurveyError(
+                            "A page-slot shuffle cannot itself be moved as a whole block."
+                        )
                     if name in within_page:
                         raise SurveyError(
                             f"Moving block {name!r} would split display group {within_page[name]!r}."
@@ -2373,8 +2387,14 @@ class Survey(Base):
             f"Unknown question-order block {block!r}. Declare it with randomize_question_order first."
         )
 
-    def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
-        """Add a named contiguous block whose questions may be permuted per interview."""
+    def randomize_question_order(
+        self, block: str, questions: list[str], *, fixed_page_slots: bool = False
+    ) -> Survey:
+        """Shuffle the named questions per interview.
+
+        With fixed_page_slots, permute only their authored slots. Intervening
+        questions stay put and each slot retains its original display group.
+        """
         from .exceptions import SurveyError
 
         candidate = self.question_order
@@ -2387,9 +2407,81 @@ class Survey(Base):
             existing["method"] = "permute"
         else:
             raise SurveyError(f"Question-order block {block!r} already exists.")
+        if fixed_page_slots:
+            next(b for b in candidate["blocks"] if b["name"] == block)[
+                "fixed_page_slots"
+            ] = True
         self._validate_question_order(candidate)
         self._question_order = candidate
         return self
+
+    def _validate_fixed_page_slots(self, plan, block, sequence, positions):
+        from .block_order import skips_only_itself
+        from .dag.execution import execution_dependencies
+        from .exceptions import SurveyError
+
+        if (
+            positions != sorted(positions)
+            or None in sequence[positions[0] : positions[-1] + 1]
+        ):
+            raise SurveyError(
+                "Page slots must follow survey order without intervening instructions."
+            )
+        members = set(block["questions"])
+        region = set(sequence[positions[0] : positions[-1] + 1])
+        names = self.question_names
+        pages = [
+            set(names[start : end + 1])
+            for start, end in self.question_groups.values()
+            if members.intersection(names[start : end + 1])
+        ]
+        if any(sum(q in page for page in pages) != 1 for q in members):
+            raise SurveyError(
+                "Each shuffled page slot must belong to exactly one group."
+            )
+        for other in plan["blocks"]:
+            if other is block:
+                continue
+            spots = [sequence.index(q) for q in other["questions"]]
+            if spots and min(spots) <= positions[-1] and max(spots) >= positions[0]:
+                raise SurveyError(
+                    "A page-slot shuffle requires an independent order region."
+                )
+        # A fixed prompt between slots can appear before or after any pool
+        # member. Even a prerequisite just outside the pool can share its page.
+        affected = region.union(*pages)
+        for child, parents in execution_dependencies(self, written_order=False).items():
+            for parent in parents:
+                if (child in members and parent in affected) or (
+                    parent in members and child in affected
+                ):
+                    raise SurveyError(
+                        f"Page-slot shuffle can invalidate the dependency {parent!r} -> {child!r}."
+                    )
+        for rule in self.rule_collection.non_default_rules:
+            if skips_only_itself(rule):
+                continue
+            target = (
+                names[rule.next_q]
+                if isinstance(rule.next_q, int) and 0 <= rule.next_q < len(names)
+                else None
+            )
+            if names[rule.current_q] in affected or target in affected:
+                raise SurveyError(
+                    "A jump or stop at a shuffled page needs a fixed route."
+                )
+
+    def question_page_indices(self, order=None):
+        """Declared page-slot index for each question served in this order."""
+        indices = dict(self.question_name_to_index)
+        if order is not None:
+            for block in self._question_order["blocks"]:
+                if block.get("fixed_page_slots"):
+                    members = set(block["questions"])
+                    shown = [q for q in order if q in members]
+                    slots = sorted(indices[q] for q in shown)
+                    indices.update(zip(shown, slots))
+        return indices
 
     @staticmethod
     def _validate_block_nesting(plan: dict) -> None:

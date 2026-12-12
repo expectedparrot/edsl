@@ -39,7 +39,13 @@ from .randomization import (
     ordered_flow_blocks,
 )
 from .side_by_side import side_by_side_question
-from .skips import install_block_skips, predicate, skip_statements, source_page_elements
+from .skips import (
+    install_block_skips,
+    predicate,
+    skip_statements,
+    source_page_elements,
+    source_pages,
+)
 from .treatment import (
     field_values_for_logic,
     matching_field_values,
@@ -572,6 +578,11 @@ class _Compiler:
                 tuple(p["page_questions"])
                 for p in self.assignments
                 if p.get("page_questions")
+            }
+            | {
+                tuple(page)
+                for p in self.assignments
+                for page in p.get("slot_pages", [])
             },
             {r["qid"] for r in metadata if "capture" in r},
         )
@@ -828,6 +839,17 @@ class _Compiler:
                             raise ValueError(
                                 "The shuffled prompts require their original page group"
                             )
+                    elif plan.get("slot_pages"):
+                        groups = {
+                            tuple(candidate.question_names[a : b + 1])
+                            for a, b in candidate.question_groups.values()
+                        }
+                        if any(
+                            tuple(page) not in groups for page in plan["slot_pages"]
+                        ):
+                            raise ValueError(
+                                "The shuffle requires its authored page boundaries"
+                            )
                     else:
                         positions = candidate.question_name_to_index
                         indices = {positions[name] for name in names}
@@ -844,7 +866,11 @@ class _Compiler:
                             if page not in covered:
                                 group = make_name(f"{name}_page", name, used_names)
                                 candidate.question_groups[group] = page
-                    candidate.randomize_question_order(plan["name"], names)
+                    candidate.randomize_question_order(
+                        plan["name"],
+                        names,
+                        fixed_page_slots=bool(plan.get("slot_pages")),
+                    )
                     if plan["sample_size"] < len(names):
                         candidate.sample_questions(names, plan["sample_size"])
                 else:
@@ -2443,15 +2469,18 @@ class _Compiler:
         if draw is not None:
             if (
                 uncertain
-                or (guard and not draw.single_page)
-                or (not draw.single_page and len(self.diagnostics) != findings_start)
+                or (guard and not (draw.single_page or draw.fixed_page_slots))
+                or (
+                    not (draw.single_page or draw.fixed_page_slots)
+                    and len(self.diagnostics) != findings_start
+                )
                 or eligibility
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)
                 or any(
                     not items or (len(items) != 1 and not draw.balanced)
                     for qid, (_, items) in rows.items()
                     if not (
-                        draw.single_page
+                        (draw.single_page or draw.fixed_page_slots)
                         and self.raw[qid].get("QuestionType") == "Timing"
                     )
                 )
@@ -2484,25 +2513,29 @@ class _Compiler:
                 self.assignments.append(audit)
                 page_start += 1
             else:
-                self.question_plans.append(
-                    dict(
-                        kind="question_order",
-                        source_id=block.id,
-                        flow_id=node.id,
-                        name=make_name("qsf_questions", block.id, self.names),
-                        questions=[rows[qid][1][0].question_name for qid in draw.qids],
-                        sample_size=draw.count,
-                        **(
-                            {
-                                "page_questions": [
-                                    q.question_name for q in self.items[block_start:]
-                                ]
-                            }
-                            if draw.single_page
-                            else {}
-                        ),
-                    )
+                plan = dict(
+                    kind="question_order",
+                    source_id=block.id,
+                    flow_id=node.id,
+                    name=make_name("qsf_questions", block.id, self.names),
+                    questions=[rows[qid][1][0].question_name for qid in draw.qids],
+                    sample_size=draw.count,
                 )
+                if draw.single_page:
+                    plan["page_questions"] = [
+                        q.question_name for q in self.items[block_start:]
+                    ]
+                elif draw.fixed_page_slots:
+                    plan["slot_pages"] = []
+                    for _, page, _ in source_pages(block, self.raw):
+                        names = [
+                            q.question_name
+                            for e in page
+                            for q in rows[e.question_id][1]
+                        ]
+                        if names:
+                            plan["slot_pages"].append(names)
+                self.question_plans.append(plan)
 
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))

@@ -12,6 +12,7 @@ class QuestionDraw:
     count: int
     single_page: bool = False
     balanced: bool = False
+    fixed_page_slots: bool = False
 
 
 def selected_single_child(node):
@@ -314,6 +315,50 @@ def single_page_draw(block, layout, raw_questions):
     return resolved, QuestionDraw(members, count, single_page=True)
 
 
+def positioned_page_draw(block, layout, raw_questions):
+    """Fill the authored random slots before cutting the layout into pages."""
+    if not raw_questions or layout.get("Undisplayed") or layout.get("RandomSubSet"):
+        return None
+    slots = position_list(layout.get("FixedOrder"))
+    pool = position_list(layout.get("RandomizeAll"))
+    size = str(layout.get("QuestionsPerPage"))
+    if (
+        not isinstance(slots, list)
+        or not isinstance(pool, list)
+        or not size.isascii()
+        or not size.isdecimal()
+    ):
+        return None
+    try:
+        size = int(size)
+    except ValueError:
+        return None
+    marker = "{~Randomized~}"
+    if not 0 < size < len(slots) or len(pool) < 2 or slots.count(marker) != len(pool):
+        return None
+    if not all(isinstance(q, str) for q in pool) or len(set(pool)) != len(pool):
+        return None
+    qids = [e.question_id for e in block.elements if e.kind == "question"]
+    if len(pool) == len(qids) and size == 1:
+        return None  # ordinary one-question pages travel with their questions
+    if any(
+        raw_questions.get(q, {}).get("QuestionType") in (None, "Timing", "Meta")
+        or raw_questions[q].get("DisplayLogic")
+        or raw_questions[q].get("InPageDisplayLogic")
+        for q in pool
+    ):
+        return None
+    members = [qid for qid in qids if qid in pool]
+    if len(members) != len(pool):
+        return None
+    drawn = iter(members)
+    order = [next(drawn) if slot == marker else slot for slot in slots]
+    resolved = materialize_slots(block, order, size)
+    if resolved is None:
+        return None
+    return resolved, QuestionDraw(members, len(members), fixed_page_slots=True)
+
+
 def question_layout(block, raw_questions=None, *, allow_balanced=False):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
@@ -359,6 +404,9 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
     page_draw = single_page_draw(block, advanced, raw_questions)
     if page_draw:
         return page_draw
+    positioned = positioned_page_draw(block, advanced, raw_questions)
+    if positioned:
+        return positioned
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
