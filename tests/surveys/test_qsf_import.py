@@ -859,6 +859,10 @@ def test_drag_ranking_starts_unanswered_and_exports_source_positions(force, opti
     assert report.humanize_schema["questions"]["consent"] == settings
     rank = report.rankings["consent"]
     assert rank.encode(None) == {"7": "", "3": ""}
+    assert rank.encode({"Seven": 2, "Three": 1}) == {"7": "2", "3": "1"}
+    for bad in ({"Seven": 2, "Three": 2}, {"Seven": 1, "Three": True}):
+        with pytest.raises(ValueError):
+            rank.encode(bad)
     assert rank.decode({"7": "2", "3": "1"}) == ["Three", "Seven"]
     with pytest.raises(ValueError):
         rank.decode({"7": "1", "3": ""})

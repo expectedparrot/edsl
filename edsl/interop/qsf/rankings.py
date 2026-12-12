@@ -92,13 +92,24 @@ class RankColumns:
             raise ValueError(f"Expected {self.count} ranked choices")
         return [positions[i] for i in range(1, self.count + 1)]
 
-    def encode(self, answer: list[str] | None, *, blank: str = "") -> dict[str, str]:
-        """Encode ordered EDSL answer labels, retaining every unranked source column."""
+    def encode(
+        self, answer: list[str] | dict[str, int] | None, *, blank: str = ""
+    ) -> dict[str, str]:
+        """Encode native ordered labels or Humanize option-to-position answers."""
         cells = dict.fromkeys(self.choices, blank)
         if answer is None:
             return cells
         if len(answer) != self.count or len(set(answer)) != self.count:
             raise ValueError(f"Expected {self.count} distinct ranked choices")
+        if isinstance(answer, dict):
+            positions = answer.values()
+            if any(type(p) is not int for p in positions) or set(positions) != set(
+                range(1, self.count + 1)
+            ):
+                raise ValueError(
+                    "Rank positions must number each selection once, starting at one"
+                )
+            answer = sorted(answer, key=answer.__getitem__)
         ids = {label: choice_id for choice_id, label in self.choices.items()}
         for position, label in enumerate(answer, start=1):
             if label not in ids:
