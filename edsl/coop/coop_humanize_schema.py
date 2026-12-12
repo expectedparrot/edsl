@@ -794,6 +794,15 @@ class ComputeHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
+class ImageClickHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Browser settings for selecting positions on a raster image."""
+
+    time_limit: Optional[TimeLimit] = None
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class ImageGenerationHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the image generation question type (none).
 
@@ -1430,6 +1439,7 @@ HumanizeQuestionSchema = Union[
     EditHumanizeSchema,
     EmailHumanizeSchema,
     FileUploadHumanizeSchema,
+    ImageClickHumanizeSchema,
     ImageGenerationHumanizeSchema,
     InterviewHumanizeSchema,
     LikertHumanizeSchema,
@@ -1476,6 +1486,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "edit": EditHumanizeSchema,
     "email": EmailHumanizeSchema,
     "file_upload": FileUploadHumanizeSchema,
+    "image_click": ImageClickHumanizeSchema,
     "image_generation": ImageGenerationHumanizeSchema,
     "interview": InterviewHumanizeSchema,
     "likert_five": LikertHumanizeSchema,
