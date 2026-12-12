@@ -505,10 +505,10 @@ class _Compiler:
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
-    def prior_answer_pipes(self, block_id):
+    def prior_answer_pipes(self, node):
         return {
             key: name
-            for earlier in self.preceding_blocks.get(block_id, ())
+            for earlier in self.preceding_blocks.get((node.block_id, node.id), ())
             for key, name in self.block_answer_pipes.get(earlier, {}).items()
         }
 
@@ -2529,7 +2529,7 @@ class _Compiler:
         fixed_within_block = plain_placement and not self.scripted
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
-        text_answers = self.prior_answer_pipes(block.id)
+        text_answers = self.prior_answer_pipes(node)
         current_page = 1
         page_answers = set()
         page_text_answers = {}
@@ -2634,7 +2634,7 @@ class _Compiler:
                       and isinstance(items[0].question_options, list)):
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
                 page_text_answers.update(fields)
-                if fields and block.id in self.preceding_blocks:
+                if fields and self.block_placements[block.id] == 1:
                     self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)

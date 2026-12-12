@@ -95,7 +95,7 @@ def bind_text(value, cells, key=None, *, form_answers=()):
     return result
 
 
-def prepare_rows(compiler, block):
+def prepare_rows(compiler, block, form_answers):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
     if (
@@ -169,7 +169,6 @@ def prepare_rows(compiler, block):
     if len({v["DataExportTag"] for v in payloads.values()}) != len(payloads):
         return None
     rows = {}
-    form_answers = compiler.prior_answer_pipes(block.id)
     try:
         for row_id in sorted(table, key=int):
             row = {}
@@ -200,7 +199,7 @@ def prepare_rows(compiler, block):
 def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     if uncertain:
         return False
-    prepared = prepare_rows(compiler, block)
+    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node))
     if prepared is None:
         return False
     policy, rows = prepared

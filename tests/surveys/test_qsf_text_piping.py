@@ -113,3 +113,21 @@ def test_pipe_from_sampled_block_uses_only_answers_from_completed_draws(
     else:
         assert target.render({"my_goal": {"answer": "{{ literal }}"}}).question_text == "You wrote «{{ literal }}»."
         assert target.render({}).question_text == "You wrote «»."
+
+
+def test_repeated_destination_uses_source_only_on_visits_after_it():
+    data, first, _ = source()
+    _, _, blocks, flow = data["SurveyElements"]
+    first["BlockElements"] = first["BlockElements"][:1]
+    blocks["Payload"].append({
+        "ID": "BL_2", "BlockElements": [{"Type": "Question", "QuestionID": "QID2"}]
+    })
+    (earlier,) = flow["Payload"]["Flow"]
+    flow["Payload"]["Flow"] = [
+        {"Type": "Standard", "FlowID": "FL_before", "ID": "BL_2"},
+        earlier,
+        {"Type": "Standard", "FlowID": "FL_after", "ID": "BL_2"},
+    ]
+    survey = import_qsf(data).survey
+    assert PIPE in survey["feedback"].question_text
+    assert survey["feedback_2"].render({"my_goal": {"answer": "goal"}}).question_text == "You wrote «goal»."
