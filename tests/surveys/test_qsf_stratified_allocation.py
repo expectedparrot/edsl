@@ -324,3 +324,122 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
 
     eligible["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
     assert not import_qsf(data, allocation_scope="study").assignments
+
+
+def field_and_block_source(at_entry):
+    data = source()
+    root = data["SurveyElements"][-1]["Payload"]
+    intro, eligible, _, _, end = root["Flow"]
+    groups = []
+    for i, name in enumerate(("control", "treatment")):
+        code = "01" if at_entry else f"0{i+1}"
+        groups.append(
+            {
+                "Type": "Group",
+                "FlowID": f"FL_arm_{i}",
+                "Flow": [
+                    {
+                        "Type": "EmbeddedData",
+                        "FlowID": f"FL_fields_{i}",
+                        "EmbeddedData": [{"Field": "code", "Value": code}],
+                    },
+                    {"Type": "Standard", "ID": f"BL_{i+1}", "FlowID": f"FL_pages_{i}"},
+                ],
+            }
+        )
+        next(
+            e
+            for e in data["SurveyElements"]
+            if e.get("PrimaryAttribute") == "QID" + name
+        )["Payload"]["QuestionText"] = "Code ${e://Field/code}"
+    draw = randomizer(groups, "FL_draw", SubSet=1, EvenPresentation=True)
+    eligible["Flow"] = [draw]
+    root["Flow"] = [draw, end] if at_entry else [intro, eligible, end]
+    return data, groups
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_group_assignment_keeps_fields_and_pages_together(tmp_path, at_entry):
+    from edsl import ScenarioList
+
+    data, _ = field_and_block_source(at_entry)
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.diagnostics
+    (plan,) = report.assignments
+    assert [a["block_ids"] for a in plan["alternatives"]] == [["BL_1"], ["BL_2"]]
+    assert [a["fields_flow_id"] for a in plan["alternatives"]] == [
+        "FL_fields_0",
+        "FL_fields_1",
+    ]
+    path = str(tmp_path / "survey.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    if at_entry:
+        assert report.scenario_list_method == "balanced"
+        rows_path = str(tmp_path / "rows.ep")
+        report.scenario_list.save(rows_path, sync_coop=False)
+        rows = ScenarioList.git.load(rows_path, sync_coop=False)
+        assert [row[plan["arm_index_field"]] for row in rows] == ["0", "1"]
+        results = (
+            survey.by(rows)
+            .by(Model("test", canned_response="ok"))
+            .run(
+                cache=False,
+                disable_remote_inference=True,
+                disable_remote_cache=True,
+                progress_bar=False,
+                stop_on_exceptions=True,
+            )
+        )
+    else:
+        assert plan["eligibility"] and report.scenario_list is None
+        results = run(
+            survey, [(str(i), "Woman" if i < 4 else "Man", None) for i in range(8)]
+        )
+    chosen = Counter()
+    for row in results:
+        sel = row.answer.get(plan["question"])
+        code = row.answer["qsf_code"]
+        assert row.answer["end"] == "ok"
+        if not at_entry and row.answer["gender"] == "Man":
+            assert code == "" and sel is None
+            assert not any(row.answer.get(n) for n in ("control", "treatment"))
+            continue
+        chosen[sel] += 1
+        alt = plan["alternatives"][int(sel)]
+        assert code == alt["values"]["code"]
+        for i, name in enumerate(("control", "treatment")):
+            assert (row.answer.get(name) == "ok") == (i == int(sel))
+        if at_entry:
+            assert "Code 01" in row["prompt"][alt["questions"][0] + "_user_prompt"].text
+    assert chosen == ({"0": 1, "1": 1} if at_entry else {"0": 2, "1": 2})
+    if not at_entry:
+        writes = [
+            e
+            for b in results.shared_state["bindings"]
+            for e in b["events"]
+            if e["kind"] == "write"
+        ]
+        assert len(writes) == 4
+
+
+@pytest.mark.parametrize(
+    "variant", ["late_field", "missing_block", "dynamic", "script", "overwrite"]
+)
+def test_unsupported_group_assignment_keeps_its_finding(variant):
+    data, groups = field_and_block_source(True)
+    if variant == "late_field":
+        groups[0]["Flow"].reverse()
+    elif variant == "missing_block":
+        groups[0]["Flow"][1]["ID"] = "BL_missing"
+    elif variant == "dynamic":
+        groups[0]["Flow"][0]["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
+    elif variant == "script":
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = "changeStudyFields()"
+    else:
+        data["SurveyElements"][-1]["Payload"]["Flow"].append(
+            deepcopy(groups[0]["Flow"][0])
+        )
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.assignments and report.scenario_list is None
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

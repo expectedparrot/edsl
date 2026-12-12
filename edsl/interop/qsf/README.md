@@ -261,3 +261,13 @@ nonnegative and the entries must add to the authored total. The importer keeps
 the choice order, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
+
+### Balanced treatment groups with embedded fields and pages
+
+When each arm starts by setting a literal row and then presents a sequence of
+blocks, the selected row and those pages come from the same assignment. At survey
+entry, the attached balanced ScenarioList includes an arm index so even two rows
+with the same authored values can route to different pages. Later in the flow,
+the existing shared-state allocator runs at the draw. A skipped branch leaves
+the fields blank and consumes no allocation. The assignment report records
+each arm's embedded-data flow ID, its values and its block and question names.
