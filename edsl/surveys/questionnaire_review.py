@@ -88,8 +88,11 @@ def _display_fields(question):
     }
     if hasattr(question, "question_options"):
         view["question_options"] = deepcopy(question.question_options)
-    if getattr(question, "option_labels", None):
-        view["option_labels"] = {str(k): v for k, v in question.option_labels.items()}
+    labels = getattr(question, "option_labels", None)
+    if labels:
+        view["option_labels"] = (
+            {str(k): v for k, v in labels.items()} if isinstance(labels, dict) else labels
+        )
     return view
 
 

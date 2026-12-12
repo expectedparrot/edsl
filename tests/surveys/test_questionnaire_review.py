@@ -200,3 +200,19 @@ def test_changed_options_expose_dependent_routing_and_advice_can_stand_alone():
     ]
     assert review["findings"][1]["patch"] == {}
     assert survey.review_questionnaire(proposals=[])["findings"] == []
+
+
+def test_review_preserves_templated_matrix_labels():
+    from edsl import QuestionMatrix
+
+    question = QuestionMatrix(
+        question_name="reason",
+        question_text="Rate these items",
+        question_items=["Service", "Cost"],
+        question_options=[1, 2],
+        option_labels="{{ labels }}",
+    )
+    review = Survey([question]).review_questionnaire(proposals=[proposals()[1]])
+    finding = review["findings"][0]
+    assert finding["before"]["option_labels"] == "{{ labels }}"
+    assert finding["after"]["option_labels"] == "{{ labels }}"
