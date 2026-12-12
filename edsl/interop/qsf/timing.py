@@ -136,8 +136,6 @@ def controls(raw, element):
         if not metric or metric in ids:
             raise ValueError("Unrecognized or duplicate timing metric")
         ids[metric] = str(choice_id)
-    if maximum and maximum < minimum:
-        raise ValueError("Automatic advance precedes the minimum viewing time")
     tag = raw.get("DataExportTag")
     if not isinstance(tag, str) or not tag.strip():
         raise ValueError("Missing timing export tag")
