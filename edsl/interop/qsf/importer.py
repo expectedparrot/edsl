@@ -23,7 +23,7 @@ from .questions import convert_item, display, has_numeric_validation, labels, ma
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
-from .randomization import block_arm_members, full_block_shuffle, question_draw
+from .randomization import block_arm_steps, full_block_shuffle, question_draw
 from .skips import install_block_skips, predicate
 from .treatment import (
     exclude_when,
@@ -690,8 +690,10 @@ class _Compiler:
             ):
                 return None
             field, *children = group.children
-            blocks = block_arm_members(replace(group, children=children))
-            if not blocks or any(b.block_id not in self.blocks for b in blocks):
+            blocks = block_arm_steps(
+                replace(group, children=children), self.blocks, self.allocation_scope
+            )
+            if not blocks:
                 return None
             fields.append(field)
             arms.append(blocks)
@@ -813,10 +815,11 @@ class _Compiler:
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(node, arms, guard, rows)
-                arms = [block_arm_members(child) for child in node.children]
-                if all(arms) and all(
-                    b.block_id in self.blocks for arm in arms for b in arm
-                ):
+                arms = [
+                    block_arm_steps(child, self.blocks, self.allocation_scope)
+                    for child in node.children
+                ]
+                if all(arms):
                     return self.balanced_randomizer(node, arms, guard)
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
@@ -831,14 +834,15 @@ class _Compiler:
         if (
             len(node.children) >= 2
             and full_block_shuffle(node)
-            and not (guard or uncertain)
+            and not uncertain
+            and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
             blocks = {}
             first_occurrence = len(self.occurrences)
             before = len(self.diagnostics)
             for child in node.children:
                 start = len(self.items)
-                self.visit(child)
+                self.visit(child, guard)
                 name = make_name("qsf_block", child.id, self.names)
                 blocks[name] = [q.question_name for q in self.items[start:]]
             locations = self.occurrences[first_occurrence:]
@@ -1029,12 +1033,13 @@ class _Compiler:
 
     def selected_blocks(self, node, arms, name, guard, rows):
         mapping = []
-        for index, (child, blocks) in enumerate(zip(node.children, arms)):
+        for index, (child, steps) in enumerate(zip(node.children, arms)):
             alternative = str(index)
             start = len(self.items)
             rules_start = len(self.rules)
-            for block in blocks:
-                self.visit(block, "{{ " + name + ".answer }} != " + repr(alternative))
+            first_occurrence = len(self.occurrences)
+            for step in steps:
+                self.visit(step, "{{ " + name + ".answer }} != " + repr(alternative))
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -1051,8 +1056,12 @@ class _Compiler:
                     flow_id=child.id,
                     questions=members,
                     **(
-                        {"block_ids": [block.block_id for block in blocks]}
-                        if child.type == "group"
+                        {
+                            "block_ids": [
+                                occ[0].id for occ in self.occurrences[first_occurrence:]
+                            ]
+                        }
+                        if child.type not in ("block", "standard")
                         else {"block_id": child.block_id}
                     ),
                 )

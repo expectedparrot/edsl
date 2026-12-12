@@ -443,3 +443,109 @@ def test_unsupported_group_assignment_keeps_its_finding(variant):
     report = import_qsf(data, allocation_scope="study")
     assert not report.assignments and report.scenario_list is None
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def nested_draw_source():
+    data = instrument([["gender"], ["a"], ["b"], ["c"], ["d"], ["end"]])
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="MC",
+        Selector="SAVR",
+        ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "Enter"}, "2": {"Display": "Bypass"}},
+    )
+    root = data["SurveyElements"][-1]["Payload"]
+    intro, a, b, c, d, end = root["Flow"]
+    shuffle = randomizer([a, b], "FL_shuffle", SubSet=2, EvenPresentation=True)
+    inner = randomizer([c, d], "FL_inner", SubSet=1, EvenPresentation=True)
+    root["Flow"] = [
+        intro,
+        branch(
+            "QIDgender",
+            1,
+            [
+                randomizer(
+                    [shuffle, {"Type": "Group", "FlowID": "FL_group", "Flow": [inner]}],
+                    "FL_outer",
+                    SubSet=1,
+                    EvenPresentation=True,
+                )
+            ],
+            "FL_entry",
+        ),
+        end,
+    ]
+    return data
+
+
+def test_nested_draws_only_allocate_in_the_reached_arm(tmp_path):
+    report = import_qsf(nested_draw_source(), allocation_scope="nested")
+    assert not report.diagnostics
+    plans = {p["flow_id"]: p for p in report.assignments}
+    assert set(plans) == {"FL_inner", "FL_outer", "FL_shuffle"}
+    outer, inner = [plans[n]["question"] for n in ("FL_outer", "FL_inner")]
+    assert [a["block_ids"] for a in plans["FL_outer"]["alternatives"]] == [
+        ["BL_1", "BL_2"],
+        ["BL_3", "BL_4"],
+    ]
+    path = str(tmp_path / "nested.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    profiles = [("early", "Bypass", "")] + [(f"r{i}", "Enter", "") for i in range(8)]
+    results = run(survey, profiles)
+    allocations = Counter()
+    for row in results:
+        assert row.answer["end"] == "ok"
+        viewed = {n for n in ("a", "b", "c", "d") if row.answer.get(n) is not None}
+        arm = row.answer.get(outer)
+        sub = row.answer.get(inner)
+        allocations[arm, sub] += 1
+        if arm is None:
+            assert row.answer["gender"] == "Bypass" and sub is None and not viewed
+        elif arm == "0":
+            assert viewed == {"a", "b"} and sub is None
+        else:
+            assert viewed == {["c", "d"][int(sub)]}
+    assert allocations == {
+        (None, None): 1,
+        ("0", None): 4,
+        ("1", "0"): 2,
+        ("1", "1"): 2,
+    }
+    for flow_id, expected in [("FL_outer", 8), ("FL_inner", 4)]:
+        binding = next(
+            b
+            for b in results.shared_state["bindings"]
+            if b["state_id"] == plans[flow_id]["state_id"]
+        )
+        state = [e for e in binding["events"] if e["kind"] == "write"][-1]["state"][
+            plans[flow_id]["machine"]
+        ]
+        assert (
+            len(state["assignments"]) == expected
+            and "early" not in state["assignments"]
+        )
+
+    resumed = run(Survey.git.load(path, sync_coop=False), profiles)
+    assert [(r.answer.get(outer), r.answer.get(inner)) for r in resumed] == [
+        (r.answer.get(outer), r.answer.get(inner)) for r in results
+    ]
+    assert all(
+        event["status"] == "noop"
+        for binding in resumed.shared_state["bindings"]
+        for event in binding["events"]
+        if event["kind"] == "write"
+    )
+
+
+def test_unsupported_inner_selection_is_reported():
+    data = nested_draw_source()
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]
+    shuffle = draw["Flow"][0]
+    shuffle["SubSet"] = 2
+    shuffle["Flow"].append(deepcopy(shuffle["Flow"][0]))
+    result = import_qsf(data, allocation_scope="nested")
+    assert "FL_outer" not in [p["flow_id"] for p in result.assignments]
+    assert any(
+        d.source_id == "FL_outer" and d.feature == "Randomizer"
+        for d in result.diagnostics
+    )
