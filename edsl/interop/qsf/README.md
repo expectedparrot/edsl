@@ -222,3 +222,11 @@ such as `01` and can drive subsequent branch conditions and question text.
 The source arms must define the same fields, with no additional writers.
 Human respondents require a Coopr deployment supporting state steps on
 background pages. [Coopr #4814](https://github.com/expectedparrot/coopr/pull/4814)
+
+
+With `include_archived_questions=True`, `report.archived_questions.timed_blocks`
+maps each supported unused source block ID to a standalone survey and its
+Humanize schema. A timer here measures the original block page if the block is
+fielded separately. The CLI includes the block surveys, settings and source
+page crosswalks under `archived_questions.timed_blocks` in the JSON report.
+Timers in Trash or without a surviving page retain a review diagnostic.
