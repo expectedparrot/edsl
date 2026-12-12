@@ -669,7 +669,7 @@ class _Compiler:
                 )
                 items = []
             else:
-                items = self.question(question, raw)
+                items = self.question(question, raw, archived=True)
             self.items.extend(items)
             self.crosswalk.append(
                 {
@@ -1919,7 +1919,7 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw):
+    def question(self, q, raw, *, archived=False):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -2068,7 +2068,12 @@ class _Compiler:
                 items = [item]
             else:
                 items = convert_item(
-                    q, raw, name, notes, option_sample_size=sample_size
+                    q,
+                    raw,
+                    name,
+                    notes,
+                    option_sample_size=sample_size,
+                    archived=archived,
                 )
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
@@ -2085,7 +2090,9 @@ class _Compiler:
                     "max_files": 1,
                     "max_file_size_bytes": 50 * 1024**2,
                     "blocked_extensions": ["bat", "cmd", "com", "exe", "msi", "scr"],
-                    "optional": not (q.validation and q.validation.force_response is True),
+                    "optional": not (
+                        q.validation and q.validation.force_response is True
+                    ),
                 }
             if item.question_type == "budget" and not (
                 q.validation and q.validation.force_response

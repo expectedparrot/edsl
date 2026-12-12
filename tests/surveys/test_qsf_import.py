@@ -1011,3 +1011,24 @@ def test_custom_file_upload_remains_in_review(setting):
     report = import_qsf(data)
     assert not report.questions[0]["edsl_names"]
     assert "consent" not in report.humanize_schema["questions"]
+
+
+def test_plain_emphasis_uses_native_markdown_without_humanize_settings():
+    data, raw = choice_free_passage()
+    raw.pop("Choices")
+    raw["QuestionText"] = 'Read the headline:<br><br><b>Headline:&nbsp;</b>"Study *A*"'
+    result = import_qsf(data)
+    message = result.survey["consent"]
+    assert message.question_type == "survey_message"
+    assert "**Headline" in message.question_text
+    assert r"\*A\*" in message.question_text
+    assert "consent" not in result.humanize_schema["questions"]
+
+
+def test_plain_textless_archive_uses_native_nonbreaking_space():
+    data, raw = choice_free_passage()
+    raw.update(QuestionType="DB", Selector="TB", QuestionText="&nbsp;")
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    assert bank.survey["consent"].question_text == "\u00a0"
+    assert "consent" not in bank.humanize_schema["questions"]
