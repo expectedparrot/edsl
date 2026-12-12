@@ -329,3 +329,20 @@ importer follows the source flow into every branch and randomizer arm. A script
 confined to Trash or an unused block remains available for review in the archive.
 Comments and the editor's empty load, ready, and unload callbacks have no effect
 on field values. The original QSF retains their text.
+
+### Browser metadata
+
+For a Qualtrics Meta Info item, inspect `report.browser_metadata` for the source
+QID, flow placement, page number, metric choice IDs and export names. Supply
+`report.humanize_schema` when publishing the survey to Coopr. A browser
+submitting that page records the declared fields. The response table uses
+columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
+unsubmitted page has empty cells. Questions answered by a model produce no
+browser sample.
+
+A metadata-only page, an unresolved display condition, or repeated placements
+or export tags require review. With `include_archived_questions=True`, eligible
+Trash items appear under `archived_questions.metadata_templates`. To restore
+one, use `bind_metadata_to_page(template, page_name)` and add the result to the
+destination survey's `survey.browser_metadata` list. The page name must match
+the presentation mode (question or group).

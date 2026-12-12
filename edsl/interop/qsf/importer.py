@@ -18,6 +18,7 @@ from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
 from .logic import boolean_expression
+from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
@@ -108,6 +109,8 @@ class QSFArchivedQuestions:
     optional_budgets: list[str] = field(default_factory=list)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
+    metadata_templates: dict[str, dict] = field(default_factory=dict)
+    metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -139,6 +142,8 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
 
+    browser_metadata: list[dict] = field(default_factory=list)
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -164,6 +169,10 @@ class QSFImportResult:
                 "presentation": "group",
                 "page_timers": [r["timer"] for r in self.page_timers],
             }
+        captures = [r["capture"] for r in self.browser_metadata if "capture" in r]
+        if captures:
+            schema.setdefault("survey", {})["presentation"] = "group"
+            schema["survey"]["browser_metadata"] = captures
         return schema
 
     def as_survey(self, strict=False):
@@ -386,6 +395,19 @@ class _Compiler:
             group = make_name("qsf_scenario_fields", "fields", self.names)
             survey.question_groups[group] = window
         survey = self.install_randomization(survey)
+        metadata = bind_browser_metadata(
+            survey,
+            self.occurrences,
+            self.raw,
+            self.source.options.raw,
+            {} if self.scripted else self.guaranteed_field_domains,
+        )
+        for record in metadata:
+            self.report(
+                record["qid"],
+                "Meta",
+                record.get("reason", "Requires Humanize browser metadata capture"),
+            )
         timers = bind_timers(
             survey,
             self.occurrences,
@@ -397,6 +419,7 @@ class _Compiler:
                 for p in self.assignments
                 if p.get("page_questions")
             },
+            {r["qid"] for r in metadata if "capture" in r},
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -428,6 +451,7 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
+            browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
@@ -456,6 +480,7 @@ class _Compiler:
                     )
 
         timed_blocks = {}
+        metadata_blocks = {}
         timer_notes = {}
         for block in self.blocks.values():
             if block.id in self.active_block_ids:
@@ -466,8 +491,12 @@ class _Compiler:
                 for qid in qids
                 if self.raw.get(qid, {}).get("QuestionType") == "Timing"
             ]
-            if not timers or any(
-                qid in active_questions or len(locations[qid]) != 1 for qid in timers
+            metadata = [
+                q for q in qids if self.raw.get(q, {}).get("QuestionType") == "Meta"
+            ]
+            controls = set(timers + metadata)
+            if not controls or any(
+                qid in active_questions or len(locations[qid]) != 1 for qid in controls
             ):
                 continue
             if any(qid not in self.questions for qid in qids) or any(
@@ -492,7 +521,7 @@ class _Compiler:
                     survey_class
                 )
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
-                for qid in timers:
+                for qid in controls:
                     timer_notes[qid] = (
                         f"Archived block {block.id} requires review: {exc}"
                     )
@@ -500,9 +529,11 @@ class _Compiler:
             if (
                 result.humanize_schema is None
                 or any(
-                    not row["edsl_names"] and row["qid"] not in timers
+                    not row["edsl_names"] and row["qid"] not in controls
                     for row in result.questions
                 )
+                or {r["qid"] for r in result.browser_metadata if "capture" in r}
+                != set(metadata)
                 or {r["qid"] for r in result.page_timers} != set(timers)
             ):
                 for row in result.page_timers:
@@ -510,19 +541,37 @@ class _Compiler:
                         "reason", "Archived block has unresolved items"
                     )
                 continue
-            timed_blocks[block.id] = result
-            for qid in timers:
+            if timers:
+                timed_blocks[block.id] = result
+            if metadata:
+                metadata_blocks[block.id] = result
+            for qid in controls:
                 timer_notes[qid] = (
-                    f"Bound to its source page in archived timed block {block.id}"
+                    f"Bound to its source page in archived block {block.id}"
                 )
 
         templates = {}
+        metadata_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
-            if kind == "Timing":
+            if kind == "Meta":
+                note = timer_notes.get(
+                    qid, "Archived metadata requires a page placement"
+                )
+                if qid in discarded and len(locations[qid]) == 1:
+                    try:
+                        metadata_templates[qid] = deleted_metadata_template(
+                            raw, discarded[qid]
+                        )
+                        note = "Deleted browser metadata retained for restoration to a chosen page"
+                    except (TypeError, ValueError) as exc:
+                        note = str(exc)
+                self.report(qid, kind, note)
+                items = []
+            elif kind == "Timing":
                 if qid in discarded and len(locations[qid]) == 1:
                     try:
                         templates[qid] = deleted_timer_template(raw, discarded[qid])
@@ -563,6 +612,8 @@ class _Compiler:
             self.checkboxes,
             timed_blocks,
             timer_templates=templates,
+            metadata_templates=metadata_templates,
+            metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
         )
 
@@ -1313,7 +1364,11 @@ class _Compiler:
                 eligibility[qid] = (
                     uncertain or "Untranslated question display predicate"
                 )
-            items = [] if raw.get("QuestionType") == "Timing" else self.question(q, raw)
+            items = (
+                []
+                if raw.get("QuestionType") in {"Timing", "Meta"}
+                else self.question(q, raw)
+            )
             for item in items:
                 self.items.append(item)
                 if current_guard:

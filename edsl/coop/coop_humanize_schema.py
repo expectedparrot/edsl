@@ -36,6 +36,9 @@ if TYPE_CHECKING:
     from ..surveys.survey import QuestionType
 
 
+from .browser_metadata import BrowserMetadataCapture, validate_capture_names
+
+
 class HumanizeSchemaBase(BaseModel):
     """Base for humanize schema models; forbids extra fields."""
 
@@ -387,6 +390,13 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
 
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
+
+    browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
+
+    @field_validator("browser_metadata")
+    @classmethod
+    def distinct_browser_captures(cls, captures):
+        return validate_capture_names(captures)
 
     custom_css: Optional[str] = None
     # Require an Expected Parrot account for browser respondents.
@@ -1854,6 +1864,17 @@ def validate_humanize_schema(
             if matches:
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
+    settings = validated_schema.survey
+    for capture in settings.browser_metadata if settings else ():
+        if settings.presentation == "group":
+            window = survey.question_groups.get(capture.page)
+            members = survey.questions[window[0] : window[1] + 1] if window else []
+        else:
+            members = [questions[capture.page]] if capture.page in questions else []
+        if not any(isinstance(q, QuestionBase) and not _is_background_question(q) for q in members):
+            raise HumanizeSchemaValidationError(f"Browser metadata needs a visible page: {capture.page!r}")
+        if capture.storage_name in questions:
+            raise HumanizeSchemaValidationError(f"Browser metadata collides with question {capture.storage_name!r}")
     raw_questions = humanize_schema.get("questions") or {}
 
     # For each question in the schema, validate the raw entry against the
