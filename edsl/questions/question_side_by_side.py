@@ -1,0 +1,232 @@
+"""A shared set of rows with an independently typed response in each column."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+
+from jinja2 import Environment
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from .decorators import inject_exception
+from .descriptors import QuestionTextDescriptor
+from .exceptions import QuestionCreationValidationError
+from .question_base import QuestionBase
+from .question_checkbox_matrix import MatrixItemsDescriptor
+from .response_validator_abc import ResponseValidatorABC
+
+
+class TableField(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: str = Field(min_length=1)
+    label: str
+
+
+class TableColumn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: str = Field(min_length=1)
+    label: str
+    kind: Literal["radio", "dropdown", "checkbox", "text", "number"]
+    required: bool = False
+    options: list[str] = Field(default_factory=list)
+    fields: list[TableField] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_domain(self):
+        if self.kind in ("text", "number"):
+            if (
+                self.options
+                or not self.fields
+                or len({f.key for f in self.fields}) != len(self.fields)
+            ):
+                raise ValueError("Entry columns need named input fields")
+        elif (
+            self.fields
+            or not self.options
+            or "" in self.options
+            or len(set(self.options)) != len(self.options)
+        ):
+            raise ValueError("Choice columns need distinct, nonempty options")
+        return self
+
+    def validate_cell(self, value):
+        if self.kind in ("radio", "dropdown"):
+            return isinstance(value, str) and value in self.options
+        if self.kind == "checkbox":
+            return (
+                isinstance(value, list)
+                and (bool(value) or not self.required)
+                and all(isinstance(v, str) and v in self.options for v in value)
+                and len(set(value)) == len(value)
+            )
+        field_keys = {f.key for f in self.fields}
+        if not isinstance(value, dict) or value.keys() - field_keys:
+            return False
+        if self.required and value.keys() != field_keys:
+            return False
+        if self.kind == "text":
+            return all(
+                isinstance(v, str) and (bool(v.strip()) or not self.required)
+                for v in value.values()
+            )
+        return all(
+            type(v) is int or (type(v) is float and math.isfinite(v))
+            for v in value.values()
+        )
+
+
+class SideBySideResponseValidator(ResponseValidatorABC):
+    required_params = []
+    valid_examples = []
+    invalid_examples = []
+
+    def fix(self, response, verbose=False):
+        return response
+
+
+class QuestionSideBySide(QuestionBase):
+    """Ask several questions about each row using a separate scale or entry field per column.
+
+    Answers map each row label to its cells by column key. Choice cells contain
+    an option (or list for checkboxes). Entry cells map field keys to values.
+    Optional cells may be omitted. Each required column needs an answer on every row.
+    """
+
+    question_type = "side_by_side"
+    question_text = QuestionTextDescriptor()
+    question_items = MatrixItemsDescriptor()
+    response_validator_class = SideBySideResponseValidator
+    _response_model = None
+
+    def __init__(
+        self,
+        question_name: str,
+        question_text: str,
+        question_items: list[str],
+        question_columns: list[dict],
+        include_comment: bool = True,
+        answering_instructions: str | None = None,
+        question_presentation: str | None = None,
+    ):
+        self.question_name = question_name
+        self.question_text = question_text
+        self.question_items = question_items
+        self.question_columns = question_columns
+        self.include_comment = include_comment
+        self.answering_instructions = answering_instructions
+        self.question_presentation = question_presentation
+
+    @property
+    def question_columns(self):
+        return self._question_columns
+
+    @question_columns.setter
+    def question_columns(self, values):
+        if not isinstance(values, list) or not values:
+            raise QuestionCreationValidationError(
+                "A side-by-side table needs response columns"
+            )
+        try:
+            columns = [TableColumn.model_validate(v) for v in values]
+        except ValidationError as exc:
+            raise QuestionCreationValidationError(str(exc)) from exc
+        if len({c.key for c in columns}) != len(columns):
+            raise QuestionCreationValidationError("Column keys must be unique")
+        self._question_columns = [c.model_dump(exclude_defaults=True) for c in columns]
+
+    def create_response_model(self):
+        rows = set(self.question_items)
+        columns = {
+            column["key"]: TableColumn.model_validate(column)
+            for column in self.question_columns
+        }
+        required = {k for k, c in columns.items() if c.required}
+
+        class TableResponse(BaseModel):
+            model_config = ConfigDict(extra="forbid", strict=True)
+            answer: dict[str, dict[str, Any]]
+            comment: str | None = None
+            generated_tokens: Any = None
+
+            @model_validator(mode="after")
+            def check_cells(self):
+                if self.answer.keys() - rows or (
+                    required and self.answer.keys() != rows
+                ):
+                    raise ValueError("Unexpected or missing table rows")
+                for row, cells in self.answer.items():
+                    if cells.keys() - columns.keys() or required - cells.keys():
+                        raise ValueError(
+                            f"Unexpected or missing columns in row {row!r}"
+                        )
+                    for key, value in cells.items():
+                        if not columns[key].validate_cell(value):
+                            raise ValueError(
+                                f"Invalid value in row {row!r}, column {key!r}"
+                            )
+                return self
+
+        return TableResponse
+
+    def _simulate_answer(self, human_readable=False):
+        def example_cell(column):
+            if column["kind"] == "checkbox":
+                return column["options"][:1]
+            if column["kind"] in ("text", "number"):
+                return dict.fromkeys(
+                    (f["key"] for f in column["fields"]),
+                    "Example" if column["kind"] == "text" else 1,
+                )
+            return column["options"][0]
+
+        return {
+            "answer": {
+                row: {c["key"]: example_cell(c) for c in self.question_columns}
+                for row in self.question_items
+            }
+        }
+
+    @property
+    def question_html_content(self):
+        template = Environment(autoescape=True).from_string("""
+        <table><thead><tr><th></th>{% for c in columns %}<th scope="col">{{ c.label }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in rows %}{% set ri = loop.index %}<tr><th scope="row">{{ row }}</th>
+        {% for c in columns %}{% set name = question_name ~ '_' ~ ri ~ '_' ~ loop.index %}<td>
+        {% if c.kind == 'dropdown' %}<select name="{{ name }}" aria-label="{{ row }} {{ c.label }}">
+        <option value=""></option>{% for opt in c.options %}<option>{{ opt }}</option>{% endfor %}</select>
+        {% elif c.kind in ('radio', 'checkbox') %}{% for opt in c.options %}
+        <label><input name="{{ name }}" type="{{ c.kind }}" value="{{ opt }}">{{ opt }}</label>{% endfor %}
+        {% else %}{% for field in c.fields %}<label>{{ field.label }}
+        <input name="{{ name }}_{{ loop.index }}" type="{{ c.kind }}" {% if c.kind == 'number' %}step="any"{% endif %}></label>{% endfor %}
+        {% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table>""")
+        return template.render(
+            question_name=self.question_name,
+            rows=self.question_items,
+            columns=self.question_columns,
+        )
+
+    @classmethod
+    @inject_exception
+    def example(cls):
+        return cls(
+            question_name="activities",
+            question_text="Describe each activity.",
+            question_items=["Walking", "Cycling"],
+            question_columns=[
+                {
+                    "key": "frequency",
+                    "label": "Frequency",
+                    "kind": "radio",
+                    "options": ["Daily", "Weekly"],
+                    "required": True,
+                },
+                {
+                    "key": "distance",
+                    "label": "Distance",
+                    "kind": "number",
+                    "fields": [{"key": "km", "label": "Kilometers"}],
+                },
+            ],
+        )

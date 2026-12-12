@@ -1465,6 +1465,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "linear_scale": LinearScaleHumanizeSchema,
     "list": ListHumanizeSchema,
     "matrix": MatrixHumanizeSchema,
+    "side_by_side": QuestionHumanizeSchemaBase,
     "multiple_choice": MultipleChoiceHumanizeSchema,
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
