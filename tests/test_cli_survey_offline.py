@@ -1125,6 +1125,17 @@ def test_fieldwork_results_keep_frozen_questions():
     )
     assert restored[0].data["randomization"]["exposure_order"] == ["old_name"]
     assert restored[1].answer == {"new_name": None}
+    assert restored.answer_keys == {
+        "old_name": "Original wording",
+        "new_name": "New wording",
+    }
+    assert {"old_name", "new_name"} <= set(restored.all_keys)
+    reworded = Survey(
+        [QuestionFreeText(question_name="old_name", question_text="Changed")]
+    )
+    assert Results.from_human_responses(reworded, [row]).answer_keys == {
+        "old_name": "Original wording"
+    }
 
 
 def test_inspect_and_inventory_before_field_page_arrives(tmp_path, exported):
