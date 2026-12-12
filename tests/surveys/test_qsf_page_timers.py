@@ -628,3 +628,32 @@ def test_archived_cli_uses_response_maps_local_to_each_timed_block(tmp_path):
     assert bank["checkboxes"]["pick"]["choices"] == {"1": "Red", "2": "Gray"}
     assert saved["checkboxes"]["pick"]["choices"] == {"7": "Blue", "9": "Green"}
     assert saved["rankings"]["ranked"]["choices"] == {"7": "Blue", "9": "Green"}
+
+
+def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
+    data, _, raw = source()
+    expected = import_qsf(data).humanize_schema
+    raw.update(
+        Validation={"Settings": {"Type": "None"}},
+        Randomization={"Advanced": None, "Type": "None", "TotalRandSubset": ""},
+        Language={
+            "ES": [],
+            "FR": {},
+            "EN": {
+                "QuestionText": "Timing",
+                "Choices": {"4": {"Display": "Click Count"}},
+            },
+        },
+    )
+    assert import_qsf(data).humanize_schema == expected
+    for key, value in [
+        ("Validation", {"Settings": {"Type": "None", "ForceResponse": "ON"}}),
+        ("Randomization", {"Advanced": None, "Type": "All", "TotalRandSubset": ""}),
+        ("Language", {"DE": {"QuestionText": "Zeit"}}),
+        ("Language", {"EN": {"Choices": {"4": {"Display": "Last Click"}}}}),
+        ("Language", {"EN": {"Choices": {"5": {"Display": "Click Count"}}}}),
+        ("Language", {"EN": {"QuestionJS": "custom()"}}),
+    ]:
+        changed = deepcopy(data)
+        changed["SurveyElements"][-1]["Payload"][key] = value
+        assert import_qsf(changed).humanize_schema is None

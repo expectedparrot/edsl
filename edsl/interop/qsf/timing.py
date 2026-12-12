@@ -69,6 +69,39 @@ def seconds(value):
     return value
 
 
+def has_timer_translations(raw):
+    """An empty locale or a copy of the base text adds no translated content."""
+    locales = raw.get("Language")
+    if not locales:
+        return False
+    if not isinstance(locales, dict):
+        return True
+    base_choices = raw.get("Choices") or {}
+    for overlay in locales.values():
+        if overlay in ({}, []):
+            continue
+        if not isinstance(overlay, dict) or overlay.keys() - {
+            "QuestionText",
+            "Choices",
+        }:
+            return True
+        if "QuestionText" in overlay and overlay["QuestionText"] != raw.get(
+            "QuestionText"
+        ):
+            return True
+        if "Choices" in overlay:
+            choices = overlay["Choices"]
+            if not isinstance(choices, dict) or not isinstance(base_choices, dict):
+                return True
+            for key, choice in choices.items():
+                base = base_choices.get(key)
+                if not isinstance(base, dict) or choice != {
+                    "Display": base.get("Display")
+                }:
+                    return True
+    return False
+
+
 def controls(raw, element):
     config = raw.get("Configuration") or {}
     selector = raw.get("Selector")
@@ -116,12 +149,19 @@ def controls(raw, element):
             for k in (
                 "QuestionJS",
                 "InPageDisplayLogic",
-                "Randomization",
                 "SkipLogic",
-                "Language",
             )
         )
-        or raw.get("Validation") not in (None, {}, "None")
+        or raw.get("Randomization")
+        not in (
+            None,
+            {},
+            False,
+            {"Advanced": None, "Type": "None", "TotalRandSubset": ""},
+        )
+        or has_timer_translations(raw)
+        or raw.get("Validation")
+        not in (None, {}, "None", {"Settings": {"Type": "None"}})
         or raw.get("PrivateData")
         or not isinstance(visibility, dict)
         or any(visibility.values())
