@@ -70,6 +70,8 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
       With `end_if_submit_before_seconds`, a submission strictly below the cutoff ends the human attempt. At the cutoff normal routing continues.
       For imported studies, `source` can retain a Qualtrics `qid`, `export_tag`, and a `choice_ids` mapping from metric names to source IDs. If distinct timers share a tag, response tables use the Qualtrics ImportId, such as `timing.QID21_PAGE_SUBMIT`, for each source column. A unique tag keeps its readable alias, such as `timing.ReadTime_Page Submit`.
 
+      When the flow shows the same timed block more than once, give each page its own timer key and put its flow ID in `source.placement`. Timers sharing a source question must have distinct placement IDs and matching metrics and choice IDs. Each placement retains its own timing columns. The shared source columns use the latest submitted placement in respondent order, including for partial responses. They are empty until a placement is submitted.
+
       ```python
       from edsl import QuestionFreeText, Survey
 
