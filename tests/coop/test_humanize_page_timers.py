@@ -194,3 +194,37 @@ def test_invalid_clock_display(display):
     timer = {"key": "read", "page": {"question": "read"}, "show_timer": display}
     with pytest.raises(HumanizeSchemaValidationError):
         validate_humanize_schema(reading_survey(), {"survey": {"page_timers": [timer]}})
+
+
+def test_repeated_export_tag_requires_distinct_import_ids():
+    timers = [
+        {
+            "key": name,
+            "page": {"question": name},
+            "source": {"qid": qid, "export_tag": "Time"},
+        }
+        for name, qid in [("read", "QID21"), ("recall", "QID20")]
+    ]
+    schema = {"survey": {"page_timers": timers}}
+    validate_humanize_schema(reading_survey(), schema)
+    timers[1]["source"]["qid"] = "QID21"
+    with pytest.raises(HumanizeSchemaValidationError, match="QIDs"):
+        validate_humanize_schema(reading_survey(), schema)
+    timers[1]["source"]["export_tag"] = "AnotherTime"
+    validate_humanize_schema(reading_survey(), schema)
+
+
+def test_repeated_placements_share_source_identity_and_metrics():
+    timers = [
+        {"key": name, "page": {"question": name}, "source": {"qid": "QID1", "export_tag": "Time", "placement": name}}
+        for name in ["read", "recall"]
+    ]
+    schema = {"survey": {"page_timers": timers}}
+    validate_humanize_schema(reading_survey(), schema)
+    timers[0]["metrics"] = ["page_submit"]
+    with pytest.raises(HumanizeSchemaValidationError, match="same source metrics"):
+        validate_humanize_schema(reading_survey(), schema)
+    timers[1]["metrics"] = ["page_submit"]
+    timers[1]["source"]["placement"] = "read"
+    with pytest.raises(HumanizeSchemaValidationError, match="unique placement"):
+        validate_humanize_schema(reading_survey(), schema)
