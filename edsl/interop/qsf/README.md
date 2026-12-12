@@ -218,6 +218,12 @@ unanswered questions. A prior skip within the block, question sampling, or a
 script can make actual exposure depend on more than the assignment. Those
 cases retain a review finding.
 
+A flow branch may also test whether a particular choice was selected on an
+earlier conditional page. The source must have a known position and a mapped
+choice ID. Skipping the source page or leaving its question unanswered makes
+the positive selection test false. A later branch can therefore gate a timed
+page on the submitted choice.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside
