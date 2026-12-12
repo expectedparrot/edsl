@@ -188,9 +188,13 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     schema = {"questions": {"confidence": {"format": {
         "type": "slider", "min": 0, "max": 100, "step": 1,
         "initial_position": 50, "grid_intervals": 5,
-        "labels": ["Uncertain", "Certain"], "show_value": False,
+        "labels": ["Uncertain", "Certain"], "center_labels": True, "show_value": False,
     }}}}
     ```
+
+    With `center_labels=True`, the first and last captions are centered over the
+    endpoints and additional captions are spaced evenly between them. A newline
+    within a caption starts a new line.
 
     Set `show_value` to `True` to display the selected number. Endpoints stay
     visible in either mode. Omitting `initial_position` starts the thumb at the minimum.

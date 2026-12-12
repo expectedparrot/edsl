@@ -23,9 +23,7 @@ def slider_settings(raw, question, items):
     ):
         return {}
     config = raw.get("Configuration") or {}
-    if config.get("NotApplicable") or (
-        config.get("CenterLabels") and len(raw.get("Labels") or {}) > 1
-    ):
+    if config.get("NotApplicable"):
         return {}
     labels = raw.get("Labels") or {}
     if not isinstance(labels, dict):
@@ -39,7 +37,10 @@ def slider_settings(raw, question, items):
             for v in captions
         ):
             return {}
-        captions = [display(v) for v in captions]
+        captions = [
+            "\n".join(display(line) for line in re.split(r"<br\s*/?>", v, flags=re.I))
+            for v in captions
+        ]
         low, high = (Decimal(str(config[k])) for k in ("CSSliderMin", "CSSliderMax"))
         decimals = int(str(config.get("NumDecimals", 0)))
         grid = int(str(config.get("GridLines", 0)))
@@ -62,6 +63,8 @@ def slider_settings(raw, question, items):
             base["grid_intervals"] = grid
         if captions:
             base["labels"] = captions
+            if config.get("CenterLabels") and len(captions) > 1:
+                base["center_labels"] = True
         if config.get("ShowValue") is False:
             base["show_value"] = False
         if question.validation and question.validation.force_type == "RequestResponse":

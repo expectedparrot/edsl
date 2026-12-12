@@ -1378,6 +1378,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     initial_position: Optional[float] = None
     show_value: bool = True
     grid_intervals: int = Field(default=0, ge=0)
+    center_labels: bool = False
     labels: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
