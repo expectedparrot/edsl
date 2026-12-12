@@ -28,7 +28,7 @@ from .static_messages import (
     styled_passage,
     supported_markup,
 )
-from .choices import choice_definitions, flagged, shuffles_matrix_statements
+from .choices import choice_definitions, flagged, matrix_row_layout
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -582,6 +582,16 @@ def convert_item(
             notes.append(
                 "Review missing or partially answered matrix rows against source validation"
             )
+        layout = matrix_row_layout(q, raw)
+        pinned = []
+        shuffle_rows = False
+        if layout is not None:
+            ordered, fixed = layout
+            row_labels = dict(zip((choice.id for choice in q.choices), opts))
+            opts = [row_labels[cid] for cid in ordered]
+            shuffle_rows = len(ordered) - len(fixed) > 1
+            if shuffle_rows:
+                pinned = [row_labels[cid] for cid in ordered if cid in fixed]
         return [
             QuestionMatrix(
                 question_name=name,
@@ -589,7 +599,8 @@ def convert_item(
                 question_items=opts,
                 question_options=choices,
                 allow_partial=allow_partial,
-                randomize_items=shuffles_matrix_statements(q, raw),
+                randomize_items=shuffle_rows,
+                items_to_pin=pinned,
             )
         ]
     if q.type in ("single_choice", "multi_choice"):

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from .randomization import position_list
+
 
 def choice_definitions(raw):
     values = raw.get("Choices") or {}
@@ -27,16 +29,30 @@ def simple_order(policy, kind):
     )
 
 
-def shuffles_matrix_statements(q, raw):
-    """Only static single-answer Likert rows map to the native matrix row draw."""
+def matrix_row_layout(q, raw):
+    """Return ordered row IDs and pinned row IDs for a static Likert layout."""
+    policy = raw.get("Randomization")
     if (
         q.type != "matrix_single"
         or raw.get("Selector") != "Likert"
         or raw.get("SubSelector") not in ("SingleAnswer", "DL")
-        or not simple_order(raw.get("Randomization"), "All")
+        or not isinstance(policy, dict)
+        or not policy.keys()
+        <= {
+            "Type",
+            "Advanced",
+            "TotalRandSubset",
+            "ConsistentScaleReversal",
+            "EvenPresentation",
+        }
         or any(
-            raw.get(key)
-            for key in (
+            policy.get(k) not in (None, False, "false")
+            for k in ("ConsistentScaleReversal", "EvenPresentation")
+        )
+        or policy.get("TotalRandSubset") not in (None, "")
+        or any(
+            raw.get(k)
+            for k in (
                 "DynamicChoices",
                 "DynamicChoicesData",
                 "DynamicAnswers",
@@ -44,18 +60,52 @@ def shuffles_matrix_statements(q, raw):
                 "ChoiceDisplayLogic",
             )
         )
-        or (
-            raw.get("AnswerRandomization")
-            and not simple_order(raw["AnswerRandomization"], "None")
+        or any(
+            not isinstance(row, dict)
+            or row.get("DisplayLogic")
+            or flagged(row.get("TextEntry"))
+            for row in choice_definitions(raw).values()
         )
     ):
-        return False
-    return all(
-        isinstance(row, dict)
-        and not row.get("DisplayLogic")
-        and not flagged(row.get("TextEntry"))
-        for row in choice_definitions(raw).values()
-    )
+        return None
+    scale = raw.get("AnswerRandomization")
+    if scale and scale != {"TotalRandSubset": ""} and not simple_order(scale, "None"):
+        return None
+    ids = [choice.id for choice in q.choices]
+    if len(set(ids)) != len(ids):
+        return None
+    kind, advanced = policy.get("Type"), policy.get("Advanced")
+    if advanced is None and kind in ("None", "All"):
+        return ids, set(ids) if kind == "None" else set()
+    if kind != "Advanced" or not isinstance(advanced, dict):
+        return None
+    if (
+        advanced.keys()
+        - {
+            "FixedOrder",
+            "RandomizeAll",
+            "RandomSubSet",
+            "ScaleReversal",
+            "Undisplayed",
+            "TotalRandSubset",
+        }
+        or any(
+            advanced.get(k) for k in ("RandomSubSet", "ScaleReversal", "Undisplayed")
+        )
+        or advanced.get("TotalRandSubset") not in (None, "", 0, "0")
+    ):
+        return None
+    slots = position_list(advanced.get("FixedOrder"))
+    pool = position_list(advanced.get("RandomizeAll", []))
+    if not isinstance(slots, list) or not isinstance(pool, list):
+        return None
+    marker = "{~Randomized~}"
+    pinned = [str(slot) for slot in slots if slot != marker]
+    pool = [str(cid) for cid in pool]
+    if slots.count(marker) != len(pool) or sorted(pinned + pool) != sorted(ids):
+        return None
+    shuffled = iter(pool)
+    return [next(shuffled) if slot == marker else str(slot) for slot in slots], set(pinned)
 
 
 def simple_choice_draw(q, raw):

@@ -32,7 +32,7 @@ from .sliders import slider_settings
 from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
-    shuffles_matrix_statements,
+    matrix_row_layout,
     simple_choice_draw,
     simple_order,
 )
@@ -3039,7 +3039,7 @@ class _Compiler:
                 or sample_size
                 or shuffles_all_choices(raw)
                 or (raw.get("QuestionType") == "PGR" and simple_order(raw.get(key), "All"))
-                or shuffles_matrix_statements(q, raw)
+                or matrix_row_layout(q, raw) is not None
                 or (
                     q.type == "side_by_side"
                     and any(

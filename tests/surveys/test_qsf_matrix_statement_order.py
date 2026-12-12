@@ -76,3 +76,70 @@ def test_explicit_fixed_policy_preserves_rank_and_choice_ids():
     assert fixed.rankings == ordinary.rankings
     assert fixed.survey.questions[0].question_options == ["Juice", "Tea", "Water"]
     assert not fixed.survey.questions_to_randomize
+
+
+def pinned_matrix_source():
+    data, raw = matrix_source()
+    raw["Randomization"] = {
+        "Type": "Advanced",
+        "ConsistentScaleReversal": False,
+        "EvenPresentation": False,
+        "Advanced": {
+            "FixedOrder": ["{~Randomized~}", 8, "{~Randomized~}"],
+            "RandomizeAll": [19, "2"],
+            "RandomSubSet": [],
+            "Undisplayed": [],
+            "ScaleReversal": [],
+            "TotalRandSubset": 0,
+        },
+    }
+    return data, raw
+
+
+def test_advanced_slots_pin_the_source_statement_and_keep_scale_after_reload(tmp_path):
+    data, raw = pinned_matrix_source()
+    original = deepcopy(data)
+    raw["AnswerRandomization"] = {"TotalRandSubset": ""}
+    report = import_qsf(data)
+    assert not report.diagnostics
+    assert (
+        raw["Randomization"]
+        == original["SurveyElements"][1]["Payload"]["Randomization"]
+    )
+    path = tmp_path / "matrix.ep"
+    report.survey.save(str(path))
+    (matrix,) = Survey.load(str(path)).questions
+    assert matrix.randomize_items and matrix.items_to_pin == ["Water"]
+    assert matrix.question_options == ["Low", "High"]
+    orders = {
+        tuple(
+            shuffle_pinned(
+                matrix.question_items, matrix.items_to_pin, random.Random(seed)
+            )
+        )
+        for seed in range(16)
+    }
+    assert orders == {("Tea", "Water", "Juice"), ("Juice", "Water", "Tea")}
+    assert matrix._validate_answer({"answer": {"Water": "High"}})["answer"] == {
+        "Water": "High"
+    }
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("RandomizeAll", ["2", "2"]),
+        ("RandomizeAll", ["2", "99"]),
+        ("RandomSubSet", ["2"]),
+        ("ScaleReversal", ["2"]),
+        ("Undisplayed", ["8"]),
+        ("FixedOrder", ["{~Randomized~}", "8"]),
+        ("Unknown", True),
+    ],
+)
+def test_ambiguous_advanced_matrix_draw_remains_reviewable(field, value):
+    data, raw = pinned_matrix_source()
+    raw["Randomization"]["Advanced"][field] = value
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.questions[0].randomize_items
