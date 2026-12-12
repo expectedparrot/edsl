@@ -277,3 +277,8 @@ with the same authored values can route to different pages. Later in the flow,
 the existing shared-state allocator runs at the draw. A skipped branch leaves
 the fields blank and consumes no allocation. The assignment report records
 each arm's embedded-data flow ID, its values and its block and question names.
+
+An unconditional timer can share a page with condition-specific prompts when the
+imported assignment guarantees at least one visible prompt for every field value.
+This includes an attached ScenarioList and unconditional in-flow draws. A field
+set only on some branches cannot establish that guarantee.

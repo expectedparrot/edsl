@@ -238,6 +238,7 @@ class _Compiler:
         self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
+        self.guaranteed_field_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.earlier_answers = {}
         self.referenced = Counter()
@@ -329,7 +330,11 @@ class _Compiler:
             survey.question_groups[group] = window
         survey = self.install_randomization(survey)
         timers = bind_timers(
-            survey, self.occurrences, self.raw, self.source.options.raw
+            survey,
+            self.occurrences,
+            self.raw,
+            self.source.options.raw,
+            {} if self.scripted else self.guaranteed_field_domains,
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -762,7 +767,9 @@ class _Compiler:
                     result_type="text",
                 )
             )
-            self.fields[field] = name, {row[field] for row in rows}
+            domain = {row[field] for row in rows}
+            self.fields[field] = name, domain
+            self.guaranteed_field_domains[field] = domain
         self.field_windows.append((start, len(self.items) - 1))
         audit = dict(
             kind="scenario_list",
@@ -906,6 +913,7 @@ class _Compiler:
                 )
             )
             self.fields[key] = name, set(values)
+            self.guaranteed_field_domains[key] = set(values)
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
@@ -987,6 +995,8 @@ class _Compiler:
                 )
             )
             self.fields[key] = name, set(values)
+            if guard is None:
+                self.guaranteed_field_domains[key] = set(values)
             fields[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)

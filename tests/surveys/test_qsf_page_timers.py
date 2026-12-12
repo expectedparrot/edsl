@@ -756,3 +756,94 @@ def test_deleted_timer_templates_require_unambiguous_discarded_controls(kind):
         raw["Choices"]["4"]["DisplayLogic"] = {"custom": True}
     report = import_qsf(data, include_archived_questions=True)
     assert not report.archived_questions.timer_templates
+
+
+def assigned_page(values=("left", "right")):
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    data = instrument(groups=(("left", "right"),))
+    elements = data["SurveyElements"]
+    root = elements[-1]["Payload"]
+    block = elements[-2]["Payload"][0]
+    rows = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "arm", "Value": value}]}
+        for value in values
+    ]
+    root["Flow"].insert(0, randomizer(rows, SubSet=1, EvenPresentation=True))
+    for element in elements[:2]:
+        question = element["Payload"]
+        question["DisplayLogic"] = {
+            "Type": "BooleanExpression",
+            "0": {
+                "Type": "If",
+                "0": {
+                    "Type": "Expression",
+                    "LogicType": "EmbeddedField",
+                    "LeftOperand": "arm",
+                    "Operator": "EqualTo",
+                    "RightOperand": question["DataExportTag"],
+                },
+            },
+        }
+    timer = source()[2]
+    elements.append({"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": timer})
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
+    return data
+
+
+def test_assigned_prompts_share_the_source_timer_after_reload():
+    report = import_qsf(assigned_page())
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    first = survey.next_group()
+    assert first["question_names"] == ["qsf_arm"]
+    for row in report.scenario_list:
+        page = survey.next_group(first["group_name"], {"qsf_arm": row["arm"]})
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == [row["arm"]]
+
+
+@pytest.mark.parametrize("case", ["uncovered", "conjunction", "different_fields"])
+def test_incomplete_assigned_page_stays_in_review(case):
+    data = assigned_page(
+        ("left", "right", "uncovered") if case == "uncovered" else ("left", "right")
+    )
+    elements = data["SurveyElements"]
+    group = elements[1]["Payload"]["DisplayLogic"]["0"]
+    if case in {"conjunction", "different_fields"}:
+        draw = next(e["Payload"] for e in elements if e["Element"] == "FL")["Flow"][0]
+        for child in draw["Flow"]:
+            field = child["EmbeddedData"][0]
+            child["EmbeddedData"].append({"Field": "other", "Value": field["Value"]})
+        if case == "conjunction":
+            group["1"] = dict(
+                group["0"], LeftOperand="other", RightOperand="left", Conjunction="And"
+            )
+        else:
+            group["0"]["LeftOperand"] = "other"
+    report = import_qsf(data)
+    assert "no always-visible" in report.page_timers[0]["reason"]
+
+
+def test_conditional_assignment_can_leave_the_timed_page_empty():
+    data = assigned_page()
+    elements = data["SurveyElements"]
+    flow = next(e["Payload"] for e in elements if e["Element"] == "FL")["Flow"]
+    # This prefix field can gate the draw. Respondents who bypass the draw
+    # have neither of the two values referenced by the timed prompts.
+    draw = flow.pop(0)
+    branch_test = deepcopy(elements[0]["Payload"]["DisplayLogic"])
+    branch_test["0"]["0"].update(LeftOperand="gate", RightOperand="yes")
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    gates = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "gate", "Value": value}]}
+        for value in ("yes", "no")
+    ]
+    flow[:0] = [
+        randomizer(gates, name="FL_gate", SubSet=1, EvenPresentation=True),
+        {"Type": "Branch", "BranchLogic": branch_test, "Flow": [draw]},
+    ]
+    result = import_qsf(data, allocation_scope="conditional_page")
+    assert any(a.get("eligibility") for a in result.assignments)
+    assert "no always-visible" in result.page_timers[0]["reason"]
