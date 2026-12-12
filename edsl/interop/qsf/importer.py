@@ -158,8 +158,6 @@ class QSFArchivedQuestions:
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
-    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
-    group_rank_settings: dict[str, dict] = field(default_factory=dict)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
@@ -172,6 +170,9 @@ class QSFArchivedQuestions:
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
+
+    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
+    group_rank_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -211,8 +212,6 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
-    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
-    group_rank_settings: dict[str, dict] = field(default_factory=dict)
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
@@ -225,6 +224,9 @@ class QSFImportResult:
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+
+    group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
+    group_rank_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
     def captcha_ids(self):
@@ -2515,7 +2517,7 @@ class _Compiler:
                 "RequestResponse",
                 "Review the source reminder and the option to continue without answering",
             )
-        elif q.validation and (
+        elif raw.get("QuestionType") != "PGR" and q.validation and (
             q.validation.force_response
             or (
                 q.validation.type not in (None, "None")

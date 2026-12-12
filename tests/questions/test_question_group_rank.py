@@ -76,6 +76,17 @@ def test_impossible_bounds(limits):
         question(**limits)
 
 
+def test_draw_preserves_group_names_and_membership():
+    original = question(min_items=2)
+    survey = Survey([original], questions_to_randomize=["sort"])
+    drawn = survey.draw()["sort"]
+    assert set(drawn.question_options) == set(original.question_options)
+    assert drawn.group_labels == original.group_labels
+    assert drawn._validate_answer({"answer": {"A": ["Words", "Math"], "B": []}})[
+        "answer"
+    ]["A"] == ["Words", "Math"]
+
+
 def test_partial_group_rank_roundtrip():
     mapping = GroupRankColumns({"7": "Math", "2": "Words", "9": "Music"}, ["A", "B"])
     for blank in ("", "NA"):

@@ -92,6 +92,7 @@ def group_rank_question(raw, name, css):
 
     selector = raw.get("SubSelector")
     config = raw.get("Configuration") or {}
+    visibility = raw.get("DataVisibility") or {}
     if (
         raw.get("Selector") != "DragAndDrop"
         or selector not in ("NoColumns", "Columns")
@@ -116,7 +117,8 @@ def group_rank_question(raw, name, css):
                 "ChoiceDisplayLogic",
             )
         )
-        or any((raw.get("DataVisibility") or {}).values())
+        or not isinstance(visibility, dict)
+        or any(visibility.values())
     ):
         raise ValueError("Group/rank presentation or dynamic choices require review")
     order_policy = raw.get("Randomization")
@@ -131,7 +133,8 @@ def group_rank_question(raw, name, css):
     definitions = choice_definitions(raw)
     order = raw.get("ChoiceOrder")
     if (
-        not isinstance(order, list)
+        not isinstance(definitions, dict)
+        or not isinstance(order, list)
         or len(order) != len(definitions)
         or set(map(str, order)) != definitions.keys()
     ):
@@ -150,7 +153,12 @@ def group_rank_question(raw, name, css):
     ):
         raise ValueError("Group/rank groups do not match the declared count")
     groups = [label(g) for g in raw_groups]
-    settings = (raw.get("Validation") or {}).get("Settings", {})
+    validation = raw.get("Validation") or {}
+    if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
+        raise ValueError("Group/rank validation requires review")
+    settings = validation.get("Settings", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Invalid group/rank validation settings")
     force = settings.get("ForceResponse", "OFF")
     kind = settings.get("Type", "None")
     if (
@@ -175,7 +183,11 @@ def group_rank_question(raw, name, css):
             if not str(value).isascii() or not str(value).isdecimal():
                 raise ValueError("Invalid group/rank bound")
             limits[target] = int(value)
+    if force == "ON":
+        limits["min_items"] = max(1, limits.get("min_items", 0))
     text = raw.get("QuestionText") or ""
+    if not isinstance(text, str):
+        raise ValueError("Invalid group/rank prompt")
     prompt = display(text)
     if not prompt or any(token in text for token in ("${", "{{", "{%", "{#")):
         raise ValueError("Group/rank prompt needs a static stimulus")
