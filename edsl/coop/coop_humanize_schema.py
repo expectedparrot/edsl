@@ -1330,6 +1330,17 @@ class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the random question type (none).
+
+    Like compute, a random question is answered by the server (a draw between 0
+    and 1, no LLM) and never reaches a page, so it has no per-question options and
+    no ``submitting_indicator``.
+    """
+
+    pass
+
+
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
@@ -1412,6 +1423,7 @@ HumanizeQuestionSchema = Union[
     MultipleChoiceWithOtherHumanizeSchema,
     NumericalHumanizeSchema,
     NumericalRangeHumanizeSchema,
+    RandomHumanizeSchema,
     RankHumanizeSchema,
     TopKHumanizeSchema,
     URLHumanizeSchema,
@@ -1457,12 +1469,42 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
     "numerical_range": NumericalRangeHumanizeSchema,
+    "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
     "top_k": TopKHumanizeSchema,
     "url": URLHumanizeSchema,
     "yes_no": YesNoHumanizeSchema,
     "survey_message": SurveyMessageHumanizeSchema,
 }
+
+
+def attention_check_sampling_error(question_name: str) -> str:
+    """Why an attention check can't sit on a question that samples its options."""
+    return (
+        f"Question {question_name!r} has an attention check (select_exact_answer) and "
+        "samples its options (option_sample_size). The sample may leave out the "
+        "expected answer, so a respondent shown that sample could not answer it. "
+        "Remove one of the two."
+    )
+
+
+def _validate_attention_check_sampling(
+    question_name: str,
+    question: "QuestionBase",
+    question_schema: Any,
+) -> None:
+    """Refuse an attention check on a question that samples its options.
+
+    Coop refuses the same combination when an attempt opens, so a survey that
+    gains it after publishing stops taking respondents rather than trapping them.
+    """
+    custom_validation = getattr(question_schema, "custom_validation", None)
+    if getattr(custom_validation, "select_exact_answer", None) and (
+        getattr(question, "option_sample_size", None) is not None
+    ):
+        raise HumanizeSchemaValidationError(
+            attention_check_sampling_error(question_name)
+        )
 
 
 def _validate_preselection_targets(
@@ -1742,6 +1784,15 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     return messages
 
 
+def refuse_rank_choice_fields(survey):
+    """Refuse a survey with per-choice rank values, which Humanize can't collect."""
+    for question in survey.questions:
+        if question.question_type == "rank" and question.choice_fields:
+            raise HumanizeSchemaValidationError(
+                f"{question.question_name}: Humanize cannot collect per-choice rank values"
+            )
+
+
 def validate_humanize_schema(
     survey: Survey,
     humanize_schema: Dict[str, Any],
@@ -1817,6 +1868,7 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))

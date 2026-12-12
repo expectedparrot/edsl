@@ -1,0 +1,777 @@
+"""Compile a Qualtrics flow into an EDSL survey and retain source-level findings."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import re
+import warnings
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from ...questions import QuestionCompute, QuestionRandom
+from ...questions.exceptions import QuestionErrors
+from ...scenarios import FileStore
+from ...surveys.qsf_parser import QSFParser, StandardSurvey
+from .questions import convert_item, display, labels, make_name
+from .capabilities import QSFDiagnostic
+from .choices import CheckboxChoices, simple_choice_draw
+from .rankings import RankColumns, shuffles_all_choices
+from .randomization import full_block_shuffle, question_draw
+from .skips import install_block_skips, predicate
+from .treatment import (
+    exclude_when,
+    field_predicate,
+    field_template,
+    treatment_rows,
+    writer_counts,
+)
+from ...surveys.survey import Survey
+
+
+class QSFImportWarning(UserWarning):
+    """A draft survey was produced with source features that need review."""
+
+
+@dataclass
+class QSFImportResult:
+    """The draft survey, normalized source, source-to-question map, and known losses."""
+
+    source: StandardSurvey
+    survey: Survey
+    questions: list[dict]
+    diagnostics: list[QSFDiagnostic]
+    rankings: dict[str, RankColumns] = field(default_factory=dict)
+    assignments: list[dict] = field(default_factory=list)
+    skips: list[dict] = field(default_factory=list)
+
+    checkboxes: dict[str, CheckboxChoices] = field(default_factory=dict)
+
+    def as_survey(self, strict=False):
+        if self.diagnostics:
+            findings = "; ".join(
+                f"{d.source_id} {d.feature}: {d.message}" for d in self.diagnostics[:4]
+            )
+            message = (
+                f"QSF import has {len(self.diagnostics)} review finding(s). {findings}. "
+                "Use edsl.interop.qsf.import_qsf for all findings and source IDs."
+            )
+            if strict or not self.survey.questions:
+                raise ValueError(message)
+            warnings.warn(message, QSFImportWarning, stacklevel=3)
+        return self.survey
+
+
+def _load(source, encoding):
+    if isinstance(source, FileStore):
+        if source.base64_string == "offloaded":
+            content = Path(source.path).read_bytes()
+        else:
+            content = base64.b64decode(source.base64_string, validate=True)
+    elif isinstance(source, dict):
+        return source
+    elif isinstance(source, str) and source.startswith(("http://", "https://")):
+        request = Request(source, headers={"User-Agent": "EDSL QSF importer"})
+        with urlopen(request, timeout=30) as response:
+            content = response.read()
+    else:
+        content = Path(source).read_bytes()
+    return json.loads(content.decode(encoding).removeprefix("\ufeff"))
+
+
+def import_qsf(
+    source, encoding="utf-8", *, survey_class=Survey, allocation_scope=None
+) -> QSFImportResult:
+    """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
+
+    ``allocation_scope`` opts into shared-state balanced one-of-N blocks using
+    stable ``agent.respondent_id`` traits. Counts start at zero and advance on
+    allocation, not confirmed presentation or completion. Reuse the saved
+    survey identity and backend when resuming.
+    """
+    if allocation_scope is not None and (
+        not isinstance(allocation_scope, str) or not allocation_scope.strip()
+    ):
+        raise ValueError("allocation_scope must be a nonempty study identifier")
+    data = _load(source, encoding)
+    parsed = QSFParser(data).parse()
+    return _Compiler(parsed, data, allocation_scope=allocation_scope).build(
+        survey_class
+    )
+
+
+class _Compiler:
+    def __init__(self, parsed, data, allocation_scope=None):
+        self.source = parsed
+        self.raw = {
+            e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
+            for e in data["SurveyElements"]
+            if e["Element"] == "SQ"
+        }
+        self.questions = {q.id: q for q in parsed.questions}
+        self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
+        self.items = []
+        self.allocation_scope = allocation_scope
+        self.state_prefixes = {}
+        self.allocation_gates = []
+        self.rankings = {}
+        self.checkboxes = {}
+        self.shuffled_questions = []
+        self.names = set()
+        self.rules = []
+        self.occurrences = []
+        self.pages = []
+        self.crosswalk = []
+        self.diagnostics = []
+        self.assignments = []
+        self.order_plans = []
+        self.question_plans = []
+        self.fields = {}
+        self.writers = writer_counts(parsed.flow)
+        self.earlier_answers = {}
+        self.referenced = Counter()
+
+    def report(self, location, feature, message):
+        self.diagnostics.append(
+            QSFDiagnostic(str(location or self.source.id or "Survey"), feature, message)
+        )
+
+    def build(self, survey_class):
+        root = self.source.flow
+        if root.type != "root":
+            self.report(root.id, "Flow", "source flow has no Root wrapper")
+        for element in self.source.metadata["qsf_misc_elements"]:
+            kind = element.get("Element")
+            # These records contain catalog or count metadata, not executable steps.
+            if (
+                kind not in {"STAT", "PROJ", "QC", "RS", "NT"}
+                and element.get("Payload") is not None
+            ):
+                self.report(
+                    element.get("PrimaryAttribute"),
+                    str(kind),
+                    "survey element requires review",
+                )
+        if self.source.options.raw:
+            self.report(
+                self.source.id,
+                "SurveyOptions",
+                "review source presentation, navigation, and collection settings",
+            )
+        self.visit(root)
+        if not self.items:
+            self.report(root.id, "Flow", "flow yielded no EDSL questions")
+        sequence = []
+        for item in self.items:
+            sequence.extend(self.state_prefixes.get(item.question_name, []))
+            sequence.append(item)
+        survey = survey_class(
+            sequence,
+            name=self.source.name,
+            questions_to_randomize=self.shuffled_questions,
+        )
+        for name, guard in self.rules:
+            survey.add_skip_rule(name, guard)
+        for name, alternatives in self.allocation_gates:
+            survey.add_stop_rule(
+                name, "{{ " + name + ".answer }} not in " + repr(alternatives)
+            )
+        repeated = {qid for qid, count in self.referenced.items() if count > 1}
+        skips = []
+        for block, flow_id, end, rows, eligibility in self.occurrences:
+            skip_audit = []
+            install_block_skips(
+                survey, block, rows, end, repeated, eligibility, skip_audit
+            )
+            for skip in skip_audit:
+                skips.append(dict(flow_id=flow_id, **skip))
+                if skip["status"] == "review":
+                    self.report(skip["qid"] or flow_id, "SkipLogic", skip["reason"])
+        # Block and explicit page-break windows are disjoint. Check rendering
+        # dependencies once for all windows before registering native groups.
+        dag = survey.rendering_dag() if self.pages else {}
+        for block, page_start, page_end in self.pages:
+            if any(
+                page_start <= parent < page_end
+                for i in range(page_start, page_end)
+                for parent in dag.get(i, ())
+            ):
+                self.report(
+                    block.id,
+                    "Page",
+                    "within-page dependencies require sequential presentation",
+                )
+            else:
+                group = make_name(block.name, block.id, self.names)
+                survey.question_groups[group] = (page_start, page_end - 1)
+        survey = self.install_randomization(survey)
+        return QSFImportResult(
+            self.source,
+            survey,
+            self.crosswalk,
+            self.diagnostics,
+            rankings=self.rankings,
+            checkboxes=self.checkboxes,
+            assignments=self.assignments,
+            skips=skips,
+        )
+
+    def install_randomization(self, survey):
+        from ...surveys.exceptions import SurveyError
+
+        pools = sum(p["sample_size"] < len(p["questions"]) for p in self.question_plans)
+        for plan in [*self.question_plans, *self.order_plans]:
+            # A failed mapping must leave both the saved policy and pages intact.
+            candidate = copy.deepcopy(survey)
+            try:
+                if plan["kind"] == "question_order":
+                    names = plan["questions"]
+                    if plan["sample_size"] < len(names) and pools > 1:
+                        raise ValueError(
+                            "multiple independent question-sampling pools are not supported"
+                        )
+                    indices = {candidate.question_names.index(n) for n in names}
+                    candidate.question_groups = {
+                        name: window
+                        for name, window in candidate.question_groups.items()
+                        if not indices.intersection(range(window[0], window[1] + 1))
+                    }
+                    candidate.randomize_question_order(plan["name"], names)
+                    if plan["sample_size"] < len(names):
+                        candidate.sample_questions(names, plan["sample_size"])
+                else:
+                    blocks = {}
+                    owned = {
+                        b
+                        for o in candidate.question_order.get("block_order", [])
+                        for b in o["blocks"]
+                    }
+                    for name, members in plan["blocks"].items():
+                        existing = next(
+                            (
+                                b["name"]
+                                for b in candidate.question_order["blocks"]
+                                if b["questions"] == members
+                                and b["method"] == "permute"
+                                and b["name"] not in owned
+                            ),
+                            name,
+                        )
+                        blocks[existing] = members
+                    candidate.randomize_block_order(plan["name"], blocks)
+                    plan = dict(plan, blocks=blocks)
+            except (SurveyError, ValueError) as exc:
+                self.report(
+                    plan["source_id"],
+                    (
+                        "Randomizer"
+                        if plan["kind"] == "block_order"
+                        else "RandomizeQuestions"
+                    ),
+                    str(exc),
+                )
+            else:
+                survey = candidate
+                self.assignments.append(plan)
+        return survey
+
+    def condition(self, logic):
+        if (
+            not isinstance(logic, dict)
+            or logic.get("Type") != "BooleanExpression"
+            or set(logic) - {"Type", "0", "inPage"}
+        ):
+            return None
+        group = logic.get("0", {})
+        if (
+            logic.get("inPage") not in (None, False, "false", "False")
+            or not isinstance(group, dict)
+            or set(group) != {"0", "Type"}
+            or group["Type"] != "If"
+        ):
+            return None
+        test = group["0"]
+        if not isinstance(test, dict) or test.get("Type") != "Expression":
+            return None
+        if test.get("LogicType") == "EmbeddedField":
+            return field_predicate(test, self.fields)
+        if test.get("LogicType") != "Question":
+            return None
+        if test.get("LeftOperand", test.get("ChoiceLocator")) != test.get(
+            "ChoiceLocator"
+        ):
+            return None
+        qid = test.get("QuestionID")
+        if qid not in self.earlier_answers or test.get("QuestionIsInLoop") not in (
+            None,
+            "no",
+        ):
+            return None
+        rule = {
+            "Condition": test.get("Operator"),
+            "ChoiceLocator": test.get("ChoiceLocator"),
+        }
+        try:
+            return predicate(rule, *self.earlier_answers[qid])[0]
+        except ValueError:
+            return None
+
+    def visit(self, node, guard=None, uncertain=False):
+        if node.type == "randomizer":
+            if self.randomizer(node, guard, uncertain):
+                return
+            uncertain = True
+        elif node.type == "branch":
+            expr = self.condition(node.branch_logic)
+            if expr:
+                guard = exclude_when(guard, f"not ({expr})")
+            elif node.branch_logic:
+                self.report(
+                    node.id,
+                    "BranchLogic",
+                    "untranslated predicate; children included in the draft",
+                )
+                uncertain = True
+        elif node.type in ("block", "standard"):
+            self.block(node, guard, uncertain)
+        elif node.type == "end_survey":
+            if not (
+                self.source.flow.children
+                and node is self.source.flow.children[-1]
+                and not node.raw.get("Options")
+                and not node.raw.get("EndingType")
+            ):
+                self.report(
+                    node.id, "EndSurvey", "termination or ending options require review"
+                )
+        elif node.type not in ("root", "group"):
+            self.report(
+                node.id,
+                node.raw.get("Type") or "Flow",
+                "flow action requires translation",
+            )
+            uncertain = True
+        for child in node.children:
+            self.visit(child, guard, uncertain)
+
+    def randomizer(self, node, guard, uncertain):
+        policy = node.randomizer
+        if policy.evenly is True and policy.present == 1:
+            if self.allocation_scope is None:
+                self.report(
+                    node.id,
+                    "Randomizer",
+                    "balanced allocation requires allocation_scope (CLI: --allocation-scope), stable agent.respondent_id values, and a persistent shared-state backend",
+                )
+                return False
+            if (
+                not (uncertain or node.raw.get("BranchLogic"))
+                and len(node.children) >= 2
+                and all(
+                    c.type in ("block", "standard") and not c.children
+                    for c in node.children
+                )
+            ):
+                return self.balanced_randomizer(node, guard)
+        if (
+            len(node.children) >= 2
+            and full_block_shuffle(node)
+            and not (guard or uncertain)
+        ):
+            blocks = {}
+            before = len(self.diagnostics)
+            for child in node.children:
+                start = len(self.items)
+                self.visit(child)
+                name = make_name("qsf_block", child.id, self.names)
+                blocks[name] = [q.question_name for q in self.items[start:]]
+            if len(self.diagnostics) != before or not all(blocks.values()):
+                self.report(
+                    node.id,
+                    "Randomizer",
+                    "shuffled subtree contains unresolved or empty blocks",
+                )
+            else:
+                self.order_plans.append(
+                    dict(
+                        kind="block_order",
+                        source_id=node.id,
+                        flow_id=node.id,
+                        name=make_name("qsf_order", node.id, self.names),
+                        blocks=blocks,
+                    )
+                )
+            return True
+        if (
+            policy.evenly is not False
+            or policy.present != 1
+            or not node.children
+            or node.raw.get("BranchLogic")
+        ):
+            self.report(
+                node.id,
+                "Randomizer",
+                f"selection count {policy.present}, even presentation {policy.evenly}; "
+                "children included in source order without allocation",
+            )
+            return False
+        draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
+        if all(c.type in ("block", "standard") for c in node.children):
+            self.items.append(QuestionRandom(question_name=draw))
+            if guard:
+                self.rules.append((draw, guard))
+            self.assignments.append(
+                dict(
+                    flow_id=node.id,
+                    draw=draw,
+                    alternatives=[c.id for c in node.children],
+                )
+            )
+            for i, child in enumerate(node.children):
+                answer = "{{ " + draw + ".answer }}"
+                n = len(node.children)
+                self.visit_alternative(
+                    child,
+                    f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})",
+                    guard,
+                    uncertain,
+                )
+            return True
+        try:
+            if uncertain or guard:
+                raise ValueError("assignment depends on earlier eligibility")
+            rows = treatment_rows(node, self.writers)
+        except ValueError as exc:
+            self.report(node.id, "Randomizer", str(exc))
+            return False
+        self.items.append(QuestionRandom(question_name=draw))
+        names = {}
+        for key in rows[0]:
+            name = make_name(key, f"qsf_field_{len(self.fields)+1}", self.names)
+            values = [row[key] for row in rows]
+            self.items.append(
+                QuestionCompute(
+                    question_name=name, question_text=field_template(draw, values)
+                )
+            )
+            self.fields[key] = name, set(values)
+            names[key] = name
+        self.assignments.append(
+            dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
+        )
+        return True
+
+    def visit_alternative(self, child, not_drawn, guard, uncertain=False):
+        """Visit one alternative of a draw; returns the names of its questions.
+
+        Each question is skipped when ``guard`` (the branch around the draw) excludes
+        the respondent, or when ``not_drawn`` says another alternative was drawn.
+        These are separate rules, not one joined by ``or``: a skipped draw has no
+        answer, and a rule reading a missing answer can't be evaluated at all, so a
+        joined rule would never fire and the question would be shown.
+        """
+        start, rules_start = len(self.items), len(self.rules)
+        self.visit(child, not_drawn, uncertain)
+        members = [q.question_name for q in self.items[start:]]
+        if guard:
+            self.rules[rules_start:rules_start] = [(q, guard) for q in members]
+        return members
+
+    def balanced_randomizer(self, node, guard=None):
+        from ...sharedstate import (
+            SharedState,
+            SharedStateMap,
+            balanced_allocator,
+            current,
+        )
+
+        alternatives = [str(i) for i in range(len(node.children))]
+        name = make_name("qsf_assignment", node.id, self.names)
+        machine_name = make_name("qsf_allocator", node.id, self.names)
+        states = SharedStateMap(
+            SharedState(**{machine_name: balanced_allocator(alternatives)})
+        )
+        handle = getattr(states.by(self.allocation_scope), machine_name)
+        self.state_prefixes[name] = [
+            handle.allocate(respondent_id=current.agent.respondent_id),
+            handle.read(),
+        ]
+        self.items.append(
+            QuestionCompute(
+                question_name=name,
+                question_text="{{ shared_state." + machine_name + ".alternative }}",
+                result_type="text",
+            )
+        )
+        self.allocation_gates.append((name, alternatives))
+        if guard:
+            self.rules.append((name, guard))
+        mapping = []
+        for alternative, child in zip(alternatives, node.children):
+            members = self.visit_alternative(
+                child, "{{ " + name + ".answer }} != " + repr(alternative), guard
+            )
+            if not members:
+                self.report(
+                    child.id, "Randomizer", "balanced alternative yielded no questions"
+                )
+            mapping.append(
+                dict(
+                    alternative=alternative,
+                    flow_id=child.id,
+                    block_id=child.block_id,
+                    questions=members,
+                )
+            )
+        self.assignments.append(
+            dict(
+                kind="balanced_allocation",
+                flow_id=node.id,
+                question=name,
+                state_id=states.state_id,
+                machine=machine_name,
+                scope=self.allocation_scope,
+                respondent_id_field="respondent_id",
+                count_basis="allocation_at_randomizer_entry",
+                initial_counts="zero",
+                eligibility=None if guard is None else f"not ({guard})",
+                alternatives=mapping,
+            )
+        )
+        return True
+
+    def block(self, node, guard, uncertain):
+        block = self.blocks.get(node.block_id)
+        if block is None:
+            self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
+            return
+        options = block.raw.get("Options") or {}
+        draw = None
+        try:
+            draw = question_draw(block)
+        except ValueError as exc:
+            self.report(block.id, "RandomizeQuestions", str(exc))
+            uncertain = True
+        for key in (
+            "Looping",
+            "LoopingOptions",
+            "BlockRandomization",
+        ):
+            if options.get(key) not in (None, False, "false", "None", {}, []):
+                self.report(block.id, key, "block behavior requires review")
+                uncertain = True
+        block_start = len(self.items)
+        findings_start = len(self.diagnostics)
+        page_start = len(self.items)
+        rows, eligibility = {}, {}
+        for element in block.elements:
+            qid = element.question_id
+            if element.kind == "page_break":
+                if page_start < len(self.items):
+                    self.pages.append((block, page_start, len(self.items)))
+                page_start = len(self.items)
+                continue
+            if element.kind != "question":
+                self.report(
+                    block.id,
+                    element.raw.get("Type") or "BlockElement",
+                    "block element requires review",
+                )
+                continue
+            self.referenced[qid] += 1
+            if qid not in self.questions:
+                self.report(
+                    block.id, "Question", f"missing question definition {qid!r}"
+                )
+                continue
+            q = self.questions[qid]
+            raw = self.raw[qid]
+            show = (
+                None
+                if raw.get("InPageDisplayLogic")
+                else self.condition(raw.get("DisplayLogic"))
+            )
+            current_guard = exclude_when(guard, f"not ({show})") if show else guard
+            display_unknown = (raw.get("DisplayLogic") and not show) or raw.get(
+                "InPageDisplayLogic"
+            )
+            if display_unknown:
+                self.report(
+                    qid, "DisplayLogic", "source display condition requires review"
+                )
+            if uncertain or display_unknown:
+                eligibility[qid] = (
+                    "enclosing eligibility, display, loop or ordering requires review"
+                )
+            items = self.question(q, raw)
+            for item in items:
+                self.items.append(item)
+                if current_guard:
+                    self.rules.append((item.question_name, current_guard))
+            rows[qid] = q, items
+            if (
+                items
+                and not (uncertain or current_guard or display_unknown)
+                and self.referenced[qid] == 1
+            ):
+                self.earlier_answers[qid] = q, items
+            else:
+                self.earlier_answers.pop(qid, None)
+            self.crosswalk.append(
+                dict(
+                    flow_id=node.id,
+                    block_id=block.id,
+                    qid=qid,
+                    export_tag=q.export_tag,
+                    edsl_names=[item.question_name for item in items],
+                )
+            )
+        if page_start < len(self.items):
+            self.pages.append((block, page_start, len(self.items)))
+        self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
+        if draw is not None:
+            if (
+                uncertain
+                or guard
+                or len(self.diagnostics) != findings_start
+                or any(len(items) != 1 for _, items in rows.values())
+                or len(rows) != sum(e.kind == "question" for e in block.elements)
+            ):
+                self.report(
+                    block.id,
+                    "RandomizeQuestions",
+                    "randomized questions must map one-to-one without unresolved eligibility",
+                )
+            else:
+                self.question_plans.append(
+                    dict(
+                        kind="question_order",
+                        source_id=block.id,
+                        flow_id=node.id,
+                        name=make_name("qsf_questions", block.id, self.names),
+                        questions=[q.question_name for q in self.items[block_start:]],
+                        sample_size=draw,
+                    )
+                )
+
+    def question(self, q, raw):
+        shuffle, sample_size = simple_choice_draw(q, raw)
+        for key in (
+            "SkipLogic",
+            "QuestionJS",
+            "Randomization",
+            "DynamicChoices",
+            "DynamicChoicesData",
+            "DynamicAnswers",
+            "DynamicAnswersData",
+            "GradingData",
+            "Language",
+            "DefaultChoices",
+            "ChoiceDisplayLogic",
+        ):
+            if key == "Randomization" and (
+                shuffle or sample_size or shuffles_all_choices(raw)
+            ):
+                continue
+            if raw.get(key):
+                self.report(q.id, key, "source question setting requires review")
+        if (
+            q.type == "rank"
+            and q.validation
+            and q.validation.type == "ConsecutiveNumberRange"
+        ):
+            settings = q.validation.raw
+            if not q.validation.force_response:
+                self.report(
+                    q.id,
+                    "Validation",
+                    "Review optional rank submission; blank export cells are preserved",
+                )
+            if set(settings) - {
+                "ForceResponse",
+                "ForceResponseType",
+                "Type",
+                "MinConsecutiveChoices",
+                "MaxConsecutiveChoices",
+            }:
+                self.report(
+                    q.id,
+                    "Validation",
+                    "Additional source rank validation settings require review",
+                )
+        elif q.validation and q.validation.force_type == "RequestResponse":
+            self.report(
+                q.id,
+                "RequestResponse",
+                "Review the source reminder and the option to continue without answering",
+            )
+        elif q.validation and (
+            q.validation.force_response or q.validation.type not in (None, "None")
+        ):
+            self.report(
+                q.id, "Validation", "review input constraints and required responses"
+            )
+        content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+        if any(tag in display(content) for tag in ("{{", "{%", "{#")):
+            self.report(
+                q.id,
+                "Template",
+                "source text contains EDSL template delimiters; item omitted",
+            )
+            return []
+        if "${" in content:
+            self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
+        if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
+            self.report(
+                q.id,
+                "Media",
+                "source media requires a runner-specific attachment or rendering",
+            )
+        if q.type == "descriptive":
+            self.report(
+                q.id,
+                "StimulusContext",
+                "a display step is retained; configure carry-forward for model prompts",
+            )
+        name = make_name(q.export_tag, q.id, self.names)
+        notes = []
+        try:
+            items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
+        except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
+            self.report(
+                q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
+            )
+            return []
+        if not items and not notes:
+            notes.append("Source item yielded no questions")
+        for note in notes:
+            self.report(q.id, raw.get("QuestionType") or "Question", note)
+        for item in items:
+            if shuffle:
+                self.shuffled_questions.append(item.question_name)
+            if item.question_type in ("checkbox", "checkbox_with_other"):
+                choices = {
+                    c.id: label for c, label in zip(q.choices, labels(q.choices))
+                }
+                write_in = getattr(item, "other_option_text", None)
+                self.checkboxes[name] = CheckboxChoices(
+                    choices,
+                    next(
+                        (cid for cid, label in choices.items() if label == write_in),
+                        None,
+                    ),
+                )
+            if item.question_type == "rank":
+                self.rankings[name] = RankColumns(
+                    {c.id: label for c, label in zip(q.choices, item.question_options)},
+                    item.num_selections,
+                    item.choice_fields,
+                )
+                if shuffles_all_choices(raw):
+                    self.shuffled_questions.append(name)
+            if item.question_name != name:
+                item.question_name = make_name(item.question_name, q.id, self.names)
+        return items

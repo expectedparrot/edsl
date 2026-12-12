@@ -13,9 +13,81 @@ To transform a survey into structured population-level response estimates, see [
 
 For [data labeling](/en/latest/guides/data_labeling), a survey might ask about each item's topic, sentiment, and urgency; the answers become its labels. An exploratory survey can also help you discover useful categories before you construct a structured labeling survey.
 
+## Import a Qualtrics survey file
+
+Use the CLI to save a draft and a companion conversion report:
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+ep surveys show draft.ep --markdown
+```
+
+`SOURCE` can also be an HTTP(S) QSF URL; use `--encoding cp1252` for a
+non-UTF-8 export. Without `--report`, the report is saved as
+`draft.ep.qsf-report.json`. Choose new output filenames: existing files are
+not replaced. No model calls or Expected Parrot uploads are made.
+
+The JSON receipt reports `question_count`, `diagnostic_count`,
+`requires_review`, and the saved file paths. The report retains the normalized
+source (including choice IDs and recodes), the draft survey, question mappings,
+rank/checkbox mappings, assignments, skips, and all diagnostics. Review it before
+running or fielding the draft.
+
+Add `--strict` to require a conversion with no review findings. If any remain,
+the command saves the report, returns `QSF_REVIEW_REQUIRED` with exit code 5,
+and does not write the Survey file. An import with no supported questions also
+saves only its report and returns exit code 5.
+
+Use `edsl.interop.qsf.import_qsf` to inspect a local QSF before running it. The report contains the draft survey, a mapping from each source occurrence to its EDSL question names, and diagnostics keyed by the source question, block or flow ID.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf("study.qsf")
+for finding in report.diagnostics:
+    print(finding.source_id, finding.category, finding.feature, finding.message)
+
+survey = report.as_survey(strict=True)
+survey.save("study.ep")
+```
+
+`Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
+
+Full flow-block shuffles, including nested static blocks, map to native block
+orders. Advanced question layouts containing one whole-block random pool with
+one question per page map to question shuffling and exact-count sampling.
+The report records these mappings in `assignments`. Unconfigured balanced allocation, mixed
+layouts, multiple independent sampling pools, and unsafe routing remain review
+findings. See the [precise coverage and limitations](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#randomization-support-at-import-time).
+Rehearse native order/sampling policies with local model execution and inspect
+`randomization.*` in Results; these mappings do not imply Humanize or full remote
+job-offload support.
+
+For balanced one-of-N direct blocks, opt into shared-state allocation with
+`ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict`
+or `Survey.from_qsf(source, allocation_scope="study-1", strict=True)`. Supply stable,
+nonempty text `respondent_id` agent traits. The machine reserves a least-assigned
+block at randomizer entry, breaks ties with a saved seed, and reuses each
+respondent's allocation on retry. Counts start at zero and measure assignments,
+not confirmed display or completion. The receipt reports state and identity
+requirements. Reuse the saved Survey and its backend to resume; a new import
+creates a fresh ledger. Translated branches, including nested gender × age
+branches, retain separate ledgers for their balanced randomizers. Only respondents
+who enter a branch are allocated there; the report records its `eligibility`.
+The QSF branch structure supplies the strata, with no additional trait list.
+Unmatched answers do not allocate, and overlapping branches remain overlapping.
+Unsupported predicates, balanced subsets, and randomizers with branch/randomizer
+alternatives still require review. Retry identity is per randomizer; changed
+blocking answers can enter a different ledger. See the importer's [counting and persistence contract](https://github.com/expectedparrot/edsl/blob/main/edsl/interop/qsf/README.md#balanced-one-of-n-blocks-through-shared-state).
+
+`native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
+
+
 ## Assemble questions
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.
+
+To choose what varies across interviews and see how to verify the draw in Results, use the [survey randomization guide](/en/latest/guides/survey_randomization). It includes worked designs for question banks, shuffled blocks, matrix rows, treatment schedules, and counterbalanced forms.
 
 ## Randomize answer-option order
 
@@ -67,7 +139,7 @@ survey_from_answer = Survey(
 
 The second pattern builds the choice list from a prior `QuestionList` answer and appends `Other` only if it is not already in the resolved list. The resulting whole list is randomized after it resolves; pinning keeps `Other` at the end.
 
-Results record the realized order in both `question_options.<name>` and `randomization.option_orders.<name>`, with deferred draw seeds in `randomization.option_seeds.<name>`.
+Results record the realized order in both `question_options.<name>` and `randomization.option_orders.<name>`, with the seed it was drawn from in `randomization.option_seeds.<name>`.
 
 For CLI-authored surveys, configure and inspect the same policy with `ep`:
 
@@ -254,6 +326,42 @@ Model runs apply this policy through the local runner. Full remote job offload
 does not support it, and a job whose survey has the policy is rejected before
 offload starts. The local runner can still use an API proxy for model calls.
 
+## Show a random subset of answer choices
+
+Use `option_sample_size` on a multiple-choice question to draw from its answer
+choices when the model reaches it. For example, to show three movies from a list
+supplied by the scenario:
+
+```python
+from edsl import QuestionMultipleChoice
+
+pick = QuestionMultipleChoice(
+    question_name="pick",
+    question_text="Which movie would you watch?",
+    question_options="{{ scenario.movies }}",
+    option_sample_size=3,
+    use_code=True,
+)
+```
+
+The local runner samples uniformly without replacement after resolving the
+list. A static list or a prior list answer also works. The pool must contain at
+least the requested number of distinct choices. Sampling and pinning choices
+cannot be combined. Each interview stores a seed so repeated renders reproduce
+the same choices in the same order. Code zero selects the first displayed
+choice. Results record the list under `question_options.pick` and
+`randomization.option_orders`. A skipped question has no displayed order.
+
+A human survey draws each respondent's sample when they start and shows only
+those choices, in the drawn order, on every visit. The answer must be one of
+them. If a list filled in from an earlier answer has fewer choices than the
+sample size, the respondent sees every choice in it.
+
+To set the same policy from the CLI, pass `--param option_sample_size=3` to
+`ep surveys create` or `ep surveys add-question`. Sampling currently requires
+local model execution. To rehearse either option sampling or a routed question-order
+block, use the local runner with a test model.
+
 ## Sample questions per respondent
 Use `sample_questions()` when every respondent should receive the same fixed questions plus an exact-size sample from an eligible pool. Sampling is uniform and without replacement. Required questions are included in the sample count; questions outside the eligible pool remain fixed.
 ```python
@@ -275,6 +383,29 @@ survey.randomize_question_order(
     "attitudes", ["trust", "fairness", "satisfaction"]
 )
 ```
+
+A consent rule can end the interview before the block. A forward jump can enter
+the first slot or bypass the whole block. To choose a follow-up using all the
+answers, declare a block exit rule. In this shopping study, the shopper sees
+both filters once, in either order. When both answers are `"yes"`, the shopper
+jumps past the general menu to the filtered menu.
+
+```python
+survey = Survey([consent, natural, rating, general_menu, filtered_menu, done])
+survey.randomize_question_order("filters", ["natural", "rating"])
+survey.add_block_exit_rule(
+    "filters",
+    "{{ natural.answer }} == 'yes' and {{ rating.answer }} == 'yes'",
+    "filtered_menu",
+)
+survey.add_rule("general_menu", "True", "done")
+```
+
+A stop rule on a question in the block comes first: if it matches, the survey
+ends, whichever rule was added first. Otherwise the most recently added matching
+exit rule wins. If none matches, the survey follows its ordinary next question. Saved
+surveys represent the exit as an after-rule on the last *declared* block member;
+the runner applies it after the last *presented* member.
 
 V1 preserves the named memory plan and rejects internal piping or memory dependencies and instructions between block members. Skip, stop, and jump rules follow the rules described in [Rules in randomized surveys](#rules-in-randomized-surveys). Blocks must be disjoint, contain at least two questions, and follow declared survey order. Within a submitted job, a respondent/scenario/iteration assignment gets the same order across models. The realized permutation and per-block seeds are saved with the interview, so retries and resumes reuse it. Results record `randomization.planned_question_order`; model task execution is serialized for surveys using this feature. In Humanize, each response draws its own order when it starts and keeps it if the respondent leaves and comes back. A Humanize survey that pages by question group needs every question in a group, so each block must be its own group; it is then shown on one page in the drawn order.
 Use `ep surveys add-question-order-block` to configure a block in a saved survey and `ep surveys show` to inspect it. See the [CLI Guide](/en/latest/cli#create-and-validate-study-objects) for the commands.
@@ -466,11 +597,45 @@ renamed.codebook()
 | Move or remove a question | `survey.move_question("feedback", new_index=0)` and `survey.delete_question("feedback")` modify the survey. If a surviving routing rule reads the answer being removed, deletion reports the affected rules before changing the survey. Deletion preserves the group membership of every remaining question and removes a group when its last question is deleted. An item removed from a randomized survey also leaves its sampling pool and shuffle settings. The configured draw size is preserved. If too few eligible questions would remain, revise the pool or draw size first. |
 | Build a smaller questionnaire | `survey.subset("q1", "q2")` keeps those questions; `survey.drop("q3")` removes named questions. Both return a new Survey. Reapply and check routing, instructions, and memory for the new instrument. |
 | Inspect question definitions as rows | `survey.to_dataset()` or `survey.to_scenario_list()`; `survey.select("question_name", "question_text")` selects columns of a table, not a smaller Survey. |
-| Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders a flow diagram and may require Graphviz. |
+| Inspect routing | `survey.show_rules()` displays rules; `survey.show_flow()` renders the design as Mermaid text; the optional `pydot` renderer requires Graphviz. |
 | Export for review | `survey.to_markdown()` returns the question table. Use `survey.to_markdown(style="questionnaire")` for numbered questions, matrix grids, and routing. Pass `with_question_names=True` or `with_question_types=True` to include metadata in the headings, and `expand_options=True` to show every dropdown choice. `survey.to_docx("survey.docx")` and `survey.to_html(filename="survey.html")` return FileStore objects and write the files. |
 | Prepare execution without added components | `survey.to_jobs()` returns Jobs. `survey.run(...)` and `await survey.run_async(...)` execute the survey with run options. |
 
 For grouped human survey pages, use `survey.add_question_group(start_question, end_question, group_name)`; `get_question_group(question)` reports a question's group. See [Question groups](/en/latest/humanize_groups) for grouping constraints.
+
+### Visualize groups, randomization, and allocation
+
+For a worked tour with diagrams, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
+
+`show_flow()` includes page groups, question-order blocks, nested block-order policies,
+question sampling (including required members), and answer-option randomization.
+Compatible groups are nested; overlapping groups use membership links rather than
+duplicating questions. Pages and reorderable blocks have distinct labels.
+
+```python
+# Save Mermaid source without installing Graphviz or opening a window.
+survey.show_flow("survey-flow.mmd", renderer="mermaid")
+
+# Save a PNG with optional pydot and Graphviz installed.
+survey.show_flow("survey-flow.png", renderer="pydot")
+```
+
+The diagram shows **authored order**, not one respondent's realized order. Policy
+links describe which blocks move together and which questions can be sampled.
+Skip gates precede the affected question's state operations. Block-exit rules attach
+to the block because they fire after its last *presented* member, which can differ
+from its last authored member.
+
+For surveys with shared state—including QSF balanced allocation—the diagram shows
+before-question writes, reads, and after-answer writes in their execution sequence.
+Machine summaries include the state identity, scope, fields, commands, and view.
+Dashed links distinguish state/data dependencies from navigation. Separate allocation
+machines remain separate, so branch-specific balancing is visible alongside the
+answer-based eligibility rules.
+
+Rendering does not draw a randomized path, execute a command, or access live ledger
+values. To inspect a machine's transition definitions in detail, use
+[`machine.show_diagram()`](/en/latest/shared-state/machines#visualizing-a-machine).
 
 ### Apply a reminder to selected simulated questions
 

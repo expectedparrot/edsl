@@ -1646,6 +1646,60 @@ class TestQuestionJavaScript:
         )
 
 
+def test_rank_choice_fields_are_refused_for_preview_and_create():
+    from unittest.mock import Mock
+    from edsl import QuestionRank, Survey
+    from edsl.coop.coop import Coop
+    from edsl.coop.exceptions import HumanizeSchemaValidationError
+
+    c = Mock(spec=Coop)
+    rank = Survey(
+        [
+            QuestionRank(
+                "r", "Rank both.", ["X", "Y"], choice_fields={"X": {"type": "text"}}
+            )
+        ]
+    )
+    for call in (Coop.create_human_survey, Coop.get_survey_preview_url):
+        c.reset_mock()
+        with pytest.raises(HumanizeSchemaValidationError, match="rank values"):
+            call(c, rank)
+        c.push.assert_not_called()
+        c._send_server_request.assert_not_called()
+
+
+def test_option_sampling_is_allowed_for_humanize():
+    from edsl import QuestionMultipleChoice
+    from edsl.coop.coop_humanize_schema import refuse_rank_choice_fields
+
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+            )
+        ]
+    )
+
+    refuse_rank_choice_fields(survey)
+    validate_humanize_schema(survey, {"questions": {"pick": {}}})
+
+
+def test_an_attention_check_cannot_sit_on_a_sampled_question():
+    attention_check = {"custom_validation": {"select_exact_answer": "B"}}
+    sampled = QuestionMultipleChoice(
+        "pick", "Which one?", ["A", "B", "C", "D"], option_sample_size=2
+    )
+    with pytest.raises(HumanizeSchemaValidationError, match="may leave out"):
+        validate_humanize_schema(
+            Survey([sampled]), {"questions": {"pick": attention_check}}
+        )
+
+    # Either one alone is fine.
+    validate_humanize_schema(Survey([sampled]), {"questions": {"pick": {}}})
+    whole = QuestionMultipleChoice("pick", "Which one?", ["A", "B", "C", "D"])
+    validate_humanize_schema(Survey([whole]), {"questions": {"pick": attention_check}})
+
+
 def test_describe_assistant_page_permissions_and_stale_override_names():
     from edsl import QuestionFreeText, QuestionInterview, Survey
     from edsl.instructions import Instruction

@@ -1,0 +1,306 @@
+"""QSF mappings must preserve draws, execution, and review diagnostics."""
+
+from copy import deepcopy
+from itertools import permutations
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from edsl import Model, Survey
+from edsl.__main__ import app
+from edsl.interop.qsf import import_qsf
+
+
+def instrument(groups=(("a1", "a2"), ("b1", "b2"), ("c",))):
+    questions, blocks, flow = [], [], []
+    for i, names in enumerate(groups):
+        elements = []
+        for name in names:
+            qid = f"QID{name}"
+            elements.append({"Type": "Question", "QuestionID": qid})
+            questions.append(
+                {
+                    "Element": "SQ",
+                    "PrimaryAttribute": qid,
+                    "Payload": {
+                        "QuestionID": qid,
+                        "DataExportTag": name,
+                        "QuestionText": name,
+                        "QuestionType": "TE",
+                        "Selector": "SL",
+                    },
+                }
+            )
+        blocks.append(
+            {"ID": f"BL_{i}", "Description": f"Block {i}", "BlockElements": elements}
+        )
+        flow.append({"Type": "Block", "ID": f"BL_{i}", "FlowID": f"FL_{i}"})
+    return {
+        "SurveyEntry": {},
+        "SurveyElements": [
+            *questions,
+            {"Element": "BL", "Payload": blocks},
+            {"Element": "FL", "Payload": {"Type": "Root", "Flow": flow}},
+        ],
+    }
+
+
+def randomizer(children, name="FL_order", **settings):
+    return {
+        "Type": "BlockRandomizer",
+        "FlowID": name,
+        "SubSet": len(children),
+        "EvenPresentation": False,
+        "Flow": children,
+        **settings,
+    }
+
+
+def shuffle(data):
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [randomizer(root["Flow"])]
+
+
+def question_options(names, size=None):
+    count = len(names) if size is None else size
+    marker = "{~Randomized~}" if size is None else "{~SubSet~}"
+    return {
+        "RandomizeQuestions": "Advanced",
+        "Randomization": {
+            "EvenPresentation": False,
+            "Advanced": {
+                "QuestionsPerPage": "1",
+                "FixedOrder": [marker] * count,
+                "RandomizeAll": [f"QID{n}" for n in names] if size is None else [],
+                "RandomSubSet": [f"QID{n}" for n in names] if size is not None else [],
+                "TotalRandSubset": str(count),
+                "Undisplayed": [],
+            },
+        },
+    }
+
+
+def set_options(data, names, size=None, index=0):
+    options = question_options(names, size)
+    data["SurveyElements"][-2]["Payload"][index]["Options"] = options
+    return options
+
+
+def test_whole_blocks_keep_members_and_replay_after_package_round_trip(tmp_path):
+    data = instrument()
+    shuffle(data)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    assert data == original
+    survey = report.as_survey(strict=True)
+    assert len(report.assignments) == 1
+    assert report.assignments[0]["kind"] == "block_order"
+    path = tmp_path / "ordered.ep"
+    survey.save(str(path))
+    reopened = Survey.load(str(path))
+    sequences = set()
+    blocks = [("a1", "a2"), ("b1", "b2"), ("c",)]
+    for seed in range(64):
+        plan = survey.draw_question_plan(order_seed=seed)
+        assert reopened.draw_question_plan(order_seed=seed) == plan
+        sequences.add(tuple(plan["order"]))
+    assert sequences == {sum(p, ()) for p in permutations(blocks)}
+
+
+def test_nested_orders_and_within_block_shuffle():
+    data = instrument()
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, c = root["Flow"]
+    root["Flow"] = [randomizer([randomizer([a, b], "FL_inner"), c])]
+    set_options(data, ["a1", "a2"])
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    assert len(report.survey.question_order["block_order"]) == 2
+    sequences = {
+        tuple(report.survey.draw_question_plan(order_seed=s)["order"])
+        for s in range(128)
+    }
+    assert len(sequences) == 8
+    for order in sequences:
+        assert order.index("b2") == order.index("b1") + 1
+        assert abs(order.index("a2") - order.index("a1")) == 1
+        assert order[0] == "c" or order[-1] == "c"
+
+
+def test_question_sampling_and_shuffle_keep_fixed_questions_and_replay(tmp_path):
+    names = ["a", "b", "c", "d"]
+    data = instrument([names, ["end"]])
+    set_options(data, names, 2)
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = report.as_survey(strict=True)
+    assert survey.question_sampling["sample_size"] == 2
+    path = tmp_path / "sample.ep"
+    survey.save(str(path))
+    loaded = Survey.load(str(path))
+    orders = set()
+    for seed in range(128):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        assert loaded.draw_question_plan(sampling_seed=seed, order_seed=seed) == plan
+        assert len(plan["order"]) == 3 and plan["order"][-1] == "end"
+        assert len(plan["unselected"]) == 2
+        orders.add(tuple(plan["order"][:2]))
+    assert orders == set(permutations(names, 2))
+
+
+def test_imported_plan_runs_locally_and_records_actual_exposure():
+    data = instrument()
+    shuffle(data)
+    survey = import_qsf(data).as_survey(strict=True)
+    replies = {name: name for name in survey.question_names}
+    results = survey.by(Model("test", canned_response=replies)).run(
+        n=3,
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        progress_bar=False,
+    )
+    assert len(results) == 3
+    for row in results:
+        assert row.answer == replies
+        record = row["randomization"]
+        assert record["planned_block_order"]
+        assert record["planned_question_order"] == record["exposure_order"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"SubSet": 2}, {"EvenPresentation": True}, {"EvenPresentation": "unknown"}],
+)
+def test_unsupported_flow_draw_keeps_diagnostic(settings):
+    data = instrument()
+    root = data["SurveyElements"][-1]["Payload"]
+    root["Flow"] = [randomizer(root["Flow"], **settings)]
+    report = import_qsf(data)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert report.survey.question_order["blocks"] == []
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("FixedOrder", ["QIDa", "{~SubSet~}"]),
+        ("Undisplayed", ["QIDc"]),
+        ("QuestionsPerPage", "2"),
+        ("TotalRandSubset", 0),
+        ("RandomSubSet", ["QIDa", "QIDa", "QIDc"]),
+        ("RandomSubSet", [{}, "QIDb", "QIDc"]),
+        ("QuestionsPerPage", True),
+    ],
+)
+def test_unsupported_question_layout_stays_reviewable(field, value):
+    data = instrument([["a", "b", "c"]])
+    options = set_options(data, ["a", "b", "c"], 2)
+    options["Randomization"]["Advanced"][field] = value
+    report = import_qsf(data)
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert report.survey.question_order["blocks"] == []
+    assert report.survey.question_sampling is None
+
+
+def test_multiple_pools_are_not_silently_replaced():
+    data = instrument([["a", "b"], ["c", "d"]])
+    set_options(data, ["a", "b"], 1)
+    set_options(data, ["c", "d"], 1, index=1)
+    report = import_qsf(data)
+    assert sum("multiple independent" in d.message for d in report.diagnostics) == 2
+    assert report.survey.question_sampling is None
+    assert report.survey.question_order["blocks"] == []
+    assert len(report.survey.question_groups) == 2
+
+
+def test_dependency_rejection_preserves_original_pages_and_no_policy():
+    data = instrument([["a", "b"]])
+    set_options(data, ["a", "b"])
+    data["SurveyElements"][-2]["Payload"][0]["BlockElements"].insert(
+        1, {"Type": "Page Break"}
+    )
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="MC",
+        Selector="SAVR",
+        ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "yes"}, "2": {"Display": "no"}},
+    )
+    data["SurveyElements"][1]["Payload"]["DisplayLogic"] = {
+        "Type": "BooleanExpression",
+        "0": {
+            "Type": "If",
+            "0": {
+                "Type": "Expression",
+                "LogicType": "Question",
+                "QuestionID": "QIDa",
+                "ChoiceLocator": "q://QIDa/SelectableChoice/1",
+                "Operator": "Selected",
+            },
+        },
+    }
+    report = import_qsf(data)
+    assert any(
+        d.feature == "RandomizeQuestions" and "permitted order" in d.message
+        for d in report.diagnostics
+    )
+    assert report.survey.question_order["blocks"] == []
+    assert len(report.survey.question_groups) == 2
+
+
+def test_sampled_members_cannot_silently_move_as_whole_blocks():
+    data = instrument()
+    set_options(data, ["a1", "a2"], 1)
+    shuffle(data)
+    report = import_qsf(data)
+    assert any(
+        d.feature == "Randomizer" and "sampling can omit" in d.message
+        for d in report.diagnostics
+    )
+    assert not report.survey.question_order.get("block_order")
+    assert report.survey.question_sampling["sample_size"] == 1
+    with pytest.raises(ValueError):
+        report.as_survey(strict=True)
+
+
+def test_sampled_local_run_records_unselected_and_exposed_questions():
+    data = instrument([["a", "b", "c"], ["end"]])
+    set_options(data, ["a", "b", "c"], 2)
+    survey = import_qsf(data).as_survey(strict=True)
+    results = survey.by(Model("test", canned_response="ok")).run(
+        n=3,
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        progress_bar=False,
+    )
+    for row in results:
+        record = row["randomization"]
+        assert len(record["exposure_order"]) == 3
+        assert record["planned_question_order"] == record["exposure_order"]
+        assert record["exposure_order"][-1] == "end"
+        assert sum(row.answer.get(name) == "ok" for name in ["a", "b", "c"]) == 2
+
+
+@pytest.mark.parametrize("sample", [False, True])
+def test_strict_cli_saves_supported_native_policy(tmp_path, sample):
+    data = instrument()
+    if sample:
+        set_options(data, ["a1", "a2"], 1)
+    else:
+        shuffle(data)
+    source, dest = tmp_path / "source.qsf", tmp_path / "import.ep"
+    source.write_text(json.dumps(data))
+    result = CliRunner().invoke(
+        app, ["surveys", "import-qsf", str(source), "--output", str(dest), "--strict"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["requires_review"] is False
+    loaded = Survey.load(str(dest))
+    assert loaded.question_order["blocks"]
+    report = json.loads((tmp_path / "import.ep.qsf-report.json").read_text())
+    assert report["assignments"][0]["kind"] == (
+        "question_order" if sample else "block_order"
+    )

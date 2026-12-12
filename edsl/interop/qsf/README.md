@@ -1,0 +1,173 @@
+# QSF import and native feature gaps
+
+The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
+
+## CLI import
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+```
+
+A local file or HTTP(S) QSF URL is accepted. The command saves a draft and a
+JSON report with normalized source IDs/recodes, question mappings, assignments,
+skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
+Existing files are not replaced. With `--strict`, any review finding returns
+exit code 5 and saves only the report. Review the report before running a draft.
+
+## What the OSF corpus shows
+
+Run the audit from the repository root with an EDSL development environment:
+
+```sh
+python -m scripts.audit_qsf_capabilities /path/to/osf/downloads
+```
+
+The audit deduplicates files by SHA-256, parses the survey definition, and examines each question referenced by a block in survey flow once per file. Branches count as potentially reachable. These counts measure authored configurations. They cannot establish which pages a respondent saw. The command also runs small hand-authored questions against the EDSL answer validators, independently of QSF import.
+
+The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those, 3,597 parsed. The two remaining files were empty or HTML. Parsing is only the first stage of an executable migration.
+
+| Source configuration | Distinct files | Questions | Native behavior observed |
+| --- | ---: | ---: | --- |
+| Multiple-row, single-answer Likert matrix with force response explicitly off and validation type unset or `None` | 570 | 3,457 | `QuestionMatrix` requires every row. The importer builds 3,414 of these items and reports that their rows were optional. Another 26 have validation settings requiring review and 17 lack static column options. Dropdown presentation and request-response reminders are flagged separately. |
+| Checkbox with an exclusive choice | 36 | 135 | `QuestionCheckBox` has no setting for a choice that must be selected alone. The importer keeps these as ordinary choices and reports their source IDs. |
+| Rank item with per-choice text entry | 4 | 4 | Three items produce draft ranks with `choice_fields`. The fourth (QID576) asks for three of 13 in prose and has no machine-readable rank count. The importer reports that ambiguity and omits the item. |
+
+- **Partial matrices.** In the Chou study, QID10 has 20 rows. Using the CSV machine header to identify those rows gave 633 complete matrices, 25 partial and 115 blank. The imported matrix requires every row, so it rejects the 25 partial records. The 115 blank records alone cannot establish whether respondents saw the matrix. To repeat the cell comparison, run `EDSL_QSF_CORPUS=/path/to/downloads pytest -q tests/surveys/test_qsf_import.py -k chou`. [Source survey](https://osf.io/3f49d/) · [Coded responses](https://osf.io/3h7a8/) · [EDSL #2814](https://github.com/expectedparrot/edsl/issues/2814)
+- **Exclusive checkbox.** In QID125 of the longitudinal diet survey, source choice 7 is exclusive and reads “None of the above”. The imported question accepts it together with other answers, and the report says so. `report.checkboxes[name].encode(answer)` recovers selected source IDs and write-in text, including QID125’s choice 8. [Source survey](https://osf.io/2j54x/) · [EDSL #2843](https://github.com/expectedparrot/edsl/issues/2843)
+- **Rank with attached values.** QID6 in the travel pilot asks for ten rankings and an amount for each trip. The native answer carries an ordered `ranking` and a `choice_values` dictionary keyed by option label. The importer reads the ten numeric bounds (0 through 500). Use `report.rankings[name].decode_response(rank_cells, value_cells)` and `encode_response(answer)` with original choice IDs for both column sets. Humanize currently has no per-choice rank input. [Source survey](https://osf.io/ag57m/) · [EDSL #2844](https://github.com/expectedparrot/edsl/issues/2844)
+
+## Randomization support at import time
+
+A flow randomizer that selects exactly one child block with even presentation
+disabled becomes a persisted `QuestionRandom` draw and equal-probability routing.
+Simple alternatives that assign fixed embedded-data tuples can also be
+translated; their source IDs and assignments are recorded in the report.
+
+A flow randomizer that presents **all** child blocks, with even presentation
+disabled, maps to native `randomize_block_order()`. Static groups and nested
+full-shuffle randomizers are supported. Each block travels as a unit; the
+importer does not flatten its questions into a common shuffle.
+
+Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
+the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
+`FixedOrder` must consist solely of the matching random placeholders, and
+`QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
+and, for a smaller subset, `sample_questions()`. Every source question must
+produce exactly one native question. Source page breaks are replaced by the
+explicit one-question-per-page layout. The configuration fields follow the
+[Qualtrics block-options schema](https://developer-docs.qualtrics.com/docs/public-api/surveyDefinitions/schemas/block-options/).
+
+The report's `assignments` records successful mappings with their source IDs,
+native policy names, members, and sample sizes. Policies persist in the saved
+Survey. Local model runs record `randomization.planned_block_order`,
+`randomization.planned_question_order`, and `randomization.exposure_order`.
+The native policies currently require local EDSL execution; full remote job
+offload and Humanize reject unsupported policies.
+
+Balanced allocation outside the opt-in one-of-N case below, selecting K of N
+whole blocks (1 < K < N), mixed
+fixed/random question positions, other randomized page layouts, and multiple
+independent question-sampling pools still require review. Sampling members
+of a moving whole block is also unsupported. Native routing and dependency
+validation may reject an otherwise recognized layout; a rejected mapping does
+not partially change its policy or pages. These findings retain source IDs and
+settings. A draft may include alternatives in source order without allocation;
+use `--strict` to prevent saving it with unresolved findings.
+
+### Balanced one-of-N blocks through shared state
+
+```bash
+ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope bakery-pilot --strict
+ep agents create --from-csv respondents.csv --output respondents.ep
+ep run --survey balanced.ep --agent_list respondents.ep --model test --local --output pilot.ep
+ep results state --file pilot.ep
+```
+
+`respondents.csv` must supply a nonempty, stable text `respondent_id` trait for
+each respondent. The Python equivalent is
+`import_qsf(source, allocation_scope="bakery-pilot")` or
+`Survey.from_qsf(source, allocation_scope="bakery-pilot", strict=True)`.
+Without a scope, balanced flow still produces a review finding.
+
+This maps a randomizer selecting one of at least two direct blocks with
+`EvenPresentation=true` to `balanced_allocator()`, a serializable
+shared-state Machine. At randomizer entry it atomically chooses a least-assigned
+alternative, uses a saved seed to break ties, and records the respondent's choice.
+It then reads that choice into a compute question and routes to the chosen block.
+Repeated respondent IDs retain their allocation without increasing counts,
+including across models, iterations, and resumed jobs. For equal initial counts,
+allocation totals differ by at most one. Concurrent arrival order can change
+individual assignments while preserving that invariant.
+
+**Counting contract:** these are reservations made on reaching the randomizer,
+not confirmed browser displays or completed responses. A respondent who stops
+after allocation still counts; someone who stops before the randomizer does not.
+Counts start at zero; the importer does not restore Qualtrics' historical counts.
+The scope flag explicitly opts into these semantics. They are an EDSL allocation
+policy, not a claim to reproduce Qualtrics' undocumented failure/retry behavior.
+
+The CLI receipt's `allocations` and report's `assignments` record the state ID,
+scope, respondent trait, allocation question, alternative-to-question mapping,
+and counting basis. The allocation answer records the decision; Results retain
+shared-state events and snapshots separately from question exposure and answers.
+Missing or invalid respondent IDs cannot enter an alternative.
+
+Each imported randomizer receives its own saved state identity. Reuse the same
+Survey package **and its backend** to continue allocation; a fresh import starts
+a new ledger even with the same scope name. Local execution uses the existing
+SQLite backend under the system temporary directory's `edsl-shared-state` folder.
+The Survey package contains the machine definition and identity, not the live
+ledger. Preserve that database or configure a durable backend for long-running
+studies; copying the package alone to another machine does not transfer counts.
+This path has been tested with local model execution, not Humanize or remote
+offload. Balanced randomizers whose alternatives are themselves branches or
+randomizers, balanced embedded-data tuples, and balanced subsets still need review.
+
+### Answer-based strata in conditional branches
+
+The same `--allocation-scope` option supports balanced randomizers inside
+translated QSF branches. For example, a gender question followed by separate
+Woman, Man, and Nonbinary branches can give each category its own balanced
+Control/Treatment randomizer. A nested age branch can further split each gender
+category. Questions providing the branch inputs must precede allocation.
+
+Each randomizer retains its own ledger. The allocation question and its state
+write/read are skipped when the enclosing branch is false; all treatment
+questions in that branch are skipped too. This remains true when the allocation
+answer is absent. The report's `eligibility` expression records the combined
+branch condition. There is no additional `block_on` setting: the source branch
+structure defines the strata, including which categories exist and how missing
+or declined answers are handled. Unmatched respondents receive no allocation
+unless the author supplied another matching branch. Overlapping branches retain
+their original behavior and may allocate in more than one randomizer.
+
+This uses the importer's existing predicate coverage: simple selected/not-selected
+question-choice tests and supported embedded-field tests, including nested
+branches. Unsupported Boolean expressions or unresolved inputs still generate
+review findings; their randomizers are not installed as unconditional allocators.
+It does not infer a marginal-balancing policy across characteristics.
+
+Retry identity is per randomizer. An unchanged blocking answer reuses the same
+allocation. If a later interview changes an answer and reaches a different
+randomizer, that randomizer has a separate ledger and may allocate the respondent
+there too; this import does not freeze a global respondent profile. Preserve the
+original blocking answers when resuming a study that requires immutable strata.
+
+## Choice sampling and routed question order
+
+The importer maps simple `All` and `SubSet` layouts on static single-answer
+choice questions. In the movie/vacuum study the local model runner shows all 30
+options for QID4 and QID6 and draws three from 30 for QID5 and QID7. Results
+retain the displayed labels. Each label maps to its choice ID and recode in the
+normalized source. The enclosing balanced flow still needs review.
+[Source QSF](https://osf.io/rjefs/) · [Randomization inventory](https://github.com/expectedparrot/edsl/issues/2845)
+
+Native EDSL also supports routing before and after a permuted block of independent
+questions. Imported randomization is checked against those routing constraints.
+[PreventCure design and validation cases](https://github.com/expectedparrot/edsl/issues/2823)
+
+## A limitation resolved in the converter
+
+Exact top-three and top-five ranks already work in `QuestionRank`. The importer reads equal consecutive-choice bounds, applies simple all-choice shuffling per interview, and maps the ordered labels to source IDs. Unequal or missing bounds need review. For source CSVs, associate the columns with the original choice IDs before calling `report.rankings[name].decode(cells)`; specify `blank="NA"` for an export that uses that sentinel.
+
+For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)
