@@ -217,6 +217,14 @@ allocator. In a two-of-four Humanize survey, each completed respondent's export
 contained the eight page times for their assigned blocks. Leaving at consent
 consumed no reservation.
 
+A balanced group can also end with one or more literal embedded-data writes.
+EDSL reserves the selected group with the shared-state allocator when the
+respondent reaches the draw. The group's pages read the incoming field values.
+After those pages, background compute questions apply the selected group's
+writes in source order. A skipped draw or an arm that omits a field carries its
+incoming value forward. The allocation receipt lists the source write IDs
+for each alternative.
+
 A balanced arm can contain ordered groups, another scoped one-of-N block draw,
 or a shuffle that presents every child block. Each reached inner allocation
 keeps its own ledger. A full shuffle behind a translated branch preserves its

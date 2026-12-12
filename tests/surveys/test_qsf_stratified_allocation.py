@@ -871,3 +871,90 @@ def test_different_direct_branch_predicates_keep_balanced_draw_in_review():
     report = import_qsf(data, allocation_scope="eligible")
     assert not report.assignments
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_trailing_writes_follow_arm_pages_and_forward_the_incoming_value(tmp_path):
+    from edsl import Scenario
+
+    data, groups = field_and_block_source(False)
+    for group in groups:
+        group["Flow"].reverse()
+    groups[1]["Flow"].append(
+        {
+            "Type": "EmbeddedData",
+            "FlowID": "FL_extra",
+            "EmbeddedData": [{"Field": "extra code", "Value": "only here"}],
+        }
+    )
+    end = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e.get("PrimaryAttribute") == "QIDend"
+    )
+    end["QuestionText"] = "Final ${e://Field/code} / ${e://Field/extra code}"
+    report = import_qsf(data, allocation_scope="tail_test")
+    assert not report.diagnostics
+    plan = next(a for a in report.assignments if a.get("fields_after_blocks"))
+    readers = next(
+        a["fields"]
+        for a in report.assignments
+        if a["kind"] == "recipient_scenario_input"
+    )
+    assert plan["alternatives"][1]["fields_flow_ids"] == ["FL_fields_1", "FL_extra"]
+    path = str(tmp_path / "post_block.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    order = survey.question_names
+    for name in ("control", "treatment"):
+        assert (
+            order.index(readers["code"])
+            < order.index(name)
+            < order.index(plan["fields"]["code"])
+        )
+        assert readers["code"] + ".answer" in survey[name].question_text
+    assert order.index(plan["fields"]["code"]) < order.index("end")
+    assert plan["fields"]["code"] + ".answer" in survey["end"].question_text
+    rows = run(
+        survey.by(Scenario({"code": "incoming", "extra code": "prior"})),
+        [(str(i), "Woman" if i < 4 else "Man", None) for i in range(6)],
+    )
+    visited = Counter()
+    for row in rows:
+        arm = row.answer.get(plan["question"])
+        visited[arm] += 1
+        expected_code = {"0": "01", "1": "02", None: "incoming"}[arm]
+        expected_extra = "only here" if arm == "1" else "prior"
+        assert row.answer[readers["code"]] == "incoming"
+        assert row.answer[plan["fields"]["code"]] == expected_code
+        assert row.answer[plan["fields"]["extra code"]] == expected_extra
+        assert bool(row.answer.get("control")) == (arm == "0")
+        assert bool(row.answer.get("treatment")) == (arm == "1")
+    assert visited == {"0": 2, "1": 2, None: 2}
+    writes = [
+        e
+        for b in rows.shared_state["bindings"]
+        for e in b["events"]
+        if e["kind"] == "write"
+    ]
+    assert len(writes) == 4
+
+
+@pytest.mark.parametrize("case", ["flow_only", "dynamic", "outside_writer", "ambiguous_case"])
+def test_unsupported_trailing_write_does_not_install_a_partial_allocator(case):
+    data, groups = field_and_block_source(False)
+    for group in groups:
+        group["Flow"].reverse()
+    field = groups[0]["Flow"][-1]["EmbeddedData"][0]
+    if case == "flow_only":
+        field["FlowOnly"] = True
+    elif case == "dynamic":
+        field["Value"] = "${e://Field/other}"
+    elif case == "outside_writer":
+        data["SurveyElements"][-1]["Payload"]["Flow"].append(
+            deepcopy(groups[0]["Flow"][-1])
+        )
+    else:
+        field["Field"] = "Code"
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.assignments
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

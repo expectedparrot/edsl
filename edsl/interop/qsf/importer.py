@@ -72,6 +72,7 @@ from .treatment import (
     shuffled_field_writes,
     write_order_template,
     treatment_rows,
+    literal_field_row,
     writer_counts,
     recipient_inputs,
     supported_field_metadata,
@@ -2338,6 +2339,8 @@ class _Compiler:
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(candidate, arms, eligible, rows)
+                if self.balanced_trailing_fields(candidate, eligible, writers):
+                    return True
                 arms = [
                     block_arm_steps(
                         child,
@@ -2628,6 +2631,70 @@ class _Compiler:
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit["fields"] = fields
+
+    def balanced_trailing_fields(self, node, guard, writers):
+        """Reserve an arm at entry and commit its literal writes after its pages."""
+        if not self.literal_writes or not self.plain_draw(node):
+            return False
+        arms, rows, sources = [], [], []
+        counts = Counter()
+        for group in node.children:
+            if group.type != "group":
+                return False
+            end = len(group.children)
+            while end and group.children[end - 1].type == "embedded_data":
+                end -= 1
+            if not end or end == len(group.children):
+                return False
+            steps = block_arm_steps(
+                replace(group, children=group.children[:end]),
+                self.blocks,
+                self.allocation_scope,
+            )
+            if not steps:
+                return False
+            row = {}
+            writes = group.children[end:]
+            for write in writes:
+                try:
+                    values = literal_field_row(write, scenario_rows=False)
+                except ValueError:
+                    return False
+                if not values or not self.supports_positioned_literal(write):
+                    return False
+                if any(
+                    key.startswith("Q_") or "{" in value or "}" in value
+                    for key, value in values.items()
+                ):
+                    return False
+                row.update(values)
+                counts.update(values.keys())
+            arms.append(steps)
+            rows.append(row)
+            sources.append([write.id for write in writes])
+        spellings = Counter()
+        for field, total in writers.items():
+            spellings[field.casefold()] += total
+        if any(spellings[key.casefold()] != count for key, count in counts.items()):
+            return False
+
+        # The pages may read the incoming value. A skipped or partial write
+        # must also forward it to the following block.
+        inputs = [key for key in counts if key not in self.fields]
+        audit = self.allocate_at_entry(node, guard)
+        if inputs:
+            self.bind_recipient_fields(node, inputs)
+        alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
+        retained = {key for key in counts if guard or any(key not in row for row in rows)}
+        self.bind_selected_fields(node, rows, guard, audit, preserve=retained)
+        for key in retained:
+            self.guaranteed_field_domains.pop(key, None)
+        self.recipient_fields.difference_update(counts.keys() - retained)
+        for alternative, row, ids in zip(alternatives, rows, sources):
+            alternative.update(values=row, fields_flow_ids=ids)
+        audit.update(alternatives=alternatives, fields_after_blocks=True)
+        self.assignments.append(audit)
+        return True
 
     def balanced_randomizer(self, node, arms, guard=None, rows=None):
         audit = self.allocate_at_entry(node, guard)
