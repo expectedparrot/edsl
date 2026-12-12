@@ -244,7 +244,13 @@ fields written again later require separate handling.
 
 ### Balanced embedded-data rows later in the flow
 
-An eligible initial draw still produces an attached ScenarioList. When a later
+An eligible uniform pick-one at entry produces a ScenarioList with method
+`randomize`. Coopr samples a complete row with replacement for each participant.
+For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
+and keeps the selected row’s string and nominal values (including `01`) as
+text. An ineligible respondent receives empty fields.
+
+An eligible initial balanced draw produces an attached ScenarioList. When a later
 unconditional root randomizer selects one balanced row of literal embedded
 fields, an explicit `allocation_scope` enables the shared-state allocator at
 that point in the survey. Each draw has its own ledger. Someone who exits

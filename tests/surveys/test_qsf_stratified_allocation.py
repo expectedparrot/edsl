@@ -257,7 +257,10 @@ def test_declined_answer_creates_no_allocation_events():
     assert all(not binding["events"] for binding in results.shared_state["bindings"])
 
 
-def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_path):
+@pytest.mark.parametrize("even", [True, False])
+def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(
+    tmp_path, even
+):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     first, eligible, _, _, end = root["Flow"]
@@ -272,7 +275,7 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
         }
         for code, label in [("01", "red"), ("02", "blue")]
     ]
-    eligible["Flow"] = [randomizer(options, "FL_draw", SubSet=1, EvenPresentation=True)]
+    eligible["Flow"] = [randomizer(options, "FL_draw", SubSet=1, EvenPresentation=even)]
     chosen = branch(
         "QIDgender",
         1,
@@ -298,6 +301,8 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
     assert report.scenario_list is None
     (allocation,) = report.assignments
     assert allocation["eligibility"]
+    fields = allocation["fields"]
+    draw = allocation["question" if even else "draw"]
     path = str(tmp_path / "conditional.ep")
     report.survey.save(path, sync_coop=False)
     profiles = [(str(i), "Woman" if i < 4 else "Man", None) for i in range(8)]
@@ -305,22 +310,24 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
     codes = Counter()
     for row in results:
         reached = row.answer["gender"] == "Woman"
-        code = row.answer["qsf_code"]
+        code = row.answer[fields["code"]]
         assert row.answer["end"] == "ok"
         assert (row.answer.get("treatment") == "ok") == (code == "01")
         assert (row.answer.get("control") == "ok") == (not reached)
         if reached:
             codes[code] += 1
-            assert row.answer["qsf_label"] == {"01": "red", "02": "blue"}[code]
+            assert row.answer[fields["label"]] == {"01": "red", "02": "blue"}[code]
         else:
-            assert code == row.answer["qsf_label"] == ""
-            assert row.answer.get(allocation["question"]) is None
-    assert codes == {"01": 2, "02": 2}
-    events = results.shared_state["bindings"][0]["events"]
-    assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
-        allocation["machine"]
-    ]["assignments"]
-    assert set(assignments) == {str(i) for i in range(4)}
+            assert code == row.answer[fields["label"]] == ""
+            assert row.answer.get(draw) is None
+    assert sum(codes.values()) == 4
+    if even:
+        assert codes == {"01": 2, "02": 2}
+        events = results.shared_state["bindings"][0]["events"]
+        assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
+            allocation["machine"]
+        ]["assignments"]
+        assert set(assignments) == {str(i) for i in range(4)}
 
     eligible["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
     assert not import_qsf(data, allocation_scope="study").assignments

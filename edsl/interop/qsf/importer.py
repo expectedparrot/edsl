@@ -178,6 +178,7 @@ def import_qsf(
     survey_class=Survey,
     allocation_scope=None,
     include_archived_questions=False,
+    attach_random_rows=True,
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
@@ -186,6 +187,8 @@ def import_qsf(
     allocation, not confirmed presentation or completion. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
+    A uniform entry draw over literal fields becomes a randomly sampled
+    ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -198,9 +201,12 @@ def import_qsf(
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
-    result = _Compiler(parsed, raw_questions, allocation_scope=allocation_scope).build(
-        survey_class
-    )
+    result = _Compiler(
+        parsed,
+        raw_questions,
+        allocation_scope=allocation_scope,
+        attach_random_rows=attach_random_rows,
+    ).build(survey_class)
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions).archived_bank(
             survey_class
@@ -209,13 +215,16 @@ def import_qsf(
 
 
 class _Compiler:
-    def __init__(self, parsed, raw_questions, allocation_scope=None):
+    def __init__(
+        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True
+    ):
         self.source = parsed
         self.raw = raw_questions
         self.scripted = any(q.get("QuestionJS") for q in raw_questions.values())
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
+        self.attach_random_rows = attach_random_rows
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.allocation_gates = []
@@ -739,7 +748,10 @@ class _Compiler:
         if (
             draw
             and draw.type == "randomizer"
-            and draw.randomizer.evenly is True
+            and (
+                draw.randomizer.evenly is True
+                or (self.attach_random_rows and draw.randomizer.evenly is False)
+            )
             and not draw.raw.get("BranchLogic")
         ):
             try:
@@ -759,7 +771,11 @@ class _Compiler:
                     row[arm_field] = str(index)
             self.names.update(combined[0])
             self.scenario_list = ScenarioList([Scenario(row) for row in combined])
-            self.scenario_list_method = "balanced" if rows else "single_scenario"
+            self.scenario_list_method = "single_scenario"
+            if rows:
+                self.scenario_list_method = (
+                    "balanced" if draw.randomizer.evenly else "randomize"
+                )
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
@@ -929,13 +945,15 @@ class _Compiler:
                 )
             return True
         try:
-            if uncertain or guard:
+            if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
             rows = treatment_rows(node, self.writers)
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False
         self.items.append(QuestionRandom(question_name=draw))
+        if guard:
+            self.rules.append((draw, guard))
         start = len(self.items)
         names = {}
         for key in rows[0]:
@@ -943,16 +961,21 @@ class _Compiler:
             values = [row[key] for row in rows]
             self.items.append(
                 QuestionCompute(
-                    question_name=name, question_text=field_template(draw, values)
+                    question_name=name,
+                    question_text=field_template(draw, values, conditional=bool(guard)),
+                    result_type="text",
                 )
             )
             self.fields[key] = name, set(values)
-            self.guaranteed_field_domains[key] = set(values)
+            if guard is None:
+                self.guaranteed_field_domains[key] = set(values)
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
-        self.assignments.append(
-            dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
-        )
+        self.positioned_fields.update(names)
+        assignment = dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
+        if guard:
+            assignment["eligibility"] = guard
+        self.assignments.append(assignment)
         return True
 
     def allocate_at_entry(self, node, guard):

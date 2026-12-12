@@ -55,7 +55,7 @@ def treatment_rows(node, writers, *, scenario_rows=False):
     if not scenario_rows and node.randomizer.evenly is not False:
         raise ValueError("even presentation requires allocation across interviews")
     rows = []
-    literal_types = (None, "String", "Nominal") if scenario_rows else (None, "String")
+    literal_types = (None, "String", "Nominal")
     for child in node.children:
         if (
             child.type != "embedded_data"
@@ -77,26 +77,17 @@ def treatment_rows(node, writers, *, scenario_rows=False):
                 raise ValueError("field type requires translation")
             if not isinstance(value, str) or not value or value.strip() != value:
                 raise ValueError("field value is not a nonempty literal string")
-            if any(token in value for token in ("${", "{{", "{%", "{#", "<", "}}")):
+            if any(
+                token in value for token in ("${", "{{", "{%", "{#", "<", "}}", "$e{")
+            ):
                 raise ValueError("field value contains markup or dynamic text")
-            if scenario_rows:
-                if field.get("DataVisibility") or field.get("AnalyzeText") not in (
-                    None,
-                    False,
-                ):
-                    raise ValueError(
-                        "field visibility or analysis settings require review"
-                    )
-                if not name.isidentifier() or name.startswith("_"):
-                    raise ValueError("field name requires manual scenario binding")
-                row[name] = value
-                continue
-            try:
-                float(value)
-            except ValueError:
-                pass
-            else:
-                raise ValueError("native compute would coerce a numeric-looking string")
+            if field.get("DataVisibility") or field.get("AnalyzeText") not in (
+                None,
+                False,
+            ):
+                raise ValueError("field visibility or analysis settings require review")
+            if scenario_rows and (not name.isidentifier() or name.startswith("_")):
+                raise ValueError("field name requires manual scenario binding")
             row[name] = value
         if not row or (rows and row.keys() != rows[0].keys()):
             raise ValueError("arms write different sets of fields")
@@ -106,18 +97,14 @@ def treatment_rows(node, writers, *, scenario_rows=False):
     return rows
 
 
-def field_template(draw_name, values):
+def field_template(draw_name, values, *, conditional=False):
     # Use a single persisted draw to choose an entire tuple, including repeated values.
     literals = json.dumps(values, ensure_ascii=False)
-    return (
-        "{{ "
-        + literals
-        + "[("
-        + draw_name
-        + ".answer * "
-        + str(len(values))
-        + ") | int] }}"
-    )
+    answer = draw_name + ".answer"
+    expression = f"{literals}[(({answer} * {len(values)}) | int)]"
+    if conditional:
+        expression += f" if {draw_name} is defined and {answer} is number else ''"
+    return "{{ " + expression + " }}"
 
 
 def field_predicate(test, fields):

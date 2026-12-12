@@ -1815,7 +1815,11 @@ class Survey(Base):
         from ..interop.qsf import import_qsf
 
         return import_qsf(
-            source, encoding=encoding, survey_class=cls, allocation_scope=allocation_scope
+            source,
+            encoding=encoding,
+            survey_class=cls,
+            allocation_scope=allocation_scope,
+            attach_random_rows=False,
         ).as_survey(strict=strict)
 
     @classmethod
