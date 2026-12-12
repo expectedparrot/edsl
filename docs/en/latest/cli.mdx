@@ -254,6 +254,31 @@ ep inspect survey.ep
 
 `add-question` updates the survey package in place. A job built earlier retains its saved survey, so rebuild the job to include the new question. Use `ep agents create --help` and `ep scenarios create --help` for creating respondent profiles and scenario data from files.
 
+### Import a Qualtrics QSF
+
+```bash
+ep surveys import-qsf study.qsf --output draft.ep --report import-report.json
+ep surveys import-qsf study.qsf --output checked.ep --strict
+ep surveys import-qsf study.qsf --output balanced.ep --allocation-scope study-1 --strict
+```
+
+The command accepts a local file or HTTP(S) QSF URL, and saves a Survey plus a
+JSON report containing source mappings, recodes, and conversion diagnostics.
+The receipt exposes `requires_review`; unresolved features produce a warning.
+With `--strict`, findings return exit code 5 and only the report is saved.
+The default report path is `OUTPUT.qsf-report.json`. Existing files are not
+replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
+
+`--allocation-scope` opts into shared-state balanced one-of-N block allocation.
+It requires stable, nonempty text `respondent_id` agent traits and a persistent
+backend. Counts start at zero and advance on allocation at randomizer entry,
+not on completion. Retries reuse the same respondent's allocation. The receipt's
+`allocations` lists the saved state identities, scope, counting basis, and source
+alternatives. Use local execution; preserve the Survey and backend together.
+Supported conditional branches retain their predicates and independent allocation
+ledgers, so an earlier answer can determine which stratum's randomizer is reached.
+The receipt records each randomizer's `eligibility`; false branches do not allocate.
+
 ### Edit a saved survey locally
 
 Use `ep surveys` to revise a local file from the terminal. Each successful in-place edit to a `.ep` package records a revision when its contents change. Pass `--output` to write a separate file. These edits work offline.
@@ -664,7 +689,17 @@ ep surveys check-paths final.ep --cases paths.json
 
 The edit preserves the rule’s priority, evaluation phase, and destination. If the question has several custom rules, select one using `--when before|after`, `--priority`, or `--match-expression` with the exact old condition. For an after-answer rule, `--next` can change the destination to another question or `EndOfSurvey`. Omit `--output` to update the source package.
 
-The check walks local, question-level skip and stop rules without inference. It compares question names in the survey’s fixed order. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.
+If two screeners are shuffled, group their names into one `any_order` step. For example, the path below requires both screeners, followed immediately by the equipment question and the closing. Seeing a second follow-up also fails the check.
+
+```json
+{"cases":[{"name":"power loss and restart","answers":{"outage":"Yes","restart":"Yes"},"expected_path":[{"any_order":["outage","restart"]},"equipment","closing"]}]}
+```
+
+For a local survey with routing rules or a shuffled block, `ep surveys questions` and `ep surveys show` point to this check. Write expected paths from the study design before comparing them to what the saved survey does.
+
+The names must match one complete question-order block in the saved survey. Supply answers by question name. An early-exit case can omit the entire block. The checker reports a reached block as one `any_order` step. For the order actually drawn in a particular interview, inspect `randomization.exposure_order` in Results.
+
+The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. Job-level order and sampling policies require assignment-level tests. A rule expression that draws a random value can take a different path on a later run.
 
 Set answer-option randomization on a survey with `set-option-randomization`. Repeat `--question` for each question; use `--pin-options` with a JSON object or a path to one when some options should stay in their original positions. This works for static choices and whole option lists resolved from scenarios or prior answers:
 
