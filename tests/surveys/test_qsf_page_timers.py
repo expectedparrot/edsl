@@ -97,6 +97,41 @@ def test_unresolved_timer_retains_source_location_and_withholds_companion(case, 
     assert all(reason in r["reason"] and r["qid"] == "QID3" for r in report.page_timers)
 
 
+@pytest.mark.parametrize(
+    "display_settings",
+    [
+        {"Seconds": 720},
+        {"ShowTimer": False, "CountDirection": "Decrementing", "Seconds": "5.25"},
+        {"ShowTimer": "0", "CountDirection": "Incrementing"},
+    ],
+)
+def test_hidden_clock_settings_preserve_navigation_and_metrics(display_settings):
+    data, _, raw = source()
+    raw["Configuration"] = {"MinSeconds": 2, "MaxSeconds": 10.5, **display_settings}
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert not timer["show_timer"]
+    assert timer["min_seconds"] == 2
+    assert timer["auto_advance_seconds"] == 10.5
+    assert timer["metrics"] == ["page_submit", "click_count"]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"CountDirection": "unexpected"},
+        {"Seconds": -5},
+        {"Seconds": 720, "OtherTimerControl": 1},
+        {"ShowTimer": True, "Seconds": 720, "CountDirection": "Decrementing"},
+    ],
+)
+def test_unknown_or_visible_legacy_clock_settings_remain_in_review(settings):
+    data, _, raw = source()
+    raw["Configuration"] = settings
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert report.page_timers[0]["reason"]
+
+
 def test_unused_definition_does_not_impose_a_timer():
     data, block, _ = source()
     block["BlockElements"].pop()

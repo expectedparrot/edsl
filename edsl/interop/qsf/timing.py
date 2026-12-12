@@ -39,6 +39,17 @@ def controls(raw, element):
         "MaxSeconds",
         "ShowTimer",
     }
+    clock = str(config.get("ShowTimer", False)).lower()
+    if clock not in {"0", "1", "true", "false"}:
+        raise ValueError("Unrecognized timer visibility setting")
+    if clock in {"0", "false"}:
+        # Seconds sets the displayed countdown's starting value. Neither it nor
+        # its direction controls navigation or exported elapsed-time metrics.
+        if "Seconds" in config:
+            seconds(config["Seconds"])
+            unknown.discard("Seconds")
+        if config.get("CountDirection") in ("Incrementing", "Decrementing"):
+            unknown.discard("CountDirection")
     if unknown:
         raise ValueError("Review source timing settings: " + ", ".join(sorted(unknown)))
     visibility = raw.get("DataVisibility") or {}
@@ -76,9 +87,6 @@ def controls(raw, element):
     maximum = seconds(config.get("MaxSeconds", 0))
     if maximum and maximum < minimum:
         raise ValueError("Automatic advance precedes the minimum viewing time")
-    clock = str(config.get("ShowTimer", False)).lower()
-    if clock not in {"0", "1", "true", "false"}:
-        raise ValueError("Unrecognized timer visibility setting")
     tag = raw.get("DataExportTag")
     if not isinstance(tag, str) or not tag.strip():
         raise ValueError("Missing timing export tag")
