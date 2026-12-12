@@ -213,6 +213,87 @@ def test_conditional_timer_follows_reloaded_survey_route(consent, expected):
     assert (page["group_name"] == group) == (expected == "feedback")
 
 
+@pytest.mark.parametrize("consent,visible", [("Oui", True), ("Non", False)])
+def test_ordinary_followups_leave_separate_timed_page_intact(consent, visible):
+    data, block, timer, feedback = conditional_source()
+    del timer["DisplayLogic"]
+    elements = block["BlockElements"]
+    choice, page_break, followup, clock, _, closing = elements
+    second = deepcopy(data["SurveyElements"][0])
+    second["PrimaryAttribute"] = second["Payload"]["QuestionID"] = "QID5"
+    second["Payload"]["DataExportTag"] = "more_feedback"
+    data["SurveyElements"].append(second)
+    block["BlockElements"] = [
+        choice,
+        followup,
+        {"Type": "Question", "QuestionID": "QID5"},
+        page_break,
+        closing,
+        clock,
+    ]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    timer_page = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    page = survey.next_group()
+    answers = {"consent": consent}
+    assert page["question_names"] == ["consent"]
+    for name in ["feedback", "more_feedback"] if visible else []:
+        page = survey.next_group(page["group_name"], answers)
+        assert page["question_names"] == [name]
+        answers[name] = "details"
+    page = survey.next_group(page["group_name"], answers)
+    assert (page["group_name"], page["question_names"]) == (timer_page, ["closing"])
+
+
+def test_followup_keeps_its_controlling_answer_in_a_shuffled_block():
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup]
+    data["SurveyElements"][2]["Payload"].append(
+        {"ID": "BL_2", "Description": "Timed block", "BlockElements": [closing, clock]}
+    )
+    root = data["SurveyElements"][3]["Payload"]
+    root["Flow"] = [
+        {
+            "Type": "BlockRandomizer",
+            "FlowID": "FL_draw",
+            "SubSet": 2,
+            "EvenPresentation": False,
+            "Flow": [*root["Flow"], {"Type": "Block", "ID": "BL_2", "FlowID": "FL_3"}],
+        }
+    ]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    assert survey.question_groups[group] == (2, 2)
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2)]
+    orders = {
+        tuple(survey.draw_question_plan(order_seed=seed, sampling_seed=seed)["order"])
+        for seed in range(16)
+    }
+    assert orders == {
+        ("consent", "feedback", "closing"),
+        ("closing", "consent", "feedback"),
+    }
+
+
+def test_known_displayed_status_does_not_create_an_answer_dependency():
+    data, block, timer, feedback = conditional_source()
+    group = feedback["DisplayLogic"]["0"]
+    group.pop("1")
+    group["0"].update(
+        Operator="Displayed", ChoiceLocator="q://QID1/DisplayableQuestion/1"
+    )
+    del timer["DisplayLogic"]
+    choice, page_break, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup, page_break, closing, clock]
+    report = import_qsf(data)
+    assert sorted(report.survey.question_groups.values()) == [(0, 1), (2, 2)]
+    assert report.page_timers[0]["timer"]["source"]["qid"] == "QID3"
+
+
 def test_unconditional_timer_on_a_partly_conditional_page():
     data, block, timer, _ = conditional_source()
     del timer["DisplayLogic"]
