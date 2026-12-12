@@ -1418,15 +1418,39 @@ def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(tmp_path):
     assert seen == {("intro", "a", "b", "outro"), ("intro", "b", "a", "outro")}
 
 
+def test_advanced_shuffle_uses_authored_slots_and_overrides_manual_breaks():
+    data, block, layout = shuffled_prompts_page()
+    block["BlockElements"].insert(2, {"Type": "Page Break"})
+    block["BlockElements"][0]["SkipLogic"] = {"custom": "overridden"}
+    layout["RandomizeAll"] = {"9": "QIDa", "2": "QIDb"}
+    layout["FixedOrder"] = {
+        "11": "QIDintro",
+        "1": "QIDoutro",
+        "3": "{~Randomized~}",
+        "8": "QID3",
+        "10": "{~Randomized~}",
+    }
+    result = import_qsf(data)
+    (timer,) = result.humanize_schema["survey"]["page_timers"]
+    seen = set()
+    for seed in range(16):
+        order = result.survey.draw_question_plan(order_seed=seed)["order"]
+        page = result.survey.next_group(order=order)
+        assert page["group_name"] == timer["page"]["group"]
+        seen.add(tuple(page["question_names"]))
+    assert seen == {("outro", "a", "b", "intro"), ("outro", "b", "a", "intro")}
+    assert block["BlockElements"][2]["Type"] == "Page Break"
+
+
 @pytest.mark.parametrize(
     "case",
     [
         "timer_in_pool",
         "noncontiguous",
-        "page_break",
+        "missing_slot",
         "script",
         "unmapped",
-        "different_slots",
+        "ambiguous_pool_keys",
     ],
 )
 def test_unresolved_pool_cannot_activate_the_timer(case):
@@ -1437,17 +1461,14 @@ def test_unresolved_pool_cannot_activate_the_timer(case):
     elif case == "noncontiguous":
         layout["RandomizeAll"] = ["QIDa", "QIDoutro"]
         layout["FixedOrder"][3:] = ["QIDb", "{~Randomized~}"]
-    elif case == "page_break":
-        block["BlockElements"].insert(2, {"Type": "Page Break"})
+    elif case == "missing_slot":
+        layout["FixedOrder"].pop()
     elif case == "script":
         data["SurveyElements"][1]["Payload"]["QuestionJS"] = "custom();"
     elif case == "unmapped":
         data["SurveyElements"][1]["Payload"]["QuestionType"] = "UnknownType"
     else:
-        layout["FixedOrder"][0], layout["FixedOrder"][1] = (
-            layout["FixedOrder"][1],
-            layout["FixedOrder"][0],
-        )
+        layout["RandomizeAll"] = {"0": "QIDa", "00": "QIDb"}
     result = import_qsf(data)
     assert not result.assignments
     assert result.humanize_schema is None
