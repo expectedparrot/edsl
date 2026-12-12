@@ -40,17 +40,19 @@ class QSFImportWarning(UserWarning):
     """A draft survey was produced with source features that need review."""
 
 
-def _verification_schema(questions, protected):
+def _question_schema(questions, protected, optional_budgets):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
-    return {
-        "questions": {
+    entries = {name: {"optional": True} for name in optional_budgets}
+    entries.update(
+        {
             name: {"human_verification": "turnstile"}
             for row in questions
             if row["qid"] in protected
             for name in row["edsl_names"]
         }
-    }
+    )
+    return {"questions": entries}
 
 
 @dataclass
@@ -65,13 +67,15 @@ class QSFArchivedQuestions:
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
+    optional_budgets: list[str] = field(default_factory=list)
+
     @property
     def humanize_schema(self):
         """Verification settings confined to the archive when fielded on its own."""
         protected = {
             row["qid"] for row in self.questions if row["source_type"] == "Captcha"
         }
-        return _verification_schema(self.questions, protected)
+        return _question_schema(self.questions, protected, self.optional_budgets)
 
 
 @dataclass
@@ -93,6 +97,7 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    optional_budgets: list[str] = field(default_factory=list)
 
     @property
     def captcha_ids(self):
@@ -108,7 +113,9 @@ class QSFImportResult:
     @property
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
-        schema = _verification_schema(self.questions, set(self.captcha_ids))
+        schema = _question_schema(
+            self.questions, set(self.captcha_ids), self.optional_budgets
+        )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
@@ -215,6 +222,7 @@ class _Compiler:
         self.positioned_fields = {}
         self.rankings = {}
         self.checkboxes = {}
+        self.optional_budgets = []
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -350,6 +358,7 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
+            optional_budgets=self.optional_budgets,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
@@ -480,6 +489,7 @@ class _Compiler:
             self.rankings,
             self.checkboxes,
             timed_blocks,
+            optional_budgets=self.optional_budgets,
         )
 
     def unresolved_order(self, locations):
@@ -1199,6 +1209,10 @@ class _Compiler:
         for note in notes:
             self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
+            if item.question_type == "budget" and not (
+                q.validation and q.validation.force_response
+            ):
+                self.optional_budgets.append(item.question_name)
             if shuffle:
                 self.shuffled_questions.append(item.question_name)
             if item.question_type in ("checkbox", "checkbox_with_other"):

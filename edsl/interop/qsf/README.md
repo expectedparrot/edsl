@@ -252,3 +252,12 @@ when an eligible respondent reaches it. Only those respondents count toward the
 draw. The selected tuple stays together, including numeric-looking text. When
 the branch is skipped, the fields have blank values for subsequent piping,
 equality and emptiness tests. Each field must have a single source of values.
+
+### Constant-sum entry limits
+
+A text-entry constant sum with a positive whole-number total and a range from
+zero to at least that total can use a native budget. Every allocation is
+nonnegative and the entries must add to the authored total. The importer keeps
+the choice order, marks optional budgets in the Humanize settings and retains
+percentage units in the prompt. A positive lower bound or a cap below the
+total can exclude otherwise valid allocations and still requires review.
