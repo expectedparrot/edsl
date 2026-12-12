@@ -233,7 +233,14 @@ def _static_message_content(raw, *, allow_styled=False):
                 styled_prompt(text, "")
             except ValueError:
                 return False
-        if text and display(text) != display(raw.get("QuestionText")):
+        # QuestionText is the authored prompt. Legacy exports can also retain a
+        # passive copy of an earlier revision. A spacer still needs every
+        # representation to be empty before it can be classified as blank.
+        if (
+            raw.get("QuestionType") == "DB"
+            and text
+            and display(text) != display(raw.get("QuestionText"))
+        ):
             return False
     return True
 

@@ -845,6 +845,34 @@ def test_incomplete_or_interactive_choice_bank_stays_unmapped(changes):
     assert report.questions[0]["edsl_names"] == []
 
 
+@pytest.mark.parametrize("archived", [False, True])
+def test_choice_free_message_uses_authored_text_and_styles(tmp_path, archived):
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionText='Read <span style="text-decoration:underline;letter-spacing:1px">this passage</span>.',
+        QuestionText_Unsafe="<b>Obsolete instructions</b>",
+    )
+    if archived:
+        data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    report = import_qsf(data, include_archived_questions=True)
+    bank = report.archived_questions if archived else report
+    path = str(tmp_path / "passage.ep")
+    bank.survey.save(path, sync_coop=False)
+    restored = Survey.git.load(path, sync_coop=False)
+    assert restored["consent"].question_text == "Read this passage."
+    assert restored["consent"].question_type == "survey_message"
+    assert bank.humanize_schema["questions"]["consent"]["prompt_content"] == [
+        "Read ",
+        {"tag": "span", "style_id": 1, "children": ["this passage"]},
+        ".",
+    ]
+    assert (
+        "text-decoration: underline; letter-spacing: 1px;"
+        in bank.message_css["consent"]
+    )
+    assert raw["QuestionText_Unsafe"] == "<b>Obsolete instructions</b>"
+
+
 @pytest.mark.parametrize("force, optional", [("ON", False), ("OFF", True)])
 def test_drag_ranking_starts_unanswered_and_exports_source_positions(force, optional):
     data, raw = choice_free_passage()

@@ -14,6 +14,15 @@ class _PromptParser(HTMLParser):
         "line-height",
         "color",
         "text-align",
+        "text-decoration",
+        "text-indent",
+        "text-transform",
+        "letter-spacing",
+        "word-spacing",
+        "white-space",
+        "font-variant-caps",
+        "background-color",
+        "caret-color",
     }
     # These Word editing hints have no CSS effect in respondent browsers.
     office_hints = {
