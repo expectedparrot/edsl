@@ -197,6 +197,8 @@ def import_qsf_command(
                     "humanize_schema": block.humanize_schema,
                     "questions": block.questions,
                     "page_timers": block.page_timers,
+                    "rankings": {k: asdict(v) for k, v in block.rankings.items()},
+                    "checkboxes": {k: asdict(v) for k, v in block.checkboxes.items()},
                     "diagnostics": [asdict(item) for item in block.diagnostics],
                 }
                 for block_id, block in archive.timed_blocks.items()
