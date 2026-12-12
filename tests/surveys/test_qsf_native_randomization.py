@@ -1122,3 +1122,31 @@ def test_composite_shuffle_only_accepts_known_members_and_eligibility(unsupporte
         for d in report.diagnostics
     )
     assert all(p.get("source_id") != "FL_order" for p in report.assignments)
+
+
+@pytest.mark.parametrize(
+    "policy, needs_review",
+    [
+        ({"TotalRandSubset": ""}, False),
+        ({"TotalRandSubset": "1"}, True),
+        ({"TotalRandSubset": "", "Unrecognized": "on"}, True),
+    ],
+)
+def test_empty_choice_subset_without_an_enabled_draw_keeps_source_order(
+    policy, needs_review
+):
+    from tests.surveys.test_qsf_import import instrument
+
+    data = instrument()
+    data["SurveyElements"][1]["Payload"]["Randomization"] = policy
+    report = import_qsf(data)
+    assert (
+        any(
+            d.feature == "Randomization" and d.source_id == "QID1"
+            for d in report.diagnostics
+        )
+        == needs_review
+    )
+    question = report.survey["consent"]
+    assert question.question_options == ["Oui", "Non"]
+    assert question.option_sample_size is None

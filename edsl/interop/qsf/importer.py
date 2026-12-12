@@ -2454,6 +2454,11 @@ class _Compiler:
                 shuffle
                 or sample_size
                 or shuffles_all_choices(raw)
+                # The editor can save an empty subset field without a draw type.
+                or (
+                    raw.get("QuestionType") == "MC"
+                    and raw.get(key) == {"TotalRandSubset": ""}
+                )
                 or shuffles_matrix_statements(q, raw)
                 or (
                     q.type == "side_by_side"
