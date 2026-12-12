@@ -8,11 +8,11 @@ tags: [edsl, results, analysis]
 
 ```bash
 ep results sql results.ep --describe
-ep results select --file results.ep --column answer.rating --column answer.comments
+ep results sql results.ep --query "SELECT [answer.rating], [answer.comments] FROM self" --preview-rows 5
 ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
 ```
 
-Compute from SQLite rows (table `self`) or process `select` JSON directly. Avoid transcribing previews. Repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
+Compute from SQLite rows (table `self`) or process `select` JSON directly. Avoid transcribing previews. With `ep results select`, repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
 
 - For grouped or weighted percentages use `ep results rate --help`. `--all-options` includes unused choices. Add `--among-offered` for respondent-specific menus.
 - For recorded display, add `--exposure NAME` to `ep results sql`. Keep unknown `[presented.NAME]` separate from false, regardless of the answer.

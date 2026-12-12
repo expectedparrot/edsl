@@ -247,6 +247,11 @@ def _add_jsonl_table(database, name, path):
 
 
 def _column_hint(missing, columns_by_table):
+    if not missing:
+        return "For empty text use two single quotes (''). Double quotes denote a column. Use --query-file to preserve SQL quotes."
+    if missing.casefold() == "rowid":
+        return "Select rowid AS source_row from the input table and carry source_row through each CTE or subquery."
+
     qualifier, dot, suffix = missing.partition(".")
     source = next((t for t in columns_by_table if t.lower() == qualifier.lower()), None)
     if source and dot:
@@ -267,7 +272,10 @@ def _column_hint(missing, columns_by_table):
         if "." in candidate and candidate in available:
             identifier = _sql_identifier(candidate)
             if candidate == missing:
-                return f"Use {identifier} to quote the entire loaded column name, including its dot."
+                hint = f"Use {identifier} to quote the entire loaded column name, including its dot."
+                if re.fullmatch(r"[\w.]+", candidate):
+                    hint += f" In a double-quoted shell argument use [{candidate}]."
+                return hint
             owners = ", ".join(repr(t) for t, fields in columns_by_table.items() if candidate in fields)
             return (
                 f"The column {candidate!r} is present in {owners}. If {qualifier!r} aliases "
@@ -280,7 +288,7 @@ def _column_hint(missing, columns_by_table):
     )
     matches = get_close_matches(missing, available, n=3, cutoff=0.65)
     if matches:
-        suggestion += " Similar loaded columns: " + ", ".join(matches) + "."
+        suggestion += " Similar loaded columns: " + ", ".join(_sql_identifier(name) for name in matches) + "."
     return suggestion
 
 
@@ -329,7 +337,7 @@ def _column_hint(missing, columns_by_table):
 @click.option(
     "--preview-rows",
     type=click.IntRange(min=0),
-    help="With --output, include the first N CSV rows in the receipt while saving every row. Zero omits the preview (default).",
+    help="Return the first N rows as JSON. With --output, preview N CSV rows while saving all rows. Zero shows no rows.",
 )
 @click.option(
     "--limit",
@@ -362,6 +370,7 @@ def results_sql(
     and the fields [presented.NAME] and [has_answer.NAME]. Unknown display
     is SQL NULL. A shown blank has presented=1 and has_answer=0.
 
+    Without --output, --preview-rows N limits the JSON rows like --limit N.
     To save a report and see its first five rows in the same receipt, use
     --output report.csv --preview-rows 5. Preview cells contain CSV text,
     including an empty string for SQL NULL. Use ORDER BY for repeatable order.
@@ -408,7 +417,7 @@ def results_sql(
         error("USAGE_ERROR", "Supply a positional file when using --as, --column, or --pair.", exit_code=EXIT_USAGE)
     if not inputs:
         error("USAGE_ERROR", "Provide a file or at least one --table NAME FILE.", exit_code=EXIT_USAGE)
-    if describe and any(value is not None for value in (query, query_file, output_path, limit)):
+    if describe and any(value is not None for value in (query, query_file, output_path, limit, preview_rows)):
         error("USAGE_ERROR", "Use --describe without a query, output, or preview limit.", exit_code=EXIT_USAGE)
     if pair and not describe and not query_file and query is None:
         query = "SELECT * FROM pairs"
@@ -424,8 +433,9 @@ def results_sql(
         error("USAGE_ERROR", "--count-by requires --output FILE.csv.", exit_code=EXIT_USAGE)
 
     if preview_rows is not None and not output_path:
-        error("USAGE_ERROR", "--preview-rows requires --output. For a preview without a CSV, use --limit.",
-              exit_code=EXIT_USAGE)
+        if limit is not None:
+            error("USAGE_ERROR", "Choose either --preview-rows or --limit.", exit_code=EXIT_USAGE)
+        limit = preview_rows
     if output_path and limit is not None:
         error(
             "USAGE_ERROR",
@@ -498,7 +508,7 @@ def results_sql(
                 receipt = write_csv(output_path, names, cursor, count_by, preview_rows=preview_rows)
                 data = {"columns": names, "path": str(output_path), **receipt}
             else:
-                limit = limit or 20
+                limit = 20 if limit is None else limit
                 rows = cursor.fetchmany(limit + 1)
                 data = {
                     "columns": names,

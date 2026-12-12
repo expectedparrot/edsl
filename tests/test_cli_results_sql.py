@@ -115,8 +115,6 @@ def test_export_preview_matches_csv_and_preserves_unseen_rows(tmp_path):
         assert receipt["row_count"] == 2
         assert receipt["preview"] == {"rows": rows[:size], "truncated": size < 2}
         assert report.read_bytes() == original
-    missing_output = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--preview-rows", "1"])
-    assert missing_output.exit_code == 2 and "--limit" in missing_output.output
     for extra in [["--limit", "1"], ["--preview-rows", "-1"]]:
         invalid = runner.invoke(app, ["results", "sql", str(results), "--query", query, "--output", str(report), *extra])
         assert invalid.exit_code == 2
@@ -629,3 +627,30 @@ def test_jsonl_inputs_work_with_named_tables_description_and_export_preview(tmp_
         assert invalid.exit_code == 5, invalid.output
         assert "Results file" in json.loads(invalid.output)["error"]["message"]
     assert events.read_bytes() == original
+
+
+def test_standalone_sql_preview_preserves_types(tmp_path):
+    src = tmp_path / "data.csv"
+    src.write_text("name\nexample\n")
+    runner = CliRunner()
+    base = ["results", "sql", str(src)]
+    args = [*base, "--query", "SELECT 1 AS n, NULL AS x UNION ALL SELECT 2, 'ok'"]
+    rows = [{"n": 1, "x": None}, {"n": 2, "x": "ok"}]
+    for size in (0, 1, 2, 3):
+        result = runner.invoke(app, [*args, "--preview-rows", str(size)])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"] == {
+            "columns": ["n", "x"], "rows": rows[:size], "truncated": size < 2
+        }
+    for flags in ([*base, "--describe"], [*args, "--limit", "2"]):
+        assert runner.invoke(app, [*flags, "--preview-rows", "1"]).exit_code == 2
+
+
+def test_sql_column_hints_for_shell_and_scopes():
+    from edsl.cli_commands.results_sql import _column_hint
+
+    tables = {"self": ["agent.badge", "answer.days_late"]}
+    assert "[agent.badge]" in _column_hint("agent.badge", tables)
+    assert '"answer.days_late"' in _column_hint("answer.late_days", tables)
+    assert "single quotes" in _column_hint("", tables)
+    assert "rowid AS source_row" in _column_hint("ROWID", tables)
