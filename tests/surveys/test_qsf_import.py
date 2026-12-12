@@ -833,3 +833,48 @@ def test_incomplete_or_interactive_choice_bank_stays_unmapped(changes):
     raw.update(changes)
     report = import_qsf(data)
     assert report.questions[0]["edsl_names"] == []
+
+
+@pytest.mark.parametrize("selector", ["SB", "RB", "VR", "HR"])
+def test_rank_all_preserves_choice_ids_and_blank_response(tmp_path, selector):
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionType="RO",
+        Selector=selector,
+        Choices={"7": {"Display": "Seven"}, "3": {"Display": "Three"}},
+        ChoiceOrder=["7", "3"],
+        Validation={"Settings": {"Type": "Consecutive"}},
+    )
+    report = import_qsf(data)
+    rank = report.rankings["consent"]
+    path = str(tmp_path / "rank.ep")
+    report.survey.save(path)
+    q = Survey.load(path).questions[0]
+    assert q.question_type == "rank" and q.num_selections == 2
+    assert rank.decode({"7": "2", "3": "1"}) == ["Three", "Seven"]
+    assert rank.encode(["Three", "Seven"]) == {"7": "2", "3": "1"}
+    assert rank.decode(rank.encode(None)) is None
+    with pytest.raises(ValueError):
+        rank.decode({"7": "1", "3": ""})
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"DynamicChoices": {"Type": "Dynamic"}},
+        {"Randomization": {"Type": "SubSet", "TotalRandSubset": 1}},
+        {"Validation": {"Settings": {"Type": "None"}}},
+        {"QuestionJS": "this.hideChoice(7)"},
+    ],
+)
+def test_rank_all_requires_fixed_source_domain(changes):
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionType="RO",
+        Selector="RB",
+        Choices={"7": {"Display": "Seven"}, "3": {"Display": "Three"}},
+        ChoiceOrder=["7", "3"],
+        Validation={"Settings": {"Type": "Consecutive"}},
+    )
+    raw.update(changes)
+    assert not import_qsf(data).questions[0]["edsl_names"]
