@@ -376,7 +376,7 @@ Conditional overwrites, additional writers and later recipient declarations
 can still require review.
 
 
-A visible `PageTimer` with `Seconds` and an omitted `CountDirection` counts
+A visible `PageTimer` with a positive `Seconds` and an omitted `CountDirection` counts
 down from `Seconds`. The countdown can reach zero and stay there while the
 participant finishes the page. `MaxSeconds` sets the automatic deadline and
 `MinSeconds` controls when manual advance becomes available. In the

@@ -140,6 +140,7 @@ def test_hidden_clock_settings_preserve_navigation_and_metrics(display_settings)
         {"CountDirection": "unexpected"},
         {"Seconds": -5},
         {"Seconds": 720, "OtherTimerControl": 1},
+        {"ShowTimer": True, "Seconds": 0},
         {"ShowTimer": True, "Seconds": 720, "CountDirection": None},
         {"ShowTimer": True, "Seconds": 720, "CountDirection": "other"},
     ],
@@ -532,7 +533,6 @@ def test_visible_clock_independent_from_navigation(
         (20, 20, True),
         ("5.25", 10, {"direction": "down", "start_seconds": 5.25}),
         (180, 0, {"direction": "down", "start_seconds": 180}),
-        (0, 0, {"direction": "down", "start_seconds": 0}),
     ],
 )
 def test_page_timer_with_only_countdown_origin(start, deadline, display):
