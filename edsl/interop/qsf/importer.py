@@ -751,7 +751,7 @@ class _Compiler:
         return self.answer_test(test, self.earlier_answers.get(qid))
 
     @staticmethod
-    def answer_test(test, answer):
+    def answer_test(test, answer, *, allow_missing=False):
         if (
             not answer
             or test.get("QuestionIsInLoop") not in (None, "no")
@@ -764,7 +764,7 @@ class _Compiler:
             "ChoiceLocator": test.get("ChoiceLocator"),
         }
         try:
-            return predicate(rule, *answer)[0]
+            return predicate(rule, *answer, allow_missing=allow_missing)[0]
         except ValueError:
             return None
 
@@ -796,7 +796,7 @@ class _Compiler:
                 return None
             if previous_guard is not None and previous_guard != guard:
                 return None
-            return self.answer_test(test, answer)
+            return self.answer_test(test, answer, allow_missing=True)
 
         return boolean_expression({**logic, "inPage": False}, previous_choice)
 
