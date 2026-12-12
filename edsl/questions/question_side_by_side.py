@@ -8,6 +8,7 @@ from typing import Any, Literal
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from . import markdown_layout as md
 from .decorators import inject_exception
 from .descriptors import QuestionTextDescriptor
 from .exceptions import QuestionCreationValidationError
@@ -188,9 +189,23 @@ class QuestionSideBySide(QuestionBase):
             }
         }
 
+    def _markdown_answer(self, view):
+        lines = [f"**Rows** — {md.option_list(self.question_items)}"]
+        for column in self.question_columns:
+            values = column.get("options") or [
+                field["label"] for field in column["fields"]
+            ]
+            kind = column["kind"]
+            required = ", required" if column.get("required") else ""
+            lines.append(
+                f"**{md.text(column['label'])}** ({kind}{required}) — {md.option_list(values)}"
+            )
+        return "\n\n".join(lines)
+
     @property
     def question_html_content(self):
-        template = Environment(autoescape=True).from_string("""
+        template = Environment(autoescape=True).from_string(
+            """
         <table><thead><tr><th></th>{% for c in columns %}<th scope="col">{{ c.label }}</th>{% endfor %}</tr></thead>
         <tbody>{% for row in rows %}{% set ri = loop.index %}<tr><th scope="row">{{ row }}</th>
         {% for c in columns %}{% set name = question_name ~ '_' ~ ri ~ '_' ~ loop.index %}<td>
@@ -200,7 +215,8 @@ class QuestionSideBySide(QuestionBase):
         <label><input name="{{ name }}" type="{{ c.kind }}" value="{{ opt }}">{{ opt }}</label>{% endfor %}
         {% else %}{% for field in c.fields %}<label>{{ field.label }}
         <input name="{{ name }}_{{ loop.index }}" type="{{ c.kind }}" {% if c.kind == 'number' %}step="any"{% endif %}></label>{% endfor %}
-        {% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table>""")
+        {% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table>"""
+        )
         return template.render(
             question_name=self.question_name,
             rows=self.question_items,
