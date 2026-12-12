@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
 
@@ -463,10 +464,15 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     def distinct_timers(cls, timers: list[PageTimer]) -> list[PageTimer]:
         keys = [timer.key for timer in timers]
         pages = [tuple(timer.page.model_dump().items()) for timer in timers]
-        tags = [timer.source.export_tag for timer in timers if timer.source]
-        if any(len(values) != len(set(values)) for values in (keys, pages, tags)):
+        sources = [timer.source for timer in timers if timer.source]
+        tags = Counter(source.export_tag for source in sources)
+        # Coopr exports a repeated tag by Qualtrics ImportId (QID + metric).
+        qualified_qids = [s.qid for s in sources if tags[s.export_tag] > 1]
+        if any(
+            len(values) != len(set(values)) for values in (keys, pages, qualified_qids)
+        ):
             raise ValueError(
-                "Page timer keys, page bindings and source export tags must be unique."
+                "Page timer keys, page bindings and QIDs used for repeated export tags must be unique."
             )
         return timers
 

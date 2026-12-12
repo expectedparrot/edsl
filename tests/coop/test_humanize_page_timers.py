@@ -194,3 +194,21 @@ def test_invalid_clock_display(display):
     timer = {"key": "read", "page": {"question": "read"}, "show_timer": display}
     with pytest.raises(HumanizeSchemaValidationError):
         validate_humanize_schema(reading_survey(), {"survey": {"page_timers": [timer]}})
+
+
+def test_repeated_export_tag_requires_distinct_import_ids():
+    timers = [
+        {
+            "key": name,
+            "page": {"question": name},
+            "source": {"qid": qid, "export_tag": "Time"},
+        }
+        for name, qid in [("read", "QID21"), ("recall", "QID20")]
+    ]
+    schema = {"survey": {"page_timers": timers}}
+    validate_humanize_schema(reading_survey(), schema)
+    timers[1]["source"]["qid"] = "QID21"
+    with pytest.raises(HumanizeSchemaValidationError, match="QIDs"):
+        validate_humanize_schema(reading_survey(), schema)
+    timers[1]["source"]["export_tag"] = "AnotherTime"
+    validate_humanize_schema(reading_survey(), schema)
