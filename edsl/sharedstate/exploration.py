@@ -11,7 +11,7 @@ from .dsl import Machine
 from .dsl_runtime import Runtime
 from .exceptions import StateCheckError, UnsupportedCapabilityError
 
-_EVALUATION_ERRORS = (ArithmeticError, LookupError, TypeError, ValueError)
+_EVALUATION_ERRORS = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 _DEFAULT_LIMITS = {"max_depth": 12, "max_states": 100, "max_transitions": 1000}
 # Opening a package can trigger several checks without an explicit explore call.
 _AUTOMATIC_TRANSITION_BUDGET = 10_000

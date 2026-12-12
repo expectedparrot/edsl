@@ -96,6 +96,20 @@ def test_order_sensitive_states_and_entity_projection():
     assert "(missing)" in diagram
 
 
+def test_invalid_view_on_dynamic_value_keeps_trace():
+    machine = replace(
+        gate(),
+        fields={"text": state_field(StateType.any(), "initial")},
+        commands={"change": Command({}, (assign("text", 1),))},
+        complete_when=True,
+        view={"label": field("text").stripped()},
+    )
+    calls = [{"command": "change"}]
+    report = explore_machine(machine, calls)
+    assert report["coverage"] == "execution_error"
+    assert report["findings"][0]["trace"] == calls
+
+
 def test_execution_error_has_input_witness():
     machine = replace(
         gate(),
