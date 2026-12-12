@@ -967,3 +967,47 @@ def test_bounded_constant_sum_preserves_range_order_and_optional_submission(tmp_
     q["Configuration"] = {"CSSliderMin": 0, "CSSliderMax": 100}
     q["DefaultChoices"] = {"7": {"Value": "50"}}
     assert "consent" not in import_qsf(data).survey.question_names
+
+
+@pytest.mark.parametrize(("force", "optional"), [("ON", False), ("OFF", True)])
+def test_file_upload_live_and_archived(tmp_path, force, optional):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionType="FileUpload",
+        Selector="FileUpload",
+        Validation={"Settings": {"Type": "None", "ForceResponse": force}},
+    )
+    live = import_qsf(data)
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    for package in (live, archive):
+        path = str(tmp_path / "upload.ep")
+        package.survey.save(path)
+        restored = Survey.load(path)
+        assert restored["consent"].question_type == "file_upload"
+        settings = package.humanize_schema["questions"]["consent"]
+        assert settings["optional"] is optional
+        assert settings["max_files"] == 1
+        assert settings["max_file_size_bytes"] == 52428800
+        assert "exe" in settings["blocked_extensions"]
+        validate_humanize_schema(restored, package.humanize_schema)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"Configuration": {"VideoUpload": True}},
+        {"Validation": {"Settings": {"ForceResponse": "RequestResponse"}}},
+        {"Validation": {"Settings": {"Type": "ContentType", "ContentType": "PDF"}}},
+        {"QuestionText": "<script>showPrompt()</script>Upload"},
+    ],
+)
+def test_custom_file_upload_remains_in_review(setting):
+    data, raw = choice_free_passage()
+    raw.update(QuestionType="FileUpload", Selector="FileUpload")
+    raw.update(setting)
+    report = import_qsf(data)
+    assert not report.questions[0]["edsl_names"]
+    assert "consent" not in report.humanize_schema["questions"]

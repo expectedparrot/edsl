@@ -11,6 +11,7 @@ from ...questions import (
     QuestionCheckBox,
     QuestionCheckBoxWithOther,
     QuestionFreeText,
+    QuestionFileUpload,
     QuestionMatrix,
     QuestionLinearScale,
     QuestionCheckboxMatrix,
@@ -285,6 +286,39 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             "Optional multiple-choice stem with no choices retained as a display step"
         )
         return [SurveyMessage(question_name=name, question_text=prompt)]
+    if qtype == "FileUpload":
+        # Only the plain upload has the standard one-file contract. Recording,
+        # custom validation and request-to-answer prompts need their own UI.
+        config = raw.get("Configuration", {})
+        settings = raw.get("Validation", {})
+        if not (
+            prompt
+            and raw.get("Selector") == "FileUpload"
+            and isinstance(config, dict)
+            and not config.keys()
+            - {
+                "QuestionDescriptionOption",
+                "AudioOnly",
+                "VideoUpload",
+                "MinSeconds",
+                "MaxSeconds",
+            }
+            and all(config.get(k, False) is False for k in ("AudioOnly", "VideoUpload"))
+            and all(str(config.get(k, 0)) == "0" for k in ("MinSeconds", "MaxSeconds"))
+            and isinstance(settings, dict)
+            and not settings.keys() - {"Settings"}
+            and isinstance(settings.get("Settings", {}), dict)
+            and not validation.keys() - {"Type", "ForceResponse", "ForceResponseType"}
+            and validation.get("Type") in (None, "None")
+            and all(
+                validation.get(k) in (None, "ON", "OFF")
+                for k in ("ForceResponse", "ForceResponseType")
+            )
+            and not raw.get("QuestionJS")
+            and not re.search(r"<script\b", q.raw_text, re.I)
+        ):
+            raise ValueError("Custom file upload configuration requires review")
+        return [QuestionFileUpload(question_name=name, question_text=prompt)]
     if qtype == "Captcha":
         return [
             SurveyMessage(
