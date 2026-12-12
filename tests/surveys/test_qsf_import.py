@@ -279,7 +279,9 @@ def test_rank_source_columns_and_displayed_codes(tmp_path):
     from unittest.mock import patch
 
     with patch.object(
-        random, "sample", side_effect=lambda items, k: list(reversed(items))[:k]
+        random.Random,
+        "sample",
+        side_effect=lambda items, k: list(reversed(items))[:k],
     ):
         (row,) = (
             Survey.load(path)
@@ -491,7 +493,9 @@ def test_rank_attached_values_follow_labels_in_shuffled_interview(tmp_path):
     survey.save(path)
     survey = Survey.load(path)
     with patch.object(
-        random, "sample", side_effect=lambda items, k: list(reversed(items))[:k]
+        random.Random,
+        "sample",
+        side_effect=lambda items, k: list(reversed(items))[:k],
     ):
         reply = {"ranking": [0, 2], "choice_values": {"Juice": 0, "Water": "sparkling"}}
         results = survey.by(

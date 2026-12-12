@@ -3,8 +3,9 @@
 The runner and Humanize both call these, so a model run and a human survey never
 draw or record that order differently. Four kinds of draw:
 
-- A fixed option list in ``questions_to_randomize`` is shuffled up front
-  (``draw_option_permutations``). Only the order is kept; there is no seed.
+- A fixed option list in ``questions_to_randomize`` is shuffled up front, from
+  its own seed (``draw_option_permutations``). The order is what is shown; the
+  seed is kept so ``replay_option_draw`` can reproduce it.
 - A list that isn't known until the interview runs (a template or a
   ``{"from", "add"}`` list), and any question with ``option_sample_size``, gets
   a seed up front (``draw_deferred_options``). Once its options are resolved,
@@ -74,24 +75,33 @@ def draw_option_permutations(
     questions: Iterable["QuestionBase"],
     questions_to_randomize: Collection[str],
     options_to_pin: Mapping[str, list] | None = None,
-) -> dict[str, list]:
-    """The shuffled order of each fixed option list to randomize, by question name.
+) -> dict[str, tuple[int, list]]:
+    """Each fixed option list's seed and the order it draws, by question name.
 
     ``questions`` are the survey's questions being asked. A list with fewer than two
     options, or one that isn't a list yet, is left out.
+
+    The seed reproduces the order from the options as written and the question's
+    pins: ``replay_option_draw(name, options, {"seed": seed, "pin_options": pins})``.
+    An option that is itself a template is shuffled as written and filled in later.
     """
     if not questions_to_randomize:
         return {}
 
-    permutations: dict[str, list] = {}
+    permutations: dict[str, tuple[int, list]] = {}
     for question in questions:
         name = question.question_name
         if name not in questions_to_randomize:
             continue
         options = getattr(question, "question_options", None)
         if options and isinstance(options, list) and len(options) > 1:
-            permutations[name] = shuffle_pinned(
-                options, (options_to_pin or {}).get(name, []), random
+            draw: OptionRandomization = {
+                "seed": random.getrandbits(64),
+                "pin_options": list((options_to_pin or {}).get(name, [])),
+            }
+            permutations[name] = (
+                draw["seed"],
+                replay_option_draw(name, options, draw),
             )
     return permutations
 

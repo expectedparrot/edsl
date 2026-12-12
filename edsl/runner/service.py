@@ -859,11 +859,18 @@ class JobService:
                 ]
 
                 # Generate randomized question options for this interview
-                question_option_permutations = draw_option_permutations(
+                option_permutation_draws = draw_option_permutations(
                     interview_questions,
                     full_shuffles,
                     getattr(survey, "options_to_pin", None),
                 )
+                question_option_permutations = {
+                    name: order
+                    for name, (_, order) in option_permutation_draws.items()
+                }
+                question_option_permutation_seeds = {
+                    name: seed for name, (seed, _) in option_permutation_draws.items()
+                }
                 scale_directions = {}
                 scale_direction_seeds = {}
                 assignment_key = (agent_index, scenario_index, iteration)
@@ -960,6 +967,7 @@ class JobService:
                     task_ids=task_ids,
                     iteration=iteration,
                     question_option_permutations=question_option_permutations,
+                    question_option_permutation_seeds=question_option_permutation_seeds,
                     question_item_randomization_seeds=question_item_randomization_seeds,
                     treatment_assignment=(
                         treatment_realization.to_dict()
@@ -3493,7 +3501,11 @@ class JobService:
                 "agent_scenario_iteration" if scale_directions else None
             ),
             "option_seeds": {
-                name: draw["seed"] for name, draw in option_randomizations.items()
+                **(
+                    getattr(interview_def, "question_option_permutation_seeds", {})
+                    or {}
+                ),
+                **{name: draw["seed"] for name, draw in option_randomizations.items()},
             },
             "matrix_row_seeds": dict(item_randomization_seeds),
             "planned_question_order": list(

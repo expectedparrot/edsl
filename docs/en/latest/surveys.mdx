@@ -139,7 +139,7 @@ survey_from_answer = Survey(
 
 The second pattern builds the choice list from a prior `QuestionList` answer and appends `Other` only if it is not already in the resolved list. The resulting whole list is randomized after it resolves; pinning keeps `Other` at the end.
 
-Results record the realized order in both `question_options.<name>` and `randomization.option_orders.<name>`, with deferred draw seeds in `randomization.option_seeds.<name>`.
+Results record the realized order in both `question_options.<name>` and `randomization.option_orders.<name>`, with the seed it was drawn from in `randomization.option_seeds.<name>`.
 
 For CLI-authored surveys, configure and inspect the same policy with `ep`:
 

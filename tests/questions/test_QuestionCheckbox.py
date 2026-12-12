@@ -456,7 +456,9 @@ def test_shuffled_exclusive_codes_follow_the_displayed_option():
     )
     survey = Survey([q], questions_to_randomize=["diet"])
     with patch.object(
-        random, "sample", side_effect=lambda items, k: list(reversed(items))[:k]
+        random.Random,
+        "sample",
+        side_effect=lambda items, k: list(reversed(items))[:k],
     ):
         row = survey.by(Model("test", canned_response="[0]")).run(
             cache=False,
