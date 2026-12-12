@@ -38,6 +38,12 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 
 ## Randomization support at import time
 
+A randomizer that presents one of one child elements executes that child at
+the authored position. A wrapped branch still tests its condition. A wrapped
+embedded-data assignment at entry can supply attached scenario values. If the
+child contains a draw with multiple alternatives, that inner draw keeps its own
+allocation policy. Unknown wrapper settings require review.
+
 A flow randomizer that selects exactly one child block with even presentation
 disabled becomes a persisted `QuestionRandom` draw and equal-probability routing.
 Simple alternatives that assign fixed embedded-data tuples can also be

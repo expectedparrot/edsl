@@ -25,10 +25,18 @@ def selected_single_child(node):
     return node
 
 
-def block_arm_steps(node, blocks, allocation_scope):
+def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
-    node = selected_single_child(node)
+    child = selected_single_child(node)
+    nested = nested or child is not node
+    node = child
     if node.type in ("block", "standard") and not node.children:
+        if nested and any(
+            value
+            for key, value in node.raw.items()
+            if key not in {"Type", "ID", "FlowID"}
+        ):
+            return []
         return [node] if node.block_id in blocks else []
     if node.type == "randomizer":
         if node.raw.keys() - {
@@ -58,13 +66,7 @@ def block_arm_steps(node, blocks, allocation_scope):
         return []
     steps = []
     for child in node.children:
-        if child.type in ("block", "standard") and any(
-            value
-            for key, value in child.raw.items()
-            if key not in {"Type", "ID", "FlowID"}
-        ):
-            return []
-        members = block_arm_steps(child, blocks, allocation_scope)
+        members = block_arm_steps(child, blocks, allocation_scope, nested=True)
         if not members:
             return []
         steps.extend(members)
