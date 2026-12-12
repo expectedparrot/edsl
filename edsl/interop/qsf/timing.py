@@ -71,8 +71,15 @@ def seconds(value):
     return value
 
 
-def has_timer_translations(raw):
-    """An empty locale or a copy of the base text adds no translated content."""
+# Static editor titles found in localized QSFs. The normalized source retains
+# the original markup. Piped text, media and active markup still require review.
+_STATIC_TITLE = re.compile(
+    r'[^<>{}]+|<p>[^<>{}]+</p>|<span style="font-size:\s*\d+px;?">[^<>{}]+</span>'
+)
+
+
+def has_unsupported_timer_translation(raw, *, visible):
+    """Check whether a locale changes more than a hidden editor title."""
     locales = raw.get("Language")
     if not locales:
         return False
@@ -90,7 +97,13 @@ def has_timer_translations(raw):
         if "QuestionText" in overlay and overlay["QuestionText"] != raw.get(
             "QuestionText"
         ):
-            return True
+            title = overlay["QuestionText"]
+            if (
+                visible
+                or not isinstance(title, str)
+                or not _STATIC_TITLE.fullmatch(title)
+            ):
+                return True
         if "Choices" in overlay:
             choices = overlay["Choices"]
             if not isinstance(choices, dict) or not isinstance(base_choices, dict):
@@ -164,7 +177,7 @@ def controls(raw, element):
             and raw["Randomization"]
             != {"Advanced": None, "Type": "None", "TotalRandSubset": ""}
         )
-        or has_timer_translations(raw)
+        or has_unsupported_timer_translation(raw, visible=visible)
         or raw.get("Validation")
         not in (None, {}, "None", {"Settings": {"Type": "None"}})
         or raw.get("PrivateData")
