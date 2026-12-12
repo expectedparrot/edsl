@@ -39,6 +39,8 @@ from .choices import (
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
+    empty_flow_draw,
+    without_empty_draw_steps,
     full_block_shuffle,
     question_layout,
     selected_single_child,
@@ -495,7 +497,7 @@ class _Compiler:
                 self.service_text[child.id] = child.raw.get("StringifyValues", True)
                 child = replace(child, type="embedded_data", raw=fields)
             children.append(child)
-        self.execution_flow = (
+        self.execution_flow = without_empty_draw_steps(
             replace(parsed.flow, children=children) if self.service_text else parsed.flow
         )
         self.known_entry_fields = known_field_writers(self.execution_flow) and all(
@@ -1381,8 +1383,8 @@ class _Compiler:
         # inherited ending uses the survey setting and needs no override.
         overrides_default = advanced and (message or options.get("SurveyTermination") == "DefaultMessage")
         marker_redirect = redirect is not None or (overrides_default and completion_url(self.source.options.raw))
-        if not marker_redirect and self.source.flow.children and node is selected_single_child(
-            self.source.flow.children[-1]
+        if not marker_redirect and self.execution_flow.children and node is selected_single_child(
+            self.execution_flow.children[-1]
         ):
             return
         name = make_name("qsf_end_survey", node.id, self.names)
@@ -2288,6 +2290,8 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
+        if empty_flow_draw(node):
+            return True
         if (
             guard
             and not uncertain

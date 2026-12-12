@@ -49,6 +49,11 @@ each write to its source condition and the compute question carrying its value.
 An unresolved write, active question script or opaque flow action can leave
 later field references under review.
 
+A randomizer configured to present zero elements from an empty list has no
+respondent action. In a sequence, the next element runs immediately, including
+an entry-time treatment draw. An empty alternative inside a larger randomizer
+retains its slot in that draw.
+
 A randomizer that presents one of one child elements executes that child at
 the authored position. A wrapped branch still tests its condition. A wrapped
 embedded-data assignment at entry can supply attached scenario values. If the

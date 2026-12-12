@@ -66,3 +66,67 @@ def test_only_child_can_be_a_real_treatment_draw(tmp_path):
     path = str(tmp_path / "wrapped.ep")
     report.survey.save(path, sync_coop=False)
     assert Survey.git.load(path, sync_coop=False).to_dict() == report.survey.to_dict()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"Flow": [], "EvenPresentation": True},
+        {"EvenPresentation": False},
+        {"Flow": [], "Count": "0"},
+    ],
+)
+def test_empty_draw_preserves_real_entry_allocation_and_page_order(settings):
+    data, _ = field_and_block_source(True)
+    baseline = import_qsf(data, allocation_scope="test")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    empty = {"Type": "BlockRandomizer", "SubSet": 0, "FlowID": "FL_empty", **settings}
+    flow.insert(0, empty)
+    report = import_qsf(data, allocation_scope="test")
+    assert report.source.flow.children[0].id == "FL_empty"
+    assert report.diagnostics == baseline.diagnostics
+    assert report.scenario_list_method == baseline.scenario_list_method == "balanced"
+    assert report.scenario_list == baseline.scenario_list
+    assert report.assignments == baseline.assignments
+    assert Survey.from_dict(report.survey.to_dict()) == baseline.survey
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"SubSet": 1},
+        {"Count": 1},
+        {"OtherAction": True},
+        {"Flow": {}},
+        {"EvenPresentation": "unknown"},
+    ],
+)
+def test_empty_draw_with_inconsistent_or_unknown_settings_keeps_finding(settings):
+    data, _, _ = source()
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    flow.insert(
+        0, {"Type": "BlockRandomizer", "FlowID": "FL_empty", "SubSet": 0, **settings}
+    )
+    report = import_qsf(data)
+    assert any(
+        d.source_id == "FL_empty" and d.feature == "Randomizer"
+        for d in report.diagnostics
+    )
+
+
+def test_empty_alternative_keeps_its_slot_in_a_real_draw():
+    data, _, _ = source()
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    empty = randomizer([], "FL_empty", SubSet=0)
+    flow[0] = randomizer([empty, flow[0]], "FL_parent", SubSet=1, EvenPresentation=True)
+    report = import_qsf(data, allocation_scope="test")
+    # An unresolved empty alternative must never make its sibling unconditional.
+    assert any(
+        d.source_id == "FL_parent" and d.feature == "Randomizer"
+        for d in report.diagnostics
+    )
+    assert any("unresolved" in t["reason"].lower() for t in report.page_timers)

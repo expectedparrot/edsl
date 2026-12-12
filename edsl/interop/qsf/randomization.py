@@ -30,6 +30,37 @@ def selected_single_child(node):
     return node
 
 
+def empty_flow_draw(node):
+    """A declared draw of zero from zero has no executable steps."""
+    return (
+        node.type == "randomizer"
+        and not node.children
+        and node.raw.get("Flow", []) == []
+        and node.randomizer.present == 0
+        and node.randomizer.evenly is not None
+        and node.raw.keys()
+        <= {"Type", "FlowID", "Flow", "SubSet", "Count", "EvenPresentation"}
+        and ("Count" not in node.raw or str(node.raw["Count"]).strip() == "0")
+    )
+
+
+def without_empty_draw_steps(node):
+    """Remove empty sequential steps while retaining every selectable alternative."""
+    if not node.children:
+        return node
+    sequential = node.type in ("root", "group", "branch")
+    children = [
+        without_empty_draw_steps(child)
+        for child in node.children
+        if not (sequential and empty_flow_draw(selected_single_child(child)))
+    ]
+    if len(children) == len(node.children) and all(
+        current is original for current, original in zip(children, node.children)
+    ):
+        return node
+    return replace(node, children=children)
+
+
 def ordered_flow_blocks(root):
     """Unique block placements that cannot move across one another."""
     counts = Counter()
