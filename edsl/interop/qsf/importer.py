@@ -2650,8 +2650,14 @@ class _Compiler:
                     self.display_page_breaks.update(
                         (len(self.items), len(self.items) + len(items))
                     )
-            if (fixed_within_block and self.question_placements[qid] == 1
-                    and not display_unknown and items):
+            # A repeated block gives each visit its own native answer. The
+            # question must occur once per visit, never twice in the block or
+            # in a different live block. Keep the binding local to this visit.
+            placements = self.question_placements[qid]
+            unique_for_visit = placements == 1 or (
+                placements > 1 and placements == self.block_placements[block.id]
+            )
+            if fixed_within_block and unique_for_visit and not display_unknown and items:
                 fields = {}
                 if raw.get("QuestionType") == "TE" and all(item.question_type == "free_text" for item in items):
                     if raw.get("Selector") == "FORM" and len(items) == len(q.choices):

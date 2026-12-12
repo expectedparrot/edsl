@@ -53,6 +53,8 @@ survey.save("study.ep")
 
 `Survey.from_qsf(path, strict=True)` provides the same checked conversion. By default `Survey.from_qsf(path)` warns when the survey needs review. Unsupported questions may be omitted and draft flow may include several alternative paths. Review these findings before fielding. The QSF-to-Survey macro uses the same importer.
 
+When the flow visits the same block twice, a question on a later page of that block can display the answer from the current visit. For example, if a respondent enters **Monday** on the first visit and **Friday** on the second, the two follow-ups display **Monday** and **Friday** respectively. Leaving the second answer blank leaves the second follow-up blank.
+
 For an initial evenly presented one-of-N draw of literal embedded-data rows, the report supplies a `ScenarioList`. All fields assigned by one source arm stay in the same row. Literal string and nominal values keep their original spelling, including leading zeros. Supported `${e://Field/name}` references in question text read the attached row. Unresolved fields and piping in choices are reported for review. The CLI writes the serialized attachment and its method into the import report. Attach it before running or publishing the survey:
 
 ```python

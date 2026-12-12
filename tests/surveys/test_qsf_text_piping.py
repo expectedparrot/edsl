@@ -59,6 +59,22 @@ def test_unproven_or_unsupported_pipes_keep_the_review_diagnostic(variant):
     )
 
 
+def test_repeated_block_reads_the_current_visit_after_a_page_break(tmp_path):
+    data, _, _ = source()
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    flow.append({**flow[0], "FlowID": "FL_second"})
+    result = import_qsf(data)
+    path = tmp_path / "repeat.ep"
+    result.survey.git.save(path)
+    restored = Survey.git.load(path, sync_coop=False)
+    first, before, second, after = restored.question_names
+    answers = {first: {"answer": "Monday"}, second: {"answer": "Friday"}}
+    assert restored[before].render(answers).question_text == "You wrote «Monday»."
+    assert restored[after].render(answers).question_text == "You wrote «Friday»."
+    del answers[second]
+    assert restored[after].render(answers).question_text == "You wrote «»."
+
+
 def test_selected_choice_reuses_submitted_label_and_handles_an_absent_answer():
     from edsl.invigilators.prompt_constructor import PromptConstructor
     data = instrument()
