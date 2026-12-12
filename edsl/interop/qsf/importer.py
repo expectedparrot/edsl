@@ -388,9 +388,11 @@ class _Compiler:
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
-    def report(self, location, feature, message):
+    def report(self, location, feature, message, *, category="import_review"):
         self.diagnostics.append(
-            QSFDiagnostic(str(location or self.source.id or "Survey"), feature, message)
+            QSFDiagnostic(
+                str(location or self.source.id or "Survey"), feature, message, category
+            )
         )
 
     def build(self, survey_class):
@@ -1556,7 +1558,8 @@ class _Compiler:
                 "Validation",
             }
             unresolved = any(
-                d.feature not in content_findings for d in self.diagnostics[before:]
+                d.feature not in content_findings and d.category != "question_content"
+                for d in self.diagnostics[before:]
             )
             if unresolved or not all(blocks.values()):
                 self.unresolved_order(locations)
@@ -2229,7 +2232,14 @@ class _Compiler:
         if not items and not notes:
             notes.append("Source item yielded no questions")
         for note in notes:
-            self.report(q.id, raw.get("QuestionType") or "Question", note)
+            # Conversion notes describe the rendered item. If conversion produced
+            # nothing, its absence still prevents a faithful block shuffle.
+            self.report(
+                q.id,
+                raw.get("QuestionType") or "Question",
+                note,
+                category="question_content" if items else "import_review",
+            )
         for item in items:
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
