@@ -11,10 +11,10 @@ draw or record that order differently. Four kinds of draw:
   a seed up front (``draw_deferred_options``). Once its options are resolved,
   ``replay_option_draw`` shuffles or samples them from that seed.
 - A linear scale in the scale-direction policy is shown forward or reversed
-  (``draw_scale_directions``), each from its own seed; ``present_scale`` puts
-  its options in that direction.
+  (``draw_scale_directions``), each from its own seed; ``scale_direction``
+  gives the direction a seed draws, and ``present_scale`` puts the options in it.
 - A matrix with ``randomize_items`` gets a seed up front (``draw_row_seeds``).
-  Once its rows are resolved, ``shuffle_pinned`` shuffles them from that seed,
+  Once its rows are resolved, ``replay_row_draw`` shuffles them from that seed,
   keeping ``items_to_pin`` in place.
 
 All use the global generator by default, as the runner always has, so
@@ -178,19 +178,22 @@ def replay_option_draw(
     return shuffle_pinned(options, draw["pin_options"], rng)
 
 
+def scale_direction(seed: int) -> ScaleDirection:
+    """The direction a scale's ``seed`` draws: forward or reverse with even odds."""
+    return random.Random(seed).choice(("forward", "reverse"))
+
+
 def draw_scale_directions(
     question_names: Iterable[str], rng: SeedSource = random
 ) -> dict[str, tuple[int, ScaleDirection]]:
     """Each scale's seed and the direction it draws, by question name.
 
-    Forward or reverse with even odds: ``random.Random(seed).choice(("forward",
-    "reverse"))``, so the seed reproduces the direction.
+    ``scale_direction(seed)`` reproduces each direction.
     """
     directions: dict[str, tuple[int, ScaleDirection]] = {}
     for name in question_names:
         seed = rng.getrandbits(64)
-        direction: ScaleDirection = random.Random(seed).choice(("forward", "reverse"))
-        directions[name] = (seed, direction)
+        directions[name] = (seed, scale_direction(seed))
     return directions
 
 
@@ -203,10 +206,17 @@ def draw_row_seeds(questions: Iterable["QuestionBase"]) -> dict[str, int]:
     """A row seed for each matrix with ``randomize_items``, by question name.
 
     ``questions`` are the survey's questions being asked. The rows are shuffled
-    once resolved: ``shuffle_pinned(items, items_to_pin, random.Random(seed))``.
+    once resolved, with ``replay_row_draw``.
     """
     return {
         question.question_name: random.getrandbits(64)
         for question in questions
         if question.to_dict().get("randomize_items")
     }
+
+
+def replay_row_draw(
+    items: Sequence[T], items_to_pin: Collection[Any], seed: int
+) -> list[T]:
+    """A matrix's resolved rows in the order its ``seed`` draws, pins in place."""
+    return shuffle_pinned(items, items_to_pin, random.Random(seed))
