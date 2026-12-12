@@ -47,6 +47,8 @@ from .skips import (
     source_pages,
 )
 from .treatment import (
+    numeric_field_predicate,
+    slider_field_expressions,
     field_values_for_logic,
     matching_field_values,
     exclude_when,
@@ -417,6 +419,7 @@ class _Compiler:
         self.scenario_list_method = None
         self.field_windows = []
         self.positioned_fields = {}
+        self.numeric_fields = {}
         self.conditional_fields = set()
         self.rankings = {}
         self.checkboxes = {}
@@ -920,6 +923,9 @@ class _Compiler:
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
+            field = test.get("LeftOperand")
+            if isinstance(field, str) and field in self.numeric_fields:
+                return numeric_field_predicate(test, self.numeric_fields[field])
             return field_predicate(
                 test,
                 self.fields,
@@ -1362,7 +1368,11 @@ class _Compiler:
             )
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
-            else:
+            elif not (
+                self.literal_writes
+                and child.type == "embedded_data"
+                and self.bind_slider_fields(child)
+            ):
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
@@ -1644,6 +1654,8 @@ class _Compiler:
             extra = node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
             if node.type == "group" and not extra:
                 pending.extend(node.children)
+            if node.raw.get("Options") == {"excludeFromProgressBar": ""}:
+                extra.discard("Options")
             if node.type != "branch" or extra - {"BranchLogic"}:
                 continue
             for child in node.children:
@@ -1694,9 +1706,41 @@ class _Compiler:
 
     @staticmethod
     def supports_positioned_literal(node):
-        if node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}:
+        extra = node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        if extra and not (
+            extra == {"Options"} and node.raw["Options"] == {"VarTypes": "Yes"}
+        ):
             return False
         return all(supported_field_metadata(field) for field in node.raw["EmbeddedData"])
+
+    def bind_slider_fields(self, node):
+        if (
+            not isinstance(node.raw.get("EmbeddedData"), list)
+            or not all(isinstance(field, dict) for field in node.raw["EmbeddedData"])
+            or not self.supports_positioned_literal(node)
+        ):
+            return False
+        expressions = slider_field_expressions(
+            node, self.raw, self.earlier_answers, self.question_placements, self.writers
+        )
+        if not expressions:
+            return False
+        start = len(self.items)
+        fields = {}
+        for key, expression in expressions.items():
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(question_name=name, question_text=expression)
+            )
+            self.fields[key] = name, set()
+            fields[key] = name
+        self.numeric_fields.update(fields)
+        self.positioned_fields.update(fields)
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(
+            dict(kind="slider_field_write", flow_id=node.id, fields=fields)
+        )
+        return True
 
     def bind_positioned_literals(self, node, values, marker=None, branch_id=None):
         start = len(self.items)
@@ -1718,6 +1762,8 @@ class _Compiler:
                 )
             )
             self.fields[field] = name, domain
+            if marker is None and self.writers[field] == 1:
+                self.guaranteed_field_domains[field] = domain
             fields[field] = name
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))

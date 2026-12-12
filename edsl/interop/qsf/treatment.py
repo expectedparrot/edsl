@@ -328,6 +328,114 @@ def field_values_for_logic(logic, field, domain, *, other_tests_match):
     return unknown if values is None else values
 
 
+_TOTAL = r"q://([^/{}\s]+)/TotalSum"
+_SLIDER_VALUE = re.compile(r"\$\{" + _TOTAL + r"\}")
+_SLIDER_DIFF = re.compile(r"\$e\{\s+" + _TOTAL + r"\s+-\s+" + _TOTAL + r"\s+\}")
+
+
+def _slider_operand(name, missing):
+    return f"({name}.answer if {name} is defined and {name}.answer is number else {missing})"
+
+
+def slider_field_expressions(node, sources, earlier, placements, writers):
+    """Compile direct slider totals and their difference at an embedded-data step."""
+    if node.type != "embedded_data" or node.children:
+        return None
+    row = {}
+    for field in node.raw.get("EmbeddedData") or []:
+        if not isinstance(field, dict) or not supported_field_metadata(field):
+            return None
+        key, value = field.get("Field"), field.get("Value")
+        if (
+            not isinstance(key, str)
+            or not key.isidentifier()
+            or key.startswith("_")
+            or key in {"scenario", "agent", "model", "shared_state"}
+            or writers[key] != 1
+            or field.get("Type") != "Custom"
+            or field.get("VariableType") not in (None, "Nominal", "String")
+            or field.get("DataVisibility")
+            or field.get("AnalyzeText") not in (None, False)
+            or not isinstance(value, str)
+        ):
+            return None
+        match = _SLIDER_VALUE.fullmatch(value) or _SLIDER_DIFF.fullmatch(value)
+        if not match:
+            return None
+        answers, precisions = [], []
+        for qid in match.groups():
+            source = sources.get(qid, {})
+            mapped = earlier.get(qid)
+            config = source.get("Configuration") or {}
+            if (
+                source.get("QuestionType") != "Slider"
+                or not mapped
+                or placements[qid] != 1
+                or len(mapped[1]) != 1
+                or mapped[1][0].question_type != "numerical"
+                or len(source.get("Choices") or {}) != 1
+                or not isinstance(config, dict)
+                or config.get("NotApplicable") not in (False, None)
+            ):
+                return None
+            answers.append(mapped[1][0].question_name)
+            precisions.append(config.get("NumDecimals"))
+
+        if len(answers) == 1:
+            expression = _slider_operand(answers[0], "''")
+        else:
+            if any(
+                p is not None and not re.fullmatch(r"[0-9]", str(p)) for p in precisions
+            ):
+                return None
+            # Bare operands in a Qualtrics math operation take zero for a missing value.
+            difference = " - ".join(_slider_operand(name, "0") for name in answers)
+            expression = (
+                difference
+                if None in precisions
+                else f"({difference}) | round({max(map(int, precisions))})"
+            )
+        row[key] = "{{ " + expression + " }}"
+    return row
+
+
+def numeric_field_predicate(test, name):
+    if test.keys() - {
+        "Type",
+        "LogicType",
+        "LeftOperand",
+        "RightOperand",
+        "Operator",
+        "Description",
+        "Conjunction",
+        "Conjuction",
+        "_HiddenExpression",
+    } or test.get("_HiddenExpression") not in (None, "", False):
+        return None
+    answer = "{{ " + name + ".answer }}"
+    value, op = test.get("RightOperand"), test.get("Operator")
+    if value in (None, "") and op in ("Empty", "NotEmpty"):
+        return answer + (" in [None, '']" if op == "Empty" else " not in [None, '']")
+    symbols = {
+        "LessThan": "<",
+        "LessThanOrEqual": "<=",
+        "GreaterThan": ">",
+        "GreaterThanOrEqual": ">=",
+        "EqualTo": "==",
+        "NotEqualTo": "!=",
+    }
+    if (
+        not isinstance(op, str)
+        or op not in symbols
+        or not isinstance(value, str)
+        or not _DECIMAL_LITERAL.fullmatch(value)
+    ):
+        return None
+    if op in ("EqualTo", "NotEqualTo"):
+        return f"{answer} {symbols[op]} {value}"
+    return f"({answer} not in [None, ''] and {answer} {symbols[op]} {value})"
+
+
 def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
     field, value, op = (
         test.get("LeftOperand"),
@@ -363,9 +471,18 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
             or not any(c.isalpha() for c in value)
         ):
             return None
-    elif value not in domain or any(
-        x.casefold() == value.casefold() and x != value for x in domain
-    ):
+    elif value not in domain:
+        # A comparison may deliberately name an arm absent from this version
+        # of the survey. Canonical integer codes have unambiguous equality.
+        if (
+            guaranteed_domains.get(field) != domain
+            or not domain
+            or not all(
+                re.fullmatch(r"0|[1-9][0-9]*", code) for code in (*domain, value)
+            )
+        ):
+            return None
+    elif any(x.casefold() == value.casefold() and x != value for x in domain):
         return None
     operation = "==" if op == "EqualTo" else "!="
     return "{{ " + name + ".answer }} " + operation + " " + repr(value)

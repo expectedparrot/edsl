@@ -1,0 +1,114 @@
+from copy import deepcopy
+
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_native_randomization import instrument
+
+
+def slider_source():
+    data = instrument(groups=[("a", "b"), ("follow",)])
+    questions = data["SurveyElements"]
+    for i, e in enumerate(questions[:2], start=1):
+        qid = f"QID{i}"
+        e["PrimaryAttribute"] = qid
+        e["Payload"].update(
+            QuestionID=qid,
+            QuestionType="Slider",
+            Selector="HSLIDER",
+            Choices={"1": {"Display": "rating"}},
+            ChoiceOrder=["1"],
+            Configuration={"CSSliderMin": 0, "CSSliderMax": 100, "NumDecimals": 1},
+        )
+        questions[-2]["Payload"][0]["BlockElements"][i - 1]["QuestionID"] = qid
+    flow = questions[-1]["Payload"]["Flow"]
+    write = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_fields",
+        "Options": {"VarTypes": "Yes"},
+        "EmbeddedData": [
+            {"Field": key, "Type": "Custom", "Value": val, "VariableType": "Nominal"}
+            for key, val in (
+                ("score", "${q://QID1/TotalSum}"),
+                ("difference", "$e{ q://QID1/TotalSum - q://QID2/TotalSum }"),
+            )
+        ],
+    }
+    test = {
+        "Type": "Expression",
+        "LogicType": "EmbeddedField",
+        "LeftOperand": "difference",
+        "Operator": "GreaterThanOrEqual",
+        "RightOperand": "0",
+    }
+    branch = {
+        "Type": "Branch",
+        "FlowID": "FL_guard",
+        "BranchLogic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+        "Flow": [flow[-1]],
+    }
+    flow[1:] = [write, branch]
+    return data, write
+
+
+def test_saved_fields_and_branch_use_submitted_slider_values(tmp_path):
+    data, _ = slider_source()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    (assignment,) = report.assignments
+    assert assignment["kind"] == "slider_field_write"
+    path = str(tmp_path / "slider.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    score, difference = (
+        survey[assignment["fields"][k]] for k in ("score", "difference")
+    )
+    (skip,) = survey.rule_collection.applicable_rules(
+        survey.question_names.index("follow"), before_rule=True
+    )
+    for a, b, delta in [
+        (49.9, 50, -0.1),
+        (0, 0, 0),
+        (50, 49.9, 0.1),
+        (None, 2, -2),
+        (None, None, 0),
+    ]:
+        ctx = {"a": {"answer": a}, "b": {"answer": b}}
+        assert score.answer_question_directly(ctx)["answer"] == (
+            a if a is not None else ""
+        )
+        value = difference.answer_question_directly(ctx)["answer"]
+        assert value == delta
+        assert bool(skip.evaluate({difference.question_name + ".answer": value})) == (
+            delta < 0
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["before_answers", "two_rows", "unsupported_math", "unknown_options", "reassigned"],
+)
+def test_unresolved_slider_fields_cannot_route_a_branch(case):
+    data, write = slider_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "before_answers":
+        flow[0], flow[1] = flow[1], flow[0]
+    elif case == "two_rows":
+        q = data["SurveyElements"][0]["Payload"]
+        q["Choices"]["2"] = {"Display": "other"}
+        q["ChoiceOrder"].append("2")
+    elif case == "unknown_options":
+        write["Options"]["unknown"] = True
+    elif case == "reassigned":
+        flow.append(deepcopy(write))
+        flow[-1]["FlowID"] = "FL_again"
+    else:
+        write["EmbeddedData"][1]["Value"] = "$e{ q://QID1/TotalSum / 2 }"
+    report = import_qsf(data)
+    assert not any(a["kind"] == "slider_field_write" for a in report.assignments)
+    assert any(
+        d.source_id == "FL_guard" and d.feature == "BranchLogic"
+        for d in report.diagnostics
+    )
