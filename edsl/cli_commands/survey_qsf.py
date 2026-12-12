@@ -163,7 +163,10 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "allocations": [
-            a for a in report.assignments if a.get("kind") == "balanced_allocation"
+            a
+            for a in report.assignments
+            if a.get("kind")
+            in {"balanced_allocation", "balanced_subset_writes", "balanced_page_sample"}
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
