@@ -797,7 +797,7 @@ def test_screenout_stops_before_balanced_draw(tmp_path, ending):
     "extra", [
         {"DoNotRecord": "true"}, {"SurveyTermination": "Redirect"},
         {"SurveyTermination": "DefaultMessage", "ResponseFlag": "ScreenedOut"},
-        {"SurveyTermination": "DefaultMessage", "EOSRedirectURL": "https://example.org/finish"},
+        {"SurveyTermination": "DefaultMessage", "CountQuotas": "No"},
     ]
 )
 def test_unsupported_response_dispositions_stay_in_review(extra):

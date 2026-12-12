@@ -1344,34 +1344,29 @@ class _Compiler:
     def end_survey(self, node, guard, uncertain):
         options = node.raw.get("Options") or {}
         plain = not options and node.raw.get("EndingType") in (None, "Default")
-        # Qualtrics can serialize a standard completion as an explicit option.
-        # A redirect, custom library message, or response disposition needs its own mapping.
-        if isinstance(options, dict) and options.get("SurveyTermination") == "DefaultMessage":
-            plain = (
-                node.raw.get("EndingType") in (None, "Default", "Advanced")
-                and not options.keys() - {
-                    "Advanced", "SurveyTermination", "EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"
-                }
-                and not any(options.get(key) for key in ("EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"))
-            )
+        # The editor retains text and URL fields when the selected mode changes.
+        # An unchecked override inherits the survey setting, including on early exits.
+        presentation_keys = {
+            "Advanced", "SurveyTermination", "EOSMessage", "EOSMessageLibrary", "EOSRedirectURL"
+        }
+        if isinstance(options, dict) and options.keys() <= presentation_keys:
+            mode = options.get("SurveyTermination")
+            ending_type = node.raw.get("EndingType")
+            if ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
+                plain = mode in (None, "", "DefaultMessage", "DisplayMessage", "Redirect")
+            elif mode == "DefaultMessage":
+                if ending_type == "Advanced":
+                    plain = options.get("Advanced") in (None, True, "true")
+                elif ending_type is None:
+                    plain = options.get("Advanced") in (None, "", False, "false")
         advanced = node.raw.get("EndingType") == "Advanced" and isinstance(options, dict)
         redirect = None
-        if advanced and not options.keys() - {
-            "Advanced", "SurveyTermination", "EOSRedirectURL", "EOSMessage", "EOSMessageLibrary",
-        } and options.get("Advanced") in (None, "true", True):
+        if advanced and options.keys() <= presentation_keys and options.get("Advanced") in (None, "true", True):
             redirect = completion_url(options)
         message = (
-            isinstance(options, dict)
-            and node.raw.get("EndingType") == "Advanced"
+            advanced
             and options.get("SurveyTermination") == "DisplayMessage"
-            and not options.keys()
-            - {
-                "Advanced",
-                "SurveyTermination",
-                "EOSMessageLibrary",
-                "EOSMessage",
-                "EOSRedirectURL",
-            }
+            and options.keys() <= presentation_keys
         )
         if (
             uncertain

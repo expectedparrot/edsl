@@ -64,3 +64,58 @@ def test_custom_survey_default_is_reviewed_only_if_a_path_inherits_it():
     flow.pop()
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "SurveyCompletion" for d in report.diagnostics)
+
+
+
+@pytest.mark.parametrize(("ending_type", "mode", "inherits"), [
+    ("Default", "Redirect", True),
+    ("Default", "DisplayMessage", True),
+    ("Default", "DefaultMessage", True),
+    ("Advanced", "DefaultMessage", False),
+])
+def test_selected_end_mode_with_retained_editor_values(tmp_path, ending_type, mode, inherits):
+    from copy import deepcopy
+    from edsl.surveys import EndOfSurvey
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data = redirect_survey()
+    early = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]
+    early.update(EndingType=ending_type, Options={
+        "SurveyTermination": mode, "Advanced": "" if inherits else "true",
+        "EOSRedirectURL": SCREEN, "EOSMessage": "MS_cached", "EOSMessageLibrary": "UR_cached",
+    })
+    data["SurveyElements"].append({
+        "Element": "SO", "Payload": {"SurveyTermination": "Redirect", "EOSRedirectURL": FINISH}
+    })
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="test_ending")
+    assert original == data
+    assert not any(d.feature == "EndSurvey" for d in report.diagnostics)
+    early, last = report.flow_endings
+    by_question = report.humanize_schema["survey"]["completion_redirects"]["by_question"]
+    if inherits:
+        assert early["question"] not in by_question
+    else:
+        assert by_question[early["question"]] is None
+    assert by_question[last["question"]] == FINISH
+    path = tmp_path / "end.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert survey.next_question(early["question"], {early["question"] + ".answer": "end"}) == EndOfSurvey
+    excluded, admitted = run(survey, [("excluded", "Man", ""), ("admitted", "Woman", "")])
+    assert excluded.answer[early["question"]] == "end" and not excluded.answer.get("end")
+    assert not admitted.answer.get(early["question"]) and admitted.answer["end"] == "ok"
+
+
+def test_inherited_custom_survey_setting_keeps_its_own_finding():
+    data = redirect_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][-1].update(
+        EndingType="Default", Options={"Advanced": "", "SurveyTermination": "Redirect", "EOSRedirectURL": SCREEN}
+    )
+    data["SurveyElements"].append({"Element": "SO", "Payload": {
+        "SurveyTermination": "DisplayMessage", "EOSMessage": "MS_active",
+    }})
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "SurveyCompletion" for d in report.diagnostics)
+    assert not any(d.feature == "EndSurvey" for d in report.diagnostics)
