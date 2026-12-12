@@ -157,6 +157,7 @@ from .question_file_upload import QuestionFileUpload
 from .question_edsl_object import QuestionEDSLObject
 from .question_pydantic import QuestionPydantic
 from .question_thinking import QuestionThinking, thinking_question
+from .question_image_click import QuestionImageClick
 from .question_image_generation import QuestionImageGeneration
 from .survey_message import SurveyMessage
 
@@ -226,6 +227,7 @@ __all__ = [
     "QuestionEDSLObject",
     "QuestionPydantic",
     "QuestionThinking",
+    "QuestionImageClick",
     "QuestionImageGeneration",
     "SurveyMessage",
     "thinking_question",
