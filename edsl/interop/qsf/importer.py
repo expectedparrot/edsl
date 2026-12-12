@@ -344,6 +344,13 @@ class _Compiler:
         self.source = parsed
         self.raw = raw_questions
         self.block_placements = _block_placements(parsed)
+        self.question_placements = Counter()
+        for block in parsed.blocks:
+            for element in block.elements:
+                if element.kind == "question":
+                    self.question_placements[
+                        element.question_id
+                    ] += self.block_placements.get(block.id, 0)
         self.scripted = any(
             raw_questions.get(element.question_id, {}).get("QuestionJS")
             for block in parsed.blocks
@@ -394,6 +401,7 @@ class _Compiler:
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
+        self.ordered_text_answers = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
@@ -2173,8 +2181,11 @@ class _Compiler:
         )
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
+        text_answers = dict(self.ordered_text_answers) if fixed_pages else {}
+        text_source_reachable = fixed_within_block
         current_page = 1
         page_answers = set()
+        page_text_answers = {}
         for page_number, element in source_page_elements(block, self.raw):
             qid = element.question_id
             if page_number != current_page:
@@ -2183,8 +2194,11 @@ class _Compiler:
                 page_start = len(self.items)
                 current_page = page_number
                 page_answers.clear()
+                text_answers.update(page_text_answers)
+                page_text_answers.clear()
             if element.kind != "question":
                 source_reachable = False
+                text_source_reachable = False
                 track_display = False
                 self.report(
                     block.id,
@@ -2195,6 +2209,7 @@ class _Compiler:
             self.referenced[qid] += 1
             if qid not in self.questions:
                 source_reachable = False
+                text_source_reachable = False
                 track_display = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
@@ -2235,7 +2250,9 @@ class _Compiler:
             items = (
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
-                else self.question(q, raw)
+                else self.question(
+                    q, raw, text_answers=text_answers if fixed_within_block else None
+                )
             )
             if items and fixed_within_block and show and not reactive:
                 # An ordinary follow-up that reads an answer here needs a submit
@@ -2254,6 +2271,17 @@ class _Compiler:
                     self.display_page_breaks.update(
                         (len(self.items), len(self.items) + len(items))
                     )
+            if (
+                text_source_reachable
+                and self.question_placements[qid] == 1
+                and not (display or reactive)
+                and raw.get("QuestionType") == "TE"
+                and len(items) == 1
+                and items[0].question_type == "free_text"
+            ):
+                page_text_answers[qid] = items[0].question_name
+                if source_reachable and not current_guard:
+                    self.ordered_text_answers[qid] = items[0].question_name
             if items:
                 page_answers.add(qid)
             for item in items:
@@ -2291,6 +2319,7 @@ class _Compiler:
                 self.prior_choice_pages.pop(qid, None)
             if skip_statements(element):
                 source_reachable = False
+                text_source_reachable = False
             self.crosswalk.append(
                 dict(
                     flow_id=node.id,
@@ -2378,7 +2407,7 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw, *, archived=False):
+    def question(self, q, raw, *, archived=False, text_answers=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -2487,6 +2516,23 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if text_answers and "${q://" in q.raw_text:
+
+            def pipe_text(match):
+                name = text_answers.get(match.group(1))
+                if name is None:
+                    return match[0]
+                return "{{ " + name + ".answer | default('', true) | verbatim }}"
+
+            # Piping in a link, media URL or another tag attribute needs a different renderer.
+            text = re.sub(
+                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/ChoiceTextEntryValue\}""",
+                pipe_text,
+                q.raw_text,
+                flags=re.S,
+            )
+            q = replace(q, raw_text=text)
+            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):
