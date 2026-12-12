@@ -18,26 +18,74 @@ from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
 from .logic import boolean_expression
+from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .choices import CheckboxChoices, simple_choice_draw
+from .choices import (
+    CheckboxChoices,
+    shuffles_matrix_statements,
+    simple_choice_draw,
+    simple_order,
+)
 from .rankings import RankColumns, shuffles_all_choices
-from .randomization import block_arm_members, full_block_shuffle, question_draw
-from .skips import install_block_skips, predicate
+from .randomization import block_arm_steps, full_block_shuffle, question_draw
+from .skips import install_block_skips, predicate, source_page_elements
 from .treatment import (
     exclude_when,
     field_predicate,
     field_template,
     initial_literals,
+    last_write_template,
+    shuffled_field_writes,
+    write_order_template,
     treatment_rows,
     writer_counts,
+    recipient_inputs,
 )
 from ...surveys.survey import Survey
 
 
 class QSFImportWarning(UserWarning):
     """A draft survey was produced with source features that need review."""
+
+
+# The editor stores these handlers even when the author leaves their bodies empty.
+_JS_COMMENTS = re.compile(r"/\*.*?\*/|//[^\r\n\u2028\u2029]*", re.DOTALL)
+_EMPTY_HOOKS = re.compile(
+    r"\s*(?:Qualtrics\.SurveyEngine\.add(?:Onload|OnReady|OnUnload)"
+    r"\s*\(\s*function\s*\(\s*\)\s*\{\s*\}\s*\)\s*;\s*)*",
+    re.ASCII,
+)
+
+
+def _compiler_payload(raw):
+    # Keep the parsed source intact. Conversion checks the effective settings.
+    if simple_order(raw.get("Randomization"), "None"):
+        raw = {k: v for k, v in raw.items() if k != "Randomization"}
+    script = raw.get("QuestionJS")
+    if (
+        isinstance(script, str)
+        and script
+        and _EMPTY_HOOKS.fullmatch(_JS_COMMENTS.sub(" ", script))
+    ):
+        return {key: value for key, value in raw.items() if key != "QuestionJS"}
+    return raw
+
+
+def _referenced_blocks(source):
+    # Keep branches and randomizer arms, even if their logic needs review.
+    # Standalone archive imports have a synthetic root with no raw flow.
+    if not source.flow.raw:
+        return {block.id for block in source.blocks}
+    ids = set()
+    pending = [source.flow.raw]
+    while pending:
+        node = pending.pop()
+        if node.get("Type") in {"Standard", "Block"}:
+            ids.add(node.get("ID"))
+        pending.extend(node.get("Flow") or [])
+    return ids
 
 
 def _question_schema(questions, protected, optional_budgets):
@@ -70,6 +118,8 @@ class QSFArchivedQuestions:
     optional_budgets: list[str] = field(default_factory=list)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
+    metadata_templates: dict[str, dict] = field(default_factory=dict)
+    metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -101,6 +151,8 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
 
+    browser_metadata: list[dict] = field(default_factory=list)
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -126,6 +178,10 @@ class QSFImportResult:
                 "presentation": "group",
                 "page_timers": [r["timer"] for r in self.page_timers],
             }
+        captures = [r["capture"] for r in self.browser_metadata if "capture" in r]
+        if captures:
+            schema.setdefault("survey", {})["presentation"] = "group"
+            schema["survey"]["browser_metadata"] = captures
         return schema
 
     def as_survey(self, strict=False):
@@ -178,6 +234,7 @@ def import_qsf(
     survey_class=Survey,
     allocation_scope=None,
     include_archived_questions=False,
+    attach_random_rows=True,
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
@@ -186,6 +243,8 @@ def import_qsf(
     allocation, not confirmed presentation or completion. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
+    A uniform entry draw over literal fields becomes a randomly sampled
+    ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -194,13 +253,18 @@ def import_qsf(
     data = _load(source, encoding)
     parsed = QSFParser(data).parse()
     raw_questions = {
-        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
+        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): _compiler_payload(
+            e["Payload"]
+        )
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
-    result = _Compiler(parsed, raw_questions, allocation_scope=allocation_scope).build(
-        survey_class
-    )
+    result = _Compiler(
+        parsed,
+        raw_questions,
+        allocation_scope=allocation_scope,
+        attach_random_rows=attach_random_rows,
+    ).build(survey_class)
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions).archived_bank(
             survey_class
@@ -209,13 +273,23 @@ def import_qsf(
 
 
 class _Compiler:
-    def __init__(self, parsed, raw_questions, allocation_scope=None):
+    def __init__(
+        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True
+    ):
         self.source = parsed
         self.raw = raw_questions
-        self.scripted = any(q.get("QuestionJS") for q in raw_questions.values())
+        self.active_block_ids = _referenced_blocks(parsed)
+        self.scripted = any(
+            raw_questions.get(element.question_id, {}).get("QuestionJS")
+            for block in parsed.blocks
+            if block.id in self.active_block_ids
+            for element in block.elements
+            if element.kind == "question"
+        )
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
+        self.attach_random_rows = attach_random_rows
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.allocation_gates = []
@@ -241,6 +315,7 @@ class _Compiler:
         self.guaranteed_field_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.earlier_answers = {}
+        self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
     def report(self, location, feature, message):
@@ -329,12 +404,31 @@ class _Compiler:
             group = make_name("qsf_scenario_fields", "fields", self.names)
             survey.question_groups[group] = window
         survey = self.install_randomization(survey)
+        metadata = bind_browser_metadata(
+            survey,
+            self.occurrences,
+            self.raw,
+            self.source.options.raw,
+            {} if self.scripted else self.guaranteed_field_domains,
+        )
+        for record in metadata:
+            self.report(
+                record["qid"],
+                "Meta",
+                record.get("reason", "Requires Humanize browser metadata capture"),
+            )
         timers = bind_timers(
             survey,
             self.occurrences,
             self.raw,
             self.source.options.raw,
             {} if self.scripted else self.guaranteed_field_domains,
+            {
+                tuple(p["page_questions"])
+                for p in self.assignments
+                if p.get("page_questions")
+            },
+            {r["qid"] for r in metadata if "capture" in r},
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -366,22 +460,13 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
+            browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
 
     def archived_bank(self, survey_class):
-        # Use the source flow itself: an unresolved active block still belongs to
-        # the live instrument even when its native conversion failed.
-        active_blocks = set()
-        pending = [self.source.flow.raw]
-        while pending:
-            node = pending.pop()
-            if node.get("Type") in {"Standard", "Block"}:
-                active_blocks.add(node.get("ID"))
-            pending.extend(node.get("Flow") or [])
-
         active_questions = set()
         locations = defaultdict(list)
         discarded = {}
@@ -389,7 +474,7 @@ class _Compiler:
             for element in block.elements:
                 if element.kind != "question":
                     continue
-                if block.id in active_blocks:
+                if block.id in self.active_block_ids:
                     active_questions.add(element.question_id)
                 else:
                     if block.type == "trash":
@@ -404,9 +489,10 @@ class _Compiler:
                     )
 
         timed_blocks = {}
+        metadata_blocks = {}
         timer_notes = {}
         for block in self.blocks.values():
-            if block.id in active_blocks:
+            if block.id in self.active_block_ids:
                 continue
             qids = [e.question_id for e in block.elements if e.kind == "question"]
             timers = [
@@ -414,8 +500,12 @@ class _Compiler:
                 for qid in qids
                 if self.raw.get(qid, {}).get("QuestionType") == "Timing"
             ]
-            if not timers or any(
-                qid in active_questions or len(locations[qid]) != 1 for qid in timers
+            metadata = [
+                q for q in qids if self.raw.get(q, {}).get("QuestionType") == "Meta"
+            ]
+            controls = set(timers + metadata)
+            if not controls or any(
+                qid in active_questions or len(locations[qid]) != 1 for qid in controls
             ):
                 continue
             if any(qid not in self.questions for qid in qids) or any(
@@ -440,7 +530,7 @@ class _Compiler:
                     survey_class
                 )
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
-                for qid in timers:
+                for qid in controls:
                     timer_notes[qid] = (
                         f"Archived block {block.id} requires review: {exc}"
                     )
@@ -448,9 +538,11 @@ class _Compiler:
             if (
                 result.humanize_schema is None
                 or any(
-                    not row["edsl_names"] and row["qid"] not in timers
+                    not row["edsl_names"] and row["qid"] not in controls
                     for row in result.questions
                 )
+                or {r["qid"] for r in result.browser_metadata if "capture" in r}
+                != set(metadata)
                 or {r["qid"] for r in result.page_timers} != set(timers)
             ):
                 for row in result.page_timers:
@@ -458,19 +550,37 @@ class _Compiler:
                         "reason", "Archived block has unresolved items"
                     )
                 continue
-            timed_blocks[block.id] = result
-            for qid in timers:
+            if timers:
+                timed_blocks[block.id] = result
+            if metadata:
+                metadata_blocks[block.id] = result
+            for qid in controls:
                 timer_notes[qid] = (
-                    f"Bound to its source page in archived timed block {block.id}"
+                    f"Bound to its source page in archived block {block.id}"
                 )
 
         templates = {}
+        metadata_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
-            if kind == "Timing":
+            if kind == "Meta":
+                note = timer_notes.get(
+                    qid, "Archived metadata requires a page placement"
+                )
+                if qid in discarded and len(locations[qid]) == 1:
+                    try:
+                        metadata_templates[qid] = deleted_metadata_template(
+                            raw, discarded[qid]
+                        )
+                        note = "Deleted browser metadata retained for restoration to a chosen page"
+                    except (TypeError, ValueError) as exc:
+                        note = str(exc)
+                self.report(qid, kind, note)
+                items = []
+            elif kind == "Timing":
                 if qid in discarded and len(locations[qid]) == 1:
                     try:
                         templates[qid] = deleted_timer_template(raw, discarded[qid])
@@ -511,6 +621,8 @@ class _Compiler:
             self.checkboxes,
             timed_blocks,
             timer_templates=templates,
+            metadata_templates=metadata_templates,
+            metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
         )
 
@@ -535,21 +647,31 @@ class _Compiler:
                         raise ValueError(
                             "multiple independent question-sampling pools are not supported"
                         )
-                    positions = candidate.question_name_to_index
-                    indices = {positions[name] for name in names}
-                    candidate.question_groups = {
-                        name: window
-                        for name, window in candidate.question_groups.items()
-                        if window[0] == window[1]
-                        or not indices.intersection(range(window[0], window[1] + 1))
-                    }
-                    covered = set(candidate.question_groups.values())
-                    used_names = self.names | set(candidate.question_groups)
-                    for name in names:
-                        page = (positions[name], positions[name])
-                        if page not in covered:
-                            group = make_name(f"{name}_page", name, used_names)
-                            candidate.question_groups[group] = page
+                    if plan.get("page_questions"):
+                        page_names = plan["page_questions"]
+                        if not any(
+                            candidate.question_names[a : b + 1] == page_names
+                            for a, b in candidate.question_groups.values()
+                        ):
+                            raise ValueError(
+                                "The shuffled prompts require their original page group"
+                            )
+                    else:
+                        positions = candidate.question_name_to_index
+                        indices = {positions[name] for name in names}
+                        candidate.question_groups = {
+                            name: window
+                            for name, window in candidate.question_groups.items()
+                            if window[0] == window[1]
+                            or not indices.intersection(range(window[0], window[1] + 1))
+                        }
+                        covered = set(candidate.question_groups.values())
+                        used_names = self.names | set(candidate.question_groups)
+                        for name in names:
+                            page = (positions[name], positions[name])
+                            if page not in covered:
+                                group = make_name(f"{name}_page", name, used_names)
+                                candidate.question_groups[group] = page
                     candidate.randomize_question_order(plan["name"], names)
                     if plan["sample_size"] < len(names):
                         candidate.sample_questions(names, plan["sample_size"])
@@ -601,11 +723,25 @@ class _Compiler:
             return field_predicate(test, self.fields)
         if test.get("LogicType") != "Question":
             return None
+        qid = test.get("QuestionID")
+        if (
+            qid in self.arm_skip_by_qid
+            and self.referenced[qid] == 1
+            and test.get("QuestionIsInLoop") in (None, "no")
+            and test.get("QuestionIDFromLocator", qid) == qid
+            and test.get("ChoiceLocator") == f"q://{qid}/DisplayableQuestion/1"
+            and test.get("LeftOperand", test["ChoiceLocator"])
+            in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
+        ):
+            skipped = self.arm_skip_by_qid[qid]
+            if test.get("Operator") == "Displayed":
+                return f"not ({skipped})"
+            if test.get("Operator") == "NotDisplayed":
+                return skipped
         if test.get("LeftOperand", test.get("ChoiceLocator")) != test.get(
             "ChoiceLocator"
         ):
             return None
-        qid = test.get("QuestionID")
         if qid not in self.earlier_answers or test.get("QuestionIsInLoop") not in (
             None,
             "no",
@@ -620,9 +756,16 @@ class _Compiler:
         except ValueError:
             return None
 
-    def visit(self, node, guard=None, uncertain=False):
+    def visit(
+        self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None
+    ):
         if node.type == "randomizer":
-            if self.randomizer(node, guard, uncertain):
+            if self.randomizer(
+                node,
+                guard,
+                uncertain,
+                self.writers if root_writers is None else root_writers,
+            ):
                 return
             uncertain = uncertain or (
                 "Unresolved evenly presented flow randomizer"
@@ -641,7 +784,7 @@ class _Compiler:
                 )
                 uncertain = uncertain or "Untranslated branch predicate"
         elif node.type in ("block", "standard"):
-            self.block(node, guard, uncertain)
+            self.block(node, guard, uncertain, arm_guard)
         elif node.type == "end_survey":
             if not (
                 self.source.flow.children
@@ -662,7 +805,7 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
-    def treatment_group_arms(self, node):
+    def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
         if len(node.children) < 2 or node.randomizer.present != 1 or self.scripted:
             return None
@@ -675,14 +818,16 @@ class _Compiler:
             ):
                 return None
             field, *children = group.children
-            blocks = block_arm_members(replace(group, children=children))
-            if not blocks or any(b.block_id not in self.blocks for b in blocks):
+            blocks = block_arm_steps(
+                replace(group, children=children), self.blocks, self.allocation_scope
+            )
+            if not blocks:
                 return None
             fields.append(field)
             arms.append(blocks)
         try:
             rows = treatment_rows(
-                replace(node, children=fields), self.writers, scenario_rows=True
+                replace(node, children=fields), writers, scenario_rows=True
             )
         except ValueError:
             return None
@@ -691,34 +836,64 @@ class _Compiler:
         return rows, arms
 
     def visit_root(self, root):
+        # A direct root write replaces incoming values. Guarded arms can leave
+        # those values intact, so nested draws still use the full writer count.
+        writers = self.writers.copy()
         prefix = []
         constants = {}
         for child in root.children:
-            values = initial_literals(child, self.writers)
+            values = initial_literals(child, writers)
             # An authored script can update embedded data between questions.
             if values is None or (values and self.scripted):
                 break
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
             prefix.append((child, values))
             constants.update(values)
 
         children = root.children[len(prefix) :]
         draw = children[0] if children else None
-        rows = arms = None
+        rows = arms = writes = last_field = None
         if (
             draw
             and draw.type == "randomizer"
-            and draw.randomizer.evenly is True
+            and (
+                draw.randomizer.evenly is True
+                or (self.attach_random_rows and draw.randomizer.evenly is False)
+            )
             and not draw.raw.get("BranchLogic")
         ):
             try:
-                rows = treatment_rows(draw, self.writers, scenario_rows=True)
+                rows = treatment_rows(draw, writers, scenario_rows=True)
             except ValueError:
-                grouped = self.treatment_group_arms(draw)
+                grouped = self.treatment_group_arms(draw, writers)
                 if grouped:
                     rows, arms = grouped
 
+        if (
+            draw
+            and draw.type == "randomizer"
+            and self.attach_random_rows
+            and not self.scripted
+        ):
+            writes = shuffled_field_writes(draw, writers)
+            if writes:
+                candidates = list(writes.values())
+                names = candidates[0].keys()
+                if all(r.keys() == names for r in candidates) and all(
+                    name.isidentifier()
+                    and not name.startswith("_")
+                    and name not in {"agent", "scenario", "model", "shared_state"}
+                    for name in names
+                ):
+                    rows = candidates
+                    last_field = make_name("qsf_last_write", draw.id, set(self.writers))
+
         if constants or rows:
             combined = [constants | row for row in rows] if rows else [constants]
+            if last_field:
+                for row, flow_id in zip(combined, writes, strict=True):
+                    row[last_field] = flow_id
             if arms:
                 # Distinct alternatives can have identical authored field values.
                 # Carry the selected arm on the same row as those values.
@@ -727,7 +902,13 @@ class _Compiler:
                     row[arm_field] = str(index)
             self.names.update(combined[0])
             self.scenario_list = ScenarioList([Scenario(row) for row in combined])
-            self.scenario_list_method = "balanced" if rows else "single_scenario"
+            self.scenario_list_method = "single_scenario"
+            if rows:
+                self.scenario_list_method = (
+                    "balanced"
+                    if draw.randomizer.evenly and not last_field
+                    else "randomize"
+                )
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
@@ -737,6 +918,10 @@ class _Compiler:
                 )
         if rows:
             assignment = self.bind_scenario_fields(draw, rows)
+            if last_field:
+                assignment.update(
+                    self.shuffled_writes(draw, writes, last_field=last_field)
+                )
             if arms:
                 name = make_name("qsf_assignment", draw.id, self.names)
                 self.items.append(
@@ -754,7 +939,9 @@ class _Compiler:
                 )
             children = children[1:]
         for child in children:
-            self.visit(child)
+            self.visit(child, root_writers=writers)
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
@@ -780,8 +967,63 @@ class _Compiler:
         self.assignments.append(audit)
         return audit
 
-    def randomizer(self, node, guard, uncertain):
+    def shuffled_writes(self, node, writes, guard=None, last_field=None):
+        # At entry the scenario identifies the last writer. At a later draw,
+        # every write is shuffled when the respondent reaches the randomizer.
+        start = len(self.items)
+        draws = []
+        for index in range(len(writes) - 1 - int(last_field is not None)):
+            name = make_name(f"qsf_{node.id}_draw_{index + 1}", node.id, self.names)
+            draws.append(name)
+            self.items.append(QuestionRandom(question_name=name))
+            if guard:
+                self.rules.append((name, guard))
+        order = make_name(f"{node.id}_DO", "qsf_write_order", self.names)
+        self.items.append(
+            QuestionCompute(
+                question_name=order,
+                question_text=write_order_template(writes, draws, last_field),
+                result_type="text",
+            )
+        )
+        if guard:
+            self.rules.append((order, guard))
+        self.field_windows.append((start, len(self.items) - 1))
+        audit = dict(write_order=order, writes=writes, order_draws=draws)
+        if last_field:
+            audit["last_writer_field"] = last_field
+            return audit
+
+        start = len(self.items)
+        fields = {}
+        for field in dict.fromkeys(key for row in writes.values() for key in row):
+            values = {flow: row[field] for flow, row in writes.items() if field in row}
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text=last_write_template(order, values),
+                    result_type="text",
+                )
+            )
+            fields[field] = name
+            self.fields[field] = name, set(values.values())
+            if guard is None:
+                self.guaranteed_field_domains[field] = set(values.values())
+        self.field_windows.append((start, len(self.items) - 1))
+        self.positioned_fields.update(fields)
+        audit.update(kind="shuffled_field_writes", flow_id=node.id, fields=fields)
+        if guard:
+            audit["eligibility"] = guard
+        return audit
+
+    def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
+        if not (uncertain or self.scripted):
+            writes = shuffled_field_writes(node, writers)
+            if writes:
+                self.assignments.append(self.shuffled_writes(node, writes, guard))
+                return True
         if policy.evenly is True and policy.present == 1:
             if self.allocation_scope is None:
                 self.report(
@@ -794,20 +1036,21 @@ class _Compiler:
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
             ):
-                grouped = self.treatment_group_arms(node)
+                grouped = self.treatment_group_arms(node, writers)
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(node, arms, guard, rows)
-                arms = [block_arm_members(child) for child in node.children]
-                if all(arms) and all(
-                    b.block_id in self.blocks for arm in arms for b in arm
-                ):
+                arms = [
+                    block_arm_steps(child, self.blocks, self.allocation_scope)
+                    for child in node.children
+                ]
+                if all(arms):
                     return self.balanced_randomizer(node, arms, guard)
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
             ):
                 try:
-                    rows = treatment_rows(node, self.writers, scenario_rows=True)
+                    rows = treatment_rows(node, writers, scenario_rows=True)
                 except ValueError as exc:
                     self.report(node.id, "Randomizer", str(exc))
                     return False
@@ -816,14 +1059,15 @@ class _Compiler:
         if (
             len(node.children) >= 2
             and full_block_shuffle(node)
-            and not (guard or uncertain)
+            and not uncertain
+            and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
             blocks = {}
             first_occurrence = len(self.occurrences)
             before = len(self.diagnostics)
             for child in node.children:
                 start = len(self.items)
-                self.visit(child)
+                self.visit(child, guard)
                 name = make_name("qsf_block", child.id, self.names)
                 blocks[name] = [q.question_name for q in self.items[start:]]
             locations = self.occurrences[first_occurrence:]
@@ -886,22 +1130,24 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
+                skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 self.visit(
                     child,
-                    exclude_when(
-                        guard, f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
-                    ),
+                    exclude_when(guard, skip),
                     uncertain,
+                    arm_guard=skip if guard is None else None,
                 )
             return True
         try:
-            if uncertain or guard:
+            if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
-            rows = treatment_rows(node, self.writers)
+            rows = treatment_rows(node, writers)
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False
         self.items.append(QuestionRandom(question_name=draw))
+        if guard:
+            self.rules.append((draw, guard))
         start = len(self.items)
         names = {}
         for key in rows[0]:
@@ -909,16 +1155,21 @@ class _Compiler:
             values = [row[key] for row in rows]
             self.items.append(
                 QuestionCompute(
-                    question_name=name, question_text=field_template(draw, values)
+                    question_name=name,
+                    question_text=field_template(draw, values, conditional=bool(guard)),
+                    result_type="text",
                 )
             )
             self.fields[key] = name, set(values)
-            self.guaranteed_field_domains[key] = set(values)
+            if guard is None:
+                self.guaranteed_field_domains[key] = set(values)
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
-        self.assignments.append(
-            dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
-        )
+        self.positioned_fields.update(names)
+        assignment = dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
+        if guard:
+            assignment["eligibility"] = guard
+        self.assignments.append(assignment)
         return True
 
     def allocate_at_entry(self, node, guard):
@@ -1014,12 +1265,14 @@ class _Compiler:
 
     def selected_blocks(self, node, arms, name, guard, rows):
         mapping = []
-        for index, (child, blocks) in enumerate(zip(node.children, arms)):
+        for index, (child, steps) in enumerate(zip(node.children, arms)):
             alternative = str(index)
             start = len(self.items)
             rules_start = len(self.rules)
-            for block in blocks:
-                self.visit(block, "{{ " + name + ".answer }} != " + repr(alternative))
+            first_occurrence = len(self.occurrences)
+            skip = "{{ " + name + ".answer }} != " + repr(alternative)
+            for step in steps:
+                self.visit(step, skip, arm_guard=skip if guard is None else None)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -1036,8 +1289,12 @@ class _Compiler:
                     flow_id=child.id,
                     questions=members,
                     **(
-                        {"block_ids": [block.block_id for block in blocks]}
-                        if child.type == "group"
+                        {
+                            "block_ids": [
+                                occ[0].id for occ in self.occurrences[first_occurrence:]
+                            ]
+                        }
+                        if child.type not in ("block", "standard")
                         else {"block_id": child.block_id}
                     ),
                 )
@@ -1048,7 +1305,7 @@ class _Compiler:
                 )
         return mapping
 
-    def block(self, node, guard, uncertain):
+    def block(self, node, guard, uncertain, arm_guard=None):
         block = self.blocks.get(node.block_id)
         if block is None:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
@@ -1056,7 +1313,7 @@ class _Compiler:
         options = block.raw.get("Options") or {}
         draw = None
         try:
-            draw = question_draw(block)
+            draw = question_draw(block, self.raw)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
@@ -1072,14 +1329,32 @@ class _Compiler:
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
         rows, eligibility = {}, {}
-        for element in block.elements:
+        # A respondent reaching a later branch has seen unconditional items in
+        # their selected arm up to the first jump. A sampled or scripted block
+        # cannot establish exposure from its assignment alone.
+        displayed_qids = []
+        track_display = (
+            arm_guard is not None
+            and not uncertain
+            and draw is None
+            and not any(
+                v for k, v in node.raw.items() if k not in {"Type", "ID", "FlowID"}
+            )
+            and not any(
+                self.raw.get(e.question_id, {}).get("QuestionJS")
+                for e in block.elements
+            )
+        )
+        current_page = 1
+        for page_number, element in source_page_elements(block, self.raw):
             qid = element.question_id
-            if element.kind == "page_break":
+            if page_number != current_page:
                 if page_start < len(self.items):
                     self.pages.append((block, page_start, len(self.items)))
                 page_start = len(self.items)
-                continue
+                current_page = page_number
             if element.kind != "question":
+                track_display = False
                 self.report(
                     block.id,
                     element.raw.get("Type") or "BlockElement",
@@ -1088,6 +1363,7 @@ class _Compiler:
                 continue
             self.referenced[qid] += 1
             if qid not in self.questions:
+                track_display = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
                 )
@@ -1111,12 +1387,20 @@ class _Compiler:
                 eligibility[qid] = (
                     uncertain or "Untranslated question display predicate"
                 )
-            items = [] if raw.get("QuestionType") == "Timing" else self.question(q, raw)
+            items = (
+                []
+                if raw.get("QuestionType") in {"Timing", "Meta"}
+                else self.question(q, raw)
+            )
             for item in items:
                 self.items.append(item)
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            if track_display and items and not (show or display_unknown):
+                displayed_qids.append(qid)
+            if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
+                track_display = False
             if (
                 items
                 and not (uncertain or current_guard or display_unknown)
@@ -1136,13 +1420,23 @@ class _Compiler:
             )
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
+        self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
         self.occurrences.append((block, node.id, len(self.items), rows, eligibility))
         if draw is not None:
             if (
                 uncertain
-                or guard
-                or len(self.diagnostics) != findings_start
-                or any(len(items) != 1 for _, items in rows.values())
+                or (guard and not draw.single_page)
+                or (not draw.single_page and len(self.diagnostics) != findings_start)
+                or eligibility
+                or any(self.raw[qid].get("QuestionJS") for qid in rows)
+                or any(
+                    len(items) != 1
+                    for qid, (_, items) in rows.items()
+                    if not (
+                        draw.single_page
+                        and self.raw[qid].get("QuestionType") == "Timing"
+                    )
+                )
                 or len(rows) != sum(e.kind == "question" for e in block.elements)
             ):
                 self.report(
@@ -1157,8 +1451,17 @@ class _Compiler:
                         source_id=block.id,
                         flow_id=node.id,
                         name=make_name("qsf_questions", block.id, self.names),
-                        questions=[q.question_name for q in self.items[block_start:]],
-                        sample_size=draw,
+                        questions=[rows[qid][1][0].question_name for qid in draw.qids],
+                        sample_size=draw.count,
+                        **(
+                            {
+                                "page_questions": [
+                                    q.question_name for q in self.items[block_start:]
+                                ]
+                            }
+                            if draw.single_page
+                            else {}
+                        ),
                     )
                 )
 
@@ -1199,7 +1502,10 @@ class _Compiler:
             "ChoiceDisplayLogic",
         ):
             if key == "Randomization" and (
-                shuffle or sample_size or shuffles_all_choices(raw)
+                shuffle
+                or sample_size
+                or shuffles_all_choices(raw)
+                or shuffles_matrix_statements(q, raw)
             ):
                 continue
             if raw.get(key):
