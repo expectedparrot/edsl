@@ -1344,6 +1344,7 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
 class RankHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the rank question type."""
 
+    initial_ranking: Literal["display_order", "empty"] = "display_order"
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
