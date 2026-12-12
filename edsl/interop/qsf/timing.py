@@ -12,13 +12,53 @@ from .questions import source_number
 from .skips import skip_statements
 
 
+# Exact display labels from QSF timing choices. Choice IDs and order vary by item.
+METRIC_LABELS = {
+    "first_click": (
+        "First Click",
+        "#EditSection, TimingFirstClick#",
+        "最初のクリック",
+        "Erster Klick",
+        "Premier clic",
+        "Primer clic",
+        "Eerste klik",
+        "Primo clic",
+    ),
+    "last_click": (
+        "Last Click",
+        "#EditSection, TimingLastClick#",
+        "最後のクリック",
+        "Letzter Klick",
+        "Dernier clic",
+        "Último clic",
+        "Laatste klik",
+        "Ultimo clic",
+    ),
+    "page_submit": (
+        "Page Submit",
+        "#QuestionText, TimingPageSubmit#",
+        "#EditSection, TimingPageSubmit#",
+        "ページ滞在時間",
+        "Seite absenden",
+        "Envoi de page",
+        "Envío de página",
+        "Pagina Indienen",
+        "Inoltra pagina",
+    ),
+    "click_count": (
+        "Click Count",
+        "#QuestionText, TimingClickCount#",
+        "#EditSection, TimingClickCount#",
+        "クリック数",
+        "Auf Anzahl klicken",
+        "Cliquer sur le compte",
+        "Recuento de clics",
+        "Aantal klikken",
+        "Conteggio clic",
+    ),
+}
 METRICS = {
-    "First Click": "first_click",
-    "Last Click": "last_click",
-    "Page Submit": "page_submit",
-    "Click Count": "click_count",
-    "#QuestionText, TimingPageSubmit#": "page_submit",
-    "#QuestionText, TimingClickCount#": "click_count",
+    label: metric for metric, labels in METRIC_LABELS.items() for label in labels
 }
 
 
@@ -31,7 +71,8 @@ def seconds(value):
 
 def controls(raw, element):
     config = raw.get("Configuration") or {}
-    if raw.get("Selector") != "PageTimer" or not isinstance(config, dict):
+    selector = raw.get("Selector")
+    if selector not in ("PageTimer", "I", "D") or not isinstance(config, dict):
         raise ValueError("Unrecognized timing selector or configuration")
     unknown = config.keys() - {
         "QuestionDescriptionOption",
@@ -42,14 +83,30 @@ def controls(raw, element):
     clock = str(config.get("ShowTimer", False)).lower()
     if clock not in {"0", "1", "true", "false"}:
         raise ValueError("Unrecognized timer visibility setting")
-    if clock in {"0", "false"}:
-        # Seconds sets the displayed countdown's starting value. Neither it nor
-        # its direction controls navigation or exported elapsed-time metrics.
-        if "Seconds" in config:
-            seconds(config["Seconds"])
-            unknown.discard("Seconds")
-        if config.get("CountDirection") in ("Incrementing", "Decrementing"):
+    direction = config.get("CountDirection")
+    if selector in ("I", "D"):
+        expected = {"I": "Incrementing", "D": "Decrementing"}[selector]
+        if direction != expected or "ShowTimer" not in config:
+            raise ValueError(
+                "Legacy timing selector needs matching direction and explicit visibility"
+            )
+    minimum = seconds(config.get("MinSeconds", 0))
+    maximum = seconds(config.get("MaxSeconds", 0))
+    start = seconds(config["Seconds"]) if "Seconds" in config else None
+    visible = clock in {"1", "true"}
+    display = visible
+    if not visible:
+        unknown.discard("Seconds")
+        if direction in ("Incrementing", "Decrementing"):
             unknown.discard("CountDirection")
+    elif direction == "Incrementing":
+        unknown.difference_update(("Seconds", "CountDirection"))
+        if maximum:
+            display = {"direction": "up"}
+    elif direction == "Decrementing" and start is not None:
+        unknown.difference_update(("Seconds", "CountDirection"))
+        if not maximum or start != maximum:
+            display = {"direction": "down", "start_seconds": start}
     if unknown:
         raise ValueError("Review source timing settings: " + ", ".join(sorted(unknown)))
     visibility = raw.get("DataVisibility") or {}
@@ -83,10 +140,6 @@ def controls(raw, element):
         if not metric or metric in ids:
             raise ValueError("Unrecognized or duplicate timing metric")
         ids[metric] = str(choice_id)
-    minimum = seconds(config.get("MinSeconds", 0))
-    maximum = seconds(config.get("MaxSeconds", 0))
-    if maximum and maximum < minimum:
-        raise ValueError("Automatic advance precedes the minimum viewing time")
     tag = raw.get("DataExportTag")
     if not isinstance(tag, str) or not tag.strip():
         raise ValueError("Missing timing export tag")
@@ -100,7 +153,7 @@ def controls(raw, element):
         metrics=list(ids),
         min_seconds=minimum,
         auto_advance_seconds=maximum or None,
-        show_timer=clock in {"1", "true"},
+        show_timer=display,
     )
     rules = skip_statements(element)
     if rules:
