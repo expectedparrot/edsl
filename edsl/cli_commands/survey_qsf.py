@@ -4,6 +4,7 @@ import codecs
 from dataclasses import asdict
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import URLError
@@ -21,6 +22,15 @@ from edsl.cli_shared import (
     prepare_private_file,
     save_new_edsl_object,
 )
+
+
+def _scenario_attachment(package):
+    if package.scenario_list is None:
+        return {}
+    return {
+        "scenario_list": package.scenario_list.to_dict(),
+        "scenario_list_method": package.scenario_list_method,
+    }
 
 
 @click.command("import-qsf")
@@ -52,6 +62,12 @@ from edsl.cli_shared import (
     help="Include a separate native bank for source questions outside the live flow in the JSON report.",
 )
 @click.option(
+    "--graphic", "graphic_paths", multiple=True,
+    type=(str, click.Path(exists=True, dir_okay=False, path_type=Path)),
+    metavar="IMAGE_ID[@VERSION] FILE",
+    help="Supply a local Qualtrics library image. Repeat for additional images.",
+)
+@click.option(
     "--strict",
     is_flag=True,
     help="Save the report but refuse a draft with any review findings.",
@@ -64,6 +80,7 @@ def import_qsf_command(
     strict,
     allocation_scope,
     include_archived_questions,
+    graphic_paths,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
@@ -71,6 +88,7 @@ def import_qsf_command(
     report before running the survey; unsupported questions may be omitted.
     Existing output files are never replaced.
     """
+    from edsl import FileStore
     from edsl.interop.qsf import import_qsf
 
     if allocation_scope is not None and not allocation_scope.strip():
@@ -120,9 +138,20 @@ def import_qsf_command(
             exit_code=EXIT_USAGE,
         )
     try:
+        graphics = {}
+        for reference, path in graphic_paths:
+            match = re.fullmatch(r"(IM_[A-Za-z0-9]+)(?:@([0-9]+))?", reference)
+            if not match:
+                error("USAGE_ERROR", f"Invalid graphic reference {reference!r}.", exit_code=EXIT_USAGE)
+            image_id, version = match.groups()
+            key = (image_id, version) if version else image_id
+            if key in graphics:
+                error("USAGE_ERROR", f"Duplicate graphic reference {reference!r}.", exit_code=EXIT_USAGE)
+            graphics[key] = FileStore(str(path))
         report = import_qsf(
             source,
             encoding=encoding,
+            graphics=graphics,
             allocation_scope=allocation_scope,
             include_archived_questions=include_archived_questions,
         )
@@ -180,6 +209,7 @@ def import_qsf_command(
         "format": "edsl-qsf-import-report-v1",
         "source": report.source.to_dict(),
         "survey": report.survey.to_dict(),
+        **_scenario_attachment(report),
         "humanize_schema": report.humanize_schema,
         "page_timers": report.page_timers,
         "flow_endings": report.flow_endings,
@@ -197,12 +227,14 @@ def import_qsf_command(
         archive = report.archived_questions
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
+            **_scenario_attachment(archive),
             "timer_templates": archive.timer_templates,
             "metadata_templates": archive.metadata_templates,
             **{
                 field: {
                     block_id: {
                         "survey": block.survey.to_dict(),
+                        **_scenario_attachment(block),
                         "humanize_schema": block.humanize_schema,
                         "questions": block.questions,
                         "side_by_side": block.side_by_side,
@@ -228,11 +260,6 @@ def import_qsf_command(
             "rankings": {k: asdict(v) for k, v in archive.rankings.items()},
             "checkboxes": {k: asdict(v) for k, v in archive.checkboxes.items()},
         }
-    if report.scenario_list is not None:
-        document.update(
-            scenario_list=report.scenario_list.to_dict(),
-            scenario_list_method=report.scenario_list_method,
-        )
     try:
         report_path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=report_path.parent) as directory:
