@@ -1432,8 +1432,14 @@ def shuffled_prompts_page():
     return data, block, layout
 
 
-def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(tmp_path):
-    data, _, _ = shuffled_prompts_page()
+@pytest.mark.parametrize("shuffle_timer", [False, True])
+def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(
+    tmp_path, shuffle_timer
+):
+    data, _, layout = shuffled_prompts_page()
+    if shuffle_timer:
+        layout["RandomizeAll"].append("QID3")
+        layout["FixedOrder"][2] = "{~Randomized~}"
     result = import_qsf(data)
     (timer,) = result.humanize_schema["survey"]["page_timers"]
     (plan,) = result.assignments
@@ -1452,6 +1458,24 @@ def test_same_page_shuffle_keeps_the_fixed_slots_and_source_timer(tmp_path):
             "next_page"
         ]
     assert seen == {("intro", "a", "b", "outro"), ("intro", "b", "a", "outro")}
+
+
+def test_shuffling_only_a_prompt_and_timer_has_one_visible_order():
+    data, _, layout = shuffled_prompts_page()
+    layout["RandomizeAll"] = ["QIDa", "QID3"]
+    layout["FixedOrder"] = [
+        "QIDintro",
+        "{~Randomized~}",
+        "{~Randomized~}",
+        "QIDb",
+        "QIDoutro",
+    ]
+    result = import_qsf(data)
+    (timer,) = result.humanize_schema["survey"]["page_timers"]
+    page = result.survey.next_group()
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["intro", "a", "b", "outro"]
+    assert not result.assignments
 
 
 def test_sampled_timed_page_keeps_fixed_slots_and_does_not_ask_omitted_questions(
@@ -1527,7 +1551,8 @@ def test_advanced_shuffle_uses_authored_slots_and_overrides_manual_breaks():
 @pytest.mark.parametrize(
     "case",
     [
-        "timer_in_pool",
+        "sampled_timer",
+        "timer_shuffled_across_fixed_prompt",
         "noncontiguous",
         "missing_slot",
         "script",
@@ -1537,9 +1562,22 @@ def test_advanced_shuffle_uses_authored_slots_and_overrides_manual_breaks():
 )
 def test_unresolved_pool_cannot_activate_the_timer(case):
     data, block, layout = shuffled_prompts_page()
-    if case == "timer_in_pool":
+    if case == "sampled_timer":
+        layout.update(
+            RandomSubSet=["QIDa", "QIDb", "QID3"],
+            RandomizeAll=[],
+            TotalRandSubset=2,
+            FixedOrder=["QIDintro", "{~SubSet~}", "{~SubSet~}", "QIDoutro"],
+        )
+    elif case == "timer_shuffled_across_fixed_prompt":
         layout["RandomizeAll"].append("QID3")
-        layout["FixedOrder"][2] = "{~Randomized~}"
+        layout["FixedOrder"] = [
+            "{~Randomized~}",
+            "QIDintro",
+            "{~Randomized~}",
+            "{~Randomized~}",
+            "QIDoutro",
+        ]
     elif case == "noncontiguous":
         layout["RandomizeAll"] = ["QIDa", "QIDoutro"]
         layout["FixedOrder"][3:] = ["QIDb", "{~Randomized~}"]

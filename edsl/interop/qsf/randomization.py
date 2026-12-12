@@ -279,7 +279,7 @@ def single_page_draw(block, layout, raw_questions):
     timers = [
         q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
     ]
-    if len(timers) > 1 or set(timers).intersection(pool):
+    if len(timers) > 1:
         return None
     # Keep every eligible question in the bank, including the unselected ones.
     # Fixed items take their positions from FixedOrder, including the hidden timer.
@@ -292,6 +292,21 @@ def single_page_draw(block, layout, raw_questions):
     resolved = materialize_slots(block, order, 0)
     if resolved is None:
         return None
+    if timers and timers[0] in pool:
+        # Every source permutation shows the timer on this same page. Removing
+        # it leaves a uniform permutation of the visible prompts only if the
+        # pool never moves the timer across a fixed prompt.
+        first_slot = slots.index(marker)
+        if (
+            count != len(pool)
+            or slots[first_slot : first_slot + count] != [marker] * count
+        ):
+            return None
+        members.remove(timers[0])
+        count -= 1
+        if count == 1:
+            options = {**resolved.raw["Options"], "RandomizeQuestions": False}
+            return replace(resolved, raw={**resolved.raw, "Options": options}), None
     visible = [q for q in order if q not in timers]
     first = visible.index(members[0])
     if visible[first : first + len(members)] != members:
