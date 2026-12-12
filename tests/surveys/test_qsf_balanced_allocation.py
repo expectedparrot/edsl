@@ -293,3 +293,64 @@ def test_reached_treatment_rows_survive_reload_and_keep_their_source_values(tmp_
         e for e in again.shared_state["bindings"][0]["events"] if e["kind"] == "write"
     ]
     assert writes[-1]["status"] == "noop"
+
+
+def grouped_source():
+    data = balanced_source()
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][0]
+    first, second, third = draw["Flow"]
+    draw["Flow"] = [
+        {
+            "Type": "Group",
+            "FlowID": "FL_arm",
+            "Flow": [first, {"Type": "Group", "FlowID": "FL_nested", "Flow": [second]}],
+        },
+        third,
+    ]
+    return data
+
+
+def test_balanced_group_is_one_arm_with_ordered_blocks(tmp_path):
+    report = import_qsf(grouped_source(), allocation_scope="group_test")
+    assert report.diagnostics == []
+    (audit,) = report.assignments
+    first, second = audit["alternatives"]
+    assert first["flow_id"] == "FL_arm"
+    assert first["block_ids"] == ["BL_0", "BL_1"]
+    assert first["questions"] == ["a1", "a2", "b1", "b2"]
+    assert second["block_id"] == "BL_2"
+    package = str(tmp_path / "grouped.ep")
+    report.survey.save(package)
+    results = run(Survey.load(package), ["one", "two", "three", "four"])
+    assert Counter(row.answer[audit["question"]] for row in results) == {"0": 2, "1": 2}
+    for row in results:
+        for arm in (first, second):
+            presented = row.answer[audit["question"]] == arm["alternative"]
+            for name in arm["questions"]:
+                assert (row.answer.get(name) == "ok") == presented
+
+
+@pytest.mark.parametrize(
+    "change", ["empty", "branch", "field", "guarded_group", "autofill", "missing_block"]
+)
+def test_incomplete_group_never_reserves_a_partial_arm(change):
+    data = grouped_source()
+    arm = data["SurveyElements"][-1]["Payload"]["Flow"][0]["Flow"][0]
+    if change == "empty":
+        arm["Flow"][1]["Flow"] = []
+    elif change == "autofill":
+        arm["Flow"][0]["Autofill"] = ["custom"]
+    elif change == "missing_block":
+        arm["Flow"][0]["ID"] = "BL_missing"
+    elif change == "guarded_group":
+        arm["BranchLogic"] = {"Type": "BooleanExpression"}
+    else:
+        arm["Flow"].append(
+            {
+                "Type": "Branch" if change == "branch" else "EmbeddedData",
+                "FlowID": "FL_extra",
+            }
+        )
+    report = import_qsf(data, allocation_scope="group_test")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes

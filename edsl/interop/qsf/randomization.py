@@ -1,6 +1,32 @@
 """Conservative recognition of QSF randomization with native equivalents."""
 
 
+def block_arm_members(node):
+    """Return the ordered block placements in one arm of a one-of-N draw."""
+    if node.type in ("block", "standard") and not node.children and node.block_id:
+        return [node]
+    if node.type != "group" or node.raw.keys() - {
+        "Type",
+        "FlowID",
+        "Flow",
+        "Description",
+    }:
+        return []
+    blocks = []
+    for child in node.children:
+        if child.type in ("block", "standard") and any(
+            value
+            for key, value in child.raw.items()
+            if key not in {"Type", "ID", "FlowID"}
+        ):
+            return []
+        members = block_arm_members(child)
+        if not members:
+            return []
+        blocks.extend(members)
+    return blocks
+
+
 def full_block_shuffle(node):
     """Only static block trees can move as units without executing flow actions."""
     if node.type in ("block", "standard"):

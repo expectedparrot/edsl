@@ -22,7 +22,7 @@ from .questions import convert_item, display, has_numeric_validation, labels, ma
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
-from .randomization import full_block_shuffle, question_draw
+from .randomization import block_arm_members, full_block_shuffle, question_draw
 from .skips import install_block_skips, predicate
 from .treatment import (
     exclude_when,
@@ -594,12 +594,12 @@ class _Compiler:
             if (
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
-                and all(
-                    c.type in ("block", "standard") and not c.children
-                    for c in node.children
-                )
             ):
-                return self.balanced_randomizer(node, guard)
+                arms = [block_arm_members(child) for child in node.children]
+                if all(arms) and all(
+                    b.block_id in self.blocks for arm in arms for b in arm
+                ):
+                    return self.balanced_randomizer(node, arms, guard)
             if (
                 not (guard or uncertain or node.raw.get("BranchLogic"))
                 and any(node is child for child in self.source.flow.children)
@@ -777,15 +777,16 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
-    def balanced_randomizer(self, node, guard=None):
+    def balanced_randomizer(self, node, arms, guard=None):
         audit = self.allocate_at_entry(node, guard)
         name = audit["question"]
         mapping = []
-        for index, child in enumerate(node.children):
+        for index, (child, blocks) in enumerate(zip(node.children, arms)):
             alternative = str(index)
             start = len(self.items)
             rules_start = len(self.rules)
-            self.visit(child, "{{ " + name + ".answer }} != " + repr(alternative))
+            for block in blocks:
+                self.visit(block, "{{ " + name + ".answer }} != " + repr(alternative))
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -800,8 +801,12 @@ class _Compiler:
                 dict(
                     alternative=alternative,
                     flow_id=child.id,
-                    block_id=child.block_id,
                     questions=members,
+                    **(
+                        {"block_ids": [block.block_id for block in blocks]}
+                        if child.type == "group"
+                        else {"block_id": child.block_id}
+                    ),
                 )
             )
         audit["alternatives"] = mapping
