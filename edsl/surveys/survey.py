@@ -2333,7 +2333,8 @@ class Survey(Base):
 
         Declare the block with `randomize_question_order` first. Expressions can
         read any of its named answers, regardless of presentation order. Rules
-        use the same destinations and priority as `add_rule`.
+        use the same destinations as `add_rule`. A stop rule on a question in the
+        block comes first; among exit rules, the most recently added match wins.
 
         >>> from edsl import QuestionFreeText
         >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])

@@ -401,8 +401,9 @@ survey.add_block_exit_rule(
 survey.add_rule("general_menu", "True", "done")
 ```
 
-Exit rules follow ordinary rule priority: the most recently added matching rule
-wins. If none matches, the survey follows its ordinary next question. Saved
+A stop rule on a question in the block comes first: if it matches, the survey
+ends, whichever rule was added first. Otherwise the most recently added matching
+exit rule wins. If none matches, the survey follows its ordinary next question. Saved
 surveys represent the exit as an after-rule on the last *declared* block member;
 the runner applies it after the last *presented* member.
 

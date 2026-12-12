@@ -178,6 +178,38 @@ def test_answer_based_strata_balance_independently_and_skip_other_ledgers(
     )
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_unbalanced_draw_in_a_false_branch_shows_no_alternative(nested):
+    data = source(nested)
+
+    def make_unbalanced(node):
+        if node["Type"] == "BlockRandomizer":
+            node["EvenPresentation"] = False
+        for child in node.get("Flow", []):
+            make_unbalanced(child)
+
+    make_unbalanced(data["SurveyElements"][-1]["Payload"])
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = report.survey
+    # The fourth gender has no branch, so this person reaches no draw.
+    results = run(
+        survey,
+        [("in", "Woman", "Younger"), ("out", "Prefer not to answer", "Younger")],
+    )
+    arms = {
+        result.agent.traits["respondent_id"]: [
+            name
+            for name in survey.question_names
+            if name.startswith(("control", "treatment"))
+            and result.answer.get(name) is not None
+        ]
+        for result in results
+    }
+    assert len(arms["in"]) == 1
+    assert arms["out"] == []
+
+
 def test_unsupported_branch_never_installs_an_unconditional_allocator():
     data = source()
     logic = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]

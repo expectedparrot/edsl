@@ -433,11 +433,10 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
-                self.visit(
+                self.visit_alternative(
                     child,
-                    exclude_when(
-                        guard, f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
-                    ),
+                    f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})",
+                    guard,
                     uncertain,
                 )
             return True
@@ -464,6 +463,22 @@ class _Compiler:
             dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
         )
         return True
+
+    def visit_alternative(self, child, not_drawn, guard, uncertain=False):
+        """Visit one alternative of a draw; returns the names of its questions.
+
+        Each question is skipped when ``guard`` (the branch around the draw) excludes
+        the respondent, or when ``not_drawn`` says another alternative was drawn.
+        These are separate rules, not one joined by ``or``: a skipped draw has no
+        answer, and a rule reading a missing answer can't be evaluated at all, so a
+        joined rule would never fire and the question would be shown.
+        """
+        start, rules_start = len(self.items), len(self.rules)
+        self.visit(child, not_drawn, uncertain)
+        members = [q.question_name for q in self.items[start:]]
+        if guard:
+            self.rules[rules_start:rules_start] = [(q, guard) for q in members]
+        return members
 
     def balanced_randomizer(self, node, guard=None):
         from ...sharedstate import (
@@ -496,15 +511,9 @@ class _Compiler:
             self.rules.append((name, guard))
         mapping = []
         for alternative, child in zip(alternatives, node.children):
-            start = len(self.items)
-            rules_start = len(self.rules)
-            self.visit(child, "{{ " + name + ".answer }} != " + repr(alternative))
-            members = [q.question_name for q in self.items[start:]]
-            if guard:
-                # Evaluate branch eligibility before any rule reading the draw:
-                # a skipped allocation has no answer, and separate Jinja
-                # placeholders do not short-circuit an outer Python expression.
-                self.rules[rules_start:rules_start] = [(q, guard) for q in members]
+            members = self.visit_alternative(
+                child, "{{ " + name + ".answer }} != " + repr(alternative), guard
+            )
             if not members:
                 self.report(
                     child.id, "Randomizer", "balanced alternative yielded no questions"
