@@ -19,6 +19,7 @@ from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
+from .display_graphics import graphic_message
 from .heat_maps import heat_map
 from .loops import compile_loop
 from .logic import boolean_expression
@@ -196,6 +197,9 @@ class QSFArchivedQuestions:
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
     drill_down_settings: dict[str, dict] = field(default_factory=dict)
 
+    scenario_list: ScenarioList | None = None
+    scenario_list_method: str | None = None
+
     @property
     def humanize_schema(self):
         """Verification settings confined to the archive when fielded on its own."""
@@ -354,9 +358,10 @@ def import_qsf(
     to collect native definitions outside the source flow in a separate bank.
     A uniform entry draw over literal fields becomes a randomly sampled
     ScenarioList. Set attach_random_rows=False to keep an in-survey draw.
-    Supply graphics as a mapping from Qualtrics GraphicID to raster FileStore
-    for Heat Map questions. A (GraphicID, str(GraphicVersion)) key takes
-    precedence for a version-specific image. The saved survey embeds those bytes.
+    Supply library images as a mapping from image ID to raster FileStore. A
+    (graphic_id, str(version)) key takes precedence for a versioned image.
+    Heat Maps embed their image in the question. Graphic displays reference
+    files in the returned live or archived ScenarioList.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -390,6 +395,9 @@ class _Compiler:
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None
     ):
         self.graphics = {} if graphics is None else graphics
+        self.graphic_fields = {}
+        self.scenario_field_names = {f.name for f in parsed.embedded_data}
+        self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
         self.raw = dict(raw_questions)
         self.loop_aliases = {}
@@ -494,6 +502,18 @@ class _Compiler:
                 str(location or self.source.id or "Survey"), feature, message, category
             )
         )
+
+    def attach_graphics(self):
+        if not self.graphic_fields:
+            return
+        files = dict(self.graphic_fields.values())
+        if self.scenario_list is None:
+            self.scenario_list = ScenarioList([Scenario(files)])
+            self.scenario_list_method = "single_scenario"
+        else:
+            self.scenario_list = ScenarioList(
+                [Scenario({**row, **files}) for row in self.scenario_list]
+            )
 
     def build(self, survey_class):
         root = self.execution_flow
@@ -648,6 +668,7 @@ class _Compiler:
                 record.update(qid=qid, loop_row=row_id, export_tag=tag)
                 if "timer" in record:
                     record["timer"]["source"].update(qid=qid, export_tag=tag)
+        self.attach_graphics()
         return QSFImportResult(
             self.source,
             survey,
@@ -821,6 +842,7 @@ class _Compiler:
                 }
             )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions)
+        self.attach_graphics()
         return QSFArchivedQuestions(
             bank,
             self.crosswalk,
@@ -828,6 +850,8 @@ class _Compiler:
             self.rankings,
             self.checkboxes,
             timed_blocks,
+            scenario_list=self.scenario_list,
+            scenario_list_method=self.scenario_list_method,
             side_by_side=self.side_by_side,
             timer_templates=templates,
             metadata_templates=metadata_templates,
@@ -1340,6 +1364,7 @@ class _Compiler:
                 arm_field = make_name("qsf_arm_index", draw.id, set(self.writers))
                 for index, row in enumerate(combined):
                     row[arm_field] = str(index)
+            self.scenario_field_names.update(key for row in combined for key in row)
             self.names.update(key for row in combined for key in row)
             self.scenario_list = ScenarioList([Scenario(row) for row in combined])
             self.scenario_list_method = "single_scenario"
@@ -2878,7 +2903,13 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            if raw.get("QuestionType") == "HeatMap":
+            if raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
+                self.scenario_field_names.update(self.names)
+                items = [graphic_message(
+                    raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css
+                )]
+                self.names.update(field for field, _ in self.graphic_fields.values())
+            elif raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
             elif raw.get("QuestionType") == "DD":
                 item, settings = drill_down_question(raw, name, self.message_css)
