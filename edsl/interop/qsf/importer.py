@@ -303,6 +303,7 @@ class _Compiler:
         self.scenario_list_method = None
         self.field_windows = []
         self.positioned_fields = {}
+        self.conditional_fields = set()
         self.rankings = {}
         self.checkboxes = {}
         self.optional_budgets = []
@@ -781,6 +782,12 @@ class _Compiler:
             )
         elif node.type == "branch":
             expr = self.condition(node.branch_logic)
+            if (
+                not (guard or uncertain)
+                and self.conditional_fields
+                and self.visit_literal_branch(node, expr)
+            ):
+                return
             if expr:
                 guard = exclude_when(guard, f"not ({expr})")
             elif node.branch_logic:
@@ -947,6 +954,8 @@ class _Compiler:
                 )
             children = children[1:]
         literal_writes = not self.scripted and known_field_writers(root)
+        if literal_writes:
+            self.conditional_fields = self.conditional_literal_fields(children)
         for child in children:
             values = initial_literals(child, writers) if literal_writes else None
             if values and self.supports_positioned_literal(child):
@@ -955,6 +964,63 @@ class _Compiler:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def conditional_literal_fields(self, children):
+        """Fields written exclusively by literal declarations in ordered branches."""
+        counts = Counter()
+        pending = list(children)
+        while pending:
+            node = selected_single_child(pending.pop())
+            extra = node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+            if node.type == "group" and not extra:
+                pending.extend(node.children)
+            if node.type != "branch" or extra - {"BranchLogic"}:
+                continue
+            for child in node.children:
+                if child.type == "end_survey":
+                    break
+                values = initial_literals(child)
+                if values and self.supports_positioned_literal(child):
+                    counts.update(values.keys())
+        return {field for field, n in counts.items() if n == self.writers[field]}
+
+    def visit_literal_branch(self, branch, condition):
+        writes = [
+            {
+                k: v
+                for k, v in (initial_literals(child) or {}).items()
+                if k in self.conditional_fields
+            }
+            for child in branch.children
+        ]
+        if not any(writes):
+            return False
+        if not condition:
+            # An untranslated condition may replace earlier values of these fields.
+            for values in writes:
+                for field in values:
+                    self.conditional_fields.discard(field)
+                    self.fields.pop(field, None)
+                    self.positioned_fields.pop(field, None)
+            return False
+        skip = f"not ({condition})"
+        marker = make_name("qsf_branch_taken", branch.id, self.names)
+        index = len(self.items)
+        self.items.append(
+            QuestionCompute(
+                question_name=marker,
+                question_text="taken",
+                result_type="text",
+            )
+        )
+        self.rules.append((marker, skip))
+        self.field_windows.append((index, index))
+        for child, values in zip(branch.children, writes):
+            if values:
+                self.bind_positioned_literals(child, values, marker, branch.id)
+            else:
+                self.visit(child, skip)
+        return True
 
     @staticmethod
     def supports_positioned_literal(node):
@@ -974,28 +1040,46 @@ class _Compiler:
             for field in node.raw["EmbeddedData"]
         )
 
-    def bind_positioned_literals(self, node, values):
+    def bind_positioned_literals(self, node, values, marker=None, branch_id=None):
         start = len(self.items)
         fields = {}
         for field, value in values.items():
             name = make_name(f"qsf_{field}", node.id, self.names)
+            expression = json.dumps(value, ensure_ascii=False)
+            domain = {value}
+            if marker:
+                prior, old_values = self.fields.get(field, (None, {""}))
+                fallback = f"{prior}.answer" if prior else "''"
+                expression += f" if {marker} is defined and {marker}.answer == 'taken' else {fallback}"
+                domain.update(old_values)
             self.items.append(
                 QuestionCompute(
                     question_name=name,
-                    question_text="{{ " + json.dumps(value, ensure_ascii=False) + " }}",
+                    question_text="{{ " + expression + " }}",
                     result_type="text",
                 )
             )
-            self.fields[field] = name, {value}
+            self.fields[field] = name, domain
             fields[field] = name
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
-        self.assignments.append(
-            dict(kind="literal_write", flow_id=node.id, fields=fields)
-        )
+        plan = dict(kind="literal_write", flow_id=node.id, fields=fields)
+        if marker:
+            plan.update(
+                kind="conditional_literal_write",
+                branch_flow_id=branch_id,
+                condition_question=marker,
+            )
+        self.assignments.append(plan)
         if len(values) != len(node.raw["EmbeddedData"]):
             self.report(
-                node.id, "EmbeddedData", "recipient fields require external inputs"
+                node.id,
+                "EmbeddedData",
+                (
+                    "additional embedded fields require review"
+                    if marker
+                    else "recipient fields require external inputs"
+                ),
             )
 
     def bind_scenario_fields(self, node, rows):
