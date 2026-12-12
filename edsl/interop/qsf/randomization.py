@@ -1,5 +1,6 @@
 """Conservative recognition of QSF randomization with native equivalents."""
 
+from collections import Counter
 from dataclasses import dataclass
 
 
@@ -23,6 +24,23 @@ def selected_single_child(node):
     ):
         node = node.children[0]
     return node
+
+
+def ordered_flow_blocks(root):
+    """Unique block placements that cannot move across one another."""
+    counts = Counter()
+    fixed = set()
+    pending = [(root, True)]
+    while pending:
+        node, ordered = pending.pop()
+        node = selected_single_child(node)
+        if node.type in ("block", "standard"):
+            counts[node.block_id] += 1
+            if ordered:
+                fixed.add(node.block_id)
+        ordered = ordered and node.type in ("root", "group", "branch")
+        pending.extend((child, ordered) for child in node.children)
+    return {block for block in fixed if counts[block] == 1}
 
 
 def block_arm_steps(node, blocks, allocation_scope, *, nested=False):

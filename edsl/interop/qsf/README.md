@@ -395,3 +395,10 @@ with complementary visibility tests. For example, one prompt can appear when
 an earlier choice is selected and another when that same choice is unselected.
 The importer checks the operand and the translated condition on both prompts.
 A test that depends on an answer on the page still requires review.
+
+
+A prompt marked for in-page display can use native page-entry routing when
+every test reads a selected or unselected choice from an earlier, completed
+page in the authored order. If the source page is conditional, the target
+must share its branch guard. Tests reading the current page, movable blocks
+or an uncertain earlier response retain a display-logic review finding.

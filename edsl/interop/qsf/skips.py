@@ -38,7 +38,7 @@ def source_page_elements(block, raw_questions):
         )
 
 
-def predicate(rule, question, items):
+def predicate(rule, question, items, *, allow_missing=False):
     """Return a native rule expression and its triggering choice, if applicable."""
     locator = rule.get("ChoiceLocator") or rule.get("Locator") or ""
     condition = rule.get("Condition")
@@ -70,7 +70,13 @@ def predicate(rule, question, items):
     # The source label is data inside a Python literal in a Jinja rule.
     # Escape braces to keep source text literal during the template pass.
     literal = repr(label).replace("{", r"\x7b").replace("}", r"\x7d")
-    answer = "{{ " + items[0].question_name + ".answer }}"
+    name = items[0].question_name
+    reference = name + ".answer"
+    if allow_missing:
+        # A navigator can test a page in an unvisited branch. Supply a valid
+        # Python literal during Jinja rendering so the enclosing guard can skip it.
+        reference += f" if {name} else 'None'"
+    answer = "{{ " + reference + " }}"
     if items[0].question_type == "checkbox":
         op = "in" if condition == "Selected" else "not in"
         return f"{literal} {op} ({answer} or [])", label

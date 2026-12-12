@@ -308,7 +308,10 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
         if any(not _is_background_question(item) for item in rows[e.question_id][1])
     ]
     member_guards = [
-        raw_questions[e.question_id].get("DisplayLogic") or None for e in visible
+        raw_questions[e.question_id].get("DisplayLogic")
+        or raw_questions[e.question_id].get("InPageDisplayLogic")
+        or None
+        for e in visible
     ]
     # The compiler has already translated every predicate on this page. Humanize
     # evaluates group visibility before collecting answers from the group.
