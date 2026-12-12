@@ -40,6 +40,7 @@ from .side_by_side import side_by_side_question
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
     field_values_for_logic,
+    matching_field_values,
     exclude_when,
     field_predicate,
     field_template,
@@ -434,10 +435,8 @@ class _Compiler:
         )
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
-        for name, alternatives in self.allocation_gates:
-            survey.add_stop_rule(
-                name, "{{ " + name + ".answer }} not in " + repr(alternatives)
-            )
+        for name, invalid in self.allocation_gates:
+            survey.add_stop_rule(name, invalid)
         for ending in self.flow_endings:
             name = ending["question"]
             survey.add_stop_rule(name, "{{ " + name + ".answer }} == 'end'")
@@ -1207,7 +1206,15 @@ class _Compiler:
                         result_type="text",
                     )
                 )
-                self.allocation_gates.append((name, [str(i) for i in range(len(rows))]))
+                self.allocation_gates.append(
+                    (
+                        name,
+                        "{{ "
+                        + name
+                        + ".answer }} not in "
+                        + repr([str(i) for i in range(len(rows))]),
+                    )
+                )
                 assignment.update(
                     question=name,
                     arm_index_field=arm_field,
@@ -1216,14 +1223,163 @@ class _Compiler:
             children = children[1:]
         if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
-        for child in children:
-            values = initial_literals(child, writers) if self.literal_writes else None
+        defaults, subsets = (
+            self.root_subset_writes(children)
+            if self.literal_writes and self.allocation_scope
+            else ({}, {})
+        )
+        for index, child in enumerate(children):
+            if index in subsets:
+                self.bind_subset_writes(child, subsets[index])
+                continue
+            values = defaults.get(index) or (
+                initial_literals(child, writers) if self.literal_writes else None
+            )
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
             else:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def root_subset_writes(self, children):
+        """Prove which earlier literal a disjoint subset write can leave intact."""
+        defaults, subsets, prior = {}, {}, {}
+
+        def row(node):
+            values = initial_literals(node)
+            if (
+                values
+                and len(values) == len(node.raw["EmbeddedData"])
+                and self.supports_positioned_literal(node)
+            ):
+                return values
+            return None
+
+        for index, node in enumerate(children):
+            values = row(node)
+            if values:
+                prior.update({field: (index, values) for field in values})
+                continue
+            if (
+                node.type != "randomizer"
+                or node.randomizer.evenly is not True
+                or not (1 < (node.randomizer.present or 0) < len(node.children))
+                or not self.plain_draw(node)
+            ):
+                continue
+            rows = [row(child) for child in node.children]
+            if not all(rows):
+                continue
+            fields = [key for values in rows for key in values]
+            keys = set(fields)
+            if len(fields) != len(keys) or not all(
+                key in prior and self.writers[key] == 2 and prior[key][1].keys() <= keys
+                for key in keys
+            ):
+                continue
+            defaults.update({prior[key][0]: prior[key][1] for key in keys})
+            subsets[index] = rows
+        return defaults, subsets
+
+    def bind_subset_writes(self, node, rows):
+        count = node.randomizer.present
+        plan = self.allocate_at_entry(node, None, sample_size=count)
+        draw = plan["question"]
+        fields = {}
+        start = len(self.items)
+        for index, row in enumerate(rows):
+            for field, value in row.items():
+                previous, old_values = self.fields[field]
+                name = make_name(f"qsf_{field}", node.id, self.names)
+                expression = f"{json.dumps(value, ensure_ascii=False)} if '|{index}|' in {draw}.answer else {previous}.answer"
+                self.items.append(
+                    QuestionCompute(
+                        question_name=name,
+                        question_text="{{ " + expression + " }}",
+                        result_type="text",
+                    )
+                )
+                domain = old_values | {value}
+                self.fields[field] = name, domain
+                self.guaranteed_field_domains[field] = domain
+                fields[field] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.positioned_fields.update(fields)
+        plan.update(
+            kind="balanced_subset_writes",
+            sample_size=count,
+            fields=fields,
+            alternatives=[
+                dict(alternative=str(i), flow_id=child.id, values=values)
+                for i, (child, values) in enumerate(zip(node.children, rows))
+            ],
+        )
+        self.assignments.append(plan)
+
+    @staticmethod
+    def plain_draw(node):
+        return not node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        } and (
+            "Count" not in node.raw
+            or str(node.raw["Count"]).strip() == str(node.randomizer.present)
+        )
+
+    def exhausts_eligible_branches(self, node):
+        """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
+        if (
+            node.randomizer.evenly is None
+            or not node.randomizer.present
+            or not self.literal_writes
+            or not self.guaranteed_field_domains
+            or not self.plain_draw(node)
+        ):
+            return False
+        coverage = defaultdict(Counter)
+        for child in node.children:
+            logic = child.branch_logic
+            if (
+                child.type != "branch"
+                or not isinstance(logic, dict)
+                or set(logic) != {"Type", "0"}
+                or not isinstance(logic["0"], dict)
+                or set(logic["0"]) != {"Type", "0"}
+                or child.raw.keys()
+                - {"Flow", "Type", "FlowID", "Description", "BranchLogic"}
+                or not child.children
+                or not all(full_block_shuffle(step) for step in child.children)
+                or not self.condition(logic)
+            ):
+                return False
+            test = logic["0"]["0"]
+            key = test.get("LeftOperand")
+            domain = self.guaranteed_field_domains.get(key)
+            if (
+                test.get("LogicType") != "EmbeddedField"
+                or not domain
+                or self.fields[key][1] != domain
+            ):
+                return False
+            matches = matching_field_values(test, domain)
+            if matches is None:
+                return False
+            coverage[key].update(matches)
+        # Count each field separately, so independent fields can vary freely.
+        total = 0
+        for key, counts in coverage.items():
+            frequencies = {
+                counts[value] for value in self.guaranteed_field_domains[key]
+            }
+            if len(frequencies) != 1:
+                return False
+            total += frequencies.pop()
+        return total == node.randomizer.present
 
     def stratified_draw_fields(self, root):
         """Find fields whose only writers are complete row draws in ordered branches."""
@@ -1536,7 +1692,7 @@ class _Compiler:
 
         if (
             len(node.children) >= 2
-            and full_block_shuffle(node)
+            and (full_block_shuffle(node) or self.exhausts_eligible_branches(node))
             and not uncertain
             and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
@@ -1652,7 +1808,9 @@ class _Compiler:
         self.assignments.append(assignment)
         return True
 
-    def allocate_at_entry(self, node, guard, alternatives=None, position=None):
+    def allocate_at_entry(
+        self, node, guard, alternatives=None, position=None, *, sample_size=1
+    ):
         from ...sharedstate import (
             SharedState,
             SharedStateMap,
@@ -1665,20 +1823,42 @@ class _Compiler:
         name = make_name("qsf_assignment", node.id, self.names)
         machine_name = make_name("qsf_allocator", node.id, self.names)
         states = SharedStateMap(
-            SharedState(**{machine_name: balanced_allocator(alternatives)})
+            SharedState(
+                **{
+                    machine_name: balanced_allocator(
+                        alternatives, sample_size=sample_size
+                    )
+                }
+            )
         )
         handle = getattr(states.by(self.allocation_scope), machine_name)
         self.state_prefixes[name] = [
             handle.allocate(respondent_id=current.agent.respondent_id),
             handle.read(),
         ]
+        view = "shared_state." + machine_name + ".alternative"
+        answer = "{{ " + name + ".answer }}"
+        if sample_size == 1:
+            text = "{{ " + view + " }}"
+            invalid = answer + " not in " + repr(alternatives)
+        else:
+            # Delimit indices so arm 1 cannot match arm 10. An unavailable
+            # shared-state reader or malformed compute result must stop the run.
+            text = (
+                "{{ ('|' ~ "
+                + view
+                + " | join('|') ~ '|') if shared_state is defined and "
+                + view
+                + " | default([], true) | length == "
+                + str(sample_size)
+                + " else '' }}"
+            )
+            invalid = "not " + answer + " or " + answer + "[:1] != '|'"
         item = QuestionCompute(
-            question_name=name,
-            question_text="{{ shared_state." + machine_name + ".alternative }}",
-            result_type="text",
+            question_name=name, question_text=text, result_type="text"
         )
         self.items.insert(len(self.items) if position is None else position, item)
-        self.allocation_gates.append((name, alternatives))
+        self.allocation_gates.append((name, invalid))
         if guard:
             self.rules.append((name, guard))
         return dict(

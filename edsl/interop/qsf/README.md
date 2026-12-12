@@ -69,7 +69,7 @@ full-shuffle randomizers are supported. Each block travels as a unit.
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
 
-When an Advanced block displays all its questions on one timed page, the importer
+When an Advanced layout fits on one page (unlimited or explicit capacity), the importer
 can permute a contiguous run of prompts between fixed items. The saved native
 order policy names the pool and the Humanize timer stays bound to the whole page.
 A uniform subset on one timed page uses the same order policy plus
@@ -79,7 +79,7 @@ With `allocation_scope`, an evenly presented one-of-N subset uses a shared
 allocator immediately before its page. Reaching the page counts once per
 respondent and block. Resuming returns the same source QID. Its native questions
 appear together in the subset slot, and the fixed items keep their positions.
-The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
+An authored timer must occupy a fixed slot. Separated pools, unknown page boundaries,
 and shuffles that cross an answer dependency require review.
 
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
@@ -169,6 +169,15 @@ Repeated respondent IDs retain their allocation without increasing counts,
 including across models, iterations, and resumed jobs. For equal initial counts,
 allocation totals differ by at most one. Concurrent arrival order can change
 individual assignments while preserving that invariant.
+
+For a balanced subset of disjoint embedded-field writes, the importer retains
+the preceding literal defaults and calls `balanced_allocator(sample_size=k)`
+at the draw. Each selected element receives one count. The saved allocation
+question lists its zero-based arm IDs between vertical bars (for example,
+`|2|0|`). A following draw can shuffle guarded blocks when the known field
+values prove that its requested count equals the number of eligible branches
+for every respondent. Each eligible branch then appears once, with its blocks
+and page timers kept together.
 
 **Counting contract:** these are reservations made on reaching the randomizer,
 not confirmed browser displays or completed responses. A respondent who stops

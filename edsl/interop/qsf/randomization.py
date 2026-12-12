@@ -227,7 +227,7 @@ def position_list(fixed):
     return fixed
 
 
-def timed_page_draw(block, layout, raw_questions):
+def single_page_draw(block, layout, raw_questions):
     """Only move authored pool members. The page boundary and timer stay fixed."""
     if not raw_questions or layout.get("Undisplayed"):
         return None
@@ -237,13 +237,21 @@ def timed_page_draw(block, layout, raw_questions):
     qids = [e.question_id for e in block.elements if e.kind == "question"]
     pool = position_list(all_pool or subset)
     slots = position_list(layout.get("FixedOrder"))
+    size = str(layout.get("QuestionsPerPage"))
+    if not size.isascii() or not size.isdecimal() or not isinstance(slots, list):
+        return None
+    try:
+        page_size = int(size)
+    except ValueError:
+        return None
+    if page_size and (page_size == 1 or len(slots) > page_size):
+        return None
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if (
         not isinstance(pool, list)
         or not all(isinstance(q, str) for q in pool)
         or len(pool) < 2
         or len(set(pool)) != len(pool)
-        or not isinstance(slots, list)
         or not set(pool).issubset(qids)
     ):
         return None
@@ -265,7 +273,7 @@ def timed_page_draw(block, layout, raw_questions):
     timers = [
         q for q in qids if raw_questions.get(q, {}).get("QuestionType") == "Timing"
     ]
-    if len(timers) != 1 or timers[0] in pool:
+    if len(timers) > 1 or set(timers).intersection(pool):
         return None
     # Keep every eligible question in the bank, including the unselected ones.
     # Fixed items take their positions from FixedOrder, including the hidden timer.
@@ -278,7 +286,7 @@ def timed_page_draw(block, layout, raw_questions):
     resolved = materialize_slots(block, order, 0)
     if resolved is None:
         return None
-    visible = [q for q in order if q != timers[0]]
+    visible = [q for q in order if q not in timers]
     first = visible.index(members[0])
     if visible[first : first + len(members)] != members:
         return None
@@ -316,11 +324,10 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
         if (
             allow_balanced
             and balanced
-            and str(advanced.get("QuestionsPerPage")) == "0"
             and advanced.get("RandomSubSet")
             and str(advanced.get("TotalRandSubset")) == "1"
         ):
-            page_draw = timed_page_draw(block, advanced, raw_questions)
+            page_draw = single_page_draw(block, advanced, raw_questions)
             if page_draw:
                 page, draw = page_draw
                 return page, replace(draw, balanced=True)
@@ -328,10 +335,9 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
             "balanced question presentation requires a supported layout and allocation_scope"
         )
     per_page = advanced.get("QuestionsPerPage")
-    if str(per_page) == "0":
-        page_draw = timed_page_draw(block, advanced, raw_questions)
-        if page_draw:
-            return page_draw
+    page_draw = single_page_draw(block, advanced, raw_questions)
+    if page_draw:
+        return page_draw
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
