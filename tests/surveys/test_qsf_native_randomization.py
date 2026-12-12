@@ -313,7 +313,8 @@ def test_strict_cli_saves_supported_native_policy(tmp_path, sample):
 
 
 @pytest.mark.parametrize("field_type", ["String", "Nominal"])
-def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
+@pytest.mark.parametrize(("even", "method"), [(True, "balanced"), (False, "randomize")])
+def test_initial_field_rows_are_an_attachment(tmp_path, field_type, even, method):
     from edsl import ScenarioList
 
     data = instrument(groups=(("followup",),))
@@ -332,7 +333,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
         }
         for row in rows
     ]
-    draw = randomizer(children, SubSet=1, EvenPresentation=True)
+    draw = randomizer(children, SubSet=1, EvenPresentation=even)
     (block,) = root["Flow"]
     branch = {
         "Type": "Branch",
@@ -358,7 +359,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
     question = report.survey["followup"]
     assert question.question_text == "Name something {{ scenario['color'] }}."
     assert not any(d.feature == "PipedText" for d in report.diagnostics)
-    assert report.scenario_list_method == "balanced"
+    assert report.scenario_list_method == method
     with pytest.raises(ValueError, match="attached ScenarioList"):
         report.as_survey()
     results = (
@@ -385,7 +386,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
     )
     assert run.exit_code == 0, run.output
     saved = json.loads((tmp_path / "survey.ep.qsf-report.json").read_text())
-    assert saved["scenario_list_method"] == "balanced"
+    assert saved["scenario_list_method"] == method
     assert [dict(row) for row in ScenarioList.from_dict(saved["scenario_list"])] == rows
     data["SurveyElements"][0]["Payload"][
         "QuestionText"

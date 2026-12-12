@@ -344,7 +344,9 @@ def test_native_draws_have_background_groups_and_the_timed_source_page_survives(
     report = import_qsf(data)
     survey = Survey.from_dict(report.survey.to_dict())
     draw = report.assignments[0]
-    controls = [draw["draw"], *draw.get("fields", {}).values()]
+    controls = ([draw["draw"]] if "draw" in draw else []) + list(
+        draw.get("fields", {}).values()
+    )
     for name in controls:
         idx = survey.question_names.index(name)
         (group,) = [
@@ -1036,7 +1038,9 @@ def test_same_timer_export_tag_preserves_distinct_source_questions():
 
 def test_reused_block_retains_separate_timed_group_at_each_placement():
     data, _, _ = source()
-    flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
     flow.append(dict(flow[0], FlowID="FL_again"))
     report = import_qsf(data)
     first, second = report.humanize_schema["survey"]["page_timers"]
