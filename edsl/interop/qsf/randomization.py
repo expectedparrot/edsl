@@ -55,6 +55,43 @@ def full_block_shuffle(node):
     return bool(node.children) and all(full_block_shuffle(c) for c in node.children)
 
 
+def uses_source_order(block):
+    """Recognize the default order and explicit, single-page identity layouts."""
+    try:
+        return question_draw(block) is None
+    except ValueError:
+        return False
+
+
+def fully_fixed_page(block, layout):
+    if str(layout.get("QuestionsPerPage")) != "0" or any(
+        layout.get(key, []) != []
+        for key in ("RandomizeAll", "RandomSubSet", "Undisplayed")
+    ):
+        return False
+    if str(layout.get("TotalRandSubset", 0)) not in ("0", "1"):
+        return False
+    if any(
+        element.kind != "question" or not element.question_id
+        for element in block.elements
+    ):
+        return False
+    qids = [element.question_id for element in block.elements]
+    fixed = layout.get("FixedOrder")
+    if isinstance(fixed, dict):
+        # Exports can leave holes in the position keys after deleting an item.
+        if not all(
+            isinstance(key, str)
+            and key.isascii()
+            and key.isdecimal()
+            and (key == "0" or not key.startswith("0"))
+            for key in fixed
+        ):
+            return False
+        fixed = [fixed[key] for key in sorted(fixed, key=lambda k: (len(k), k))]
+    return bool(qids) and len(set(qids)) == len(qids) and fixed == qids
+
+
 def question_draw(block):
     """Recognize an Advanced layout consisting entirely of one random pool.
 
@@ -82,6 +119,8 @@ def question_draw(block):
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
+    if fully_fixed_page(block, advanced):
+        return None
     per_page = advanced.get("QuestionsPerPage")
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(

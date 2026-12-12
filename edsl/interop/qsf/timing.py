@@ -10,6 +10,7 @@ from ...coop.coop_humanize_schema import (
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .questions import source_number
+from .randomization import uses_source_order
 from .skips import skip_statements
 
 
@@ -326,7 +327,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
                 pages.append([])
             else:
                 pages[-1].append(element)
-        options = block.raw.get("Options") or {}
+        source_order = uses_source_order(block)
         for page_number, page in enumerate(pages, 1):
             timed = [
                 e
@@ -355,12 +356,7 @@ def bind_timers(survey, occurrences, raw_questions, survey_options, field_domain
                     timer = controls(raw, element)
                     if len(timed) != 1:
                         raise ValueError("Multiple timers share the source page")
-                    if options.get("RandomizeQuestions") not in (
-                        None,
-                        False,
-                        "false",
-                        "None",
-                    ):
+                    if not source_order:
                         raise ValueError(
                             "Randomized questions require a resolved page order"
                         )
