@@ -175,7 +175,7 @@ def test_imported_plan_runs_locally_and_records_actual_exposure():
 @pytest.mark.parametrize(
     "settings",
     [
-        {"SubSet": 2},
+        {"SubSet": 2, "Count": 3},
         {"SubSet": 2, "EvenPresentation": True},
         {"EvenPresentation": "unknown"},
     ],
