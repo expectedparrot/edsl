@@ -135,7 +135,7 @@ def uses_source_order(block):
 
 def fixed_block_layout(block, layout):
     """Materialize a complete advanced layout whose pools have only one outcome."""
-    slots = fixed_slots(layout)
+    slots = position_list(layout.get("FixedOrder"))
     per_page = str(layout.get("QuestionsPerPage"))
     if (
         not isinstance(slots, list)
@@ -166,6 +166,15 @@ def fixed_block_layout(block, layout):
         if pool:
             slots = [pool[0] if qid == marker else qid for qid in slots]
 
+    resolved = materialize_slots(block, slots, int(per_page))
+    if resolved is None:
+        return None
+    options = {**block.raw["Options"], "RandomizeQuestions": False}
+    return replace(resolved, raw={**block.raw, "Options": options})
+
+
+def materialize_slots(block, slots, page_size):
+    """Build the advanced layout's execution copy, retaining the source for reporting."""
     if any(e.kind not in ("question", "page_break") for e in block.elements):
         return None
     by_id = {e.question_id: e for e in block.elements if e.kind == "question"}
@@ -180,7 +189,6 @@ def fixed_block_layout(block, layout):
     # Advanced randomization overrides the block's manual page breaks and skip
     # logic. Only this execution copy changes; the report retains the source.
     elements = []
-    page_size = int(per_page)
     for index, qid in enumerate(slots):
         if page_size and index and index % page_size == 0:
             elements.append(
@@ -194,12 +202,10 @@ def fixed_block_layout(block, layout):
                 element, raw={k: v for k, v in element.raw.items() if k != "SkipLogic"}
             )
         elements.append(element)
-    options = {**block.raw["Options"], "RandomizeQuestions": False}
-    return replace(block, elements=elements, raw={**block.raw, "Options": options})
+    return replace(block, elements=elements)
 
 
-def fixed_slots(layout):
-    fixed = layout.get("FixedOrder")
+def position_list(fixed):
     if isinstance(fixed, dict):
         # Exports can leave holes in the position keys after deleting an item.
         if not all(
@@ -218,16 +224,17 @@ def timed_page_draw(block, layout, raw_questions):
     """Only move authored pool members. The page boundary and timer stay fixed."""
     if not raw_questions or layout.get("RandomSubSet") or layout.get("Undisplayed"):
         return None
-    if any(e.kind != "question" for e in block.elements):
-        return None
-    qids = [e.question_id for e in block.elements]
-    pool = layout.get("RandomizeAll")
+    qids = [e.question_id for e in block.elements if e.kind == "question"]
+    pool = position_list(layout.get("RandomizeAll"))
+    slots = position_list(layout.get("FixedOrder"))
+    marker = "{~Randomized~}"
     if (
         not isinstance(pool, list)
         or not all(isinstance(q, str) for q in pool)
         or len(pool) < 2
         or len(set(pool)) != len(pool)
-        or len(set(qids)) != len(qids)
+        or not isinstance(slots, list)
+        or slots.count(marker) != len(pool)
         or not set(pool).issubset(qids)
     ):
         return None
@@ -236,14 +243,19 @@ def timed_page_draw(block, layout, raw_questions):
     ]
     if len(timers) != 1 or timers[0] in pool:
         return None
-    if fixed_slots(layout) != ["{~Randomized~}" if q in pool else q for q in qids]:
+    # A full draw can use the original question order as its seeded base.
+    # Fixed items take their positions from FixedOrder, including the hidden timer.
+    members = [q for q in qids if q in pool]
+    shuffled = iter(members)
+    order = [next(shuffled) if slot == marker else slot for slot in slots]
+    resolved = materialize_slots(block, order, 0)
+    if resolved is None:
         return None
-    visible_slots = [q for q in qids if q != timers[0]]
-    first = next(i for i, q in enumerate(visible_slots) if q in pool)
-    members = visible_slots[first : first + len(pool)]
-    if set(members) != set(pool):
+    visible = [q for q in order if q != timers[0]]
+    first = visible.index(members[0])
+    if visible[first : first + len(members)] != members:
         return None
-    return QuestionDraw(members, len(members), single_page=True)
+    return resolved, QuestionDraw(members, len(members), single_page=True)
 
 
 def question_layout(block, raw_questions=None):
@@ -276,7 +288,7 @@ def question_layout(block, raw_questions=None):
     if str(per_page) == "0":
         page_draw = timed_page_draw(block, advanced, raw_questions)
         if page_draw:
-            return block, page_draw
+            return page_draw
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
