@@ -91,7 +91,7 @@ def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     [
         ("shared", "Multiple timers"),
         ("empty", "empty"),
-        ("seconds", "Seconds"),
+        ("seconds", "Negative timing duration"),
         ("bad_cutoff", "skip predicate"),
         ("conditional", "custom behavior"),
     ],
@@ -104,7 +104,7 @@ def test_unresolved_timer_retains_source_location_and_withholds_companion(case, 
     elif case == "empty":
         elements.insert(-1, {"Type": "Page Break"})
     elif case == "seconds":
-        raw["Configuration"]["Seconds"] = 3
+        raw["Configuration"]["Seconds"] = -3
     elif case == "bad_cutoff":
         elements[-1]["SkipLogic"] = [
             {"Condition": "GreaterThan", "SkipToDestination": "ENDOFSURVEY"}
@@ -140,7 +140,9 @@ def test_hidden_clock_settings_preserve_navigation_and_metrics(display_settings)
         {"CountDirection": "unexpected"},
         {"Seconds": -5},
         {"Seconds": 720, "OtherTimerControl": 1},
-        {"ShowTimer": True, "Seconds": 720},
+        {"ShowTimer": True, "Seconds": 0},
+        {"ShowTimer": True, "Seconds": 720, "CountDirection": None},
+        {"ShowTimer": True, "Seconds": 720, "CountDirection": "other"},
     ],
 )
 def test_unknown_clock_settings_remain_in_review(settings):
@@ -523,6 +525,27 @@ def test_visible_clock_independent_from_navigation(
     assert timer["auto_advance_seconds"] == (maximum or None)
     assert timer["min_seconds"] == 2
     assert timer["source"]["choice_ids"] == {"page_submit": "3", "click_count": "4"}
+
+
+@pytest.mark.parametrize(
+    ("start", "deadline", "display"),
+    [
+        (20, 20, True),
+        ("5.25", 10, {"direction": "down", "start_seconds": 5.25}),
+        (180, 0, {"direction": "down", "start_seconds": 180}),
+    ],
+)
+def test_page_timer_with_only_countdown_origin(start, deadline, display):
+    data, _, raw = source()
+    config = dict(ShowTimer=True, Seconds=start, MinSeconds=2, MaxSeconds=deadline)
+    raw["Configuration"] = config
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] == display
+    assert timer["auto_advance_seconds"] == (deadline or None)
+    assert timer["min_seconds"] == 2
+    config["CountDirection"] = "Decrementing"
+    assert report.page_timers == import_qsf(data).page_timers
 
 
 def archived_source():

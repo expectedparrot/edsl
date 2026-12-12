@@ -138,7 +138,12 @@ def controls(raw, element):
         unknown.difference_update(("Seconds", "CountDirection"))
         if maximum:
             display = {"direction": "up"}
-    elif direction == "Decrementing" and start is not None:
+    elif start is not None and (
+        direction == "Decrementing"
+        or (selector == "PageTimer" and start > 0 and "CountDirection" not in config)
+    ):
+        # PageTimer exports can store the visible countdown origin on its own.
+        # MaxSeconds independently controls when the page advances.
         unknown.difference_update(("Seconds", "CountDirection"))
         if not maximum or start != maximum:
             display = {"direction": "down", "start_seconds": start}
