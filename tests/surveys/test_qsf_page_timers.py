@@ -91,7 +91,7 @@ def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     [
         ("shared", "Multiple timers"),
         ("empty", "empty"),
-        ("seconds", "Seconds"),
+        ("seconds", "Negative timing duration"),
         ("bad_cutoff", "skip predicate"),
         ("conditional", "custom behavior"),
     ],
@@ -104,7 +104,7 @@ def test_unresolved_timer_retains_source_location_and_withholds_companion(case, 
     elif case == "empty":
         elements.insert(-1, {"Type": "Page Break"})
     elif case == "seconds":
-        raw["Configuration"]["Seconds"] = 3
+        raw["Configuration"]["Seconds"] = -3
     elif case == "bad_cutoff":
         elements[-1]["SkipLogic"] = [
             {"Condition": "GreaterThan", "SkipToDestination": "ENDOFSURVEY"}
