@@ -21,7 +21,7 @@ from ...questions import (
 )
 from ...utilities.utilities import is_valid_variable_name
 from .choices import choice_definitions, flagged
-from .rankings import fixed_rank_count, rank_choice_fields
+from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
 def display(value):
@@ -267,12 +267,47 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                     budget_sum=int(total),
                 )
             ]
-    if qtype == "RO" and raw.get("Selector") in ("DND", "VR") and opts and prompt:
+    rank_all = (
+        qtype == "RO"
+        and validation.get("Type") == "Consecutive"
+        and raw.get("Selector") in ("VR", "HR", "RB", "SB")
+    )
+    if (
+        qtype == "RO"
+        and (rank_all or raw.get("Selector") in ("DND", "VR"))
+        and opts
+        and prompt
+    ):
         if raw.get("DynamicChoices") or raw.get("DynamicChoicesData"):
             raise ValueError("Dynamic rank choices require source-specific resolution")
         names = {c.id: label for c, label in zip(q.choices, opts)}
         fields = rank_choice_fields(q.id, raw, names, validation)
-        if (
+        if rank_all:
+            if (
+                fields
+                or set(validation) - {"Type", "ForceResponse", "ForceResponseType"}
+                or any(
+                    raw.get(key)
+                    for key in (
+                        "ChoiceDisplayLogic",
+                        "DynamicAnswers",
+                        "Answers",
+                        "DefaultChoices",
+                        "QuestionJS",
+                        "ChoiceGroups",
+                        "ChoiceDataExportTags",
+                    )
+                )
+                or (raw.get("Randomization") and not shuffles_all_choices(raw))
+                or any(c.get("DisplayLogic") for c in choice_definitions(raw).values())
+            ):
+                raise ValueError("Customized full-ranking domain requires review")
+            count = len(opts)
+            if validation.get("ForceResponse") != "ON":
+                notes.append(
+                    "Rank all choices if answered. An unanswered source ranking exports blank cells."
+                )
+        elif (
             fields
             and validation.get("Type") in (None, "None", "CustomValidation")
             and raw.get("Selector") == "DND"
