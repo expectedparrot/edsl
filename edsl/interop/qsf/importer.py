@@ -111,12 +111,13 @@ def _block_placements(source):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
     entries.update(uploads)
+    entries.update(preselected_choices)
     entries.update(
         {
             name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
@@ -150,6 +151,7 @@ class QSFArchivedQuestions:
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
+    preselected_choices: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -173,6 +175,7 @@ class QSFArchivedQuestions:
             self.rankings,
             self.file_uploads,
             self.message_css,
+            self.preselected_choices,
         )
 
 
@@ -195,6 +198,7 @@ class QSFImportResult:
     scenario_list: ScenarioList | None = None
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
+    preselected_choices: dict[str, dict] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -226,6 +230,7 @@ class QSFImportResult:
             self.rankings,
             self.file_uploads,
             self.message_css,
+            self.preselected_choices,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -374,6 +379,7 @@ class _Compiler:
         self.rankings = {}
         self.checkboxes = {}
         self.side_by_side = {}
+        self.preselected_choices = {}
         self.optional_budgets = []
         self.file_uploads = {}
         self.message_css = {}
@@ -563,6 +569,7 @@ class _Compiler:
             flow_endings=self.flow_endings,
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
+            preselected_choices=self.preselected_choices,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
             scenario_list=self.scenario_list,
@@ -728,6 +735,7 @@ class _Compiler:
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
+            preselected_choices=self.preselected_choices,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
         )
@@ -2440,7 +2448,6 @@ class _Compiler:
             "DynamicAnswersData",
             "GradingData",
             "Language",
-            "DefaultChoices",
             "ChoiceDisplayLogic",
         ):
             if key == "Randomization" and (
@@ -2588,6 +2595,58 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        defaults = raw.get("DefaultChoices")
+        if defaults:
+            selected = None
+            if (
+                isinstance(defaults, dict)
+                and len(defaults) == 1
+                and len(items) == 1
+                and items[0].question_type == "multiple_choice"
+                and not sample_size
+                and not any(
+                    raw.get(key)
+                    for key in (
+                        "DynamicChoices",
+                        "DynamicChoicesData",
+                        "ChoiceDisplayLogic",
+                    )
+                )
+            ):
+                choice_id, setting = next(iter(defaults.items()))
+                options = items[0].question_options
+                if (
+                    isinstance(setting, dict)
+                    and set(setting) == {"Selected"}
+                    and setting["Selected"] is True
+                    and options == labels(q.choices)
+                ):
+                    selected = next(
+                        (
+                            option
+                            for c, option in zip(q.choices, options)
+                            if c.id == str(choice_id)
+                        ),
+                        None,
+                    )
+            if selected is None:
+                self.report(
+                    q.id, "DefaultChoices", "source question setting requires review"
+                )
+            else:
+                item = items[0]
+                self.preselected_choices[item.question_name] = {
+                    "preselected_option": selected,
+                    "optional": not (
+                        q.validation and q.validation.force_response is True
+                    ),
+                }
+                item.question_presentation = (
+                    str(item.question_presentation)
+                    + "\nThe initially selected option is: "
+                    + selected
+                    + "."
+                )
         if not items and not notes:
             notes.append("Source item yielded no questions")
         for note in notes:

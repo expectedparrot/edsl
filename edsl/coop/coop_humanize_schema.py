@@ -1276,6 +1276,9 @@ class MultipleChoiceCustomValidation(HumanizeSchemaBase):
 class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the multiple choice question type."""
 
+    preselected_option: Optional[str] = Field(
+        default=None, description="Answer label initially selected for the respondent."
+    )
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
@@ -1553,6 +1556,14 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
+    if isinstance(question_schema, MultipleChoiceHumanizeSchema):
+        selected = question_schema.preselected_option
+        options = getattr(question, "question_options", None)
+        if selected is not None and isinstance(options, list) and options.count(selected) != 1:
+            raise HumanizeSchemaValidationError(
+                f"Preselected option {selected!r} must match one option in question {question_name!r}."
+            )
+        return
     preselection = getattr(question_schema, "preselection", None)
     if preselection is None:
         return
