@@ -1341,6 +1341,34 @@ class _Compiler:
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
 
+    def full_draw_with_conditional_arms(self, node):
+        """A permutation visits every eligible child; each child keeps its own draws."""
+        if (
+            not self.plain_draw(node)
+            or self.scripted
+            or node.randomizer.evenly is None
+            or node.randomizer.present != len(node.children)
+        ):
+            return False
+        for child in node.children:
+            if child.type == "branch":
+                if (
+                    child.raw.keys()
+                    - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+                    or not child.children
+                    or not self.branch_condition(child.branch_logic)
+                ):
+                    return False
+                steps = child.children
+            else:
+                steps = [child]
+            if not all(
+                block_arm_steps(step, self.blocks, self.allocation_scope, nested=True)
+                for step in steps
+            ):
+                return False
+        return True
+
     def exhausts_eligible_branches(self, node):
         """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
         if (
@@ -1702,7 +1730,11 @@ class _Compiler:
 
         if (
             len(node.children) >= 2
-            and (full_block_shuffle(node) or self.exhausts_eligible_branches(node))
+            and (
+                full_block_shuffle(node)
+                or self.full_draw_with_conditional_arms(node)
+                or self.exhausts_eligible_branches(node)
+            )
             and not uncertain
             and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
@@ -1761,7 +1793,15 @@ class _Compiler:
             )
             return False
         draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
-        if all(c.type in ("block", "standard") for c in node.children):
+        direct = all(c.type in ("block", "standard") for c in node.children)
+        if direct or (
+            not uncertain
+            and self.plain_draw(node)
+            and all(
+                block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                for child in node.children
+            )
+        ):
             self.items.append(QuestionRandom(question_name=draw))
             if guard:
                 self.rules.append((draw, guard))
@@ -1772,8 +1812,12 @@ class _Compiler:
                     alternatives=[c.id for c in node.children],
                 )
             )
+            # A skipped inner draw has no answer. Its alternatives should all
+            # be skipped even when the navigator evaluates their rules.
+            answer = "{{ " + draw + ".answer }}"
+            if guard:
+                answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
             for i, child in enumerate(node.children):
-                answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 self.visit(

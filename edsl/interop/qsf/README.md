@@ -224,6 +224,12 @@ choice ID. Skipping the source page or leaving its question unanswered makes
 the positive selection test false. A later branch can therefore gate a timed
 page on the submitted choice.
 
+A one-of-N draw with equal selection probabilities can choose a group of blocks
+or another supported draw. The selected group preserves its internal order. A
+full shuffle can include these draws alongside branches whose conditions are
+known before the shuffle starts. The respondent visits each eligible child
+once, and a nested draw executes when that child is reached.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside
