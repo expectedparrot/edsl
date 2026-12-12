@@ -11,7 +11,7 @@ from ...coop.coop_humanize_schema import (
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .questions import source_number
 from .randomization import uses_source_order
-from .skips import skip_statements
+from .skips import skip_statements, source_page_elements
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -311,7 +311,13 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
 
 
 def bind_timers(
-    survey, occurrences, raw_questions, survey_options, field_domains, shuffled_pages
+    survey,
+    occurrences,
+    raw_questions,
+    survey_options,
+    field_domains,
+    shuffled_pages,
+    bound_metadata=(),
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -323,14 +329,11 @@ def bind_timers(
     }
     records = []
     for block, flow_id, _, rows, eligibility in occurrences:
-        pages = [[]]
-        for element in block.elements:
-            if element.kind == "page_break":
-                pages.append([])
-            else:
-                pages[-1].append(element)
+        pages = defaultdict(list)
+        for page_number, element in source_page_elements(block, raw_questions):
+            pages[page_number].append(element)
         source_order = uses_source_order(block)
-        for page_number, page in enumerate(pages, 1):
+        for page_number, page in pages.items():
             timed = [
                 e
                 for e in page
@@ -338,7 +341,11 @@ def bind_timers(
             ]
             if not timed:
                 continue
-            members = [e for e in page if e not in timed]
+            members = [
+                e
+                for e in page
+                if e not in timed and e.question_id not in bound_metadata
+            ]
             native = tuple(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )

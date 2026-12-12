@@ -27,6 +27,28 @@ def source():
     return data, block, raw
 
 
+@pytest.mark.parametrize("explicit_break", [True, False])
+def test_skip_ends_page_before_followup_and_its_timer(explicit_break):
+    data, block, _ = source()
+    elements = block["BlockElements"]
+    elements[0]["SkipLogic"] = instrument()["SurveyElements"][2]["Payload"][0][
+        "BlockElements"
+    ][0]["SkipLogic"]
+    if not explicit_break:
+        elements.pop(1)
+    report = import_qsf(data)
+    assert report.skips[0]["status"] == "compiled"
+    (timer,) = report.page_timers
+    assert timer["source_page"] == 2
+    assert report.survey.question_groups[timer["timer"]["page"]["group"]] == (1, 1)
+    assert sorted(report.survey.question_groups.values()) == [(0, 0), (1, 1)]
+    for answer, expected in [("Non", None), ("Oui", "feedback")]:
+        session = report.survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == expected
+
+
 def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     data, block, _ = source()
     block["BlockElements"][-1]["SkipLogic"] = [
