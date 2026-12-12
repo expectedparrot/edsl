@@ -71,7 +71,8 @@ def seconds(value):
 
 def controls(raw, element):
     config = raw.get("Configuration") or {}
-    if raw.get("Selector") != "PageTimer" or not isinstance(config, dict):
+    selector = raw.get("Selector")
+    if selector not in ("PageTimer", "I", "D") or not isinstance(config, dict):
         raise ValueError("Unrecognized timing selector or configuration")
     unknown = config.keys() - {
         "QuestionDescriptionOption",
@@ -82,13 +83,25 @@ def controls(raw, element):
     clock = str(config.get("ShowTimer", False)).lower()
     if clock not in {"0", "1", "true", "false"}:
         raise ValueError("Unrecognized timer visibility setting")
-    if clock in {"0", "false"}:
-        # Seconds sets the displayed countdown's starting value. Neither it nor
-        # its direction controls navigation or exported elapsed-time metrics.
-        if "Seconds" in config:
-            seconds(config["Seconds"])
-            unknown.discard("Seconds")
-        if config.get("CountDirection") in ("Incrementing", "Decrementing"):
+    direction = config.get("CountDirection")
+    if selector in ("I", "D"):
+        expected = {"I": "Incrementing", "D": "Decrementing"}[selector]
+        if direction != expected or "ShowTimer" not in config:
+            raise ValueError(
+                "Legacy timing selector needs matching direction and explicit visibility"
+            )
+    minimum = seconds(config.get("MinSeconds", 0))
+    maximum = seconds(config.get("MaxSeconds", 0))
+    start = seconds(config["Seconds"]) if "Seconds" in config else None
+    # The current Humanize clock shows elapsed time without auto-advance, or
+    # counts down from the auto-advance deadline. Only bind equivalent settings.
+    if (
+        clock in {"0", "false"}
+        or (direction == "Incrementing" and not maximum)
+        or (direction == "Decrementing" and maximum and start == maximum)
+    ):
+        unknown.discard("Seconds")
+        if direction in ("Incrementing", "Decrementing"):
             unknown.discard("CountDirection")
     if unknown:
         raise ValueError("Review source timing settings: " + ", ".join(sorted(unknown)))
@@ -123,8 +136,6 @@ def controls(raw, element):
         if not metric or metric in ids:
             raise ValueError("Unrecognized or duplicate timing metric")
         ids[metric] = str(choice_id)
-    minimum = seconds(config.get("MinSeconds", 0))
-    maximum = seconds(config.get("MaxSeconds", 0))
     if maximum and maximum < minimum:
         raise ValueError("Automatic advance precedes the minimum viewing time")
     tag = raw.get("DataExportTag")
