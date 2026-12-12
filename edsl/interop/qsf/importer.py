@@ -43,6 +43,7 @@ from .treatment import (
     exclude_when,
     field_predicate,
     field_template,
+    field_values_expression,
     initial_literals,
     known_field_writers,
     last_write_template,
@@ -1009,7 +1010,9 @@ class _Compiler:
             and not draw.raw.get("BranchLogic")
         ):
             try:
-                rows = treatment_rows(draw, writers, scenario_rows=True)
+                rows = treatment_rows(
+                    draw, writers, scenario_rows=True, allow_sparse=self.literal_writes
+                )
             except ValueError:
                 grouped = self.treatment_group_arms(draw, writers)
                 if grouped:
@@ -1045,7 +1048,7 @@ class _Compiler:
                 arm_field = make_name("qsf_arm_index", draw.id, set(self.writers))
                 for index, row in enumerate(combined):
                     row[arm_field] = str(index)
-            self.names.update(combined[0])
+            self.names.update(key for row in combined for key in row)
             self.scenario_list = ScenarioList([Scenario(row) for row in combined])
             self.scenario_list_method = "single_scenario"
             if rows:
@@ -1213,24 +1216,31 @@ class _Compiler:
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
-        for field in rows[0]:
+        keys = dict.fromkeys(field for row in rows for field in row)
+        for field in keys:
             name = make_name(f"qsf_{field}", node.id, self.names)
+            missing = any(field not in row for row in rows)
+            expression = "scenario[" + repr(field) + "]"
+            if missing:
+                expression += " | default('')"
+                self.positioned_fields[field] = name
             self.items.append(
                 QuestionCompute(
                     question_name=name,
-                    question_text="{{ scenario[" + repr(field) + "] }}",
+                    question_text="{{ " + expression + " }}",
                     result_type="text",
                 )
             )
-            domain = {row[field] for row in rows}
+            domain = {row.get(field, "") for row in rows}
             self.fields[field] = name, domain
-            self.guaranteed_field_domains[field] = domain
+            if not missing or self.writers[field] == sum(field in row for row in rows):
+                self.guaranteed_field_domains[field] = domain
         self.field_windows.append((start, len(self.items) - 1))
         audit = dict(
             kind="scenario_list",
             flow_id=node.id,
             method=self.scenario_list_method,
-            fields={key: self.fields[key][0] for key in rows[0]},
+            fields={key: self.fields[key][0] for key in keys},
         )
         self.assignments.append(audit)
         return audit
@@ -1325,7 +1335,12 @@ class _Compiler:
                 child.type == "embedded_data" for child in node.children
             ):
                 try:
-                    rows = treatment_rows(node, writers, scenario_rows=True)
+                    rows = treatment_rows(
+                        node,
+                        writers,
+                        scenario_rows=True,
+                        allow_sparse=self.literal_writes,
+                    )
                 except ValueError as exc:
                     self.report(node.id, "Randomizer", str(exc))
                     return False
@@ -1416,7 +1431,7 @@ class _Compiler:
         try:
             if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
-            rows = treatment_rows(node, writers)
+            rows = treatment_rows(node, writers, allow_sparse=self.literal_writes)
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False
@@ -1425,19 +1440,20 @@ class _Compiler:
             self.rules.append((draw, guard))
         start = len(self.items)
         names = {}
-        for key in rows[0]:
+        for key, values, fallback, domain, inherited in self.field_options(rows):
             name = make_name(key, f"qsf_field_{len(self.fields)+1}", self.names)
-            values = [row[key] for row in rows]
             self.items.append(
                 QuestionCompute(
                     question_name=name,
-                    question_text=field_template(draw, values, conditional=bool(guard)),
+                    question_text=field_template(
+                        draw, values, conditional=bool(guard), fallback=fallback
+                    ),
                     result_type="text",
                 )
             )
-            self.fields[key] = name, set(values)
-            if guard is None:
-                self.guaranteed_field_domains[key] = set(values)
+            self.fields[key] = name, domain
+            if guard is None and not inherited:
+                self.guaranteed_field_domains[key] = domain
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(names)
@@ -1489,6 +1505,18 @@ class _Compiler:
             eligibility=None if guard is None else f"not ({guard})",
         )
 
+    def field_options(self, rows):
+        for key in dict.fromkeys(key for row in rows for key in row):
+            values = [row.get(key) for row in rows]
+            inherited = None in values and self.writers[key] > sum(
+                key in row for row in rows
+            )
+            fallback = (
+                "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
+            )
+            domain = {value if value is not None else "" for value in values}
+            yield key, values, fallback, domain, inherited
+
     def balanced_fields(self, node, rows, guard):
         audit = self.allocate_at_entry(node, guard)
         self.bind_selected_fields(node, rows, guard, audit)
@@ -1504,25 +1532,27 @@ class _Compiler:
         fields = {}
         indices = [str(i) for i in range(len(rows))]
         start = len(self.items)
-        for key in rows[0]:
+        for key, values, fallback, domain, inherited in self.field_options(rows):
             name = make_name(f"qsf_{key}", node.id, self.names)
-            values = [row[key] for row in rows]
             value = (
-                json.dumps(values, ensure_ascii=False) + "[" + draw + ".answer | int]"
+                field_values_expression(values, fallback)
+                + "["
+                + draw
+                + ".answer | int]"
             )
             if guard:
                 # A skipped draw has no alternative. Keep the source field blank
                 # for later piping and comparisons without allocating a row.
-                value += f" if {draw} is defined and {draw}.answer in {indices} else ''"
+                value += f" if {draw} is defined and {draw}.answer in {indices} else {fallback}"
             text = "{{ " + value + " }}"
             self.items.append(
                 QuestionCompute(
                     question_name=name, question_text=text, result_type="text"
                 )
             )
-            self.fields[key] = name, set(values)
-            if guard is None:
-                self.guaranteed_field_domains[key] = set(values)
+            self.fields[key] = name, domain
+            if guard is None and not inherited:
+                self.guaranteed_field_domains[key] = domain
             fields[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
@@ -1955,14 +1985,14 @@ class _Compiler:
 
             def render_field(match):
                 field = match.group(1)
+                if field in self.positioned_fields:
+                    return "{{ " + self.positioned_fields[field] + ".answer }}"
                 if (
                     self.scenario_list is not None
                     and field in self.fields
                     and field in self.scenario_list[0]
                 ):
                     return "{{ scenario[" + repr(field) + "] }}"
-                if field in self.positioned_fields:
-                    return "{{ " + self.positioned_fields[field] + ".answer }}"
                 return match[0]
 
             text = re.sub(r"\$\{e://Field/([^{}]+)\}", render_field, q.raw_text)

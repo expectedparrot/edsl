@@ -863,3 +863,75 @@ def test_scripts_only_guard_fields_when_their_code_can_run(script, placement, at
         assert any(
             d.feature == "QuestionJS" for d in report.archived_questions.diagnostics
         )
+
+
+@pytest.mark.parametrize("even", [False, True])
+@pytest.mark.parametrize("at_entry", [False, True])
+def test_one_arm_writes_only_its_own_fields(tmp_path, even, at_entry):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("intro",), ("follow",)))
+    data["SurveyElements"][1]["Payload"][
+        "QuestionText"
+    ] = "Values: ${e://Field/a} / ${e://Field/b}"
+    root = data["SurveyElements"][-1]["Payload"]
+    inputs = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_in",
+        "EmbeddedData": [{"Type": "Recipient", "Field": "b"}],
+    }
+    alternatives = [{"a": "01", "both": "left"}, {"b": "02", "both": "right"}]
+    arms = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": f"FL_write{i}",
+            "EmbeddedData": [
+                {"Type": "Custom", "Field": k, "Value": v} for k, v in row.items()
+            ],
+        }
+        for i, row in enumerate(alternatives)
+    ]
+    draw = randomizer(arms, SubSet=1, EvenPresentation=even)
+    intro, follow = root["Flow"]
+    root["Flow"] = (
+        [inputs, draw, intro, follow] if at_entry else [inputs, intro, draw, follow]
+    )
+    report = import_qsf(data, allocation_scope="sparse_test")
+    path = str(tmp_path / "survey.ep")
+    report.survey.save(path)
+    survey = Survey.load(path)
+    (plan,) = [p for p in report.assignments if p.get("fields")]
+    if at_entry:
+        row_path = str(tmp_path / "treatment.ep")
+        report.scenario_list.save(row_path, sync_coop=False)
+        rows = ScenarioList.load(row_path)
+        assert [dict(row) for row in rows] == alternatives
+        assert report.scenario_list_method == ("balanced" if even else "randomize")
+        results = (
+            survey.by(rows)
+            .by(Model("test", canned_response="ok"))
+            .run(
+                cache=False,
+                disable_remote_inference=True,
+                disable_remote_cache=True,
+                stop_on_exceptions=True,
+                progress_bar=False,
+            )
+        )
+        assert {
+            (r.answer[plan["fields"]["a"]], r.answer[plan["fields"]["b"]])
+            for r in results
+        } == {("01", ""), ("", "02")}
+    else:
+        assert report.scenario_list is None
+    for i, row in enumerate(alternatives):
+        incoming = {"b": "contact"}
+        context = {"scenario": incoming | row if at_entry else incoming}
+        if not at_entry:
+            draw_name = plan.get("question") or plan["draw"]
+            context[draw_name] = {"answer": str(i) if even else (i + 0.5) / 2}
+        actual = {
+            field: survey[name].answer_question_directly(context)["answer"]
+            for field, name in plan["fields"].items()
+        }
+        assert actual == {"a": "", **incoming, **row}

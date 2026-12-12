@@ -132,7 +132,7 @@ def literal_field_row(child, scenario_rows):
     return row
 
 
-def treatment_rows(node, writers, *, scenario_rows=False):
+def treatment_rows(node, writers, *, scenario_rows=False, allow_sparse=False):
     if node.randomizer.present != 1 or len(node.children) < 2:
         raise ValueError("selection count is not one of two or more alternatives")
     if not scenario_rows and node.randomizer.evenly is not False:
@@ -140,10 +140,31 @@ def treatment_rows(node, writers, *, scenario_rows=False):
     rows = []
     for child in node.children:
         row = literal_field_row(child, scenario_rows)
-        if not row or (rows and row.keys() != rows[0].keys()):
+        if not row or (not allow_sparse and rows and row.keys() != rows[0].keys()):
             raise ValueError("arms write different sets of fields")
         rows.append(row)
-    if any(writers[field] != len(rows) for field in rows[0]):
+    if any(row.keys() != rows[0].keys() for row in rows) and any(
+        child.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        or any(
+            field.get("FlowOnly") not in (None, False)
+            or field.keys()
+            - {
+                "Field",
+                "Type",
+                "Value",
+                "VariableType",
+                "DataVisibility",
+                "AnalyzeText",
+                "Description",
+                "FlowOnly",
+            }
+            for field in child.raw["EmbeddedData"]
+        )
+        for child in node.children
+    ):
+        raise ValueError("custom sparse field writes require review")
+    counts = Counter(field for row in rows for field in row)
+    if any(writers[field] != count for field, count in counts.items()):
         raise ValueError("field is also written elsewhere")
     return rows
 
@@ -218,13 +239,27 @@ def last_write_template(order, values):
     )
 
 
-def field_template(draw_name, values, *, conditional=False):
+def field_values_expression(values, fallback):
+    """Keep a missing write separate from an authored value during allocation."""
+    return (
+        "["
+        + ", ".join(
+            json.dumps(value, ensure_ascii=False) if value is not None else fallback
+            for value in values
+        )
+        + "]"
+    )
+
+
+def field_template(draw_name, values, *, conditional=False, fallback="''"):
     # Use a single persisted draw to choose an entire tuple, including repeated values.
-    literals = json.dumps(values, ensure_ascii=False)
+    literals = field_values_expression(values, fallback)
     answer = draw_name + ".answer"
     expression = f"{literals}[(({answer} * {len(values)}) | int)]"
     if conditional:
-        expression += f" if {draw_name} is defined and {answer} is number else ''"
+        expression += (
+            f" if {draw_name} is defined and {answer} is number else {fallback}"
+        )
     return "{{ " + expression + " }}"
 
 
