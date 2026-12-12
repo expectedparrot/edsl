@@ -185,7 +185,7 @@ def test_untranslated_randomization_cannot_pass_strict_import(
             {
                 "Type": "BlockRandomizer",
                 "FlowID": "FL_random",
-                "SubSet": 1,
+                "SubSet": 2,
                 "EvenPresentation": True,
                 "Flow": flow["Flow"],
             }
@@ -294,3 +294,20 @@ def test_custom_captcha_requires_manual_translation():
     assert report.questions[1]["edsl_names"] == []
     with pytest.raises(ValueError, match="CAPTCHA"):
         report.as_survey()
+
+
+def test_single_child_draw_passes_strict_import(source, tmp_path):
+    qsf = json.loads(source.read_text())
+    flow = qsf["SurveyElements"][-1]["Payload"]
+    flow["Flow"] = [
+        {
+            "Type": "BlockRandomizer",
+            "FlowID": "FL_random",
+            "SubSet": 1,
+            "EvenPresentation": True,
+            "Flow": flow["Flow"],
+        }
+    ]
+    source.write_text(json.dumps(qsf))
+    result, envelope = invoke(source, tmp_path / "draw.ep", "--strict")
+    assert result.exit_code == 0 and not envelope["data"]["requires_review"]
