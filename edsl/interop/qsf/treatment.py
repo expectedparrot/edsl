@@ -35,6 +35,20 @@ def writer_counts(flow):
     return counts
 
 
+def supported_field_metadata(field):
+    """Recognize ordinary exported fields, including an explicit disabled FlowOnly flag."""
+    return field.get("FlowOnly") in (None, False) and not field.keys() - {
+        "Field",
+        "Type",
+        "Value",
+        "VariableType",
+        "DataVisibility",
+        "AnalyzeText",
+        "Description",
+        "FlowOnly",
+    }
+
+
 def recipient_inputs(node):
     """External inputs declared here, before a later unconditional overwrite."""
     if (
@@ -55,16 +69,7 @@ def recipient_inputs(node):
             and field.get("VariableType") in (None, "String", "Nominal")
             and not field.get("DataVisibility")
             and field.get("AnalyzeText") in (None, False)
-            and not field.keys()
-            - {
-                "Field",
-                "Type",
-                "Value",
-                "VariableType",
-                "DataVisibility",
-                "AnalyzeText",
-                "Description",
-            }
+            and supported_field_metadata(field)
         ):
             yield field["Field"]
 
@@ -146,18 +151,7 @@ def treatment_rows(node, writers, *, scenario_rows=False, allow_sparse=False):
     if any(row.keys() != rows[0].keys() for row in rows) and any(
         child.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
         or any(
-            field.get("FlowOnly") not in (None, False)
-            or field.keys()
-            - {
-                "Field",
-                "Type",
-                "Value",
-                "VariableType",
-                "DataVisibility",
-                "AnalyzeText",
-                "Description",
-                "FlowOnly",
-            }
+            not supported_field_metadata(field)
             for field in child.raw["EmbeddedData"]
         )
         for child in node.children

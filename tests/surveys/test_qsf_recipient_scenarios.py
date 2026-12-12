@@ -34,8 +34,10 @@ def source():
     return data, field, test
 
 
-def test_recipient_scenario_controls_reopened_survey_and_local_interviews():
-    data, _, _ = source()
+@pytest.mark.parametrize("metadata", [{}, {"FlowOnly": False}])
+def test_recipient_scenario_controls_reopened_survey_and_local_interviews(metadata):
+    data, field, _ = source()
+    field.update(metadata)
     report = import_qsf(data)
     assert not report.diagnostics
     (binding,) = [
@@ -67,7 +69,7 @@ def test_recipient_scenario_controls_reopened_survey_and_local_interviews():
 
 
 @pytest.mark.parametrize(
-    "case", ["numeric", "script", "rewrite", "hidden", "piped", "system"]
+    "case", ["numeric", "script", "rewrite", "hidden", "piped", "flow_only", "system"]
 )
 def test_unknown_or_mutable_recipient_inputs_keep_unresolved_branch(case):
     data, field, test = source()
@@ -87,6 +89,8 @@ def test_unknown_or_mutable_recipient_inputs_keep_unresolved_branch(case):
                 "EmbeddedData": [{"Type": "Custom", "Field": "site", "Value": "other"}],
             },
         )
+    elif case == "flow_only":
+        field["FlowOnly"] = True
     elif case == "hidden":
         field["DataVisibility"] = "Private"
     elif case == "piped":

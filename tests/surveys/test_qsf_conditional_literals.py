@@ -33,8 +33,11 @@ def conditional_source():
     return data, flow
 
 
-def test_later_writes_keep_or_replace_the_previous_value(tmp_path):
+@pytest.mark.parametrize("metadata", [{}, {"FlowOnly": False}])
+def test_later_writes_keep_or_replace_the_previous_value(tmp_path, metadata):
     data, flow = conditional_source()
+    for node in flow[1:3]:
+        node["Flow"][0]["EmbeddedData"][0].update(metadata)
     original = deepcopy(flow)
     report = import_qsf(data)
     assert flow == original and report.scenario_list is None
@@ -60,11 +63,13 @@ def test_later_writes_keep_or_replace_the_previous_value(tmp_path):
         assert (a.get("end") == "ok") == second
 
 
-@pytest.mark.parametrize("case", ["unresolved", "external", "script"])
+@pytest.mark.parametrize("case", ["unresolved", "external", "script", "flow_only"])
 def test_unknown_writes_do_not_supply_later_branch_inputs(case):
     data, flow = conditional_source()
     if case == "unresolved":
         flow[2]["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    elif case == "flow_only":
+        flow[2]["Flow"][0]["EmbeddedData"][0]["FlowOnly"] = True
     elif case == "external":
         flow.insert(
             0,

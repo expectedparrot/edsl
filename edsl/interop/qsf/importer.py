@@ -54,6 +54,7 @@ from .treatment import (
     treatment_rows,
     writer_counts,
     recipient_inputs,
+    supported_field_metadata,
 )
 from ...surveys.survey import Survey
 
@@ -1564,19 +1565,7 @@ class _Compiler:
     def supports_positioned_literal(node):
         if node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}:
             return False
-        return all(
-            not field.keys()
-            - {
-                "Field",
-                "Type",
-                "Value",
-                "VariableType",
-                "DataVisibility",
-                "AnalyzeText",
-                "Description",
-            }
-            for field in node.raw["EmbeddedData"]
-        )
+        return all(supported_field_metadata(field) for field in node.raw["EmbeddedData"])
 
     def bind_positioned_literals(self, node, values, marker=None, branch_id=None):
         start = len(self.items)
