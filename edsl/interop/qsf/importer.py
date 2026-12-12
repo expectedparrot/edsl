@@ -2565,7 +2565,9 @@ class _Compiler:
         current_page = 1
         page_answers = set()
         page_text_answers = {}
-        for page_number, element in source_page_elements(block, self.raw):
+        size = str(self.source.options.raw.get("QuestionsPerPage", ""))
+        per_page = int(size) if size.isascii() and size.isdigit() else 0
+        for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
                 if page_start < len(self.items):

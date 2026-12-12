@@ -150,10 +150,15 @@ def source_pages(block, raw_questions):
         previous, previous_number = page, number
 
 
-def source_page_elements(block, raw_questions):
+def source_page_elements(block, raw_questions, questions_per_page=0):
+    """Split at source question boundaries before one question expands to native fields."""
+    extra_pages = 0
     for number, page, _ in source_pages(block, raw_questions):
-        for element in page:
-            yield number, element
+        for index, element in enumerate(page):
+            part = index // questions_per_page if questions_per_page else 0
+            yield number + extra_pages + part, element
+        if page and questions_per_page:
+            extra_pages += (len(page) - 1) // questions_per_page
 
 
 def predicate(rule, question, items, *, allow_missing=False):

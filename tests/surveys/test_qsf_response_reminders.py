@@ -29,3 +29,15 @@ def test_reminders_share_source_page_and_preserve_existing_settings(tmp_path):
     schema["questions"]["feedback"]["optional"] = False
     with pytest.raises(HumanizeSchemaValidationError):
         validate_humanize_schema(restored, schema)
+
+
+def test_automatic_page_size_applies_before_native_expansion():
+    data = instrument()
+    follow, choice, blocks, _ = data["SurveyElements"]
+    del blocks["Payload"][0]["BlockElements"][0]["SkipLogic"]
+    del blocks["Payload"][0]["BlockElements"][1]
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"QuestionsPerPage": "1"}})
+    choice["Payload"]["Validation"] = {"Settings": {"ForceResponse": "RequestResponse"}}
+    report = import_qsf(data)
+    assert sorted(report.survey.question_groups.values()) == [(0, 0), (1, 1)]
+    assert report.humanize_schema["survey"]["presentation"] == "group"

@@ -143,10 +143,8 @@ def _column(q, raw, column_id, column, notes, row_ids):
         settings.get("ForceResponse") == "RequestResponse"
         or settings.get("ForceResponseType") == "RequestResponse"
     )
-    if request:
-        notes.append(
-            "Review the original request-response reminder before fielding this matrix"
-        )
+    if request and len(raw.get("AdditionalQuestions") or {}) > 1:
+        notes.append("Review response reminders for the individual side-by-side columns")
     definition = dict(
         key=column_id,
         label=display(header),
