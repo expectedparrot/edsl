@@ -1105,6 +1105,23 @@ def test_grouped_prompt_covers_all_remaining_branch_values():
     assert page["question_names"] == ["right"]
 
 
+@pytest.mark.parametrize("service_first", [True, False])
+def test_only_a_draw_after_an_opaque_action_establishes_its_page_values(service_first):
+    data = assigned_page(["left", "right"])
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    flow.insert(
+        0 if service_first else 1, {"Type": "WebService", "FlowID": "FL_service"}
+    )
+    report = import_qsf(data, allocation_scope="web_service")
+    (timer,) = report.page_timers
+    if service_first:
+        assert timer["timer"]["source"]["qid"] == "QID3"
+    else:
+        assert "no always-visible" in timer["reason"]
+
+
 def test_conditional_assignment_can_leave_the_timed_page_empty():
     data = assigned_page()
     elements = data["SurveyElements"]
