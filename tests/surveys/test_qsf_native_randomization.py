@@ -521,7 +521,17 @@ def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
         assert restored[name].question_type == "survey_message"
 
 
-@pytest.mark.parametrize("failure", [None, "missing block", "incompatible sampling"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "missing block",
+        "incompatible sampling",
+        "omitted matrix",
+        "omitted message",
+        "script",
+    ],
+)
 def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failure):
     from tests.surveys.test_qsf_page_timers import source
 
@@ -531,6 +541,24 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     data["SurveyElements"][0]["Payload"]["Validation"] = {
         "Settings": {"ForceResponse": "ON", "ForceResponseType": "ON"}
     }
+    matrix = data["SurveyElements"][0]["Payload"]
+    matrix.update(
+        QuestionType="Matrix",
+        Selector="Likert",
+        SubSelector="SingleAnswer",
+        Choices={"1": {"Display": "First"}, "2": {"Display": "Second"}},
+        Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+    )
+    if failure == "omitted matrix":
+        matrix["Answers"] = {}
+    elif failure == "omitted message":
+        data["SurveyElements"][1]["Payload"].update(
+            QuestionType="DB", Selector="TB", QuestionText=""
+        )
+    elif failure == "script":
+        matrix["QuestionJS"] = (
+            "Qualtrics.SurveyEngine.addOnload(function(){this.hideNextButton();});"
+        )
     _, _, timer_source = source()
     blocks[1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
     if failure == "missing block":
@@ -543,6 +571,11 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     )
     report = import_qsf(data)
     assert any(d.feature == "Validation" for d in report.diagnostics)
+    if failure != "omitted matrix":
+        assert any(
+            d.feature == "Matrix" and d.category == "question_content"
+            for d in report.diagnostics
+        )
     if failure:
         assert report.humanize_schema is None
         assert "unresolved block order" in report.page_timers[0]["reason"]
