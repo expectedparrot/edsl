@@ -41,7 +41,7 @@ from .treatment import (
     write_order_template,
     treatment_rows,
     writer_counts,
-    writers_after_entry_inputs,
+    recipient_inputs,
 )
 from ...surveys.survey import Survey
 
@@ -836,11 +836,9 @@ class _Compiler:
         return rows, arms
 
     def visit_root(self, root):
-        writers = (
-            self.writers
-            if self.scripted
-            else writers_after_entry_inputs(root, self.writers)
-        )
+        # A direct root write replaces incoming values. Guarded arms can leave
+        # those values intact, so nested draws still use the full writer count.
+        writers = self.writers.copy()
         prefix = []
         constants = {}
         for child in root.children:
@@ -848,6 +846,8 @@ class _Compiler:
             # An authored script can update embedded data between questions.
             if values is None or (values and self.scripted):
                 break
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
             prefix.append((child, values))
             constants.update(values)
 
@@ -940,6 +940,8 @@ class _Compiler:
             children = children[1:]
         for child in children:
             self.visit(child, root_writers=writers)
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)

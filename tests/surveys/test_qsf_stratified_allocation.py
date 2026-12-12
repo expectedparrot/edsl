@@ -686,11 +686,11 @@ def test_entry_recipient_is_overwritten_only_at_the_authored_draw(at_entry, tmp_
     if not at_entry:
         intro, eligible, end = root
         root[:] = [intro, eligible["Flow"][0], end]
-    root.insert(0, entry_recipient())
+    root.insert(0 if at_entry else 1, entry_recipient())
     report = import_qsf(data, allocation_scope="study")
     (plan,) = report.assignments
     assert any(
-        d.source_id == "FL_input" and "external inputs" in d.message
+        d.source_id == "FL_input" and d.feature == "EmbeddedData"
         for d in report.diagnostics
     )
     survey_path = str(tmp_path / "survey.ep")
