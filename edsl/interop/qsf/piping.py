@@ -66,6 +66,11 @@ def distinct_labels(left, right):
 def pipe_choices(choices, answers, *, used_as_keys):
     if not any(isinstance(c.text, str) and "${q://" in c.text for c in choices):
         return choices
+    # An option can combine pictures with piped prices. Its text representation
+    # carries only the URLs. Keep the reference for review until the option can
+    # display the original media alongside the entered amount.
+    if any(re.search(r"<(?:img|iframe|audio|video|object|embed)\b", str(c.text), re.I) for c in choices):
+        return choices
     bound = [replace(choice, text=pipe_text(choice.text, answers)) for choice in choices]
     if used_as_keys:
         # EDSL records these answers by displayed label. A skipped or repeated

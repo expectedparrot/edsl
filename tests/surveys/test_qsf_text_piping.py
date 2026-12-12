@@ -160,7 +160,7 @@ def test_piped_labels_render_from_saved_survey(kind, tmp_path):
         assert [s.rstrip() for s in labels] == [f"Before {value}".rstrip(), f"After {value}".rstrip()]
 
 
-@pytest.mark.parametrize("variant", ["blank", "overlap", "skip"])
+@pytest.mark.parametrize("variant", ["blank", "overlap", "skip", "media"])
 def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
     data, block, follow = source()
     follow.update(QuestionType="MC", Selector="SAVR", QuestionText="Choose",
@@ -168,6 +168,9 @@ def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
                   ChoiceOrder=["1", "2"])
     if variant == "blank":
         follow["Choices"]["1"]["Display"] = PIPE
+    if variant == "media":
+        follow["Choices"]["1"]["Display"] += '<img src="image.png" alt="Item">'
+        follow["Choices"]["2"]["Display"] = "Neither"
     if variant == "skip":
         follow["Choices"]["2"]["Display"] = "Neither"
         skip = instrument()["SurveyElements"][2]["Payload"][0]["BlockElements"][0]["SkipLogic"][0]
