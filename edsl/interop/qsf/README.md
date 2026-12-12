@@ -173,6 +173,14 @@ keeps its own ledger. A full shuffle behind a translated branch preserves its
 page order for respondents who enter. Eligible alternatives made from branch
 predicates and balanced selections of several children still require review.
 
+A later Qualtrics branch can ask whether the respondent saw a question in a
+treatment block. For an unconditional one-of-N block draw, the importer uses
+the original assignment to evaluate `Displayed` and `NotDisplayed` on a
+uniquely placed, unconditionally visible item. This also works for messages and
+unanswered questions. A prior skip within the block, question sampling, or a
+script can make actual exposure depend on more than the assignment. Those
+cases retain a review finding.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside
