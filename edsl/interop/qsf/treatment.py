@@ -93,15 +93,15 @@ def field_predicate(test, fields):
         test.get("RightOperand"),
         test.get("Operator"),
     )
-    if (
-        not isinstance(field, str)
-        or field not in fields
-        or op not in ("EqualTo", "NotEqualTo")
-        or not isinstance(value, str)
-    ):
+    if not isinstance(field, str) or field not in fields:
         return None
-    # Matching a declared arm label avoids assuming unspecified Qualtrics coercion rules.
     name, domain = fields[field]
+    if op in ("Empty", "NotEmpty") and value in (None, ""):
+        operation = "==" if op == "Empty" else "!="
+        return "{{ " + name + ".answer }} " + operation + " ''"
+    if op not in ("EqualTo", "NotEqualTo") or not isinstance(value, str):
+        return None
+    # Match a declared arm label without assuming unspecified Qualtrics coercion.
     if value not in domain or any(
         x.casefold() == value.casefold() and x != value for x in domain
     ):

@@ -233,3 +233,10 @@ Humanize schema. A timer here measures the original block page if the block is
 fielded separately. The CLI includes the block surveys, settings and source
 page crosswalks under `archived_questions.timed_blocks` in the JSON report.
 Timers in Trash or without a surviving page retain a review diagnostic.
+
+
+A balanced draw of literal embedded-data rows inside a translated branch runs
+when an eligible respondent reaches it. Only those respondents count toward the
+draw. The selected tuple stays together, including numeric-looking text. When
+the branch is skipped, the fields have blank values for subsequent piping,
+equality and emptiness tests. Each field must have a single source of values.
