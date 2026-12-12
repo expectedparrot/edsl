@@ -338,6 +338,7 @@ class _Compiler:
         self.fields = {}
         self.guaranteed_field_domains = {}
         self.writers = writer_counts(parsed.flow)
+        self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
@@ -758,7 +759,11 @@ class _Compiler:
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
-            return field_predicate(test, self.fields)
+            return field_predicate(
+                test,
+                self.fields,
+                self.guaranteed_field_domains if self.literal_writes else {},
+            )
         if test.get("LogicType") != "Question":
             return None
         qid = test.get("QuestionID")
@@ -1018,11 +1023,10 @@ class _Compiler:
                     alternatives=self.selected_blocks(draw, arms, name, None, rows),
                 )
             children = children[1:]
-        literal_writes = not self.scripted and known_field_writers(root)
-        if literal_writes:
+        if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
         for child in children:
-            values = initial_literals(child, writers) if literal_writes else None
+            values = initial_literals(child, writers) if self.literal_writes else None
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
             else:

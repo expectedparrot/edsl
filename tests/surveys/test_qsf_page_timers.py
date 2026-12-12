@@ -1027,6 +1027,82 @@ def test_conditional_assignment_can_leave_the_timed_page_empty():
     assert "no always-visible" in result.page_timers[0]["reason"]
 
 
+@pytest.mark.parametrize(
+    "values,first,second,expected",
+    [
+        (
+            ["AIHI", "HMHI", "AILO", "HMLO"],
+            ("Contains", "HI"),
+            ("DoesNotContain", "HI"),
+            ["left", "left", "right", "right"],
+        ),
+        (
+            ["-2", "2", "10", "10.25"],
+            ("LessThan", "10"),
+            ("GreaterThanOrEqual", "10"),
+            ["left", "left", "right", "right"],
+        ),
+        (
+            ["-2", "2", "10", "10.25"],
+            ("LessThanOrEqual", "10"),
+            ("GreaterThan", "10"),
+            ["left", "left", "left", "right"],
+        ),
+    ],
+)
+def test_embedded_comparisons_route_each_attached_row_on_the_timed_page(
+    values, first, second, expected
+):
+    data = assigned_page(values)
+    for element, (op, value) in zip(data["SurveyElements"][:2], [first, second]):
+        element["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator=op, RightOperand=value
+        )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    for row, name in zip(report.scenario_list, expected, strict=True):
+        page = survey.next_group(
+            survey.next_group()["group_name"], {"qsf_arm": row["arm"]}
+        )
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == [name]
+
+
+@pytest.mark.parametrize(
+    "values,op,bound,extra",
+    [
+        (["01", "10"], "GreaterThan", "2", {}),
+        (["2", "10"], ["LessThan"], "5", {}),
+        (["2", "10"], "LessThanOrEqual", "02", {}),
+        (["2", "unknown"], "LessThan", "10", {}),
+        (["AIHI", "AILO"], "Contains", "${e://Field/suffix}", {}),
+        (["AIHI", "AILO"], "Contains", "hi", {"IgnoreCase": True}),
+    ],
+)
+def test_unresolved_embedded_comparison_keeps_page_under_review(
+    values, op, bound, extra
+):
+    data = assigned_page(values)
+    for element in data["SurveyElements"][:2]:
+        element["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator=op, RightOperand=bound, **extra
+        )
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert "Untranslated question display predicate" in report.page_timers[0]["reason"]
+
+
+def test_substring_conditions_that_leave_a_treatment_without_a_prompt():
+    data = assigned_page(["AIHI", "HMHI", "OTHER"])
+    for e, value in zip(data["SurveyElements"][:2], ["AI", "HM"]):
+        e["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator="Contains", RightOperand=value
+        )
+    report = import_qsf(data)
+    assert "no always-visible" in report.page_timers[0]["reason"]
+
+
 def test_opposite_embedded_field_tests_share_a_timer_without_exhausting_the_domain():
     data = assigned_page(values=("left", "right", "other"))
     second = data["SurveyElements"][1]["Payload"]["DisplayLogic"]["0"]["0"]

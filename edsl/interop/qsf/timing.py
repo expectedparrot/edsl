@@ -9,6 +9,7 @@ from ...coop.coop_humanize_schema import (
     validate_humanize_schema,
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
+from .treatment import matching_field_values
 from .questions import source_number
 from .randomization import uses_source_order
 from .skips import skip_statements, source_page_elements
@@ -298,6 +299,10 @@ def covers_page_conditions(guards, field_domains):
             field, value = test["LeftOperand"], test.get("RightOperand")
             if op == "EqualTo":
                 covered[field].add(value)
+            else:
+                matches = matching_field_values(test, field_domains.get(field))
+                if matches:
+                    covered[field].update(matches)
             operand = (kind, field, value)
         elif kind == "Question":
             operand = (kind, test["QuestionID"], test["ChoiceLocator"])
