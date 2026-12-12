@@ -11,8 +11,11 @@ from .dsl import (
     constant,
     current,
     field,
+    expr,
     filter_items,
+    let,
     local,
+    map_items,
     map_sequence,
     put,
     record,
@@ -85,21 +88,39 @@ def balanced_allocator(alternatives, *, seed=None, sample_size=1):
         ).first()
         increment = put("counts", selected, counts.get(selected) + 1)
     else:
-        # A stable count sort preserves the seeded ordering within each tie.
-        shuffled = seeded_order(
-            constant("alternatives"), seed=constant("seed"), scope="ties", key=rid
-        )
-        ranked = reduce(
-            "sort_records",
-            map_sequence(
-                shuffled,
-                item="arm",
-                value_expr=record(arm=local("arm"), count=counts.get(local("arm"))),
+        # Visit each counter once. Reading the entire counts map separately for
+        # every arm makes large draws exceed the Machine's work budget.
+        rows = map_items(
+            counts,
+            key="arm",
+            value="n",
+            key_expr=local("arm"),
+            value_expr=record(arm=local("arm"), count=local("n")),
+        ).values()
+        ranked = reduce("sort_records", local("rows"), fields=["count"])
+        cutoff = ranked.at(sample_size - 1).get("count")
+
+        def arms_matching(condition):
+            return map_sequence(
+                filter_items(local("rows"), item="row", predicate=condition),
+                item="row",
+                value_expr=local("row").get("arm"),
+            )
+
+        n = local("row").get("count")
+        lower = arms_matching(n < local("cutoff"))
+        tied = arms_matching(n == local("cutoff"))
+        # Keep the same seeded tie priority as sorting the full shuffled pool.
+        ties = seeded_order(tied, seed=constant("seed"), scope="ties", key=rid)
+        remaining = expr("subtract", sample_size, local("lower").length())
+        subset = let(
+            "rows",
+            rows,
+            let(
+                "cutoff",
+                cutoff,
+                let("lower", lower, local("lower") + take(ties, remaining)),
             ),
-            fields=["count"],
-        )
-        subset = map_sequence(
-            take(ranked, sample_size), item="row", value_expr=local("row").get("arm")
         )
         selected = seeded_order(
             subset, seed=constant("seed"), scope="presentation", key=rid

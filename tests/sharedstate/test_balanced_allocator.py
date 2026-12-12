@@ -135,3 +135,38 @@ def test_balanced_subset_restarts_and_counts_each_item_once_per_respondent(tmp_p
 def test_balanced_subset_rejects_invalid_size(size):
     with pytest.raises(ValueError, match="sample_size"):
         balanced_allocator(["A", "B", "C", "D"], sample_size=size)
+
+
+def test_subset_preserves_seeded_ties_and_presentation_order():
+    runtime = Runtime()
+    machine = balanced_allocator(list("01234"), seed="fixed", sample_size=2)
+    state = runtime.initial_state(machine)
+    for i, expected in enumerate(
+        [["0", "2"], ["1", "3"], ["4", "1"], ["4", "3"], ["2", "0"]]
+    ):
+        rid = str(i)
+        state = runtime.execute(
+            machine, state, "allocate", {"respondent_id": rid}
+        ).state
+        assert state["assignments"][rid] == expected
+
+
+def test_large_block_sample_reserves_and_validates_with_standard_limits():
+    from edsl.sharedstate.dsl_runtime import DSLValidationError
+
+    runtime = Runtime()
+    machine = balanced_allocator(
+        [str(i) for i in range(359)], seed="large", sample_size=150
+    )
+    state = runtime.initial_state(machine)
+    for i in range(6):
+        request = {"respondent_id": str(i)}
+        state = runtime.execute(machine, state, "allocate", request).state
+        chosen = runtime.render_view(machine, state, current=request)["alternative"]
+        assert len(chosen) == len(set(chosen)) == 150
+        assert runtime.execute(machine, state, "allocate", request).state == state
+    assert max(state["counts"].values()) - min(state["counts"].values()) == 1
+    assert sum(state["counts"].values()) == 900
+    state["assignments"]["0"][0] = "unrecognized"
+    with pytest.raises(DSLValidationError, match="must be one of"):
+        runtime.execute(machine, state, "allocate", {"respondent_id": "0"})
