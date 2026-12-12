@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
 
@@ -406,6 +406,7 @@ class GroupPage(TimingModel):
 
 class TimerSource(TimingModel):
     qid: TimingName
+    placement: TimingName | None = None
     export_tag: TimingName
     choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
 
@@ -440,6 +441,34 @@ class PageTimer(TimingModel):
         return self
 
 
+def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
+    """Validate placements and find the timer keys that need a QID-qualified export."""
+    by_source = defaultdict(list)
+    for timer in timers:
+        if timer.source:
+            by_source[(timer.source.export_tag, timer.source.qid)].append(timer)
+    tag_counts = Counter(tag for tag, _ in by_source)
+    qualified_qids = set()
+    qualified = set()
+    for (tag, qid), placements in by_source.items():
+        if len(placements) > 1:
+            ids = {t.source.placement for t in placements}
+            if None in ids or len(ids) != len(placements):
+                raise ValueError("Repeated source QIDs require unique placement IDs.")
+            first = placements[0]
+            if any(
+                set(t.metrics) != set(first.metrics) or t.source.choice_ids != first.source.choice_ids
+                for t in placements[1:]
+            ):
+                raise ValueError("Repeated placements must use the same source metrics and choice IDs.")
+        if tag_counts[tag] > 1:
+            if qid in qualified_qids:
+                raise ValueError("QIDs used for distinct repeated export tags must be unique.")
+            qualified_qids.add(qid)
+            qualified.update(t.key for t in placements)
+    return qualified
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
@@ -464,16 +493,9 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     def distinct_timers(cls, timers: list[PageTimer]) -> list[PageTimer]:
         keys = [timer.key for timer in timers]
         pages = [tuple(timer.page.model_dump().items()) for timer in timers]
-        sources = [timer.source for timer in timers if timer.source]
-        tags = Counter(source.export_tag for source in sources)
-        # Coopr exports a repeated tag by Qualtrics ImportId (QID + metric).
-        qualified_qids = [s.qid for s in sources if tags[s.export_tag] > 1]
-        if any(
-            len(values) != len(set(values)) for values in (keys, pages, qualified_qids)
-        ):
-            raise ValueError(
-                "Page timer keys, page bindings and QIDs used for repeated export tags must be unique."
-            )
+        if len(keys) != len(set(keys)) or len(pages) != len(set(pages)):
+            raise ValueError("Page timer keys and page bindings must be unique.")
+        timers_with_repeated_tags(timers)
         return timers
 
 
