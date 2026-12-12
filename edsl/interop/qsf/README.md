@@ -49,6 +49,9 @@ each child once. Its order still varies by respondent. Static groups and nested
 full-shuffle randomizers are supported. Each block travels as a unit.
 [Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
+An Advanced block that fixes every item in the original order with empty pools and
+no pagination keeps its original single page, including its timer.
+
 Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and
