@@ -73,6 +73,15 @@ _EMPTY_HOOKS = re.compile(
 )
 
 
+# This handler changes navigation timing but cannot write an embedded field.
+_NEXT_BUTTON_DELAY = re.compile(
+    r"\s*Qualtrics\.SurveyEngine\.addOnload\s*\(\s*function\s*\(\s*\)\s*\{"
+    r"\s*this\.hideNextButton\(\)\s*;\s*this\.showNextButton\.delay\(\s*[0-9]+\s*\)\s*;"
+    r"\s*\}\s*\)\s*;\s*",
+    re.ASCII,
+)
+
+
 def _compiler_payload(raw):
     # Keep the parsed source intact. Conversion checks the effective settings.
     for key in ("Randomization", "AnswerRandomization"):
@@ -377,12 +386,18 @@ class _Compiler:
                     self.question_placements[
                         element.question_id
                     ] += self.block_placements.get(block.id, 0)
-        self.scripted = any(
-            raw_questions.get(element.question_id, {}).get("QuestionJS")
+        scripts = [
+            script
             for block in parsed.blocks
             if block.id in self.block_placements
             for element in block.elements
             if element.kind == "question"
+            and (script := raw_questions.get(element.question_id, {}).get("QuestionJS"))
+        ]
+        self.scripted = bool(scripts)
+        self.known_entry_fields = known_field_writers(parsed.flow) and all(
+            isinstance(script, str) and _NEXT_BUTTON_DELAY.fullmatch(script)
+            for script in scripts
         )
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
@@ -1311,6 +1326,8 @@ class _Compiler:
             else ({}, {})
         )
         for index, child in enumerate(children):
+            if self.known_entry_fields and self.visit_default_treatment(child, writers):
+                continue
             if index in subsets:
                 self.bind_subset_writes(child, subsets[index])
                 continue
@@ -1323,6 +1340,70 @@ class _Compiler:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def visit_default_treatment(self, branch, writers):
+        """Draw a tuple only when its incoming condition field is empty."""
+        if (
+            branch.type != "branch"
+            or len(branch.children) != 1
+            or branch.raw.keys()
+            - {"Type", "FlowID", "Flow", "Description", "BranchLogic"}
+        ):
+            return False
+        draw = branch.children[0]
+        if (
+            draw.type != "randomizer"
+            or draw.randomizer.evenly is None
+            or (draw.randomizer.evenly and not self.allocation_scope)
+            or not self.plain_draw(draw)
+        ):
+            return False
+
+        def empty_input(test):
+            key = test.get("LeftOperand")
+            if (
+                test.get("Type") == "Expression"
+                and test.get("LogicType") == "EmbeddedField"
+                and test.get("Operator") == "Empty"
+                and test.get("RightOperand") in (None, "")
+                and isinstance(key, str)
+                and key.isidentifier()
+            ):
+                return key
+
+        key = boolean_expression(branch.branch_logic, empty_input)
+        if not key or not key.isidentifier():
+            return False
+        try:
+            rows = treatment_rows(draw, writers, scenario_rows=True)
+        except ValueError:
+            return False
+        if key not in rows[0] or any(
+            child.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+            or any(
+                not supported_field_metadata(field)
+                for field in child.raw["EmbeddedData"]
+            )
+            for child in draw.children
+        ):
+            return False
+        # A supplied code can bypass the entire draw. Carry all incoming fields
+        # together on that path, including a supplied treatment label.
+        inputs = [field for field in rows[0] if field not in self.fields]
+        if set(inputs).intersection(item.question_name for item in self.items):
+            return False
+        self.names.update(rows[0])
+        if inputs:
+            self.bind_recipient_fields(branch, inputs)
+        condition = self.branch_condition(branch.branch_logic)
+        guard = f"not ({condition})"
+        if draw.randomizer.evenly:
+            self.balanced_fields(draw, rows, guard, preserve=rows[0])
+        else:
+            name = make_name(f"qsf_draw_{len(self.assignments)+1}", draw.id, self.names)
+            self.uniform_fields(draw, name, rows, guard, preserve=rows[0])
+        self.recipient_fields.difference_update(rows[0])
+        return True
 
     def root_subset_writes(self, children):
         """Prove which earlier literal a disjoint subset write can leave intact."""
@@ -1948,12 +2029,17 @@ class _Compiler:
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False
+        return self.uniform_fields(node, draw, rows, guard)
+
+    def uniform_fields(self, node, draw, rows, guard, *, preserve=()):
         self.items.append(QuestionRandom(question_name=draw))
         if guard:
             self.rules.append((draw, guard))
         start = len(self.items)
         names = {}
-        for key, values, fallback, domain, inherited in self.field_options(rows):
+        for key, values, fallback, domain, inherited in self.field_options(
+            rows, preserve=preserve
+        ):
             name = make_name(key, f"qsf_field_{len(self.fields)+1}", self.names)
             self.items.append(
                 QuestionCompute(
@@ -2042,7 +2128,7 @@ class _Compiler:
             eligibility=None if guard is None else f"not ({guard})",
         )
 
-    def field_options(self, rows):
+    def field_options(self, rows, *, preserve=()):
         for key in dict.fromkeys(key for row in rows for key in row):
             values = [row.get(key) for row in rows]
             inherited = None in values and self.writers[key] > sum(
@@ -2052,7 +2138,7 @@ class _Compiler:
                 "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
             )
             domain = {value if value is not None else "" for value in values}
-            if key in self.stratified_fields:
+            if key in self.stratified_fields or key in preserve:
                 # The field question always runs. A skipped draw forwards the
                 # latest value, including a value set by an earlier stratum.
                 previous, previous_values = self.fields.get(key, (None, {""}))
@@ -2060,9 +2146,9 @@ class _Compiler:
                 domain.update(previous_values)
             yield key, values, fallback, domain, inherited
 
-    def balanced_fields(self, node, rows, guard):
+    def balanced_fields(self, node, rows, guard, *, preserve=()):
         audit = self.allocate_at_entry(node, guard)
-        self.bind_selected_fields(node, rows, guard, audit)
+        self.bind_selected_fields(node, rows, guard, audit, preserve=preserve)
         audit["alternatives"] = [
             dict(alternative=str(i), flow_id=child.id, values=row)
             for i, (child, row) in enumerate(zip(node.children, rows))
@@ -2070,12 +2156,14 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
-    def bind_selected_fields(self, node, rows, guard, audit):
+    def bind_selected_fields(self, node, rows, guard, audit, *, preserve=()):
         draw = audit["question"]
         fields = {}
         indices = [str(i) for i in range(len(rows))]
         start = len(self.items)
-        for key, values, fallback, domain, inherited in self.field_options(rows):
+        for key, values, fallback, domain, inherited in self.field_options(
+            rows, preserve=preserve
+        ):
             name = make_name(f"qsf_{key}", node.id, self.names)
             value = (
                 field_values_expression(values, fallback)
@@ -2084,8 +2172,7 @@ class _Compiler:
                 + ".answer | int]"
             )
             if guard:
-                # A skipped draw has no alternative. Keep the source field blank
-                # for later piping and comparisons without allocating a row.
+                # A skipped draw preserves the incoming value without allocating a row.
                 value += f" if {draw} is defined and {draw}.answer in {indices} else {fallback}"
             text = "{{ " + value + " }}"
             self.items.append(
