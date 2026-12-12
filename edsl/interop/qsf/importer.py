@@ -110,6 +110,7 @@ class QSFArchivedQuestions:
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
+    metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -479,6 +480,7 @@ class _Compiler:
                     )
 
         timed_blocks = {}
+        metadata_blocks = {}
         timer_notes = {}
         for block in self.blocks.values():
             if block.id in self.active_block_ids:
@@ -489,8 +491,12 @@ class _Compiler:
                 for qid in qids
                 if self.raw.get(qid, {}).get("QuestionType") == "Timing"
             ]
-            if not timers or any(
-                qid in active_questions or len(locations[qid]) != 1 for qid in timers
+            metadata = [
+                q for q in qids if self.raw.get(q, {}).get("QuestionType") == "Meta"
+            ]
+            controls = set(timers + metadata)
+            if not controls or any(
+                qid in active_questions or len(locations[qid]) != 1 for qid in controls
             ):
                 continue
             if any(qid not in self.questions for qid in qids) or any(
@@ -515,7 +521,7 @@ class _Compiler:
                     survey_class
                 )
             except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
-                for qid in timers:
+                for qid in controls:
                     timer_notes[qid] = (
                         f"Archived block {block.id} requires review: {exc}"
                     )
@@ -523,9 +529,11 @@ class _Compiler:
             if (
                 result.humanize_schema is None
                 or any(
-                    not row["edsl_names"] and row["qid"] not in timers
+                    not row["edsl_names"] and row["qid"] not in controls
                     for row in result.questions
                 )
+                or {r["qid"] for r in result.browser_metadata if "capture" in r}
+                != set(metadata)
                 or {r["qid"] for r in result.page_timers} != set(timers)
             ):
                 for row in result.page_timers:
@@ -533,10 +541,13 @@ class _Compiler:
                         "reason", "Archived block has unresolved items"
                     )
                 continue
-            timed_blocks[block.id] = result
-            for qid in timers:
+            if timers:
+                timed_blocks[block.id] = result
+            if metadata:
+                metadata_blocks[block.id] = result
+            for qid in controls:
                 timer_notes[qid] = (
-                    f"Bound to its source page in archived timed block {block.id}"
+                    f"Bound to its source page in archived block {block.id}"
                 )
 
         templates = {}
@@ -547,7 +558,9 @@ class _Compiler:
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
             if kind == "Meta":
-                note = "Archived metadata requires a page placement"
+                note = timer_notes.get(
+                    qid, "Archived metadata requires a page placement"
+                )
                 if qid in discarded and len(locations[qid]) == 1:
                     try:
                         metadata_templates[qid] = deleted_metadata_template(
@@ -600,6 +613,7 @@ class _Compiler:
             timed_blocks,
             timer_templates=templates,
             metadata_templates=metadata_templates,
+            metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
         )
 

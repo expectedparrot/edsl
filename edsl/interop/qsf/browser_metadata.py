@@ -26,6 +26,20 @@ def metadata_fields(raw, element):
     tag = raw.get("DataExportTag")
     if not isinstance(tag, str) or not tag.strip() or raw.get("Selector") != "Browser":
         raise ValueError("Missing export tag or unsupported metadata selector")
+    choices = raw.get("Choices")
+    config = raw.get("Configuration") or {}
+    visibility = raw.get("DataVisibility") or {}
+    if (
+        not isinstance(choices, dict)
+        or not isinstance(visibility, dict)
+        or not isinstance(config, dict)
+    ):
+        raise ValueError("Malformed browser metadata declaration")
+    order = raw.get("ChoiceOrder")
+    if order is not None and (
+        not isinstance(order, list) or sorted(map(str, order)) != sorted(choices)
+    ):
+        raise ValueError("Browser field order and choices disagree")
     if (
         element.raw.keys() - {"Type", "QuestionID"}
         or any(
@@ -44,16 +58,16 @@ def metadata_fields(raw, element):
                 "DynamicChoicesData",
             )
         )
-        or any((raw.get("DataVisibility") or {}).values())
-        or (raw.get("Configuration") or {}).keys() - {"QuestionDescriptionOption"}
+        or any(visibility.values())
+        or config.keys() - {"QuestionDescriptionOption"}
         or raw.get("Validation")
         not in (None, "None", {}, {"Settings": {"Type": "None"}})
     ):
         raise ValueError("Browser metadata has custom behavior or export settings")
     ids = {}
     fields = {}
-    for choice_id, choice in (raw.get("Choices") or {}).items():
-        label = choice.get("Display")
+    for choice_id, choice in choices.items():
+        label = choice.get("Display") if isinstance(choice, dict) else None
         if label not in FIELDS or FIELDS[label][0] in fields:
             raise ValueError("Unknown or repeated browser field")
         name, suffix = FIELDS[label]

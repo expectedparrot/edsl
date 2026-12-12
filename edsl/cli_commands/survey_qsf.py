@@ -194,17 +194,26 @@ def import_qsf_command(
             "survey": archive.survey.to_dict(),
             "timer_templates": archive.timer_templates,
             "metadata_templates": archive.metadata_templates,
-            "timed_blocks": {
-                block_id: {
-                    "survey": block.survey.to_dict(),
-                    "humanize_schema": block.humanize_schema,
-                    "questions": block.questions,
-                    "page_timers": block.page_timers,
-                    "rankings": {k: asdict(v) for k, v in block.rankings.items()},
-                    "checkboxes": {k: asdict(v) for k, v in block.checkboxes.items()},
-                    "diagnostics": [asdict(item) for item in block.diagnostics],
+            **{
+                field: {
+                    block_id: {
+                        "survey": block.survey.to_dict(),
+                        "humanize_schema": block.humanize_schema,
+                        "questions": block.questions,
+                        "page_timers": block.page_timers,
+                        "browser_metadata": block.browser_metadata,
+                        "rankings": {k: asdict(v) for k, v in block.rankings.items()},
+                        "checkboxes": {
+                            k: asdict(v) for k, v in block.checkboxes.items()
+                        },
+                        "diagnostics": [asdict(item) for item in block.diagnostics],
+                    }
+                    for block_id, block in packages.items()
                 }
-                for block_id, block in archive.timed_blocks.items()
+                for field, packages in (
+                    ("timed_blocks", archive.timed_blocks),
+                    ("metadata_blocks", archive.metadata_blocks),
+                )
             },
             "humanize_schema": archive.humanize_schema,
             "questions": archive.questions,
