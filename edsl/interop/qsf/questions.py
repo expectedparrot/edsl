@@ -328,7 +328,12 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             raise ValueError("Dynamic rank choices require source-specific resolution")
         names = {c.id: label for c, label in zip(q.choices, opts)}
         fields = rank_choice_fields(q.id, raw, names, validation)
-        if rank_all:
+        drag_order = (
+            raw.get("Selector") == "DND"
+            and validation.get("Type") in (None, "None", "Consecutive")
+            and not fields
+        )
+        if rank_all or drag_order:
             if (
                 fields
                 or set(validation) - {"Type", "ForceResponse", "ForceResponseType"}
@@ -342,6 +347,15 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                         "QuestionJS",
                         "ChoiceGroups",
                         "ChoiceDataExportTags",
+                    )
+                )
+                or (
+                    drag_order
+                    and (
+                        len(names) != len(opts)
+                        or set(names) != set(choice_definitions(raw))
+                        or validation.get("ForceResponse")
+                        not in (None, "OFF", "ON", "RequestResponse")
                     )
                 )
                 or (raw.get("Randomization") and not shuffles_all_choices(raw))
