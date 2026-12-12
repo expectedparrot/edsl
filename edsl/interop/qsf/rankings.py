@@ -13,6 +13,10 @@ class RankColumns:
     count: int
     choice_fields: dict = field(default_factory=dict)
 
+    # Plain draggable lists have no answer until the respondent ranks them.
+    # None keeps the native display-order default for other source formats.
+    optional_on_interaction: bool | None = None
+
     def encode_response(self, answer, *, blank=""):
         """Return ordered-rank cells and attached-value cells keyed by source ID."""
         if not self.choice_fields:

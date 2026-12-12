@@ -96,10 +96,17 @@ def _referenced_blocks(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets):
+def _question_schema(questions, protected, optional_budgets, rankings):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
+    entries.update(
+        {
+            name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
+            for name, rank in rankings.items()
+            if rank.optional_on_interaction is not None
+        }
+    )
     entries.update(
         {
             name: {"human_verification": "turnstile"}
@@ -137,7 +144,9 @@ class QSFArchivedQuestions:
         protected = {
             row["qid"] for row in self.questions if row["source_type"] == "Captcha"
         }
-        return _question_schema(self.questions, protected, self.optional_budgets)
+        return _question_schema(
+            self.questions, protected, self.optional_budgets, self.rankings
+        )
 
 
 @dataclass
@@ -180,7 +189,7 @@ class QSFImportResult:
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
         schema = _question_schema(
-            self.questions, set(self.captcha_ids), self.optional_budgets
+            self.questions, set(self.captcha_ids), self.optional_budgets, self.rankings
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -1917,6 +1926,16 @@ class _Compiler:
                     {c.id: label for c, label in zip(q.choices, item.question_options)},
                     item.num_selections,
                     item.choice_fields,
+                    optional_on_interaction=(
+                        not (q.validation and q.validation.force_response)
+                        if raw.get("Selector") == "DND"
+                        and not item.choice_fields
+                        and (
+                            not q.validation
+                            or q.validation.type in (None, "None", "Consecutive")
+                        )
+                        else None
+                    ),
                 )
                 if shuffles_all_choices(raw):
                     self.shuffled_questions.append(name)

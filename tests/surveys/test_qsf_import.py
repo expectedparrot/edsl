@@ -840,6 +840,34 @@ def test_incomplete_or_interactive_choice_bank_stays_unmapped(changes):
     assert report.questions[0]["edsl_names"] == []
 
 
+@pytest.mark.parametrize("force, optional", [("ON", False), ("OFF", True)])
+def test_drag_ranking_starts_unanswered_and_exports_source_positions(force, optional):
+    data, raw = choice_free_passage()
+    raw.update(
+        QuestionType="RO",
+        Selector="DND",
+        Choices={"7": {"Display": "Seven"}, "3": {"Display": "Three"}},
+        ChoiceOrder=["7", "3"],
+        Randomization={"Type": "All"},
+        Validation={"Settings": {"Type": "None", "ForceResponse": force}},
+    )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey["consent"].num_selections == 2
+    assert "consent" in survey.questions_to_randomize
+    settings = {"initial_ranking": "empty", "optional": optional}
+    assert report.humanize_schema["questions"]["consent"] == settings
+    rank = report.rankings["consent"]
+    assert rank.encode(None) == {"7": "", "3": ""}
+    assert rank.decode({"7": "2", "3": "1"}) == ["Three", "Seven"]
+    with pytest.raises(ValueError):
+        rank.decode({"7": "1", "3": ""})
+
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    archive = import_qsf(data, include_archived_questions=True).archived_questions
+    assert archive.humanize_schema["questions"]["consent"] == settings
+
+
 @pytest.mark.parametrize("selector", ["SB", "RB", "VR", "HR"])
 def test_rank_all_preserves_choice_ids_and_blank_response(tmp_path, selector):
     data, raw = choice_free_passage()
