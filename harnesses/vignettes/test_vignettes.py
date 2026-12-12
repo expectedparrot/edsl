@@ -96,6 +96,38 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(final, "2")
         self.assertEqual([r["text"] for r in transcript], ["draft", "1", "change", "2"])
 
+    def test_jsonl_embedded_line_separator(self):
+        from review import usage
+
+        def legacy(folder, prices):
+            return [
+                json.loads(line)
+                for line in (folder / "sessions/rollout-test.jsonl")
+                .read_text()
+                .splitlines()
+            ]
+
+        path = self.work / "sessions/rollout-test.jsonl"
+        path.parent.mkdir()
+        value = {"text": "a\u0085b\u2028c\u2029d"}
+        original = json.dumps(value, ensure_ascii=False) + "\n"
+        path.write_text(original)
+        self.assertEqual(usage(self.work, legacy), [value])
+        self.assertEqual(path.read_text(), original)
+        path.write_text("{broken")
+        with self.assertRaises(json.JSONDecodeError):
+            usage(self.work, legacy)
+
+    def test_capture_preserves_execute_bits(self):
+        ws = self.work / "workspace"
+        ws.mkdir()
+        (ws / "script").write_text("#!/bin/sh\n")
+        (ws / "script").chmod(0o755)
+        (ws / "data").write_text("sample")
+        snapshot(ws, self.work / "copy")
+        self.assertEqual((self.work / "copy/script").stat().st_mode & 0o111, 0o111)
+        self.assertEqual((self.work / "copy/data").stat().st_mode & 0o111, 0)
+
     def test_capture_ignores_links(self):
         ws = self.work / "ws"
         ws.mkdir()

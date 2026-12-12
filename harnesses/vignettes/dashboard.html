@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <meta name="referrer" content="no-referrer" /><title>
+    EDSL · Researcher benchmark
+  </title>
+  <style>
+    :root {
+      --ink: #192d35;
+      --soft: #566d74;
+      --teal: #006b59;
+      --line: #d7e0de;
+      --rust: #ab4720;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f6f7f4;
+      color: var(--ink);
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 1240px;
+      margin: auto;
+      padding: 32px 4%;
+    }
+    header,
+    .bar,
+    .tools {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header,
+    .bar {
+      justify-content: space-between;
+    }
+    header {
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    strong {
+      font-weight: 650;
+    }
+    h1 {
+      font-size: clamp(25px, 4vw, 37px);
+      letter-spacing: -0.04em;
+      margin: 28px 0 4px;
+    }
+    h2 {
+      letter-spacing: -0.025em;
+      font-size: 21px;
+      margin: 0;
+    }
+    p {
+      margin: 6px 0 16px;
+      color: var(--soft);
+    }
+    a,
+    button {
+      color: var(--teal);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    a {
+      text-underline-offset: 4px;
+    }
+    small,
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.06em;
+      color: var(--soft);
+      text-transform: uppercase;
+    }
+    input,
+    button,
+    select {
+      font: inherit;
+      background: white;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    button:hover,
+    summary:hover {
+      background: #eef5f1;
+    }
+    select {
+      max-width: 100%;
+    }
+    input {
+      flex: 1;
+      min-width: 180px;
+    }
+    button.active {
+      background: var(--ink);
+      color: white;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin: 22px 0;
+    }
+    .card,
+    .panel,
+    details {
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .card,
+    .panel {
+      padding: 20px;
+    }
+    .value {
+      font-size: 30px;
+      letter-spacing: -0.04em;
+      font-weight: 650;
+      display: block;
+    }
+    .dim {
+      color: var(--soft);
+      font-size: 13px;
+    }
+    .panel {
+      margin-bottom: 28px;
+    }
+    .smallgrid {
+      display: grid;
+      gap: 8px;
+    }
+    .group {
+      display: grid;
+      grid-template-columns: minmax(200px, 2fr) 2fr 110px 105px;
+      gap: 15px;
+      align-items: center;
+      text-align: left;
+      border: 0;
+      padding: 5px 8px;
+      font-size: 14px;
+      color: var(--ink);
+    }
+    .track {
+      background: #f3eee7;
+      border-radius: 6px;
+      overflow: hidden;
+      height: 9px;
+    }
+    .fill {
+      display: block;
+      height: 100%;
+      background: #bf6035;
+    }
+    .loss {
+      color: var(--rust);
+      font-weight: 650;
+    }
+    .good {
+      color: var(--teal);
+      font-weight: 650;
+    }
+    .tools {
+      margin: 15px 0;
+    }
+    summary {
+      display: grid;
+      grid-template-columns: 75px 1fr 85px 85px 18px;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      padding: 14px 18px;
+      list-style: none;
+    }
+    summary::after {
+      content: "+";
+      font-size: 20px;
+      color: var(--teal);
+    }
+    details[open] > summary::after {
+      content: "−";
+    }
+    details {
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    .body {
+      padding: 18px;
+      border-top: 1px solid var(--line);
+      overflow-wrap: anywhere;
+    }
+    .text {
+      white-space: pre-wrap;
+      margin: 6px 0 18px;
+      max-height: 320px;
+      overflow: auto;
+    }
+    .criterion {
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+    }
+    .criterion span {
+      margin-right: 8px;
+    }
+    .criterion p {
+      margin: 5px 0;
+    }
+    .brand {
+      letter-spacing: 0.12em;
+      font-size: 14px;
+      color: var(--teal);
+    }
+    footer {
+      color: var(--soft);
+      margin: 1em 0;
+    }
+    @media (max-width: 760px) {
+      .metrics {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+      }
+      .card,
+      .panel {
+        padding: 12px;
+      }
+      .group {
+        grid-template-columns: 1fr 80px;
+        gap: 6px;
+      }
+      .group .track,
+      .group .dim,
+      .extra {
+        display: none;
+      }
+      summary {
+        grid-template-columns: 54px 1fr 15px;
+        padding: 10px;
+      }
+      .value {
+        font-size: 24px;
+      }
+      .tools > * {
+        width: 100%;
+      }
+      main {
+        padding: 16px 3%;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <span class="brand"
+        ><strong>EDSL</strong> &nbsp; / &nbsp; EVALUATIONS</span
+      ><a id="harbor" target="_blank" rel="noopener">Harbor trajectories ↗</a>
+    </header>
+    <h1>Researcher benchmark</h1>
+    <p id="progress"></p>
+    <div class="metrics" id="metrics"></div>
+    <p id="offline"></p>
+    <section class="panel">
+      <div class="bar">
+        <h2>Where points were lost</h2>
+        <button id="expand">All areas</button>
+      </div>
+      <p class="dim">
+        Choose an area to inspect its cases. Areas can overlap. Bars show total
+        points lost, so larger groups can rank higher.
+      </p>
+      <div class="smallgrid" id="areas"></div>
+    </section>
+    <div class="bar">
+      <h2 id="count">Cases</h2>
+      <button id="reset">Reset filters</button>
+    </div>
+    <div class="tools">
+      <input
+        id="query"
+        type="search"
+        placeholder="Search requests, skills or evidence"
+        aria-label="Search"
+      /><select id="area" aria-label="Area"></select
+      ><select id="status" aria-label="Score filter">
+        <option value="all">All scores</option>
+        <option value="miss">Lost points</option>
+        <option value="full">Full credit</option>
+        <option value="error">Tool errors</option>
+        <option value="disagree">Check and judge disagree</option>
+        <option value="offline">Offline subset</option>
+        <option value="library">Public library required</option>
+      </select>
+      <select id="sort" aria-label="Sort">
+        <option value="lost">Most points lost</option>
+        <option value="errors">Most tool errors</option>
+        <option value="calls">Most tool calls</option>
+        <option value="seconds">Longest runs</option>
+        <option value="name">Case name</option>
+      </select>
+    </div>
+    <div id="cases"></div>
+    <footer>
+      One candidate per case. The catalog judge uses saved files, the
+      conversation and executable checks. A tool error can be recoverable.
+      Scores reflect the rubric, including handoff requirements.
+    </footer>
+  </main>
+  <script id="data" type="application/json">
+    /*DATA*/
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      data = JSON.parse($("data").textContent),
+      rows = data.rows;
+    const esc = (s) =>
+      String(s).replace(
+        /[&<>"']/g,
+        (x) =>
+          ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          })[x],
+      );
+    const sum = (a, f) => a.reduce((n, x) => n + f(x), 0),
+      lost = (r) => r.possible - r.earned,
+      full = (r) => lost(r) === 0;
+    const card = (k, n, d) =>
+      '<div class="card"><small>' +
+      k +
+      '</small><span class="value">' +
+      n +
+      '</span><span class="dim">' +
+      d +
+      "</span></div>";
+    const online = (r) =>
+      ["fintech-instruments", "fintech-reuse"].includes(r.case);
+    const offline = rows.filter((r) => !online(r));
+    const amount = (a) =>
+      sum(a, (r) => r.earned) + "/" + sum(a, (r) => r.possible);
+    if (offline.length && offline.length !== rows.length) {
+      $("offline").textContent =
+        "The offline subset earned " +
+        amount(offline) +
+        " points across " +
+        offline.length +
+        " cases. " +
+        (rows.length - offline.length) +
+        " cases required public library access that the offline runner blocked. The overall score includes both groups.";
+    }
+    const times = rows.map((x) => x.seconds).sort((a, b) => a - b);
+    const median =
+      (times[Math.floor((times.length - 1) / 2)] +
+        times[Math.floor(times.length / 2)]) /
+      2;
+    const earned = sum(rows, (r) => r.earned),
+      possible = sum(rows, (r) => r.possible),
+      perfect = rows.filter(full).length;
+    $("harbor").href = data.viewer;
+    $("progress").textContent =
+      rows.length +
+      " of " +
+      data.total +
+      " cases graded · Codex + EDSL · " +
+      (rows.length === data.total
+        ? "Complete"
+        : "Partial results. Refresh for updates.");
+    $("metrics").innerHTML =
+      card(
+        "Rubric score",
+        ((100 * earned) / possible).toFixed(1) + "%",
+        earned + " of " + possible + " points",
+      ) +
+      card(
+        "Full credit",
+        perfect + " / " + rows.length,
+        ((100 * perfect) / rows.length).toFixed(1) + "% of graded cases",
+      ) +
+      card(
+        "Lost points",
+        possible - earned,
+        rows.length - perfect + " cases to review",
+      ) +
+      card("Median time", median + "s", "Per trial, including setup");
+    const names = [...new Set(rows.flatMap((x) => x.groups))].sort();
+    $("area").innerHTML =
+      '<option value="">All areas</option>' +
+      names.map((n) => "<option>" + esc(n) + "</option>").join("");
+    const groups = names
+      .map((n) => {
+        const g = rows.filter((x) => x.groups.includes(n));
+        return {
+          n,
+          l: sum(g, lost),
+          count: g.length,
+          miss: g.filter((x) => !full(x)).length,
+        };
+      })
+      .sort((a, b) => b.l - a.l);
+    let expanded = false;
+    function draw() {
+      $("areas").innerHTML = groups
+        .slice(0, expanded ? groups.length : 5)
+        .map(
+          (g) =>
+            '<button class="group" data-group="' +
+            esc(g.n) +
+            '"><span>' +
+            esc(g.n) +
+            '</span><span class="track"><span class="fill" style="width:' +
+            (100 * g.l) / Math.max(1, groups[0].l) +
+            '%"></span></span><span class="loss">' +
+            g.l +
+            ' pts lost</span><span class="dim">' +
+            g.miss +
+            "/" +
+            g.count +
+            " missed</span></button>",
+        )
+        .join("");
+      $("expand").textContent = expanded ? "Top five" : "All areas";
+    }
+    function detail(r) {
+      const trace =
+        data.viewer +
+        "/jobs/" +
+        encodeURIComponent(r.batch) +
+        "/trials/" +
+        encodeURIComponent(r.trial);
+      return (
+        '<div class="bar"><strong>' +
+        esc(r.case) +
+        '</strong><a href="' +
+        esc(trace) +
+        '" target="_blank" rel="noopener">Inspect in Harbor ↗</a></div><p class="dim">' +
+        esc(r.skills.join(" · ")) +
+        " · " +
+        r.errors +
+        " tool errors · " +
+        r.calls +
+        " calls · " +
+        r.seconds +
+        "s</p><small>Researcher request</small>" +
+        r.messages
+          .map((m) => '<div class="text">' + esc(m) + "</div>")
+          .join("") +
+        r.criteria
+          .slice()
+          .sort((a, b) => lost(b) - lost(a))
+          .map(
+            (c) =>
+              '<div class="criterion"><span class="' +
+              (full(c) ? "good" : "loss") +
+              '">' +
+              c.earned +
+              "/" +
+              c.possible +
+              "</span><strong>" +
+              esc(c.description) +
+              "</strong><p>" +
+              esc(c.evidence) +
+              "</p>" +
+              (c.disagreement
+                ? '<div class="text dim"><b>Local check ' +
+                  (c.disagreement.passed ? "passed" : "failed") +
+                  " · judge disagreed</b><br>" +
+                  esc(c.disagreement.observation) +
+                  "</div>"
+                : "") +
+              "</div>",
+          )
+          .join("") +
+        '<small>Final reply</small><div class="text">' +
+        esc(r.final) +
+        "</div>"
+      );
+    }
+    function filter() {
+      const q = $("query").value.toLowerCase().trim(),
+        s = $("status").value,
+        g = $("area").value,
+        k = $("sort").value;
+      const a = rows.filter(
+        (r) =>
+          (!g || r.groups.includes(g)) &&
+          (s === "all" ||
+            (s === "miss" && !full(r)) ||
+            (s === "full" && full(r)) ||
+            (s === "error" && r.errors) ||
+            (s === "disagree" && r.criteria.some((c) => c.disagreement)) ||
+            (s === "offline" && !online(r)) ||
+            (s === "library" && online(r))) &&
+          (!q || JSON.stringify(r).toLowerCase().includes(q)),
+      );
+      a.sort(
+        (x, y) =>
+          (k === "name" ? 0 : k === "lost" ? lost(y) - lost(x) : y[k] - x[k]) ||
+          x.case.localeCompare(y.case),
+      );
+      $("count").textContent =
+        a.length +
+        " cases · " +
+        amount(a) +
+        " points · " +
+        sum(a, lost) +
+        " points lost";
+      $("cases").innerHTML =
+        a
+          .map(
+            (r) =>
+              '<details><summary><strong class="' +
+              (full(r) ? "good" : "loss") +
+              '">' +
+              r.earned +
+              "/" +
+              r.possible +
+              "</strong><div><strong>" +
+              esc(r.case) +
+              (online(r) ? " · public library required" : "") +
+              '</strong><div class="dim">' +
+              esc(r.title) +
+              '</div></div><div class="extra dim">' +
+              r.errors +
+              ' errors</div><div class="extra dim">' +
+              r.seconds +
+              's</div></summary><div class="body"></div></details>',
+          )
+          .join("") || "<p>No matching cases.</p>";
+      document.querySelectorAll("details").forEach(
+        (d, i) =>
+          (d.ontoggle = () => {
+            if (d.open) d.lastChild.innerHTML = detail(a[i]);
+          }),
+      );
+    }
+    $("areas").onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      $("area").value = b.dataset.group;
+      $("status").value = "all";
+      $("query").value = "";
+      filter();
+      $("count").scrollIntoView();
+    };
+    $("expand").onclick = () => {
+      expanded = !expanded;
+      draw();
+    };
+    $("reset").onclick = () => {
+      $("area").value = $("query").value = "";
+      $("status").value = "all";
+      $("sort").value = "lost";
+      filter();
+    };
+    for (const id of ["query", "area", "status", "sort"])
+      $(id).oninput = filter;
+    draw();
+    filter();
+  </script>
+</html>

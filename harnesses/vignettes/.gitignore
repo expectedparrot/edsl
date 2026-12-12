@@ -1,3 +1,4 @@
 /runs/
 !/history/*.csv
 !/requirements.txt
+!/dashboard.html

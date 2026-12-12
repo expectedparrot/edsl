@@ -19,7 +19,7 @@ def unpack(agent, messages):
     for turn, message in enumerate(messages, 1):
         transcript.append(dict(role="user", text=message["content"]))
         events = []
-        for line in (agent / f"turn-{turn}.jsonl").read_text().splitlines():
+        for line in (agent / f"turn-{turn}.jsonl").read_text().split("\n"):
             try:
                 events.append(json.loads(line))
             except json.JSONDecodeError:
@@ -77,6 +77,26 @@ def unpack(agent, messages):
     return calls, transcript, last["text"]
 
 
+def usage(agent, accounting):
+    """Keep Unicode line separators inside JSON strings in legacy accounting."""
+    try:
+        return accounting(agent, None)
+    except json.JSONDecodeError:
+        # The catalog reader splits on U+0085, U+2028 and U+2029 too.
+        # Re-encode only valid physical records and leave the raw log alone.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for f in (agent / "sessions").rglob("rollout-*.jsonl"):
+                path = root / f.relative_to(agent)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with f.open() as src, path.open("w") as dest:
+                    for line in src:
+                        print(
+                            json.dumps(json.loads(line), ensure_ascii=True), file=dest
+                        )
+            return accounting(root, None)
+
+
 def snapshot(ev, work, name, plan):
     from codex_runner import accounting
 
@@ -97,7 +117,7 @@ def snapshot(ev, work, name, plan):
     messages = ev.messages_for(case)
     calls, transcript, final = unpack(agent, messages)
     result = ev.read(trial / "result.json")
-    models, tokens, _ = accounting(agent, None)
+    models, tokens, _ = usage(agent, accounting)
     seconds = (
         datetime.fromisoformat(result["finished_at"])
         - datetime.fromisoformat(result["started_at"])

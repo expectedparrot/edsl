@@ -44,3 +44,41 @@ python3 harnesses/vignettes/run.py prepare harnesses/vignettes/runs/catalog-prev
 - Each trial uses a separate container. Follow-ups resume the same session. Scheduled inputs arrive after a checkpoint. Archived job cases use the existing loopback fixture and record the requests. No real respondents are contacted.
 - Harbor's `captured` reward only confirms file collection. **Read `report.md` and `scores.csv` in the output folder for performance.** The grade command rebuilds the original evidence format under `records/`. The original evaluator reopens artifacts, probes behavior, and gives the transcript, observations, and files to its independent Pi judge. The judge awards full or zero credit per criterion. The catalog defines no universal pass threshold.
 - Some checks use Docker to replay submitted programs against controls. Keep the original image and checkout available for grading. Run only trusted catalog code. Keep `runs/` private because it contains prompts, model logs, submitted files, and private grading material.
+
+## Inspect scores and trajectories
+
+After grading, build the scorecard from one or more non-overlapping batches. Run from the EDSL root. The example combines the 12 authoring cases, two integration cases and remaining 184 cases.
+
+```sh
+cd harnesses/vignettes
+python3 dashboard.py runs/authoring-20261212 runs/adapter-checks-20261212 runs/remaining-20261212 --out runs/baseline-20261212
+../../../evals/.venv/bin/harbor view runs/baseline-20261212/viewer --jobs --host 127.0.0.1 --port 8342
+```
+
+Open the generated `index.html` in a browser. To serve it locally, run `python3 -m http.server 8340 --bind 127.0.0.1 --directory runs/baseline-20261212` in a second terminal from this same directory. Add `--watch` to the dashboard command to update files every 20 seconds while grades arrive. Refresh the page to see updates.
+
+The scorecard sorts cases by lost points, elapsed time, tool errors or call count. Click a row for the original request, rubric decisions, judge evidence and final reply. An area includes every case with a matching capability, so a case can appear in multiple areas. The overall score counts each case once. The separate offline subtotal omits `fintech-instruments` and `fintech-reuse`, which need access to the public object library.
+
+**Inspect in Harbor** opens the relevant trajectory in [Harbor Viewer](https://docs.harborframework.com/results/view-job-results). The dashboard builds derived jobs under `viewer/` containing the graded trials, evidence, and a normalized reward of earned points divided by possible points. The original capture rewards remain unchanged. Keep these local views private. The derived jobs are for viewing, not resuming.
+
+Harbor 0.28 also has `harbor analyze`. It launches an additional evaluator agent, so it can incur separate model charges. To investigate a specific hypothesis, use a custom rubric, a small trial limit and `--failing` on a graded job. Run `harbor analyze --help` for the available options. The default analysis focuses on task specification and reward hacking.
+
+## Full baseline, December 12, 2026
+
+[All 198 case scores](history/2026-12-12-full.csv) total **1,850/1,980 points (93.4%)**. 165 cases received full credit. The 196 cases with available inputs earned 1,848/1,960 (94.3%). The offline restriction prevented two public library lookups. Both scores remain in the overall total.
+
+The 12 authoring cases and two integration cases above were reused. The other 184 ran at `7a27183eb` with the same EDSL package source and original catalog. Codex loaded the routing skill on its first shell command in 197 cases. The remaining request explicitly asked for `ep unpack` first and the agent loaded the skill second. One run per case and one model judge limit how precisely we can estimate repeatability.
+
+| Overlapping area | Cases | Full credit | Points lost |
+|---|---:|---:|---:|
+| Results analysis and reporting | 75 | 62 | 60 |
+| Survey flow and dependencies | 48 | 39 | 33 |
+| Survey design | 26 | 20 | 15 |
+| Human survey configuration and interaction | 20 | 18 | 4 |
+| AI interviewing | 4 | 4 | 0 |
+
+Start improvements with `clinic-household-flow` and `library-priorities`. Check who answered before counting households or applying survey weights. In `pickup-unpack-first` and `weekend-pickup-calibration`, the same failure recurred on replacement data. Preserve raw interview counts separately from rates that give every simulated shopper equal weight.
+
+Choose **Check and judge disagree** to audit 17 criterion decisions across 10 cases. A disagreement is a review signal. Of the 70 cases with at least one tool error, 59 earned full credit.
+
+Two valid logs needed Unicode-safe parsing. For `repair-coding-queue`, artifact capture dropped the execute bit. The recorded successful direct invocation established the intended permission. The grading copy was repaired and regraded from 7 to 10, with original evidence retained in the private run directory. Subsequent captures preserve execute bits.

@@ -15,6 +15,8 @@ def snapshot(src, dest):
         target = dest / f.relative_to(src)
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(f, target)
+        # Some handoffs require an executable command. Never copy special bits.
+        target.chmod(0o644 | (f.stat().st_mode & 0o111))
 
 
 if __name__ == "__main__":
