@@ -2890,6 +2890,10 @@ class _Compiler:
                 )
             )
         if draw is not None:
+            uniform_one = (
+                options.get("RandomizeQuestions") == "RandomWithOnlyX"
+                and draw.count == 1 and draw.single_page and not draw.balanced
+            )
             if (
                 uncertain
                 or (guard and not (draw.single_page or draw.fixed_page_slots))
@@ -2900,7 +2904,7 @@ class _Compiler:
                 or eligibility
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)
                 or any(
-                    not items or (len(items) != 1 and not draw.balanced)
+                    not items or (len(items) != 1 and not (draw.balanced or uniform_one))
                     for qid, (_, items) in rows.items()
                     if not (
                         (draw.single_page or draw.fixed_page_slots)
@@ -2914,10 +2918,7 @@ class _Compiler:
                     "RandomizeQuestions",
                     "randomized questions must map one-to-one without unresolved eligibility",
                 )
-            elif (
-                options.get("RandomizeQuestions") == "RandomWithOnlyX"
-                and draw.count == 1 and draw.single_page and not draw.balanced
-            ):
+            elif uniform_one:
                 # Each block draws independently when reached. The native survey
                 # sampler is survey-wide, so keep this selection at its source page.
                 name = make_name("qsf_draw", node.id, self.names)
@@ -2928,11 +2929,11 @@ class _Compiler:
                 alternatives = {}
                 size = len(draw.qids)
                 for index, qid in enumerate(draw.qids):
-                    member = rows[qid][1][0].question_name
+                    members = [item.question_name for item in rows[qid][1]]
                     skip = f"not ({index/size!r} <= {answer} and {answer} < {(index+1)/size!r})"
-                    self.rules.append((member, skip))
+                    self.rules.extend((member, skip) for member in members)
                     self.earlier_answers.pop(qid, None)
-                    alternatives[qid] = member
+                    alternatives[qid] = members
                 self.assignments.append(dict(
                     kind="uniform_page_sample", flow_id=node.id, source_id=block.id,
                     draw=name, alternatives=alternatives,
