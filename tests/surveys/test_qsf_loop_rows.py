@@ -138,5 +138,6 @@ def test_loop_cell_reads_form_choice_id_across_a_page_submission():
     report = import_qsf(data)
     for row, choice in [("10", "7"), ("2", "4")]:
         prompt = report.survey[f"loop_{row}_feedback"].question_text
-        assert prompt == "Why {{ people_" + choice + ".answer | default('', true) | verbatim }}?"
+        assert f"people_{choice}.answer" in prompt
+        assert report.survey[f"loop_{row}_feedback"].render({f"people_{choice}": {"answer": "Ada"}}).question_text == "Why Ada?"
     assert data == original

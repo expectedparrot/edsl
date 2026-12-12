@@ -57,3 +57,20 @@ def test_unproven_or_unsupported_pipes_keep_the_review_diagnostic(variant):
     assert any(
         d.feature == "PipedText" and d.source_id == "QID2" for d in result.diagnostics
     )
+
+
+def test_selected_choice_reuses_submitted_label_and_handles_an_absent_answer():
+    from edsl.invigilators.prompt_constructor import PromptConstructor
+    data = instrument()
+    follow, _, blocks, _ = data["SurveyElements"]
+    blocks["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    follow["Payload"]["QuestionText"] = "Selected [${q://QID1/ChoiceGroup/SelectedChoices}]"
+    report = import_qsf(data)
+    question = report.survey["feedback"]
+    for answers, expected in [
+        ({"consent": {"answer": "Oui"}}, "Oui"),
+        ({"consent": {"answer": "{{ literal }}"}}, "{{ literal }}"),
+        ({"consent": {"answer": PromptConstructor._PLACEHOLDER_ANSWER}}, ""),
+        ({}, ""),
+    ]:
+        assert question.render(answers).question_text == f"Selected [{expected}]"

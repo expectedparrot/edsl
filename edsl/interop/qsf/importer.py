@@ -499,7 +499,7 @@ class _Compiler:
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
-        self.ordered_text_answers = {}
+        self.prior_answer_pipes = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
@@ -2520,8 +2520,7 @@ class _Compiler:
         fixed_within_block = plain_placement and not self.scripted
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
-        text_answers = dict(self.ordered_text_answers) if fixed_pages else {}
-        text_source_reachable = fixed_within_block
+        text_answers = dict(self.prior_answer_pipes)
         current_page = 1
         page_answers = set()
         page_text_answers = {}
@@ -2537,7 +2536,6 @@ class _Compiler:
                 page_text_answers.clear()
             if element.kind != "question":
                 source_reachable = False
-                text_source_reachable = False
                 track_display = False
                 self.report(
                     block.id,
@@ -2548,7 +2546,6 @@ class _Compiler:
             self.referenced[qid] += 1
             if qid not in self.questions:
                 source_reachable = False
-                text_source_reachable = False
                 track_display = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
@@ -2590,7 +2587,7 @@ class _Compiler:
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, text_answers=text_answers if fixed_within_block else None
+                    q, raw, text_answers=text_answers
                 )
             )
             if items and fixed_display_pages and show and not reactive:
@@ -2610,25 +2607,26 @@ class _Compiler:
                     self.display_page_breaks.update(
                         (len(self.items), len(self.items) + len(items))
                     )
-            if (
-                text_source_reachable
-                and self.question_placements[qid] == 1
-                and not (display or reactive)
-                and raw.get("QuestionType") == "TE"
-                and items
-                and all(item.question_type == "free_text" for item in items)
-            ):
+            if (fixed_within_block and self.question_placements[qid] == 1
+                    and not display_unknown and items):
                 fields = {}
-                if raw.get("Selector") == "FORM" and len(items) == len(q.choices):
-                    fields = {
-                        (qid, choice.id): item.question_name
-                        for choice, item in zip(q.choices, items)
-                    }
-                elif len(items) == 1:
-                    fields[qid] = items[0].question_name
+                if raw.get("QuestionType") == "TE" and all(item.question_type == "free_text" for item in items):
+                    if raw.get("Selector") == "FORM" and len(items) == len(q.choices):
+                        fields = {
+                            (qid, "ChoiceTextEntryValue", choice.id): item.question_name
+                            for choice, item in zip(q.choices, items)
+                        }
+                    elif len(items) == 1:
+                        fields[qid, "ChoiceTextEntryValue", None] = items[0].question_name
+                elif (raw.get("QuestionType") == "MC" and len(items) == 1
+                      and items[0].question_type == "multiple_choice"
+                      and isinstance(raw.get("Choices"), dict)
+                      and not any(c.get("TextEntry") for c in raw["Choices"].values())
+                      and isinstance(items[0].question_options, list)):
+                    fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
                 page_text_answers.update(fields)
-                if source_reachable and not current_guard:
-                    self.ordered_text_answers.update(fields)
+                if fixed_pages:
+                    self.prior_answer_pipes.update(fields)
             if items:
                 page_answers.add(qid)
             for item in items:
@@ -2666,7 +2664,6 @@ class _Compiler:
                 self.prior_choice_pages.pop(qid, None)
             if skip_statements(element):
                 source_reachable = False
-                text_source_reachable = False
             self.crosswalk.append(
                 dict(
                     flow_id=node.id,
@@ -2873,15 +2870,17 @@ class _Compiler:
         if text_answers and "${q://" in q.raw_text:
 
             def pipe_text(match):
-                key = (match[1], match[2]) if match[2] else match[1]
-                name = text_answers.get(key)
+                name = text_answers.get(match.groups())
                 if name is None:
                     return match[0]
-                return "{{ " + name + ".answer | default('', true) | verbatim }}"
+                return (
+                    "{{ (" + name + ".answer if " + name + " is defined and " + name
+                    + ".answer is string else '') | verbatim }}"
+                )
 
             # Piping in a link, media URL or another tag attribute needs a different renderer.
             text = re.sub(
-                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/ChoiceTextEntryValue(?:/([^/{}]+))?\}""",
+                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices)(?:/([^/{}]+))?\}""",
                 pipe_text,
                 q.raw_text,
                 flags=re.S,

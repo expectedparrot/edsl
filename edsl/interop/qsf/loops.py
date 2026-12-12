@@ -83,7 +83,7 @@ def bind_text(value, cells, key=None, *, form_answers=()):
         if not isinstance(cell, str):
             raise ValueError("Missing loop field")
         source = _FORM_ANSWER.fullmatch(cell)
-        if source and source.groups() in form_answers and key in _TEXT_KEYS - {"Display"}:
+        if source and (source[1], "ChoiceTextEntryValue", source[2]) in form_answers and key in _TEXT_KEYS - {"Display"}:
             return cell
         if re.search(r"<[!a-zA-Z/]|\$\{|\{[{%#]", unescape(cell)):
             raise ValueError("Loop field contains markup or another expression")
@@ -180,7 +180,7 @@ def prepare_rows(compiler, block):
                 tag = f"{row_id}_{raw['DataExportTag']}"
                 if raw.get("DisplayLogic"):
                     raw = {**raw, "DisplayLogic": bind_display(raw["DisplayLogic"], prior, row_id)}
-                payload = bind_text(raw, table[row_id], form_answers=compiler.ordered_text_answers)
+                payload = bind_text(raw, table[row_id], form_answers=compiler.prior_answer_pipes)
                 if (raw.get("QuestionType") == "MC" and not raw.get("DisplayLogic")
                         and not raw.get("Randomization") and isinstance(raw.get("Choices"), dict)):
                     prior[qid] = raw["Choices"]
