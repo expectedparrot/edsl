@@ -396,7 +396,6 @@ def bind_timers(
                     record["reason"] = str(exc)
     if not records:
         return records
-    tags = Counter(r["export_tag"] for r in records if isinstance(r["export_tag"], str))
     keys = Counter(r["qid"] for r in records)
     layout_error = None
     if any("timer" in r for r in records):
@@ -405,11 +404,7 @@ def bind_timers(
         except HumanizeSchemaValidationError as exc:
             layout_error = str(exc).splitlines()[0]
     for r in records:
-        if "timer" in r and (
-            layout_error or tags[r["export_tag"]] > 1 or keys[r["qid"]] > 1
-        ):
+        if "timer" in r and (layout_error or keys[r["qid"]] > 1):
             r.pop("timer")
-            r["reason"] = (
-                layout_error or "Timing QID or export tag is repeated across placements"
-            )
+            r["reason"] = layout_error or "Timing QID is repeated across placements"
     return records
