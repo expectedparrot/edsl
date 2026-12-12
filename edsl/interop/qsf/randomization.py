@@ -46,7 +46,7 @@ def ordered_flow_blocks(root):
     return {block for block in fixed if counts[block] == 1}
 
 
-def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
+def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw=None):
     """Keep the executable draws in an arm while unwrapping ordered groups."""
     child = selected_single_child(node)
     nested = nested or child is not node
@@ -85,9 +85,15 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False):
         "Description",
     }:
         return []
+    # Validate conditional alternatives recursively. The executable node keeps
+    # its source branches so eligibility is checked when that draw is reached.
+    branches = branch_draw(node) if branch_draw and node.type == "randomizer" else None
+    children = branches[0].children if branches else node.children
     steps = []
-    for child in node.children:
-        members = block_arm_steps(child, blocks, allocation_scope, nested=True)
+    for child in children:
+        members = block_arm_steps(
+            child, blocks, allocation_scope, nested=True, branch_draw=branch_draw
+        )
         if not members:
             return []
         steps.extend(members)

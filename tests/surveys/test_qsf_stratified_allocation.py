@@ -800,3 +800,65 @@ def test_unsupported_response_dispositions_stay_in_review(extra):
     report = import_qsf(data, allocation_scope="screening")
     assert not report.flow_endings
     assert any(d.feature == "EndSurvey" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("as_message", [False, True])
+def test_balanced_draw_filters_branch_alternatives_before_allocating(
+    tmp_path, as_message
+):
+    data = source()
+    root = data["SurveyElements"][-1]["Payload"]
+    intro, first, *_, end = root["Flow"]
+    draw = first["Flow"][0]
+    gates = [
+        branch("QIDgender", 1, [block], f"FL_gate_{i}")
+        for i, block in enumerate(draw["Flow"])
+    ]
+    if as_message:
+        raw = next(
+            e["Payload"]
+            for e in data["SurveyElements"]
+            if e["Element"] == "SQ" and e["PrimaryAttribute"] == "QIDgender"
+        )
+        raw.update(QuestionType="DB", Selector="TB")
+        for gate in gates:
+            gate["BranchLogic"]["0"]["0"].update(
+                Operator="Displayed",
+                ChoiceLocator="q://QIDgender/DisplayableQuestion/1",
+                LeftOperand="q://QIDgender/QuestionDisplayed",
+            )
+    draw["Flow"] = gates
+    root["Flow"] = [intro, draw, end]
+    report = import_qsf(data, allocation_scope="eligible")
+    (allocation,) = report.assignments
+    assert allocation["eligibility"]
+    saved = str(tmp_path / "eligible.ep")
+    report.survey.save(saved)
+    survey = Survey.load(saved)
+    results = run(survey, [(str(i), "Woman" if i % 2 else "Man", "") for i in range(6)])
+    seen = Counter()
+    for row in results:
+        eligible = as_message or row.agent.traits["scripted_gender"] == "Woman"
+        arm = row.answer.get(allocation["question"])
+        assert (arm is not None) == eligible
+        if eligible:
+            seen[arm] += 1
+        for index, name in enumerate(("control", "treatment")):
+            assert (row.answer.get(name) == "ok") == (arm == str(index))
+    assert max(seen.values()) - min(seen.values()) <= 1
+    assert len(seen) == 2
+
+
+def test_different_direct_branch_predicates_keep_balanced_draw_in_review():
+    data = source()
+    root = data["SurveyElements"][-1]["Payload"]
+    intro, first, *_, end = root["Flow"]
+    draw = first["Flow"][0]
+    draw["Flow"] = [
+        branch("QIDgender", i, [block], f"FL_gate_{i}")
+        for i, block in enumerate(draw["Flow"], 1)
+    ]
+    root["Flow"] = [intro, draw, end]
+    report = import_qsf(data, allocation_scope="eligible")
+    assert not report.assignments
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
