@@ -374,3 +374,12 @@ After an intervening page, a balanced draw runs when that respondent reaches
 the randomizer, and its computed fields are available to subsequent pages.
 Conditional overwrites, additional writers and later recipient declarations
 can still require review.
+
+
+A visible `PageTimer` with `Seconds` and an omitted `CountDirection` counts
+down from `Seconds`. The countdown can reach zero and stay there while the
+participant finishes the page. `MaxSeconds` sets the automatic deadline and
+`MinSeconds` controls when manual advance becomes available. In the
+[Anagrams study](https://osf.io/spkya/) the authors describe the 20-second
+countdown. In the [team-task study](https://osf.io/kzrxp/) they instruct
+participants to click after zero.
