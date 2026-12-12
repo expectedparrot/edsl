@@ -21,6 +21,7 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
+from .prompt_content import styled_prompt
 from .static_messages import (
     markdown_passage,
     render_styled_passage,
@@ -176,10 +177,10 @@ def is_static_choice_message(raw):
         or raw.get("Choices", {}) not in ([], {})
     ):
         return False
-    return _static_message_content(raw)
+    return _static_message_content(raw, allow_styled=True)
 
 
-def _static_message_content(raw):
+def _static_message_content(raw, *, allow_styled=False):
     # Unknown nonempty settings can supply choices or behavior outside the stem.
     metadata = {
         "QuestionID",
@@ -226,7 +227,12 @@ def _static_message_content(raw):
     for key in ("QuestionText", "QuestionText_Unsafe", "QuestionText_Safe"):
         text = raw.get(key, "")
         if not supported_markup(text):
-            return False
+            if not allow_styled or not isinstance(text, str):
+                return False
+            try:
+                styled_prompt(text, "")
+            except ValueError:
+                return False
         if text and display(text) != display(raw.get("QuestionText")):
             return False
     return True
@@ -312,7 +318,7 @@ def bounded_budget_prompt(raw, validation, total, prompt):
 
 
 def convert_item(
-    q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None
+    q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None
 ):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -326,7 +332,22 @@ def convert_item(
         notes.append(
             "Optional multiple-choice stem with no choices retained as a display step"
         )
-        prompt = static_message_text(raw, prompt, name, message_css)
+        plain = prompt
+        prompt = static_message_text(raw, plain, name, message_css)
+        # Markdown paragraphs cannot reproduce inline font metrics or adjacent
+        # spans with different styles. Keep native text for model interviews.
+        if message_prompts is not None and message_css is not None and (
+            prompt is None or name in message_css
+        ):
+            try:
+                content, rules = styled_prompt(raw["QuestionText"], name)
+            except ValueError:
+                pass  # Lists and headings can still use the Markdown layout.
+            else:
+                message_prompts[name] = content
+                message_css[name] = rules
+                if prompt is None:
+                    prompt = plain
         if prompt is None:
             return []
         return [SurveyMessage(question_name=name, question_text=prompt)]

@@ -1428,16 +1428,9 @@ class YesNoHumanizeSchema(QuestionHumanizeSchemaBase):
 
 
 class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
-    """Humanize marker for a display-only SurveyMessage.
+    """Presentation and hook settings for a display-only survey message."""
 
-    A message asks nothing, so it exposes no input-oriented configuration: no
-    ``optional``, no comment field, no submitting indicator. The client chooses
-    Continue or Finish from the message's position in the survey.
-
-    ``javascript`` is the exception. A message is rendered to the respondent like any
-    other item, so a hook has a real question to run against.
-    """
-
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     javascript: Optional[QuestionJavaScript] = None
 
 

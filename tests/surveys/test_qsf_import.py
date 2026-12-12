@@ -1053,7 +1053,8 @@ def test_scoped_message_css_is_in_existing_survey_settings(archived):
     result = import_qsf(data, include_archived_questions=True)
     bank = result.archived_questions if archived else result
     schema = bank.humanize_schema
-    assert schema["questions"] == {}
+    nodes = schema["questions"]["consent"]["prompt_content"]
+    assert nodes[0]["children"][0] == {"tag": "span", "style_id": 1, "children": ["First line"]}
     assert '[data-question-name="consent"]' in schema["survey"]["custom_css"]
     assert "font-size: 16px;" in schema["survey"]["custom_css"]
     assert bank.survey["consent"].question_text == "First line\n\n**Next line**"
@@ -1062,10 +1063,14 @@ def test_scoped_message_css_is_in_existing_survey_settings(archived):
         assert not result.message_css
 
 
-def test_different_styles_inside_unmarked_text_are_reported():
+def test_different_styles_inside_unmarked_text_survive_as_inline_content():
     data, raw = choice_free_passage()
     raw["QuestionText"] = 'Read <span style="color:red">this</span> first.'
-    assert not import_qsf(data).questions[0]["edsl_names"]
+    report = import_qsf(data)
+    assert report.survey["consent"].question_text == "Read this first."
+    assert report.message_prompts["consent"] == [
+        "Read ", {"tag": "span", "style_id": 1, "children": ["this"]}, " first."
+    ]
 
 
 def test_underlined_text_and_unordered_list_use_scoped_markdown_styles():
