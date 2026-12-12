@@ -255,7 +255,8 @@ def test_timer_with_unproven_visibility_stays_in_review(case, reason):
 
 
 @pytest.mark.parametrize("join", ["Or", "ElseIf"])
-def test_grouped_branch_controls_all_members_of_timed_page(join):
+@pytest.mark.parametrize("singleton", [False, True])
+def test_grouped_branch_controls_all_members_of_timed_page(join, singleton):
     data, block, timer, feedback = conditional_source()
     guard = timer.pop("DisplayLogic")
     del feedback["DisplayLogic"]
@@ -289,6 +290,15 @@ def test_grouped_branch_controls_all_members_of_timed_page(join):
             {"Type": "Block", "FlowID": "FL_5", "ID": "BL_3"},
         ]
     )
+    if singleton:
+        flow = data["SurveyElements"][3]["Payload"]["Flow"]
+        flow[1] = {
+            "Type": "BlockRandomizer",
+            "FlowID": "FL_only",
+            "SubSet": 1,
+            "EvenPresentation": True,
+            "Flow": [flow[1]],
+        }
     report = import_qsf(data)
     group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
     survey = Survey.from_dict(report.survey.to_dict())

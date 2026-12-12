@@ -29,7 +29,12 @@ from .choices import (
     simple_order,
 )
 from .rankings import RankColumns, shuffles_all_choices
-from .randomization import block_arm_steps, full_block_shuffle, question_draw
+from .randomization import (
+    block_arm_steps,
+    full_block_shuffle,
+    question_draw,
+    selected_single_child,
+)
 from .skips import install_block_skips, predicate, source_page_elements
 from .treatment import (
     exclude_when,
@@ -759,6 +764,7 @@ class _Compiler:
     def visit(
         self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None
     ):
+        node = selected_single_child(node)
         if node.type == "randomizer":
             if self.randomizer(
                 node,
@@ -788,7 +794,7 @@ class _Compiler:
         elif node.type == "end_survey":
             if not (
                 self.source.flow.children
-                and node is self.source.flow.children[-1]
+                and node is selected_single_child(self.source.flow.children[-1])
                 and not node.raw.get("Options")
                 and not node.raw.get("EndingType")
             ):
@@ -841,7 +847,8 @@ class _Compiler:
         writers = self.writers.copy()
         prefix = []
         constants = {}
-        for child in root.children:
+        root_children = [selected_single_child(child) for child in root.children]
+        for child in root_children:
             values = initial_literals(child, writers)
             # An authored script can update embedded data between questions.
             if values is None or (values and self.scripted):
@@ -851,7 +858,7 @@ class _Compiler:
             prefix.append((child, values))
             constants.update(values)
 
-        children = root.children[len(prefix) :]
+        children = root_children[len(prefix) :]
         draw = children[0] if children else None
         rows = arms = writes = last_field = None
         if (
@@ -1019,6 +1026,13 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
+        if len(node.children) == 1:
+            self.report(
+                node.id,
+                "Randomizer",
+                "Single-child draw has an unsupported count or setting",
+            )
+            return False
         if not (uncertain or self.scripted):
             writes = shuffled_field_writes(node, writers)
             if writes:
