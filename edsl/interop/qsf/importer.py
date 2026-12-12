@@ -27,6 +27,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
+from .piping import pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
     shuffles_matrix_statements,
@@ -401,6 +402,14 @@ class _Compiler:
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
         self.raw = dict(raw_questions)
+        # Choice-based routing compares against the source label. Keep those
+        # labels for review until the predicate can use the served value.
+        self.choice_logic_targets = set()
+        if any("${q://" in str(raw.get("Choices", "")) for raw in raw_questions.values()):
+            for value in (parsed.flow.raw, *(b.raw for b in parsed.blocks), *raw_questions.values()):
+                self.choice_logic_targets.update(
+                    re.findall(r'(?<!\$\{)q://([^/}"\s]+)/', json.dumps(value))
+                )
         self.loop_aliases = {}
         self.loop_references = defaultdict(set)
         if any((b.raw.get("Options") or {}).get("LoopingOptions") for b in parsed.blocks):
@@ -2876,26 +2885,22 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
-        if text_answers and "${q://" in q.raw_text:
-
-            def pipe_text(match):
-                name = text_answers.get(match.groups())
-                if name is None:
-                    return match[0]
-                return (
-                    "{{ (" + name + ".answer if " + name + " is defined and " + name
-                    + ".answer is string else '') | verbatim }}"
-                )
-
-            # Piping in a link, media URL or another tag attribute needs a different renderer.
-            text = re.sub(
-                r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices)(?:/([^/{}]+))?\}""",
-                pipe_text,
-                q.raw_text,
-                flags=re.S,
+        if text_answers and "${q://" in content:
+            q = replace(q, raw_text=pipe_text(q.raw_text, text_answers))
+            # Field names remain stable when a slider or form expands into
+            # separate questions. MC answers and matrix rows are keyed by label.
+            expanded = q.type == "slider" or raw.get("Selector") == "FORM"
+            keyed = (
+                q.type in ("single_choice", "multi_choice", "matrix_single")
+                and q.id not in self.choice_logic_targets
+                and not any(raw.get(k) for k in (
+                    "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices",
+                    "DynamicChoicesData", "ChoiceRandomization",
+                ))
             )
-            q = replace(q, raw_text=text)
-            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
+            if expanded or keyed:
+                q = replace(q, choices=pipe_choices(q.choices, text_answers, used_as_keys=keyed))
+            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):

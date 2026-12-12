@@ -131,3 +131,47 @@ def test_repeated_destination_uses_source_only_on_visits_after_it():
     survey = import_qsf(data).survey
     assert PIPE in survey["feedback"].question_text
     assert survey["feedback_2"].render({"my_goal": {"answer": "goal"}}).question_text == "You wrote «goal»."
+
+
+@pytest.mark.parametrize("kind", ["MC", "Matrix", "TE", "Slider"])
+def test_piped_labels_render_from_saved_survey(kind, tmp_path):
+    data, _, follow = source()
+    follow.update(
+        QuestionText="Rate the goal", QuestionType=kind,
+        Selector={"MC": "SAVR", "Matrix": "Likert", "TE": "FORM", "Slider": "HSLIDER"}[kind],
+        Choices={"1": {"Display": "Before " + PIPE}, "2": {"Display": "After " + PIPE}},
+        ChoiceOrder=["1", "2"],
+    )
+    if kind == "Matrix":
+        follow.update(SubSelector="SingleAnswer", Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}})
+    if kind == "Slider":
+        follow["Configuration"] = {"CSSliderMin": 0, "CSSliderMax": 10}
+    report = import_qsf(data)
+    report.survey.git.save(tmp_path / "labels.ep")
+    survey = Survey.git.load(tmp_path / "labels.ep", sync_coop=False)
+    for previous, value in [({"my_goal": {"answer": "{{ literal }}"}}, "{{ literal }}"), ({}, "")]:
+        questions = [survey[n].render(previous) for n in survey.question_names[1:]]
+        if kind == "MC":
+            labels = questions[0].question_options
+        elif kind == "Matrix":
+            labels = questions[0].question_items
+        else:
+            labels = [q.question_text.split("\n")[-1] for q in questions]
+        assert [s.rstrip() for s in labels] == [f"Before {value}".rstrip(), f"After {value}".rstrip()]
+
+
+@pytest.mark.parametrize("variant", ["blank", "overlap", "skip"])
+def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
+    data, block, follow = source()
+    follow.update(QuestionType="MC", Selector="SAVR", QuestionText="Choose",
+                  Choices={"1": {"Display": "Team " + PIPE}, "2": {"Display": "Team A"}},
+                  ChoiceOrder=["1", "2"])
+    if variant == "blank":
+        follow["Choices"]["1"]["Display"] = PIPE
+    if variant == "skip":
+        follow["Choices"]["2"]["Display"] = "Neither"
+        skip = instrument()["SurveyElements"][2]["Payload"][0]["BlockElements"][0]["SkipLogic"][0]
+        block["BlockElements"][-1]["SkipLogic"] = [{**skip, "ChoiceLocator": "q://QID2/SelectableChoice/1"}]
+    report = import_qsf(data)
+    assert any(PIPE in option for option in report.survey["feedback"].question_options)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)
