@@ -6,9 +6,25 @@ import re
 from .choices import simple_order
 
 from .questions import display
+from .prompt_content import styled_prompt
 
 
-def slider_settings(raw, question, items):
+def slider_labels(captions, name):
+    labels, rules = [], []
+    for index, caption in enumerate(captions, start=1):
+        if not isinstance(caption, str) or any(mark in caption for mark in ("${", "{{", "{%", "{#")):
+            raise ValueError("Dynamic slider label requires review")
+        lines = re.split(r"<br\s*/?>", caption, flags=re.I)
+        if any("<" in line for line in lines):
+            nodes, css = styled_prompt(caption, name, container=f".edsl-slider-caption-{index}")
+            labels.append(nodes)
+            rules.append(css)
+        else:
+            labels.append("\n".join(display(line) for line in lines))
+    return labels, "\n".join(rules)
+
+
+def slider_settings(raw, question, items, message_css):
     if (
         raw.get("Selector") != "HSLIDER"
         or not items
@@ -30,17 +46,6 @@ def slider_settings(raw, question, items):
         return {}
     try:
         captions = [labels[k]["Display"] for k in sorted(labels, key=int)]
-        if any(
-            not isinstance(v, str)
-            or "<" in re.sub(r"<br\s*/?>", "", v, flags=re.I)
-            or "${" in v
-            for v in captions
-        ):
-            return {}
-        captions = [
-            "\n".join(display(line) for line in re.split(r"<br\s*/?>", v, flags=re.I))
-            for v in captions
-        ]
         low, high = (Decimal(str(config[k])) for k in ("CSSliderMin", "CSSliderMax"))
         decimals = int(str(config.get("NumDecimals", 0)))
         grid = int(str(config.get("GridLines", 0)))
@@ -61,14 +66,12 @@ def slider_settings(raw, question, items):
         base = dict(type="slider", min=float(low), max=float(high), step=float(step))
         if grid:
             base["grid_intervals"] = grid
-        if captions:
-            base["labels"] = captions
-            if config.get("CenterLabels") and len(captions) > 1:
-                base["center_labels"] = True
+        if config.get("CenterLabels") and len(captions) > 1:
+            base["center_labels"] = True
         if config.get("ShowValue") is False:
             base["show_value"] = False
         required = bool(question.validation and question.validation.force_response)
-        result = {}
+        result, styles = {}, {}
         for choice, item in zip(question.choices, items):
             fmt = base.copy()
             if config.get("CustomStart"):
@@ -77,9 +80,14 @@ def slider_settings(raw, question, items):
                 if not 0 <= start <= 1:
                     return {}
                 fmt["initial_position"] = float(position)
+            if captions:
+                fmt["labels"], rules = slider_labels(captions, item.question_name)
+                if rules:
+                    styles[item.question_name] = rules
             result[item.question_name] = {"format": fmt, "optional": not required}
         for item in items:
             item.max_decimal_places = decimals
+        message_css.update(styles)
         return result
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return {}

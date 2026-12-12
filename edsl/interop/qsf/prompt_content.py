@@ -104,13 +104,13 @@ class _PromptParser(HTMLParser):
     handle_pi = unknown_decl = handle_decl
 
 
-def styled_prompt(text, name):
+def styled_prompt(text, name, *, container=".edsl-question-text"):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
     parser = _PromptParser()
     parser.feed(text)
     parser.close()
-    root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text'
+    root = f'.edsl-survey-item[data-question-name="{name}"] {container}'
     rules = [root + " { white-space: normal; }"]
     rules.extend(
         f"{root} .edsl-prompt-style-{number} {{ {style} }}"

@@ -145,3 +145,38 @@ def test_slider_pipes_use_source_row_ids_and_submitted_values(tmp_path):
     assert "${q://QID1/TotalSum}" in import_qsf(data).survey[target].question_text
     earlier["Configuration"]["NotApplicable"] = True
     assert not import_qsf(data).slider_settings
+
+
+def test_rich_slider_captions_keep_per_caption_styles_across_rows(tmp_path):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from tests.surveys.test_qsf_text_piping import source
+
+    data, _, _ = source()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        QuestionType="Slider", Selector="HSLIDER",
+        Choices={"1": {"Display": "A"}, "2": {"Display": "B"}}, ChoiceOrder=["1", "2"],
+        Labels={
+            "4": {"Display": '<b style="color: rgb(0, 0, 255)">High</b>'},
+            "2": {"Display": '<div style="text-align: left">Very<br><em>low</em></div>'},
+        },
+        Configuration={"CSSliderMin": 0, "CSSliderMax": 10, "NumDecimals": 0},
+    )
+    result = import_qsf(data)
+    path = tmp_path / "labels.ep"
+    result.survey.git.save(path)
+    schema = result.humanize_schema
+    validate_humanize_schema(Survey.git.load(path, sync_coop=False), schema)
+    for name in result.survey.question_names[:2]:
+        labels = schema["questions"][name]["format"]["labels"]
+        low, high = (label[0] for label in labels)
+        assert low["children"] == ["Very", {"tag": "br"}, {"tag": "em", "children": ["low"]}]
+        assert high["tag"] == "b" and high["children"] == ["High"]
+        root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-slider-caption-'
+        assert root + "1 .edsl-prompt-style-1 { text-align: left; }" in schema["survey"]["custom_css"]
+        assert root + "2 .edsl-prompt-style-1 { color: #0000ff; }" in schema["survey"]["custom_css"]
+
+    raw["Labels"]["4"]["Display"] = '<img src="missing.png">'
+    result = import_qsf(data)
+    assert not result.slider_settings
+    assert not result.message_css

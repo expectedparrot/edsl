@@ -3022,7 +3022,7 @@ class _Compiler:
                 else:
                     self.report(q.id, "RequestResponse", "Humanize cannot request a response for this item")
         if raw.get("QuestionType") == "Slider":
-            self.slider_settings.update(slider_settings(raw, q, items))
+            self.slider_settings.update(slider_settings(raw, q, items, self.message_css))
         defaults = raw.get("DefaultChoices")
         if defaults:
             selected = None

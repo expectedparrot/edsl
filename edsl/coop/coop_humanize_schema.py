@@ -1374,7 +1374,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     show_value: bool = True
     grid_intervals: int = Field(default=0, ge=0)
     center_labels: bool = False
-    labels: list[str] = Field(default_factory=list)
+    labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
