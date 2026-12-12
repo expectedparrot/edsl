@@ -1821,3 +1821,76 @@ def test_untimed_decision_can_lead_to_a_timed_followup():
     report = import_qsf(data)
     (timer,) = report.humanize_schema["survey"]["page_timers"]
     assert report.survey.question_groups[timer["page"]["group"]] == (1, 2)
+
+
+def test_timed_slots_move_with_their_complete_block(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, _, layout = shuffled_prompts_page()
+    layout.update(
+        QuestionsPerPage=2,
+        FixedOrder=["{~Randomized~}", "QID3", "QIDintro", "{~Randomized~}", "QIDoutro"],
+    )
+    flow = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow["Flow"] = [randomizer(flow["Flow"], EvenPresentation=True)]
+    report = import_qsf(data)
+    timer, = report.humanize_schema["survey"]["page_timers"]
+    path = tmp_path / "nested.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    outcomes = set()
+    for seed in range(32):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        pages = []
+        page = survey.next_group(order=order)
+        while not page["is_end"]:
+            pages.append((page["group_name"], page["question_names"]))
+            assert len(pages) <= 4
+            page = survey.next_group(page["group_name"], order=order)
+        assert len(pages) == 4
+        other_first = pages[0][1] == ["next_page"]
+        other_index = 0 if other_first else -1
+        assert pages.pop(other_index)[1] == ["next_page"]
+        assert pages[0][0] == timer["page"]["group"]
+        first, = pages[0][1]
+        assert pages[1][1][0] == "intro"
+        assert {first, pages[1][1][1]} == {"a", "b"}
+        assert pages[2][1] == ["outro"]
+        outcomes.add((other_first, first))
+    assert outcomes == {(position, name) for position in (False, True) for name in ("a", "b")}
+
+
+def test_moving_page_slot_block_cannot_split_a_page():
+    from edsl import QuestionFreeText
+    from edsl.surveys.exceptions import SurveyError
+
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("a", "b", "c")])
+    survey.add_question_group("a", "a", "first")
+    survey.add_question_group("b", "c", "second")
+    survey.randomize_question_order("pool", ["a", "b"], fixed_page_slots=True)
+    with pytest.raises(SurveyError, match="split.*(group|page)|intersects display group"):
+        survey.randomize_block_order("both", {"pool": ["a", "b"], "tail": ["c"]})
+
+
+def test_permuted_page_slots_can_be_drawn_as_a_whole_block():
+    from edsl import QuestionFreeText
+
+    names = ["a", "b", "c", "d", "other"]
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in names])
+    survey.add_question_group("a", "b", "first")
+    survey.add_question_group("c", "d", "second")
+    survey.add_question_group("other", "other", "last")
+    survey.randomize_question_order("pool", names[:4], fixed_page_slots=True)
+    survey.randomize_block_order("sections", {"pool": names[:4], "tail": ["other"]}, sample_size=1)
+    first_pages = set()
+    for seed in range(32):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        order = plan["order"]
+        page = survey.next_group(order=order, unselected=plan["unselected"])
+        first_pages.add(page["group_name"])
+        assert page["question_names"] == order[:2]
+        if page["group_name"] == "first":
+            following = survey.next_group("first", order=order, unselected=plan["unselected"])
+            assert following["group_name"] == "second"
+            assert following["question_names"] == order[2:]
+    assert first_pages == {"first", "last"}

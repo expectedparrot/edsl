@@ -2338,10 +2338,6 @@ class Survey(Base):
             validate_block_order(plan, sequence_names)
             for policy in plan["block_order"]:
                 for name in policy["blocks"]:
-                    if name in {block["name"] for block, _ in page_slot_blocks}:
-                        raise SurveyError(
-                            "A page-slot shuffle cannot itself be moved as a whole block."
-                        )
                     if name in within_page:
                         raise SurveyError(
                             f"Moving block {name!r} would split display group {within_page[name]!r}."
@@ -2441,8 +2437,17 @@ class Survey(Base):
             raise SurveyError(
                 "Each shuffled page slot must belong to exactly one group."
             )
+        moves_as_unit = any(
+            block["name"] in policy["blocks"] for policy in plan.get("block_order", [])
+        )
+        if moves_as_unit and any(page - members for page in pages):
+            raise SurveyError("Moving a page-slot block would split a display group.")
         for other in plan["blocks"]:
             if other is block:
+                continue
+            # The inner draw is arranged first. A fixed enclosing block then
+            # carries the entire slot region, including its stationary prompts.
+            if other["method"] == "fixed" and region <= set(other["questions"]):
                 continue
             spots = [sequence.index(q) for q in other["questions"]]
             if spots and min(spots) <= positions[-1] and max(spots) >= positions[0]:
