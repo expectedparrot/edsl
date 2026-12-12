@@ -210,6 +210,18 @@ Exact top-three and top-five ranks already work in `QuestionRank`. The importer 
 
 For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)
 
+### Fixed embedded fields at survey entry
+
+A leading Qualtrics EmbeddedData element can give every respondent the same
+literal fields. The importer preserves those as text in a one-row ScenarioList
+with `scenario_list_method="single_scenario"`. Attach it with
+`report.survey.by(report.scenario_list)` for a model job. Pass the list and its
+method to Humanize for a human survey. If an eligible balanced draw immediately
+follows the declarations, each treatment row includes the fixed fields and the
+list uses the balanced method. Question text and translated branches can read
+these values. Recipient inputs, computed expressions, typed numeric fields and
+fields written again later require separate handling.
+
 ### Balanced embedded-data rows later in the flow
 
 An eligible initial draw still produces an attached ScenarioList. When a later
