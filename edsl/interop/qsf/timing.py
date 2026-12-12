@@ -1,6 +1,6 @@
 """Bind a Qualtrics Timing item to the Humanize page that will actually be served."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from copy import deepcopy
 import re
 
@@ -253,7 +253,29 @@ def bind_timer_to_group(template, group):
     return deepcopy(template) | {"page": {"group": group}}
 
 
-def check_page_visibility(timer, members, rows, raw_questions):
+def covers_assigned_values(guards, field_domains):
+    """Can at least one visible prompt be shown for every possible assignment?"""
+    covered = defaultdict(set)
+    for logic in guards:
+        # Each predicate was already compiled against fields in scope at the
+        # source block. A conjunction with another test cannot prove coverage.
+        if set(logic) - {"Type", "inPage"} != {"0"}:
+            continue
+        group = logic["0"]
+        if set(group) != {"Type", "0"}:
+            continue
+        test = group["0"]
+        if (
+            test.get("LogicType") == "EmbeddedField"
+            and test.get("Operator") == "EqualTo"
+        ):
+            covered[test["LeftOperand"]].add(test["RightOperand"])
+    return any(
+        domain and domain <= covered[field] for field, domain in field_domains.items()
+    )
+
+
+def check_page_visibility(timer, members, rows, raw_questions, field_domains):
     """A group timer runs on every visit, so its visibility must match the page."""
     guard = timer.get("DisplayLogic") or None
     visible = [
@@ -277,7 +299,9 @@ def check_page_visibility(timer, members, rows, raw_questions):
         ):
             raise ValueError("Display predicate reads an answer from the timed page")
     if guard is None:
-        if None not in member_guards:
+        if None not in member_guards and not covers_assigned_values(
+            member_guards, field_domains
+        ):
             raise ValueError("Unconditional timer has no always-visible page member")
     elif any(condition != guard for condition in member_guards):
         raise ValueError(
@@ -285,7 +309,7 @@ def check_page_visibility(timer, members, rows, raw_questions):
         )
 
 
-def bind_timers(survey, occurrences, raw_questions, survey_options):
+def bind_timers(survey, occurrences, raw_questions, survey_options, field_domains):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
     question_names = survey.question_names
@@ -357,7 +381,9 @@ def bind_timers(survey, occurrences, raw_questions, survey_options):
                         item.question_type == "interview" for item in native
                     ):
                         raise ValueError("Timer requires a visible non-interview page")
-                    check_page_visibility(raw, members, rows, raw_questions)
+                    check_page_visibility(
+                        raw, members, rows, raw_questions, field_domains
+                    )
                     if names not in groups:
                         raise ValueError("Native group does not match the source page")
                     if any(
