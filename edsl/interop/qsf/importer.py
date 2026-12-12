@@ -20,6 +20,7 @@ from ...surveys.exceptions import SurveyError
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .heat_maps import heat_map
+from .loops import compile_loop
 from .logic import boolean_expression
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
@@ -390,7 +391,13 @@ class _Compiler:
     ):
         self.graphics = {} if graphics is None else graphics
         self.source = parsed
-        self.raw = raw_questions
+        self.raw = dict(raw_questions)
+        self.loop_aliases = {}
+        self.loop_references = set()
+        if any((b.raw.get("Options") or {}).get("LoopingOptions") for b in parsed.blocks):
+            for raw in [parsed.flow.raw, *raw_questions.values(), *(b.raw for b in parsed.blocks)]:
+                self.loop_references.update(re.findall(r'q://([^/}"\s]+)', json.dumps(raw)))
+
         self.block_placements = _block_placements(parsed)
         self.question_placements = Counter()
         for block in parsed.blocks:
@@ -479,6 +486,9 @@ class _Compiler:
         self.referenced = Counter()
 
     def report(self, location, feature, message, *, category="import_review"):
+        if location in self.loop_aliases:
+            location, row, _ = self.loop_aliases[location]
+            message = f"Loop row {row}: {message}"
         self.diagnostics.append(
             QSFDiagnostic(
                 str(location or self.source.id or "Survey"), feature, message, category
@@ -578,6 +588,11 @@ class _Compiler:
             group = make_name("qsf_scenario_fields", "fields", self.names)
             survey.question_groups[group] = window
         survey = self.install_randomization(survey)
+        installed = {p["name"] for p in survey.question_order.get("block_order", [])}
+        for plan in list(self.assignments):
+            if plan.get("kind") == "loop_rows" and plan.get("order") and plan["order"] not in installed:
+                self.assignments.remove(plan)
+                self.report(plan["block_id"], "Looping", "could not shuffle complete rows")
         metadata = bind_browser_metadata(
             survey,
             self.occurrences,
@@ -627,6 +642,12 @@ class _Compiler:
                 "Timing",
                 record.get("reason", "Requires the companion Humanize page timer"),
             )
+        for record in [*self.crosswalk, *timers]:
+            if record["qid"] in self.loop_aliases:
+                qid, row_id, tag = self.loop_aliases[record["qid"]]
+                record.update(qid=qid, loop_row=row_id, export_tag=tag)
+                if "timer" in record:
+                    record["timer"]["source"].update(qid=qid, export_tag=tag)
         return QSFImportResult(
             self.source,
             survey,
@@ -2406,12 +2427,16 @@ class _Compiler:
                 )
         return mapping
 
-    def block(self, node, guard, uncertain, arm_guard=None):
-        block = self.blocks.get(node.block_id)
+    def block(self, node, guard, uncertain, arm_guard=None, *, row_block=None):
+        block = row_block or self.blocks.get(node.block_id)
         if block is None:
             self.report(node.id, "Block", f"unresolved block ID {node.block_id!r}")
             return
         options = block.raw.get("Options") or {}
+        if row_block is None and options.get("LoopingOptions") and compile_loop(
+            self, node, block, guard, uncertain, arm_guard
+        ):
+            return
         draw = None
         try:
             block, draw = question_layout(
