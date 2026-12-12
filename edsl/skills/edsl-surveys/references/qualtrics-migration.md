@@ -16,6 +16,8 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 
 Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.
 
+For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](../../../../docs/en/latest/humanize_schema.mdx#show-linked-dropdowns-for-one-multiple-choice-answer)
+
 The importer maps full flow-block shuffles (including nested static blocks) to
 native block orders. Advanced question layouts with a single whole-block random
 pool and one question per page can map to question shuffling and exact-count
