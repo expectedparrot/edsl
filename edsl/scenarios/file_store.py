@@ -80,6 +80,7 @@ class FileStore(Scenario):
         external_locations: Optional[Dict[str, str]] = None,
         extracted_text: Optional[str] = None,
         display_name: Optional[str] = None,
+        _from_serialization: bool = False,
         **kwargs,
     ):
         """
@@ -107,6 +108,16 @@ class FileStore(Scenario):
         Note:
             If path is a URL (starts with http:// or https://), the file will be
             downloaded automatically.
+
+            Security: when ``_from_serialization`` is True (set by
+            :meth:`from_dict`), the constructor performs NO I/O -- it never reads
+            ``path`` off disk and never fetches a URL ``path``. Deserializing an
+            untrusted dict must not make the process read files or make network
+            requests; a dict that merely *looks like* a FileStore (has both
+            ``base64_string`` and ``path``) is attacker-controllable. All content
+            (``base64_string``, ``extracted_text``) is taken verbatim from the
+            dict; a dict that lacks inline content yields an inert, content-less
+            FileStore rather than a server-side file read / SSRF.
         """
         # Initialize parent class first to ensure self.data exists.
         # This prevents "'FileStore' object has no attribute 'data'" errors
@@ -116,8 +127,14 @@ class FileStore(Scenario):
         if path is None and "filename" in kwargs:
             path = kwargs["filename"]
 
-        # Check if path is a URL and handle download
-        if path and (path.startswith("http://") or path.startswith("https://")):
+        # Check if path is a URL and handle download.
+        # Never fetch during deserialization: a URL path in an untrusted dict
+        # would otherwise be an SSRF primitive. The URL stays as inert metadata.
+        if (
+            not _from_serialization
+            and path
+            and (path.startswith("http://") or path.startswith("https://"))
+        ):
             temp_filestore = self.from_url(path, mime_type=mime_type)
             path = temp_filestore._path
             mime_type = temp_filestore.mime_type
@@ -148,15 +165,27 @@ class FileStore(Scenario):
             or _suffix_mime_types.get((self.suffix or "").lower())
             or "application/octet-stream"
         )
-        self.base64_string = (
-            self.encode_file_to_base64_string(path or "")
-            if base64_string is None else base64_string
-        )
+        # Read the file off disk only when constructing from a real local path.
+        # During deserialization we never touch the path: if there are no inline
+        # bytes the FileStore is simply content-less (base64_string stays None),
+        # which prevents a crafted dict (base64_string=None + a server path) from
+        # turning from_dict into an arbitrary-file read.
+        if base64_string is not None:
+            self.base64_string = base64_string
+        elif _from_serialization:
+            self.base64_string = None
+        else:
+            self.base64_string = self.encode_file_to_base64_string(path or "")
         self.external_locations = external_locations or {}
 
-        self.extracted_text = (
-            self.extract_text() if extracted_text is None else extracted_text
-        )
+        # extract_text() reads self.path off disk for handler-backed formats
+        # (pdf/docx/...), so it is also suppressed during deserialization.
+        if extracted_text is not None:
+            self.extracted_text = extracted_text
+        elif _from_serialization:
+            self.extracted_text = None
+        else:
+            self.extracted_text = self.extract_text()
 
         # Update self.data with the initialized values
         self.data.update(
@@ -652,7 +681,12 @@ class FileStore(Scenario):
     @remove_edsl_version
     def from_dict(cls, d):
         # return cls(d["filename"], d["binary"], d["suffix"], d["base64_string"])
-        return cls(**d)
+        # Deserialization must be side-effect-free: _from_serialization stops the
+        # constructor from reading `path` off disk or fetching a URL `path`. A dict
+        # that merely looks like a FileStore (base64_string + path keys) is
+        # attacker-controllable, so from_dict never performs I/O on its contents.
+        d = {k: v for k, v in d.items() if k != "_from_serialization"}
+        return cls(**d, _from_serialization=True)
 
     def __repr__(self):
         import reprlib

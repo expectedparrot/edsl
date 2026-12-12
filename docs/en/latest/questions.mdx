@@ -315,7 +315,7 @@ Choose a specialized type for the behavior you need:
 | `markdown`, `url` | Collect Markdown text or a valid absolute URL. URL validation does not establish whether the destination exists or supports a claim. |
 | `compute` | Render a template and record its value without an LLM call. Set `result_type="text"` to preserve numeric-looking text, whitespace, and empty strings; the default `"auto"` converts numeric-looking values to numbers. |
 | `functional` | Run a supplied Python `func(scenario, agent_traits)` to produce the answer. Preserve the function with the study. |
-| `random` | Generate a pseudo-random number between 0 and 1 without asking a model. |
+| `random` | Generate a pseudo-random number between 0 and 1 without asking a model. In a human survey, respondents never see it: each response gets its own number, recorded as the question's answer. |
 | `thinking` | Send question text directly to a specified `model` and optional `system_prompt`, and record the response. |
 | `demand` | Collect quantities demanded at the supplied `prices`. |
 | `edit` | Ask a respondent or model to revise supplied `text_to_edit`; Humanize presents a direct editor with tracked changes. |

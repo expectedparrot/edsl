@@ -48,7 +48,9 @@ class NodeDef:
 
 
 class EdgeDef:
-    __slots__ = ("src", "dst", "label", "style", "color", "font_color", "font_size")
+    __slots__ = (
+        "src", "dst", "label", "style", "color", "font_color", "font_size", "constraint"
+    )
 
     def __init__(
         self,
@@ -59,7 +61,9 @@ class EdgeDef:
         color: str | None = None,
         font_color: str | None = None,
         font_size: str = "10",
+        constraint: bool = True,
     ):
+        self.constraint = constraint
         self.src = src
         self.dst = dst
         self.label = label
@@ -70,12 +74,36 @@ class EdgeDef:
 
 
 class SubgraphDef:
-    __slots__ = ("id", "label", "fill_color")
+    __slots__ = ("id", "label", "fill_color", "parent")
 
-    def __init__(self, id: str, label: str = "", fill_color: str | None = None):
+    def __init__(
+        self, id: str, label: str = "", fill_color: str | None = None,
+        parent: str | None = None,
+    ):
         self.id = id
         self.label = label or id
         self.fill_color = fill_color
+        self.parent = parent
+
+
+def _subgraph_tree(subgraphs):
+    """Validate containment once, then share it between rendering backends."""
+    by_id = {sg.id: sg for sg in subgraphs}
+    if len(by_id) != len(subgraphs):
+        raise ValueError("Subgraph IDs must be unique")
+    children = {None: []}
+    for sg in subgraphs:
+        seen = {sg.id}
+        parent = sg.parent
+        while parent is not None:
+            if parent not in by_id:
+                raise ValueError(f"Unknown parent subgraph: {parent!r}")
+            if parent in seen:
+                raise ValueError("Subgraph containment must not contain a cycle")
+            seen.add(parent)
+            parent = by_id[parent].parent
+        children.setdefault(sg.parent, []).append(sg)
+    return children
 
 
 # ---------------------------------------------------------------------------
@@ -314,12 +342,19 @@ class MermaidRenderer:
             else:
                 top_level_nodes.append(node)
 
-        # Emit subgraphs
-        for sg in subgraphs:
-            lines.append(f"    subgraph {sg.id}[{_mermaid_escape(sg.label)}]")
+        # Emit nested clusters, preserving declared sibling order.
+        children = _subgraph_tree(subgraphs)
+
+        def emit(sg, indent):
+            lines.append(f"{indent}subgraph {sg.id}[{_mermaid_escape(sg.label)}]")
             for node in subgraph_nodes[sg.id]:
-                lines.append(f"        {_mermaid_node(node)}")
-            lines.append("    end")
+                lines.append(f"{indent}    {_mermaid_node(node)}")
+            for child in children.get(sg.id, []):
+                emit(child, indent + "    ")
+            lines.append(f"{indent}end")
+
+        for sg in children[None]:
+            emit(sg, "    ")
 
         # Emit top-level nodes
         for node in top_level_nodes:
@@ -410,6 +445,8 @@ class PydotRenderer:
     ) -> RenderedGraph:
         import pydot
 
+        _subgraph_tree(subgraphs)
+
         rankdir = "LR" if direction == "LR" else "TB"
         graph = pydot.Dot(graph_type="digraph", rankdir=rankdir, fontsize="10")
         if self.dpi is not None:
@@ -450,12 +487,13 @@ class PydotRenderer:
                 graph.add_node(pydot_node)
 
         # Add clusters to graph
-        for cluster in clusters.values():
-            graph.add_subgraph(cluster)
+        for sg in subgraphs:
+            parent = graph if sg.parent is None else clusters[sg.parent]
+            parent.add_subgraph(clusters[sg.id])
 
         # Add edges
         for edge in edges:
-            attrs = {"fontsize": edge.font_size}
+            attrs = {"fontsize": edge.font_size, "constraint": str(edge.constraint).lower()}
             if edge.label:
                 attrs["label"] = edge.label
             if edge.style == "dashed":
@@ -522,9 +560,12 @@ class DiGraph:
         id: str,
         label: str = "",
         fill_color: str | None = None,
+        parent: str | None = None,
     ) -> DiGraph:
         """Add a subgraph cluster."""
-        self._subgraphs.append(SubgraphDef(id=id, label=label, fill_color=fill_color))
+        self._subgraphs.append(
+            SubgraphDef(id=id, label=label, fill_color=fill_color, parent=parent)
+        )
         return self
 
     def add_node(
@@ -554,11 +595,12 @@ class DiGraph:
         color: str | None = None,
         font_color: str | None = None,
         font_size: str = "10",
+        constraint: bool = True,
     ) -> DiGraph:
-        """Add an edge between two nodes."""
+        """Add an edge; constraint=False excludes it from Graphviz rank ordering."""
         self._edges.append(EdgeDef(
             src=src, dst=dst, label=label, style=style,
-            color=color, font_color=font_color, font_size=font_size,
+            color=color, font_color=font_color, font_size=font_size, constraint=constraint,
         ))
         return self
 

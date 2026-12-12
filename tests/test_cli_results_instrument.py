@@ -133,7 +133,12 @@ def test_named_rule_effects_preserve_field_case():
     survey.add_skip_rule("middle", "{{ first.answer }} == 'skip'")
     survey.add_rule("first", "{{ first.answer }} == 'jump'", "lastItem")
     survey.add_stop_rule("first", "{{ first.answer }} == 'stop'")
-    effects = {rule["when_true"] for rule in _survey_summary(survey)["rules"]}
+    rules = _survey_summary(survey)["rules"]
+    skip, = [rule for rule in rules if rule["before_rule"]]
+    assert skip["when_no_skip_matches"].startswith("Present middle.")
+    assert "ordinary successor in the survey definition is lastItem" in skip["when_no_skip_matches"]
+    assert all("when_no_skip_matches" not in r for r in rules if not r["before_rule"])
+    effects = {rule["when_true"] for rule in rules}
     assert effects == {"Skip middle and continue at lastItem", "Continue at lastItem", "End the survey"}
 
 

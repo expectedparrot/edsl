@@ -174,6 +174,7 @@ def replace_rule(
             survey.question_name_to_index,
             old.priority,
             old.before_rule,
+            block_exit=old.block_exit,
         )
     if old.before_rule and current in updated.named_questions_by_index:
         raise ValueError(
@@ -185,6 +186,11 @@ def replace_rule(
         rules=[updated if rule is old else rule for rule in rules],
         question_name_to_index=survey.question_name_to_index,
     )
+    try:
+        survey._validate_question_order(survey.question_order)
+    except Exception:
+        survey.rule_collection = rules
+        raise
     return survey
 
 
@@ -538,7 +544,7 @@ def register(group):
     @click.option(
         "--cases",
         type=click.Path(exists=True, dir_okay=False, path_type=Path),
-        help="JSON file of named question-level cases with answers and expected_path.",
+        help="JSON file of named cases with answers and expected_path. Use {\"any_order\": [\"a\", \"b\"]} for a shuffled block.",
     )
     @click.option(
         "--routes",
@@ -553,7 +559,12 @@ def register(group):
         """Check routes through a saved survey without running models or publishing.
 
         Use --cases for question-level assertions with optional scenario and agent
-        context. Write expected paths from the study brief. With grouped Humanize settings,
+        context. A path step such as {"any_order":["a","b"]} matches one complete
+        shuffled block. Write each expectation from the research brief. When two
+        follow-ups are alternatives, each path should contain exactly the one
+        intended for that respondent. A mismatch identifies a release blocker.
+
+        With grouped Humanize settings,
         --routes traces the visible screens for each set of sample answers. Use
         --paths to assert an expected sequence of pages. A background-only group
         is traversed without serving a screen. Model outcomes are supplied locally.
