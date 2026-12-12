@@ -376,6 +376,7 @@ class _Compiler:
         self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
+        self.recipient_fields = set()
         self.guaranteed_field_domains = {}
         self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
@@ -826,6 +827,7 @@ class _Compiler:
                 test,
                 self.fields,
                 self.guaranteed_field_domains if self.literal_writes else {},
+                recipient_fields=self.recipient_fields,
             )
         if test.get("LogicType") != "Question":
             return None
@@ -1194,10 +1196,24 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
+        inputs = self.recipient_branch_fields(root) if self.literal_writes else set()
+        spellings = Counter()
+        for field, count in self.writers.items():
+            if isinstance(field, str):
+                spellings[field.casefold()] += count
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
-            if not values or len(values) != len(node.raw["EmbeddedData"]):
+            recipients = [
+                k
+                for k in recipient_inputs(node)
+                if k in inputs and spellings[k.casefold()] == 1
+            ]
+            if recipients:
+                self.bind_recipient_fields(node, recipients)
+            if (not values and not recipients) or len(values) + len(recipients) != len(
+                node.raw["EmbeddedData"]
+            ):
                 self.report(
                     node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
@@ -1340,6 +1356,34 @@ class _Compiler:
             "Count" not in node.raw
             or str(node.raw["Count"]).strip() == str(node.randomizer.present)
         )
+
+    def full_draw_with_conditional_arms(self, node):
+        """A permutation visits every eligible child; each child keeps its own draws."""
+        if (
+            not self.plain_draw(node)
+            or self.scripted
+            or node.randomizer.evenly is None
+            or node.randomizer.present != len(node.children)
+        ):
+            return False
+        for child in node.children:
+            if child.type == "branch":
+                if (
+                    child.raw.keys()
+                    - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+                    or not child.children
+                    or not self.branch_condition(child.branch_logic)
+                ):
+                    return False
+                steps = child.children
+            else:
+                steps = [child]
+            if not all(
+                block_arm_steps(step, self.blocks, self.allocation_scope, nested=True)
+                for step in steps
+            ):
+                return False
+        return True
 
     def exhausts_eligible_branches(self, node):
         """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
@@ -1545,6 +1589,60 @@ class _Compiler:
                 ),
             )
 
+    @staticmethod
+    def recipient_branch_fields(root):
+        """Read text inputs that the authored flow actually uses for routing."""
+        fields = set()
+        nodes = [root]
+        while nodes:
+            node = nodes.pop()
+            nodes.extend(node.children)
+            logic = node.branch_logic
+            if not isinstance(logic, dict):
+                continue
+            for group in logic.values():
+                if not isinstance(group, dict):
+                    continue
+                for test in group.values():
+                    if (
+                        not isinstance(test, dict)
+                        or test.get("LogicType") != "EmbeddedField"
+                    ):
+                        continue
+                    key = test.get("LeftOperand")
+                    if (
+                        isinstance(key, str)
+                        and key.isidentifier()
+                        and not key.startswith(("_", "Q_"))
+                    ):
+                        fields.add(key)
+        return fields
+
+    def bind_recipient_fields(self, node, keys):
+        start = len(self.items)
+        mapping = {}
+        for field in keys:
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text=(
+                        "{% set value = (scenario | default({}))["
+                        + repr(field)
+                        + "] | default('') %}{{ value if value is not none else '' }}"
+                    ),
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, set()
+            self.recipient_fields.add(field)
+            self.positioned_fields[field] = name
+            mapping[field] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(
+            dict(kind="recipient_scenario_input", flow_id=node.id, fields=mapping)
+        )
+
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
         keys = dict.fromkeys(field for row in rows for field in row)
@@ -1702,7 +1800,11 @@ class _Compiler:
 
         if (
             len(node.children) >= 2
-            and (full_block_shuffle(node) or self.exhausts_eligible_branches(node))
+            and (
+                full_block_shuffle(node)
+                or self.full_draw_with_conditional_arms(node)
+                or self.exhausts_eligible_branches(node)
+            )
             and not uncertain
             and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
@@ -1761,7 +1863,15 @@ class _Compiler:
             )
             return False
         draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
-        if all(c.type in ("block", "standard") for c in node.children):
+        direct = all(c.type in ("block", "standard") for c in node.children)
+        if direct or (
+            not uncertain
+            and self.plain_draw(node)
+            and all(
+                block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                for child in node.children
+            )
+        ):
             self.items.append(QuestionRandom(question_name=draw))
             if guard:
                 self.rules.append((draw, guard))
@@ -1772,8 +1882,12 @@ class _Compiler:
                     alternatives=[c.id for c in node.children],
                 )
             )
+            # A skipped inner draw has no answer. Its alternatives should all
+            # be skipped even when the navigator evaluates their rules.
+            answer = "{{ " + draw + ".answer }}"
+            if guard:
+                answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
             for i, child in enumerate(node.children):
-                answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 self.visit(

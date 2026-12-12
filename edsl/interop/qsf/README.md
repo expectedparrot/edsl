@@ -224,6 +224,21 @@ choice ID. Skipping the source page or leaving its question unanswered makes
 the positive selection test false. A later branch can therefore gate a timed
 page on the submitted choice.
 
+A one-of-N draw with equal selection probabilities can choose a group of blocks
+or another supported draw. The selected group preserves its internal order. A
+full shuffle can include these draws alongside branches whose conditions are
+known before the shuffle starts. The respondent visits each eligible child
+once, and a nested draw executes when that child is reached.
+
+A text or nominal recipient field declared at survey entry can supply a branch
+from the respondent's EDSL scenario. For example, attach
+`survey.by(ScenarioList([Scenario({"site": "salford"})]))` or pass the same
+scenario list at Humanize launch. A missing or null field supplies empty text.
+The import receipt names the source key and its compute question. The importer
+recognizes a single declaration with no interfering field writer and supports
+empty checks and equality or inequality with literal text labels. This also
+lets a full shuffle filter its conditional children on an incoming site code.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside

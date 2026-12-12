@@ -72,9 +72,11 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
         if len(node.children) < 2 or not (
             full_block_shuffle(node)
             or (
-                allocation_scope
-                and node.randomizer.evenly is True
-                and node.randomizer.present == 1
+                node.randomizer.present == 1
+                and (
+                    node.randomizer.evenly is False
+                    or (allocation_scope and node.randomizer.evenly is True)
+                )
             )
         ):
             return []
@@ -87,7 +89,11 @@ def block_arm_steps(node, blocks, allocation_scope, *, nested=False, branch_draw
         return []
     # Validate conditional alternatives recursively. The executable node keeps
     # its source branches so eligibility is checked when that draw is reached.
-    branches = branch_draw(node) if branch_draw and node.type == "randomizer" else None
+    branches = (
+        branch_draw(node)
+        if branch_draw and node.type == "randomizer" and node.randomizer.evenly
+        else None
+    )
     children = branches[0].children if branches else node.children
     steps = []
     for child in children:
