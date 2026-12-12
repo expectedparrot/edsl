@@ -238,13 +238,16 @@ full shuffle can include these draws alongside branches whose conditions are
 known before the shuffle starts. The respondent visits each eligible child
 once, and a nested draw executes when that child is reached.
 
-A text or nominal recipient field declared at survey entry can supply a branch
-from the respondent's EDSL scenario. For example, attach
+A top-level text or nominal recipient declaration reads from the respondent's
+EDSL scenario when the flow reaches it, including after a page or alongside
+other embedded-data entries. Later branches can use that value. For example, attach
 `survey.by(ScenarioList([Scenario({"site": "salford"})]))` or pass the same
 scenario list at Humanize launch. A missing or null field supplies empty text.
 The import receipt names the source key and its compute question. The importer
 recognizes a single declaration with no interfering field writer and supports
-empty checks and equality or inequality with literal text labels. This also
+empty checks and equality or inequality with literal text labels or canonical
+nonnegative integer codes. Codes compare as text, so a supplied `"01"` is
+distinct from the authored code `"1"`. This also
 lets a full shuffle filter its conditional children on an incoming site code.
 
 ### Answer-based strata in conditional branches

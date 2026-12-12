@@ -1583,14 +1583,18 @@ class _Compiler:
         for field, count in self.writers.items():
             if isinstance(field, str):
                 spellings[field.casefold()] += count
+
+        def routed_inputs(node):
+            return [
+                key
+                for key in recipient_inputs(node)
+                if key in inputs and spellings[key.casefold()] == 1
+            ]
+
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
-            recipients = [
-                k
-                for k in recipient_inputs(node)
-                if k in inputs and spellings[k.casefold()] == 1
-            ]
+            recipients = routed_inputs(node)
             if recipients:
                 self.bind_recipient_fields(node, recipients)
             if (not values and not recipients) or len(values) + len(recipients) != len(
@@ -1642,6 +1646,21 @@ class _Compiler:
             if index in subsets:
                 self.bind_subset_writes(child, subsets[index])
                 continue
+            recipients = routed_inputs(child) if inputs else []
+            if recipients and random_integer_fields(child, self.writers) is None:
+                # Bind these inputs when the declaration executes. Its other
+                # entries still go through the ordinary embedded-data handlers.
+                self.bind_recipient_fields(child, recipients)
+                writers.subtract(recipients)
+                remaining = [
+                    entry
+                    for entry in child.raw["EmbeddedData"]
+                    if not isinstance(entry, dict)
+                    or entry.get("Field") not in recipients
+                ]
+                if not remaining:
+                    continue
+                child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
             values = defaults.get(index) or (
                 initial_literals(child, writers) if self.literal_writes else None
             )

@@ -619,7 +619,10 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
             not value
             or value.strip() != value
             or any(c in value for c in "{}")
-            or not any(c.isalpha() for c in value)
+            or not (
+                any(c.isalpha() for c in value)
+                or re.fullmatch(r"0|[1-9][0-9]*", value)
+            )
         ):
             return None
     elif value not in domain:

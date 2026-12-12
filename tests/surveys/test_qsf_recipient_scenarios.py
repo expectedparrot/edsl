@@ -104,3 +104,51 @@ def test_unknown_or_mutable_recipient_inputs_keep_unresolved_branch(case):
         )
     else:
         assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("placement", ["entry", "after_page", "mixed"])
+def test_text_codes_route_at_the_declaration_in_a_saved_survey(placement):
+    data, _, test = source()
+    test.update(Operator="EqualTo", RightOperand="1")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if placement == "after_page":
+        flow[0], flow[1] = flow[1], flow[0]
+    elif placement == "mixed":
+        flow[0]["EmbeddedData"].append(
+            {"Type": "Custom", "Field": "country", "Value": "${loc://CountryName}"}
+        )
+    report = import_qsf(data)
+    assert [d.feature for d in report.diagnostics] == (
+        ["EmbeddedData"] if placement == "mixed" else []
+    )
+    (binding,) = [
+        a for a in report.assignments if a["kind"] == "recipient_scenario_input"
+    ]
+    reader = binding["fields"]["site"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert (
+        survey.question_names.index(reader) > survey.question_names.index("entry")
+    ) == (placement == "after_page")
+    rows = [{"site": "1"}, {"site": "0"}, {"site": "01"}, {"site": None}, {}]
+    results = (
+        survey.by(ScenarioList([Scenario(row) for row in rows]))
+        .by(Model("test", canned_response="ok"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=True,
+        )
+    )
+    assert sorted(
+        (r.answer[reader], bool(r.answer.get("followup"))) for r in results
+    ) == [("", False), ("", False), ("0", False), ("01", False), ("1", True)]
+
+
+def test_branch_before_a_recipient_declaration_stays_unresolved():
+    data, _, _ = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.insert(2, flow.pop(0))
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
