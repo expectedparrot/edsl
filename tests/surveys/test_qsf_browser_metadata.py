@@ -59,3 +59,27 @@ def test_archived_metadata_is_inactive_until_restored():
         "fields": {"screen_resolution": "Device_Resolution"},
         "page": "new_page",
     }
+
+
+def test_unused_block_keeps_its_metadata_off_the_live_survey():
+    from tests.surveys.test_qsf_page_timers import archived_source
+
+    data, _, raw = archived_source()
+    _, _, metadata = instrument()
+    raw.clear()
+    raw.update(metadata)
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.browser_metadata
+    archived = report.archived_questions.metadata_blocks["BL_1"]
+    receipt, = archived.browser_metadata
+    capture, = archived.humanize_schema["survey"]["browser_metadata"]
+    assert archived.survey.question_names == ["feedback"]
+    assert archived.survey.question_groups[capture["page"]] == (0, 0)
+    assert receipt["flow_id"] is None and receipt["source_page"] == 2
+
+
+def test_inconsistent_field_selection_is_flagged():
+    data, _, raw = instrument()
+    raw["ChoiceOrder"] = ["2"]
+    report = import_qsf(data)
+    assert "choices disagree" in report.browser_metadata[0]["reason"]
