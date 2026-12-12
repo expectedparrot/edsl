@@ -210,6 +210,7 @@ class _Compiler:
     def __init__(self, parsed, raw_questions, allocation_scope=None):
         self.source = parsed
         self.raw = raw_questions
+        self.scripted = any(q.get("QuestionJS") for q in raw_questions.values())
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
@@ -640,21 +641,48 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
+    def treatment_group_arms(self, node):
+        """Recognize one literal row at the beginning of each ordered block arm."""
+        if len(node.children) < 2 or node.randomizer.present != 1 or self.scripted:
+            return None
+        fields, arms = [], []
+        for group in node.children:
+            if (
+                group.type != "group"
+                or len(group.children) < 2
+                or group.children[0].type != "embedded_data"
+            ):
+                return None
+            field, *children = group.children
+            blocks = block_arm_members(replace(group, children=children))
+            if not blocks or any(b.block_id not in self.blocks for b in blocks):
+                return None
+            fields.append(field)
+            arms.append(blocks)
+        try:
+            rows = treatment_rows(
+                replace(node, children=fields), self.writers, scenario_rows=True
+            )
+        except ValueError:
+            return None
+        if any("{" in value or "}" in value for row in rows for value in row.values()):
+            return None
+        return rows, arms
+
     def visit_root(self, root):
         prefix = []
         constants = {}
-        scripted = any(q.get("QuestionJS") for q in self.raw.values())
         for child in root.children:
             values = initial_literals(child, self.writers)
             # An authored script can update embedded data between questions.
-            if values is None or (values and scripted):
+            if values is None or (values and self.scripted):
                 break
             prefix.append((child, values))
             constants.update(values)
 
         children = root.children[len(prefix) :]
         draw = children[0] if children else None
-        rows = None
+        rows = arms = None
         if (
             draw
             and draw.type == "randomizer"
@@ -664,10 +692,18 @@ class _Compiler:
             try:
                 rows = treatment_rows(draw, self.writers, scenario_rows=True)
             except ValueError:
-                pass  # Normal flow compilation will report the unsupported draw.
+                grouped = self.treatment_group_arms(draw)
+                if grouped:
+                    rows, arms = grouped
 
         if constants or rows:
             combined = [constants | row for row in rows] if rows else [constants]
+            if arms:
+                # Distinct alternatives can have identical authored field values.
+                # Carry the selected arm on the same row as those values.
+                arm_field = make_name("qsf_arm_index", draw.id, set(self.writers))
+                for index, row in enumerate(combined):
+                    row[arm_field] = str(index)
             self.names.update(combined[0])
             self.scenario_list = ScenarioList([Scenario(row) for row in combined])
             self.scenario_list_method = "balanced" if rows else "single_scenario"
@@ -679,7 +715,22 @@ class _Compiler:
                     node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
         if rows:
-            self.bind_scenario_fields(draw, rows)
+            assignment = self.bind_scenario_fields(draw, rows)
+            if arms:
+                name = make_name("qsf_assignment", draw.id, self.names)
+                self.items.append(
+                    QuestionCompute(
+                        question_name=name,
+                        question_text="{{ scenario[" + repr(arm_field) + "] }}",
+                        result_type="text",
+                    )
+                )
+                self.allocation_gates.append((name, [str(i) for i in range(len(rows))]))
+                assignment.update(
+                    question=name,
+                    arm_index_field=arm_field,
+                    alternatives=self.selected_blocks(draw, arms, name, None, rows),
+                )
             children = children[1:]
         for child in children:
             self.visit(child)
@@ -697,14 +748,14 @@ class _Compiler:
             )
             self.fields[field] = name, {row[field] for row in rows}
         self.field_windows.append((start, len(self.items) - 1))
-        self.assignments.append(
-            dict(
-                kind="scenario_list",
-                flow_id=node.id,
-                method=self.scenario_list_method,
-                fields={key: self.fields[key][0] for key in rows[0]},
-            )
+        audit = dict(
+            kind="scenario_list",
+            flow_id=node.id,
+            method=self.scenario_list_method,
+            fields={key: self.fields[key][0] for key in rows[0]},
         )
+        self.assignments.append(audit)
+        return audit
 
     def randomizer(self, node, guard, uncertain):
         policy = node.randomizer
@@ -720,6 +771,10 @@ class _Compiler:
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
             ):
+                grouped = self.treatment_group_arms(node)
+                if grouped:
+                    rows, arms = grouped
+                    return self.balanced_randomizer(node, arms, guard, rows)
                 arms = [block_arm_members(child) for child in node.children]
                 if all(arms) and all(
                     b.block_id in self.blocks for arm in arms for b in arm
@@ -886,6 +941,15 @@ class _Compiler:
 
     def balanced_fields(self, node, rows, guard):
         audit = self.allocate_at_entry(node, guard)
+        self.bind_selected_fields(node, rows, guard, audit)
+        audit["alternatives"] = [
+            dict(alternative=str(i), flow_id=child.id, values=row)
+            for i, (child, row) in enumerate(zip(node.children, rows))
+        ]
+        self.assignments.append(audit)
+        return True
+
+    def bind_selected_fields(self, node, rows, guard, audit):
         draw = audit["question"]
         fields = {}
         indices = [str(i) for i in range(len(rows))]
@@ -911,16 +975,18 @@ class _Compiler:
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit["fields"] = fields
-        audit["alternatives"] = [
-            dict(alternative=str(i), flow_id=child.id, values=row)
-            for i, (child, row) in enumerate(zip(node.children, rows))
-        ]
+
+    def balanced_randomizer(self, node, arms, guard=None, rows=None):
+        audit = self.allocate_at_entry(node, guard)
+        if rows:
+            self.bind_selected_fields(node, rows, guard, audit)
+        audit["alternatives"] = self.selected_blocks(
+            node, arms, audit["question"], guard, rows
+        )
         self.assignments.append(audit)
         return True
 
-    def balanced_randomizer(self, node, arms, guard=None):
-        audit = self.allocate_at_entry(node, guard)
-        name = audit["question"]
+    def selected_blocks(self, node, arms, name, guard, rows):
         mapping = []
         for index, (child, blocks) in enumerate(zip(node.children, arms)):
             alternative = str(index)
@@ -950,9 +1016,11 @@ class _Compiler:
                     ),
                 )
             )
-        audit["alternatives"] = mapping
-        self.assignments.append(audit)
-        return True
+            if rows:
+                mapping[-1].update(
+                    fields_flow_id=child.children[0].id, values=rows[index]
+                )
+        return mapping
 
     def block(self, node, guard, uncertain):
         block = self.blocks.get(node.block_id)
@@ -1172,7 +1240,11 @@ class _Compiler:
 
             def render_field(match):
                 field = match.group(1)
-                if self.scenario_list is not None and field in self.scenario_list[0]:
+                if (
+                    self.scenario_list is not None
+                    and field in self.fields
+                    and field in self.scenario_list[0]
+                ):
                     return "{{ scenario[" + repr(field) + "] }}"
                 if field in self.positioned_fields:
                     return "{{ " + self.positioned_fields[field] + ".answer }}"
