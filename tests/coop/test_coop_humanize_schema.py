@@ -1648,7 +1648,7 @@ class TestQuestionJavaScript:
 
 def test_native_question_defaults_for_preview_and_create():
     from unittest.mock import Mock
-    from edsl import QuestionMatrix, QuestionRank, Survey
+    from edsl import QuestionCheckBox, QuestionMatrix, QuestionRank, Survey
     from edsl.coop.coop import Coop
     from edsl.coop.exceptions import HumanizeSchemaValidationError
 
@@ -1658,6 +1658,9 @@ def test_native_question_defaults_for_preview_and_create():
     c._send_server_request.return_value.json.return_value = {"uuid": "preview"}
     survey = Survey(
         [
+            QuestionCheckBox(
+                "diet", "Which apply?", ["A", "None"], exclusive_options=["None"]
+            ),
             QuestionMatrix(
                 "m", "Rate the rows.", ["X", "Y"], ["Low", "High"], allow_partial=True
             ),
@@ -1666,7 +1669,7 @@ def test_native_question_defaults_for_preview_and_create():
     explicit = {"questions": {"m": {"optional": False}}}
     Coop.get_survey_preview_url(c, survey, explicit)
     assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"] == {
-        "questions": {"m": {"optional": False}}
+        "questions": {"diet": {"exclusive_options": ["None"]}, "m": {"optional": False}}
     }
     assert explicit == {"questions": {"m": {"optional": False}}}
     Coop.create_human_survey(c, survey)

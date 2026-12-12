@@ -1792,7 +1792,14 @@ def with_native_question_defaults(survey, schema):
             raise HumanizeSchemaValidationError(
                 f"{question.question_name}: Humanize cannot collect per-choice rank values"
             )
-        if question.question_type == "matrix" and question.allow_partial:
+        if (
+            question.question_type in ("checkbox", "checkbox_with_other")
+            and question.exclusive_options
+        ):
+            defaults[question.question_name] = {
+                "exclusive_options": question.exclusive_options
+            }
+        elif question.question_type == "matrix" and question.allow_partial:
             defaults[question.question_name] = {"optional": True}
     if not defaults:
         return schema
