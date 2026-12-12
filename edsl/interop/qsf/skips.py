@@ -13,6 +13,31 @@ def skip_statements(element):
     return raw if isinstance(raw, list) else [raw]
 
 
+def source_page_elements(block, raw_questions):
+    """Yield each element with its Qualtrics page number, including implicit skip breaks."""
+    page = 1
+    after_skip = False
+    options = block.raw.get("Options") or {}
+    default_order = options.get("RandomizeQuestions") in (None, False, "false", "None")
+    for element in block.elements:
+        if element.kind == "page_break":
+            page += 1
+            after_skip = False
+            continue
+        if after_skip:
+            page += 1
+        yield page, element
+        # Timing cutoffs act on page submission. Only a respondent question
+        # with post-answer skip logic introduces this implicit page break.
+        raw = raw_questions.get(element.question_id, {})
+        after_skip = bool(
+            default_order
+            and element.kind == "question"
+            and raw.get("QuestionType") not in (None, "Timing")
+            and skip_statements(element)
+        )
+
+
 def predicate(rule, question, items):
     """Return a native rule expression and its triggering choice, if applicable."""
     locator = rule.get("ChoiceLocator") or rule.get("Locator") or ""

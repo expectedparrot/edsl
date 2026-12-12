@@ -27,6 +27,28 @@ def source():
     return data, block, raw
 
 
+@pytest.mark.parametrize("explicit_break", [True, False])
+def test_skip_ends_page_before_followup_and_its_timer(explicit_break):
+    data, block, _ = source()
+    elements = block["BlockElements"]
+    elements[0]["SkipLogic"] = instrument()["SurveyElements"][2]["Payload"][0][
+        "BlockElements"
+    ][0]["SkipLogic"]
+    if not explicit_break:
+        elements.pop(1)
+    report = import_qsf(data)
+    assert report.skips[0]["status"] == "compiled"
+    (timer,) = report.page_timers
+    assert timer["source_page"] == 2
+    assert report.survey.question_groups[timer["timer"]["page"]["group"]] == (1, 1)
+    assert sorted(report.survey.question_groups.values()) == [(0, 0), (1, 1)]
+    for answer, expected in [("Non", None), ("Oui", "feedback")]:
+        session = report.survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == expected
+
+
 def test_timer_uses_reloaded_page_group_and_preserves_source_controls():
     data, block, _ = source()
     block["BlockElements"][-1]["SkipLogic"] = [
@@ -344,7 +366,9 @@ def test_native_draws_have_background_groups_and_the_timed_source_page_survives(
     report = import_qsf(data)
     survey = Survey.from_dict(report.survey.to_dict())
     draw = report.assignments[0]
-    controls = [draw["draw"], *draw.get("fields", {}).values()]
+    controls = ([draw["draw"]] if "draw" in draw else []) + list(
+        draw.get("fields", {}).values()
+    )
     for name in controls:
         idx = survey.question_names.index(name)
         (group,) = [
@@ -1036,7 +1060,9 @@ def test_same_timer_export_tag_preserves_distinct_source_questions():
 
 def test_reused_block_retains_separate_timed_group_at_each_placement():
     data, _, _ = source()
-    flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
     flow.append(dict(flow[0], FlowID="FL_again"))
     report = import_qsf(data)
     first, second = report.humanize_schema["survey"]["page_timers"]
