@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
-from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
+from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
@@ -141,7 +141,7 @@ def _block_placements(source):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, choice_settings
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, choice_settings, response_reminders
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
@@ -165,6 +165,11 @@ def _question_schema(
             for name in row["edsl_names"]
         }
     )
+    for name, enabled in response_reminders.items():
+        settings = {**entries.get(name, {}), "optional": True}
+        if enabled:
+            settings["request_response"] = True
+        entries[name] = settings
     schema = {"questions": entries}
     if message_css:
         schema["survey"] = {"custom_css": "\n".join(message_css.values())}
@@ -187,6 +192,7 @@ class QSFArchivedQuestions:
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -220,6 +226,7 @@ class QSFArchivedQuestions:
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings,
+            self.response_reminders,
         )
 
 
@@ -246,6 +253,7 @@ class QSFImportResult:
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
@@ -284,10 +292,16 @@ class QSFImportResult:
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings,
+            self.response_reminders,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        if any(self.response_reminders.values()):
+            # All optional items on a source page share one decision to continue.
+            covered = {i for start, end in self.survey.question_groups.values() for i in range(start, end + 1)}
+            if covered == set(range(len(self.survey.questions))):
+                schema.setdefault("survey", {})["presentation"] = "group"
         if self.page_timers:
             schema.setdefault("survey", {}).update(
                 {
@@ -486,6 +500,7 @@ class _Compiler:
         self.message_prompts = {}
         self.preselected_choices = {}
         self.slider_settings = {}
+        self.response_reminders = {}
         self.optional_budgets = []
         self.file_uploads = {}
         self.message_css = {}
@@ -722,6 +737,7 @@ class _Compiler:
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
             scenario_list=self.scenario_list,
@@ -897,6 +913,7 @@ class _Compiler:
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
+            response_reminders=self.response_reminders,
             file_uploads=self.file_uploads,
             message_css=self.message_css,
         )
@@ -2871,12 +2888,6 @@ class _Compiler:
                     "Validation",
                     "Additional source rank validation settings require review",
                 )
-        elif q.validation and q.validation.force_type == "RequestResponse":
-            self.report(
-                q.id,
-                "RequestResponse",
-                "Review the source reminder and the option to continue without answering",
-            )
         elif raw.get("QuestionType") != "PGR" and q.validation and (
             q.validation.force_response
             or (
@@ -2994,6 +3005,20 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        reminder = response_reminder(q.validation.raw) if q.validation else None
+        if raw.get("QuestionType") == "SBS" and len(raw.get("AdditionalQuestions") or {}) == 1:
+            column = next(iter(raw["AdditionalQuestions"].values()))
+            child = (column.get("Validation") or {}).get("Settings") or {}
+            reminder = response_reminder({**((q.validation.raw if q.validation else {}) or {}), **child})
+        if reminder is not None:
+            from ...coop.coop_humanize_schema import OptionalQuestionHumanizeSchema, QUESTION_TYPE_TO_HUMANIZE_CLASS
+
+            for item in items:
+                model = QUESTION_TYPE_TO_HUMANIZE_CLASS.get(item.question_type)
+                if model and issubclass(model, OptionalQuestionHumanizeSchema):
+                    self.response_reminders[item.question_name] = reminder
+                else:
+                    self.report(q.id, "RequestResponse", "Humanize cannot request a response for this item")
         if raw.get("QuestionType") == "Slider":
             self.slider_settings.update(slider_settings(raw, q, items))
         defaults = raw.get("DefaultChoices")

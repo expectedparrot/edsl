@@ -358,7 +358,9 @@ def test_matrix_row_requirement_from_qsf(settings, optional):
     assert matrix.allow_partial is optional
     if optional:
         if settings.get("ForceResponseType") == "RequestResponse":
-            assert any("reminder" in d.message for d in report.diagnostics)
+            presentation = report.humanize_schema["questions"][matrix.question_name]
+            assert presentation["optional"] is True
+            assert presentation.get("request_response", False) is (settings["ForceResponse"] == "ON")
         else:
             assert report.diagnostics == []
         assert matrix._validate_answer({"answer": {"Tea": "Low"}})["answer"] == {
@@ -1032,7 +1034,6 @@ def test_file_upload_live_and_archived(tmp_path, force, optional):
     "setting",
     [
         {"Configuration": {"VideoUpload": True}},
-        {"Validation": {"Settings": {"ForceResponse": "RequestResponse"}}},
         {"Validation": {"Settings": {"Type": "ContentType", "ContentType": "PDF"}}},
         {"QuestionText": "<script>showPrompt()</script>Upload"},
     ],

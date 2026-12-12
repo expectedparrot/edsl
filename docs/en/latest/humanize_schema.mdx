@@ -152,6 +152,14 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Note: `optional` currently has no effect for `interview` and `rank`.
 </ParamField>
 
+<ParamField path="request_response" type="boolean" default={false}>
+  Set both `optional` and `request_response` to `True` to remind a respondent when
+  they try to leave a question unanswered. They may return to the question or continue
+  with the answer they have entered, including a blank. On a grouped page, Coopr
+  shows one reminder for all incomplete requested responses. A submitted zero counts
+  as an answer. For example, use `{"questions": {"rating": {"optional": True, "request_response": True}}}`.
+</ParamField>
+
 <ParamField path="time_limit" type="dict" required={false}>
   A limit on how long the respondent may spend answering the question. Omit or set to `null` for no limit.
 

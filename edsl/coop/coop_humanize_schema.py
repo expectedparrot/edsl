@@ -63,6 +63,19 @@ class QuestionHumanizeSchemaBase(HumanizeSchemaBase):
     navigation: Optional[QuestionNavigationConfig] = None
 
 
+class OptionalQuestionHumanizeSchema(QuestionHumanizeSchemaBase):
+    """An optional question can remind a respondent before accepting a blank."""
+
+    optional: bool = False
+    request_response: bool = False
+
+    @model_validator(mode="after")
+    def check_response_reminder(self):
+        if self.request_response and not self.optional:
+            raise ValueError("A response reminder requires an optional question.")
+        return self
+
+
 class CalloutSubmittingIndicator(HumanizeSchemaBase):
     """Submitting indicator rendered as a callout box while the next (thinking)
     question runs after the respondent clicks Next.
@@ -522,20 +535,18 @@ class QuestionJavaScript(HumanizeSchemaBase):
         return hooks
 
 
-class FreeTextHumanizeSchema(QuestionHumanizeSchemaBase):
+class FreeTextHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the free text question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DropdownHumanizeSchema(QuestionHumanizeSchemaBase):
+class DropdownHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for searchable EDSL dropdown questions."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -560,50 +571,45 @@ class DictHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DateHumanizeSchema(QuestionHumanizeSchemaBase):
+class DateHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the date question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class DateTimeHumanizeSchema(QuestionHumanizeSchemaBase):
+class DateTimeHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the date and time question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class EditHumanizeSchema(QuestionHumanizeSchemaBase):
+class EditHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the edit question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class EmailHumanizeSchema(QuestionHumanizeSchemaBase):
+class EmailHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the email question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class BudgetHumanizeSchema(QuestionHumanizeSchemaBase):
+class BudgetHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the budget question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -712,10 +718,9 @@ class SelectAllControl(HumanizeSchemaBase):
     label: Optional[Literal["Select all"]] = None
 
 
-class CheckboxHumanizeSchema(QuestionHumanizeSchemaBase):
+class CheckboxHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     # The Select all box beneath the options; None removes it. Present by
     # default, because that is what every checkbox question rendered before this
@@ -745,24 +750,22 @@ class CheckboxHumanizeSchema(QuestionHumanizeSchemaBase):
         return self
 
 
-class CheckboxMatrixHumanizeSchema(QuestionHumanizeSchemaBase):
+class CheckboxMatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox matrix question type.
 
     A table only for now: matrix's one-row-at-a-time carousel moves on when a row
     is answered, and a checkbox row has no single click that finishes it.
     """
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class CheckboxWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
+class CheckboxWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the checkbox with other question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     # Options that stand alone: checking one clears every other selection —
     # including the respondent's "other" entries and any other exclusive
@@ -835,11 +838,10 @@ class DetectAIHumanizeSchema(HumanizeSchemaBase):
     pass
 
 
-class FileUploadHumanizeSchema(QuestionHumanizeSchemaBase):
+class FileUploadHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     """Humanize options for the file upload question type."""
 
-    optional: bool = False
     max_files: int = Field(default=10, strict=True, ge=1, le=10)
     max_file_size_bytes: int = Field(default=1024**3, strict=True, ge=1, le=1024**3)
     blocked_extensions: list[
@@ -1131,10 +1133,9 @@ class DefaultIntroScreen(HumanizeSchemaBase):
     ]
 
 
-class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
+class InterviewHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the interview question type."""
 
-    optional: bool = False
     interview_mode: Literal["text", "voice", "both"] = "text"
     # The intro screen shown before the interview starts. The intro screen is
     # always shown; None falls back to the default text ("This will be a
@@ -1146,10 +1147,9 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
+class LikertHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the likert question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None
@@ -1157,10 +1157,9 @@ class LikertHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
+class LinearScaleHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the linear scale question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None
@@ -1168,10 +1167,9 @@ class LinearScaleHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class ListHumanizeSchema(QuestionHumanizeSchemaBase):
+class ListHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the list question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1268,10 +1266,9 @@ class MatrixPreselection(HumanizeSchemaBase):
         return self
 
 
-class MatrixHumanizeSchema(QuestionHumanizeSchemaBase):
+class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MatrixFormatSchema = Field(default_factory=MatrixFormatTableSchema)
     # Cells filled in before the respondent arrives. None means an empty grid —
@@ -1335,14 +1332,13 @@ class DrillDownFormat(HumanizeSchemaBase):
         }
 
 
-class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
+class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice question type."""
 
     preselected_option: Optional[str] = Field(
         default=None, description="Answer label initially selected for the respondent."
     )
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: Union[MCSubclassFormatSchema, DrillDownFormat] = Field(default_factory=MCSubclassFormatSchema)
     custom_validation: Optional[MultipleChoiceCustomValidation] = None
@@ -1351,10 +1347,9 @@ class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
     javascript: Optional[QuestionJavaScript] = None
 
 
-class MultipleChoiceWithOtherHumanizeSchema(QuestionHumanizeSchemaBase):
+class MultipleChoiceWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice with other question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1400,10 +1395,9 @@ NumericalFormatSchema = Union[
 ]
 
 
-class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
+class NumericalHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalFormatSchema = Field(default_factory=NumericalFormatInputSchema)
     comment: Optional[CommentConfig] = None
@@ -1416,10 +1410,9 @@ class NumericalHumanizeSchema(QuestionHumanizeSchemaBase):
 NumericalRangeFormatSchema = NumericalFormatInputSchema
 
 
-class NumericalRangeHumanizeSchema(QuestionHumanizeSchemaBase):
+class NumericalRangeHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the numerical range question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: NumericalRangeFormatSchema = Field(
         default_factory=NumericalFormatInputSchema
@@ -1440,49 +1433,44 @@ class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
     pass
 
 
-class GroupRankHumanizeSchema(QuestionHumanizeSchemaBase):
+class GroupRankHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Presentation of the unassigned pool and named groups."""
 
-    optional: bool = False
     columns: Literal[1, 2] = 1
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
 
 
-class RankHumanizeSchema(QuestionHumanizeSchemaBase):
+class RankHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the rank question type."""
 
     initial_ranking: Literal["display_order", "empty"] = "display_order"
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class TopKHumanizeSchema(QuestionHumanizeSchemaBase):
+class TopKHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the top k question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class URLHumanizeSchema(QuestionHumanizeSchemaBase):
+class URLHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the URL question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
-class YesNoHumanizeSchema(QuestionHumanizeSchemaBase):
+class YesNoHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the yes/no question type."""
 
-    optional: bool = False
     time_limit: Optional[TimeLimit] = None
     format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
     comment: Optional[CommentConfig] = None

@@ -360,7 +360,7 @@ def convert_item(
         return [SurveyMessage(question_name=name, question_text=prompt)]
     if qtype == "FileUpload":
         # Only the plain upload has the standard one-file contract. Recording,
-        # custom validation and request-to-answer prompts need their own UI.
+        # and custom validation need their own controls.
         config = raw.get("Configuration", {})
         settings = raw.get("Validation", {})
         if not (
@@ -383,7 +383,7 @@ def convert_item(
             and not validation.keys() - {"Type", "ForceResponse", "ForceResponseType"}
             and validation.get("Type") in (None, "None")
             and all(
-                validation.get(k) in (None, "ON", "OFF")
+                validation.get(k) in (None, "ON", "OFF", "RequestResponse")
                 for k in ("ForceResponse", "ForceResponseType")
             )
             and not raw.get("QuestionJS")
@@ -576,10 +576,6 @@ def convert_item(
             and force_type in (None, "ON", "OFF", "RequestResponse")
             and not (set(validation) - {"ForceResponse", "ForceResponseType", "Type"})
         )
-        if request and allow_partial:
-            notes.append(
-                "Rows can be left blank. Review the Qualtrics request-response reminder before using a human runner."
-            )
         if raw.get("SubSelector") == "DL":
             notes.append("Dropdown matrix rendered as a single-choice grid")
         if not allow_partial:

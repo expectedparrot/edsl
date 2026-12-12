@@ -67,8 +67,6 @@ def slider_settings(raw, question, items):
                 base["center_labels"] = True
         if config.get("ShowValue") is False:
             base["show_value"] = False
-        if question.validation and question.validation.force_type == "RequestResponse":
-            return {}
         required = bool(question.validation and question.validation.force_response)
         result = {}
         for choice, item in zip(question.choices, items):

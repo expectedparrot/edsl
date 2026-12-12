@@ -55,6 +55,18 @@ class Validation:
     raw: Dict[str, Any] | str = field(default_factory=dict)
 
 
+def response_reminder(settings) -> Optional[bool]:
+    """Return the authored reminder state, including a retained but disabled setting."""
+    if not isinstance(settings, dict):
+        return None
+    force = settings.get("ForceResponse")
+    if force == "RequestResponse":
+        return True
+    if settings.get("ForceResponseType") == "RequestResponse" and force in ("ON", "OFF"):
+        return force == "ON"
+    return None
+
+
 @dataclass
 class Question:
     id: str  # Qualtrics QID
@@ -485,7 +497,7 @@ class QSFParser:
         if not settings:
             return None
 
-        force_flag = settings.get("ForceResponse") == "ON"
+        force_flag = settings.get("ForceResponse") == "ON" and not response_reminder(settings)
         return Validation(
             force_response=force_flag,
             force_type=settings.get("ForceResponseType"),

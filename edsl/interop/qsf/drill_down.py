@@ -75,11 +75,11 @@ def drill_down_question(raw, name, css):
         or validation.keys() - {"Settings"}
         or settings.keys() - {"Type", "ForceResponse", "ForceResponseType"}
         or settings.get("Type") not in (None, "None")
-        or settings.get("ForceResponse", "OFF") not in ("ON", "OFF")
-        or settings.get("ForceResponseType") not in (None, "ON", "OFF")
+        or settings.get("ForceResponse", "OFF") not in ("ON", "OFF", "RequestResponse")
+        or settings.get("ForceResponseType") not in (None, "ON", "OFF", "RequestResponse")
     ):
         raise ValueError("Drill-down validation requires review")
-    optional = settings.get("ForceResponse") != "ON"
+    optional = settings.get("ForceResponse") != "ON" or settings.get("ForceResponseType") == "RequestResponse"
     paths = {}
     seen = set()
     options = []
