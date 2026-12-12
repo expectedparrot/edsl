@@ -958,3 +958,21 @@ def test_unsupported_trailing_write_does_not_install_a_partial_allocator(case):
     report = import_qsf(data, allocation_scope="study")
     assert not report.assignments
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_arm_pages_only_capture_fields_they_read_before_a_full_write():
+    data, groups = field_and_block_source(True)
+    for group in groups:
+        group["Flow"].reverse()
+        group["Flow"][-1]["EmbeddedData"].append({"Field": "finished", "Value": "yes"})
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.diagnostics
+    (incoming,) = [
+        a["fields"]
+        for a in report.assignments
+        if a.get("kind") == "recipient_scenario_input"
+    ]
+    assert set(incoming) == {"code"}
+    (write,) = [a for a in report.assignments if a.get("fields_after_blocks")]
+    assert set(write["fields"]) == {"code", "finished"}
+    assert report.scenario_list is None

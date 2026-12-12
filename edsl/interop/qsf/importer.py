@@ -2632,6 +2632,36 @@ class _Compiler:
         self.positioned_fields.update(fields)
         audit["fields"] = fields
 
+    def arm_field_references(self, draw):
+        """Embedded fields referenced by the flow, blocks, or questions in this draw."""
+        pending = [draw]
+        payloads = [draw.raw]
+        while pending:
+            node = pending.pop()
+            pending.extend(node.children)
+            if node.block_id in self.blocks and node.type in ("block", "standard"):
+                block = self.blocks[node.block_id]
+                payloads.append(block.raw)
+                payloads.extend(
+                    self.raw.get(item.question_id)
+                    for item in block.elements
+                    if item.kind == "question"
+                )
+        fields = set()
+        while payloads:
+            value = payloads.pop()
+            if isinstance(value, dict):
+                if value.get("LogicType") == "EmbeddedField" and isinstance(
+                    value.get("LeftOperand"), str
+                ):
+                    fields.add(value["LeftOperand"])
+                payloads.extend(value.values())
+            elif isinstance(value, list):
+                payloads.extend(value)
+            elif isinstance(value, str) and "${e://Field/" in value:
+                fields.update(re.findall(r"\$\{e://Field/([^{}]+)\}", value))
+        return fields
+
     def balanced_trailing_fields(self, node, guard, writers):
         """Reserve an arm at entry and commit its literal writes after its pages."""
         if not self.literal_writes or not self.plain_draw(node):
@@ -2680,12 +2710,15 @@ class _Compiler:
 
         # The pages may read the incoming value. A skipped or partial write
         # must also forward it to the following block.
-        inputs = [key for key in counts if key not in self.fields]
+        retained = {
+            key for key in counts if guard or any(key not in row for row in rows)
+        }
+        needed = retained | self.arm_field_references(node)
+        inputs = [key for key in counts if key in needed and key not in self.fields]
         audit = self.allocate_at_entry(node, guard)
         if inputs:
             self.bind_recipient_fields(node, inputs)
         alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
-        retained = {key for key in counts if guard or any(key not in row for row in rows)}
         self.bind_selected_fields(node, rows, guard, audit, preserve=retained)
         for key in retained:
             self.guaranteed_field_domains.pop(key, None)
