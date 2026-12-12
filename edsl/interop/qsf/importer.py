@@ -714,7 +714,18 @@ class _Compiler:
                 name = make_name("qsf_block", child.id, self.names)
                 blocks[name] = [q.question_name for q in self.items[start:]]
             locations = self.occurrences[first_occurrence:]
-            if len(self.diagnostics) != before or not all(blocks.values()):
+            # These findings concern a question's presentation or validation.
+            # They remain visible in the report and do not change block order.
+            content_findings = {
+                "Media",
+                "RequestResponse",
+                "StimulusContext",
+                "Validation",
+            }
+            unresolved = any(
+                d.feature not in content_findings for d in self.diagnostics[before:]
+            )
+            if unresolved or not all(blocks.values()):
                 self.unresolved_order(locations)
                 self.report(
                     node.id,

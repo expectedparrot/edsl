@@ -509,6 +509,9 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     data = instrument()
     blocks = data["SurveyElements"][-2]["Payload"]
     root = data["SurveyElements"][-1]["Payload"]
+    data["SurveyElements"][0]["Payload"]["Validation"] = {
+        "Settings": {"ForceResponse": "ON", "ForceResponseType": "ON"}
+    }
     _, _, timer_source = source()
     blocks[1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
     if failure == "missing block":
@@ -520,13 +523,14 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
         0, {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": timer_source}
     )
     report = import_qsf(data)
+    assert any(d.feature == "Validation" for d in report.diagnostics)
     if failure:
         assert report.humanize_schema is None
         assert "unresolved block order" in report.page_timers[0]["reason"]
         return
 
     path = tmp_path / "even-order.ep"
-    report.as_survey(strict=True).save(str(path))
+    report.survey.save(str(path))
     survey = Survey.load(str(path))
     (timer,) = report.humanize_schema["survey"]["page_timers"]
     orders = set()
