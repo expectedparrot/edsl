@@ -5711,14 +5711,14 @@ files = [
 
 [[package]]
 name = "simpleeval"
-version = "0.9.13"
+version = "1.0.8"
 description = "A simple, safe single expression evaluator library."
 optional = false
-python-versions = "*"
+python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "simpleeval-0.9.13-py2.py3-none-any.whl", hash = "sha256:22a2701a5006e4188d125d34accf2405c2c37c93f6b346f2484b6422415ae54a"},
-    {file = "simpleeval-0.9.13.tar.gz", hash = "sha256:4a30f9cc01825fe4c719c785e3762623e350c4840d5e6855c2a8496baaa65fac"},
+    {file = "simpleeval-1.0.8-py3-none-any.whl", hash = "sha256:c9c4ff42879ebf0c05f6562cb81031869948916be343bcc950b81fcc081fe9ce"},
+    {file = "simpleeval-1.0.8.tar.gz", hash = "sha256:b417f869c11f2de034eb919820a825f35d12ce99f63a43971947ce73679eb9ba"},
 ]
 
 [[package]]
@@ -6928,4 +6928,4 @@ viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "db61ebcc9b0df0d51148dea7d203ae0a9722de4150937dd07034f1cfa0ca5528"
+content-hash = "d60a907d70d8571e3456bdaf23438e9206f585954316041bcafaacb85d61e849"
