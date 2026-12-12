@@ -676,7 +676,10 @@ def test_movie_vacuum_source_draws():
     "settings,checks",
     [
         ({"TextEntryForceResponse": "ON"}, ["TextEntryForceResponse"]),
-        ({"TextEntryValidation": "ValidNumber"}, ["TextEntryValidation", "ValidNumber"]),
+        (
+            {"TextEntryValidation": "ValidNumber"},
+            ["TextEntryValidation", "ValidNumber"],
+        ),
         ({"TextEntryValidation": "None", "TextEntryForceResponse": "OFF"}, []),
         (
             {"TextEntryForceResponse": True, "TextEntryValidation": "ValidNumber"},
@@ -709,7 +712,9 @@ def test_mc_write_in_checks_in_strict_import(selector, settings, checks):
         report.as_survey(strict=True)
 
 
-@pytest.mark.parametrize("places, valid, invalid", [(0, "2.00", "2.01"), (2, "2.50", "2.501")])
+@pytest.mark.parametrize(
+    "places, valid, invalid", [(0, "2.00", "2.01"), (2, "2.50", "2.501")]
+)
 def test_imported_numeric_precision_survives_package(tmp_path, places, valid, invalid):
     from edsl.questions.exceptions import QuestionAnswerValidationError
 
@@ -878,3 +883,55 @@ def test_rank_all_requires_fixed_source_domain(changes):
     )
     raw.update(changes)
     assert not import_qsf(data).questions[0]["edsl_names"]
+
+
+def test_bounded_constant_sum_preserves_range_order_and_optional_submission(tmp_path):
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
+    data = instrument()
+    q = data["SurveyElements"][1]["Payload"]
+    q.update(
+        QuestionType="CS",
+        Selector="VRTL",
+        SubSelector="TX",
+        Configuration={"CSSliderMin": "0", "CSSliderMax": 100},
+        ClarifyingSymbolType="After",
+        ClarifyingSymbol="%",
+        Validation={
+            "Settings": {
+                "Type": "ChoicesTotal",
+                "ChoiceTotal": "100",
+                "EnforceRange": "ON",
+            }
+        },
+    )
+    block = data["SurveyElements"][2]["Payload"][0]
+    block["BlockElements"][0].pop("SkipLogic")
+    report = import_qsf(data)
+    saved = str(tmp_path / "budget.ep")
+    report.survey.save(saved, sync_coop=False)
+    restored = Survey.git.load(saved, sync_coop=False)["consent"]
+    assert restored.question_options == ["Oui", "Non"]
+    assert restored.budget_sum == 100 and "percentage" in restored.question_text
+    assert report.humanize_schema["questions"]["consent"] == {"optional": True}
+    validate = restored.create_response_model()
+    assert validate(answer=[99.25, 0.75]).answer == [99.25, 0.75]
+    assert validate(answer=[0, 100]).answer == [0, 100]
+    for invalid in [[-1, 101], [80, 30], [20, 60]]:
+        with pytest.raises(QuestionAnswerValidationError):
+            validate(answer=invalid)
+    q["Validation"]["Settings"]["ForceResponse"] = "ON"
+    assert "consent" not in import_qsf(data).humanize_schema["questions"]
+    q["Configuration"]["CSSliderMax"] = "150"
+    assert import_qsf(data).survey["consent"].question_type == "budget"
+    for key, value in [
+        ("CSSliderMin", 1),
+        ("CSSliderMax", 80),
+        ("CSSliderMin", -1),
+        ("CSSliderMax", "not a number"),
+    ]:
+        q["Configuration"] = {"CSSliderMin": 0, "CSSliderMax": 100, key: value}
+        assert "consent" not in import_qsf(data).survey.question_names
+    q["Configuration"] = {"CSSliderMin": 0, "CSSliderMax": 100}
+    q["DefaultChoices"] = {"7": {"Value": "50"}}
+    assert "consent" not in import_qsf(data).survey.question_names
