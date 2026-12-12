@@ -1067,6 +1067,7 @@ class TestValidateHumanizeSchemaTimeLimit:
         "edit",
         "email",
         "file_upload",
+        "image_click",
         "likert_five",
         "linear_scale",
         "list",
