@@ -12,13 +12,53 @@ from .questions import source_number
 from .skips import skip_statements
 
 
+# Exact display labels from QSF timing choices. Choice IDs and order vary by item.
+METRIC_LABELS = {
+    "first_click": (
+        "First Click",
+        "#EditSection, TimingFirstClick#",
+        "最初のクリック",
+        "Erster Klick",
+        "Premier clic",
+        "Primer clic",
+        "Eerste klik",
+        "Primo clic",
+    ),
+    "last_click": (
+        "Last Click",
+        "#EditSection, TimingLastClick#",
+        "最後のクリック",
+        "Letzter Klick",
+        "Dernier clic",
+        "Último clic",
+        "Laatste klik",
+        "Ultimo clic",
+    ),
+    "page_submit": (
+        "Page Submit",
+        "#QuestionText, TimingPageSubmit#",
+        "#EditSection, TimingPageSubmit#",
+        "ページ滞在時間",
+        "Seite absenden",
+        "Envoi de page",
+        "Envío de página",
+        "Pagina Indienen",
+        "Inoltra pagina",
+    ),
+    "click_count": (
+        "Click Count",
+        "#QuestionText, TimingClickCount#",
+        "#EditSection, TimingClickCount#",
+        "クリック数",
+        "Auf Anzahl klicken",
+        "Cliquer sur le compte",
+        "Recuento de clics",
+        "Aantal klikken",
+        "Conteggio clic",
+    ),
+}
 METRICS = {
-    "First Click": "first_click",
-    "Last Click": "last_click",
-    "Page Submit": "page_submit",
-    "Click Count": "click_count",
-    "#QuestionText, TimingPageSubmit#": "page_submit",
-    "#QuestionText, TimingClickCount#": "click_count",
+    label: metric for metric, labels in METRIC_LABELS.items() for label in labels
 }
 
 
