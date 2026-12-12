@@ -70,7 +70,6 @@ def create_matrix_response(
     question_options: List[Union[int, str, float]],
     permissive: bool = False,
     items_with_text: Optional[List[str]] = None,
-    allow_partial: bool = False,
 ) -> Type[BaseModel]:
     """
     Create a dynamic Pydantic model for matrix questions with appropriate validation.
@@ -126,44 +125,6 @@ def create_matrix_response(
     else:
         # Permissive => let each item be anything
         AllowedOptions = Any
-
-    if allow_partial:
-        row_labels = Literal[tuple(question_items)]
-        row_codes = {str(i): row for i, row in enumerate(question_items)}
-        column_codes = {str(i): col for i, col in enumerate(question_options)}
-
-        class PartialMatrixResponse(MatrixResponseBase):
-            model_config = ConfigDict(extra="allow" if permissive else "forbid")
-            answer: Dict[row_labels, AllowedOptions]
-
-            @model_validator(mode="before")
-            @classmethod
-            def decode_displayed_codes(cls, data):
-                answer = data.get("answer") if isinstance(data, dict) else None
-                if not isinstance(answer, dict) or not answer:
-                    return data
-                # Stored answers use labels, which can themselves look like indices.
-                # The model prompt uses displayed row and column codes.
-                if not all(str(key).isdecimal() for key in answer):
-                    return data
-                if not data.get("generated_tokens") and all(
-                    key in question_items for key in answer
-                ):
-                    return data
-                try:
-                    decoded = {
-                        row_codes[str(row)]: column_codes[str(column)]
-                        for row, column in answer.items()
-                    }
-                except KeyError as error:
-                    raise ValueError(
-                        f"Unknown matrix row or column code {error}"
-                    ) from error
-                if len(decoded) != len(answer):
-                    raise ValueError("Duplicate matrix row code")
-                return {**data, "answer": decoded}
-
-        return PartialMatrixResponse
 
     # Build field definitions for the answer submodel
     field_definitions = {}
@@ -288,9 +249,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
     structured data from text.
     """
 
-    required_params = [
-        "question_items", "question_options", "permissive", "allow_partial"
-    ]
+    required_params = ["question_items", "question_options", "permissive"]
 
     valid_examples = [
         (
@@ -299,7 +258,6 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
-                "allow_partial": False,
             },
         ),
         (
@@ -308,7 +266,6 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": ["Yes", "No", "Maybe"],
                 "permissive": False,
-                "allow_partial": False,
             },
         ),
     ]
@@ -320,7 +277,6 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
-                "allow_partial": False,
             },
             "Missing responses for items",
         ),
@@ -330,7 +286,6 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
-                "allow_partial": False,
             },
             "Invalid options selected",
         ),
@@ -347,10 +302,6 @@ class MatrixResponseValidator(ResponseValidatorABC):
         Returns:
             A fixed response dict if fixable, otherwise the original response
         """
-        if self.allow_partial:
-            # Partial responses must never be repaired by dropping invalid entries.
-            return response
-
         if verbose:
             print(f"Fixing matrix response: {response}")
 
@@ -859,7 +810,6 @@ class QuestionMatrix(QuestionBase):
         permissive: bool = False,
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
-        allow_partial: bool = False,
     ):
         """
         Initialize a matrix question.
@@ -876,7 +826,6 @@ class QuestionMatrix(QuestionBase):
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
             items_to_pin: Row values that should remain in their declared positions
-            allow_partial: Accept any subset of rows, including an empty answer.
         """
         self.question_name = question_name
 
@@ -895,17 +844,10 @@ class QuestionMatrix(QuestionBase):
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
         self.permissive = permissive
-        if allow_partial:
-            self._allow_partial = True
         if randomize_items:
             self._randomize_items = True
         if items_to_pin:
             self._items_to_pin = items_to_pin
-
-    @property
-    def allow_partial(self) -> bool:
-        """Whether the respondent can leave matrix rows unanswered."""
-        return getattr(self, "_allow_partial", False)
 
     @property
     def randomize_items(self) -> bool:
@@ -927,7 +869,6 @@ class QuestionMatrix(QuestionBase):
         return create_matrix_response(
             self.question_items, self.question_options, self.permissive,
             getattr(self, "items_with_text", None),
-            allow_partial=self.allow_partial,
         )
 
     def _simulate_answer(self) -> dict:
@@ -946,10 +887,7 @@ class QuestionMatrix(QuestionBase):
         }
 
     def _markdown_answer(self, view):
-        instruction = "Choose one option per row."
-        if self.allow_partial:
-            instruction += " You may leave rows unanswered."
-        return md.matrix(self, instruction)
+        return md.matrix(self, "Choose one option per row.")
 
     @property
     def question_html_content(self) -> str:

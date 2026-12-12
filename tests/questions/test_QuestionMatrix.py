@@ -41,7 +41,6 @@ def test_matrix_row_randomization_configuration_roundtrip():
 def test_default_matrix_serialization_is_unchanged():
     q = QuestionMatrix(**valid_question)
 
-    assert "allow_partial" not in q.to_dict()
     assert "randomize_items" not in q.to_dict()
     assert "items_to_pin" not in q.to_dict()
 
@@ -239,101 +238,6 @@ def test_QuestionMatrix_numeric_key_fix():
         assert "Use BlueSky" in fixed_data["answer"]
     except Exception as e:
         assert False, f"Failed to fix a response with numeric keys: {e}"
-
-
-@pytest.mark.parametrize(
-    "answer", [{}, {"X": "Low"}, {"Y": "High"}, {"X": "High", "Y": "Low"}]
-)
-def test_optional_matrix_keeps_only_submitted_rows(answer):
-    q = QuestionMatrix(
-        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
-    )
-    assert q._validate_answer({"answer": answer})["answer"] == answer
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        {"2": 0},
-        {"0": 2},
-        {"0": 1, "2": 1},
-        {"X": "Low", "Y": "invalid"},
-        {"X": "Low", "unknown": "High"},
-        {"0": False},
-        None,
-    ],
-)
-def test_optional_matrix_rejects_invalid_entries(answer):
-    q = QuestionMatrix(
-        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
-    )
-    with pytest.raises(QuestionAnswerValidationError):
-        q._validate_answer({"answer": answer})
-
-
-@pytest.mark.parametrize("reply,expected", [('{"1":0}', {"Y": "Low"}), ("{}", {})])
-def test_optional_matrix_interview_and_package(tmp_path, reply, expected):
-    from edsl import Model, Results, Survey
-
-    q = QuestionMatrix(
-        "m", "Rate each row.", ["X", "Y"], ["Low", "High"], allow_partial=True
-    )
-    survey_path = str(tmp_path / "matrix.ep")
-    Survey([q]).save(survey_path)
-    survey = Survey.load(survey_path)
-    assert survey.questions[0].allow_partial
-    results = survey.by(Model("test", canned_response={"m": reply})).run(
-        disable_remote_cache=True,
-        disable_remote_inference=True,
-        cache=False,
-        progress_bar=False,
-    )
-    assert "Omit unanswered rows" in results[0]["prompt"]["m_user_prompt"].text
-    path = str(tmp_path / "answers.ep")
-    results.save(path)
-    assert Results.load(path)[0].answer["m"] == expected
-
-
-def test_optional_matrix_numeric_labels_are_distinct_from_displayed_codes():
-    q = QuestionMatrix("m", "Rate each row.", ["1", "0"], [1, 0], allow_partial=True)
-    # Stored labels and a model answering the coded prompt describe different cells.
-    assert q._validate_answer({"answer": {"1": 0}})["answer"] == {"1": 0}
-    assert q._validate_answer({"answer": {"1": 0}, "generated_tokens": '{"1":0}'})[
-        "answer"
-    ] == {"0": 1}
-
-
-def test_optional_matrix_human_results_preserve_answer_and_presentation(tmp_path):
-    import json
-    from edsl import Results, Survey
-
-    survey = Survey(
-        [
-            QuestionMatrix(
-                "m",
-                "Rate each row.",
-                ["X", "Y"],
-                ["Low", "High"],
-                allow_partial=True,
-            )
-        ]
-    )
-    submissions = [({"Y": "Low"}, True), ({}, True), (None, True), (None, False)]
-    rows = [
-        {
-            "response_uuid": f"respondent-{i}",
-            "response_json_string": json.dumps(
-                {"m": {"answer": answer, "question_presented": presented}}
-            ),
-        }
-        for i, (answer, presented) in enumerate(submissions)
-    ]
-    path = str(tmp_path / "human.ep")
-    Results.from_human_responses(survey, rows).save(path)
-    assert [
-        (r.answer["m"], r["raw_model_response"]["m_question_presented"])
-        for r in Results.load(path)
-    ] == submissions
 
 
 if __name__ == "__main__":

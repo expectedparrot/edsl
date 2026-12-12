@@ -1646,33 +1646,13 @@ class TestQuestionJavaScript:
         )
 
 
-def test_native_question_defaults_for_preview_and_create():
+def test_rank_choice_fields_are_refused_for_preview_and_create():
     from unittest.mock import Mock
-    from edsl import QuestionMatrix, QuestionRank, Survey
+    from edsl import QuestionRank, Survey
     from edsl.coop.coop import Coop
     from edsl.coop.exceptions import HumanizeSchemaValidationError
 
     c = Mock(spec=Coop)
-    c.url = "https://example.org"
-    c.push.return_value = {"uuid": "survey"}
-    c._send_server_request.return_value.json.return_value = {"uuid": "preview"}
-    survey = Survey(
-        [
-            QuestionMatrix(
-                "m", "Rate the rows.", ["X", "Y"], ["Low", "High"], allow_partial=True
-            ),
-        ]
-    )
-    explicit = {"questions": {"m": {"optional": False}}}
-    Coop.get_survey_preview_url(c, survey, explicit)
-    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"] == {
-        "questions": {"m": {"optional": False}}
-    }
-    assert explicit == {"questions": {"m": {"optional": False}}}
-    Coop.create_human_survey(c, survey)
-    assert c._send_server_request.call_args.kwargs["payload"]["humanize_schema"][
-        "questions"
-    ]["m"] == {"optional": True}
     rank = Survey(
         [
             QuestionRank(
@@ -1690,7 +1670,7 @@ def test_native_question_defaults_for_preview_and_create():
 
 def test_option_sampling_is_allowed_for_humanize():
     from edsl import QuestionMultipleChoice
-    from edsl.coop.coop_humanize_schema import with_native_question_defaults
+    from edsl.coop.coop_humanize_schema import refuse_rank_choice_fields
 
     survey = Survey(
         [
@@ -1700,7 +1680,8 @@ def test_option_sampling_is_allowed_for_humanize():
         ]
     )
 
-    assert with_native_question_defaults(survey, None) is None
+    refuse_rank_choice_fields(survey)
+    validate_humanize_schema(survey, {"questions": {"pick": {}}})
 
 
 def test_an_attention_check_cannot_sit_on_a_sampled_question():

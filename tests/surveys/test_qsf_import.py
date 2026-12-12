@@ -345,6 +345,8 @@ def test_ambiguous_rank_remains_a_converter_finding(bounds):
     ],
 )
 def test_matrix_row_requirement_from_qsf(settings, optional):
+    from edsl.questions.exceptions import QuestionAnswerValidationError
+
     data = rank_instrument()
     source = data["SurveyElements"][1]["Payload"]
     source.pop("Randomization")
@@ -357,17 +359,15 @@ def test_matrix_row_requirement_from_qsf(settings, optional):
     )
     report = import_qsf(data)
     (matrix,) = report.survey.questions
-    assert matrix.allow_partial is optional
+    messages = [d.message for d in report.diagnostics if d.source_id == "QID1"]
+    assert messages
+    # The matrix requires every row, so optional rows are a finding.
+    assert any("leave rows blank" in m for m in messages) is optional
     if optional:
-        if settings.get("ForceResponseType") == "RequestResponse":
-            assert any("reminder" in d.message for d in report.diagnostics)
-        else:
-            assert report.diagnostics == []
-        assert matrix._validate_answer({"answer": {"Tea": "Low"}})["answer"] == {
-            "Tea": "Low"
-        }
-    else:
-        assert any(d.source_id == "QID1" for d in report.diagnostics)
+        reminder = settings.get("ForceResponseType") == "RequestResponse"
+        assert any("reminder" in m for m in messages) is reminder
+    with pytest.raises(QuestionAnswerValidationError):
+        matrix._validate_answer({"answer": {"Tea": "Low"}})
 
 
 def test_chou_matrix_source_columns():
@@ -376,6 +376,7 @@ def test_chou_matrix_source_columns():
     import os
     from collections import Counter
     from pathlib import Path
+    from edsl.questions.exceptions import QuestionAnswerValidationError
 
     directory = os.environ.get("EDSL_QSF_CORPUS")
     if not directory:
@@ -385,7 +386,6 @@ def test_chou_matrix_source_columns():
     src = next(q for q in report.source.questions if q.id == "QID10")
     (name,) = next(q["edsl_names"] for q in report.questions if q["qid"] == src.id)
     matrix = report.survey[name]
-    assert matrix.allow_partial
     rows = {c.id: label for c, label in zip(src.choices, matrix.question_items)}
     scale = {
         c.recode or c.id: label for c, label in zip(src.scale, matrix.question_options)
@@ -413,12 +413,18 @@ def test_chou_matrix_source_columns():
             if not sparse:
                 counts["blank"] += 1
                 continue
+            if len(sparse) < len(rows):
+                # The imported matrix requires every row.
+                with pytest.raises(QuestionAnswerValidationError):
+                    matrix._validate_answer({"answer": sparse})
+                counts["partial"] += 1
+                continue
             received = matrix._validate_answer({"answer": sparse})["answer"]
             assert {
                 col: codes[received[label]] if label in received else ""
                 for col, label in columns.items()
             } == {col: record[col] for col in columns}
-            counts["complete" if len(received) == len(rows) else "partial"] += 1
+            counts["complete"] += 1
     assert counts == {"complete": 633, "partial": 25, "blank": 115}, counts
 
 

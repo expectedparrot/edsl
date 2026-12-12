@@ -14,11 +14,7 @@ Columns:
     {% endfor %}
 
 
-{% if allow_partial %}
-Select one column option for each row you answer. Omit unanswered rows. Return {} if you leave all rows unanswered.
-{% else %}
 Select one column option for each row.
 {% if required %}
 All rows require a response.
-{% endif %}
-{% endif %}
+{% endif %} 
