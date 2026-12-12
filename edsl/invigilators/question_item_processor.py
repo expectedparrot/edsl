@@ -3,7 +3,7 @@ import random
 from ast import literal_eval
 from typing import Union, TYPE_CHECKING
 
-from ..surveys.option_draw import shuffle_pinned
+from ..surveys.option_draw import replay_row_draw, shuffle_pinned
 from .question_attribute_processor import QuestionAttributeProcessor
 
 if TYPE_CHECKING:
@@ -186,9 +186,11 @@ class QuestionItemProcessor(QuestionAttributeProcessor):
         if not question_data.get("randomize_items") or len(items) < 2:
             return items
 
+        pins = question_data.get("items_to_pin") or []
         seed = question_data.get("item_randomization_seed")
-        rng = random.Random(seed) if seed is not None else random
-        return shuffle_pinned(items, question_data.get("items_to_pin") or [], rng)
+        if seed is None:
+            return shuffle_pinned(items, pins, random)
+        return replay_row_draw(items, pins, seed)
 
     def _get_items_from_template(self, template_string: str) -> list:
         """

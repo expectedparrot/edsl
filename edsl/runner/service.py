@@ -60,7 +60,7 @@ from ..surveys.option_draw import (
     draw_scale_directions,
     present_scale,
     replay_option_draw,
-    shuffle_pinned,
+    replay_row_draw,
 )
 from ..surveys.ordered_route import OrderedRoute
 from ..surveys.question_plan import draw_question_plan
@@ -865,8 +865,7 @@ class JobService:
                     getattr(survey, "options_to_pin", None),
                 )
                 question_option_permutations = {
-                    name: order
-                    for name, (_, order) in option_permutation_draws.items()
+                    name: order for name, (_, order) in option_permutation_draws.items()
                 }
                 question_option_permutation_seeds = {
                     name: seed for name, (seed, _) in option_permutation_draws.items()
@@ -4201,10 +4200,8 @@ class JobService:
             return items
         if not question_data.get("randomize_items") or randomization_seed is None:
             return items
-        return shuffle_pinned(
-            items,
-            question_data.get("items_to_pin") or [],
-            random.Random(randomization_seed),
+        return replay_row_draw(
+            items, question_data.get("items_to_pin") or [], randomization_seed
         )
 
     # =========================================================================
