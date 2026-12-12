@@ -1,8 +1,8 @@
-"""Import one-column side-by-side tables that have a native matrix equivalent."""
+"""Translate Qualtrics side-by-side columns, response domains and export identities."""
 
 import re
 
-from ...questions import QuestionMatrix
+from ...questions import QuestionMatrix, QuestionSideBySide
 from ...surveys.qsf_parser import QSFParser
 from .choices import simple_order
 from .questions import display, labels
@@ -20,11 +20,20 @@ def _static_axis(values, order):
     return ids
 
 
-def _settings(raw):
+def _settings(raw, *, numeric_entry=False):
     validation = raw.get("Validation") or {}
     if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
         raise ValueError("Unrecognized side-by-side validation")
     settings = validation.get("Settings") or {}
+    if (
+        numeric_entry
+        and isinstance(settings, dict)
+        and settings.get("Type") == "ContentType"
+        and settings.get("ContentType") == "ValidNumber"
+    ):
+        settings = {
+            k: v for k, v in settings.items() if k not in ("Type", "ContentType")
+        }
     if (
         not isinstance(settings, dict)
         or settings.keys() - {"ForceResponse", "ForceResponseType", "Type"}
@@ -37,23 +46,10 @@ def _settings(raw):
     return settings
 
 
-def single_column_matrix(q, raw, name, notes):
-    columns = raw.get("AdditionalQuestions")
-    if (
-        raw.get("Selector") != "SBSMatrix"
-        or not isinstance(columns, dict)
-        or len(columns) != 1
-        or str(raw.get("NumberOfQuestions")) != "1"
-    ):
-        raise ValueError(
-            "Side-by-side layout requires a separate native response column for each source column"
-        )
-    ((column_id, column),) = columns.items()
+def _column(q, raw, column_id, column, notes, row_ids):
     if (
         not isinstance(column, dict)
         or column.get("QuestionType") != "Matrix"
-        or column.get("Selector") != "Likert"
-        or column.get("SubSelector") not in ("SingleAnswer", "DL")
         or column.get("Choices") != raw.get("Choices")
         or column.get("QuestionID") != f"{q.id}#{column_id}"
     ):
@@ -61,7 +57,28 @@ def single_column_matrix(q, raw, name, notes):
             "Side-by-side column has an unsupported response type or row binding"
         )
 
-    parent_settings, child_settings = _settings(raw), _settings(column)
+    kinds = {
+        ("Likert", "SingleAnswer"): "radio",
+        ("Likert", "DL"): "dropdown",
+        ("Likert", "MultipleAnswer"): "checkbox",
+        ("TE", "Short"): "text",
+        ("TE", "Medium"): "text",
+        ("TE", "Long"): "text",
+    }
+    kind = kinds.get((column.get("Selector"), column.get("SubSelector")))
+    if kind is None:
+        raise ValueError("Unrecognized side-by-side column response type")
+    parent_settings, child_settings = (
+        _settings(raw),
+        _settings(column, numeric_entry=kind == "text"),
+    )
+    if (
+        kind == "text"
+        and ((column.get("Validation") or {}).get("Settings") or {}).get("ContentType")
+        == "ValidNumber"
+    ):
+        kind = "number"
+
     for item in (raw, column):
         if any(
             item.get(k)
@@ -84,11 +101,6 @@ def single_column_matrix(q, raw, name, notes):
         for k in ("DisplayLogic", "SkipLogic", "InPageDisplayLogic", "Randomization")
     ):
         raise ValueError("Customized side-by-side column routing requires review")
-    policy = raw.get("Randomization")
-    shuffled = simple_order(policy, "All")
-    if policy and not (shuffled or simple_order(policy, "None")):
-        raise ValueError("Side-by-side row selection requires review")
-    row_ids = _static_axis(raw["Choices"], raw.get("ChoiceOrder"))
     if (
         column.get("ChoiceOrder") is not None
         and _static_axis(column["Choices"], column["ChoiceOrder"]) != row_ids
@@ -120,7 +132,6 @@ def single_column_matrix(q, raw, name, notes):
         )
     ):
         raise ValueError("Dynamic or media-based side-by-side content requires review")
-    prompt = "\n".join(filter(None, (display(q.raw_text), display(header))))
     if (
         parent_settings.get("ForceResponse") is not None
         and child_settings.get("ForceResponse") is not None
@@ -136,16 +147,18 @@ def single_column_matrix(q, raw, name, notes):
         notes.append(
             "Review the original request-response reminder before fielding this matrix"
         )
-    if column["SubSelector"] == "DL":
-        notes.append("Dropdown matrix rendered as a single-choice grid")
-    matrix = QuestionMatrix(
-        question_name=name,
-        question_text=prompt or "Rate each item.",
-        question_items=rows,
-        question_options=scale,
-        randomize_items=shuffled,
-        allow_partial=request or settings.get("ForceResponse") != "ON",
+    definition = dict(
+        key=column_id,
+        label=display(header),
+        kind=kind,
+        required=not request and settings.get("ForceResponse") == "ON",
     )
+    if kind in ("text", "number"):
+        definition["fields"] = [
+            {"key": cid, "label": display(answers[cid]["Display"])} for cid in order
+        ]
+    else:
+        definition["options"] = scale
     mapping = dict(
         column_id=column_id,
         qid=column["QuestionID"],
@@ -159,4 +172,49 @@ def single_column_matrix(q, raw, name, notes):
         variable_names=column.get("VariableNaming") or {},
         answer_export_tag=column.get("AnswerDataExportTag"),
     )
-    return matrix, mapping
+    return definition, mapping
+
+
+def side_by_side_question(q, raw, name, notes):
+    columns = raw.get("AdditionalQuestions")
+    if (
+        raw.get("Selector") != "SBSMatrix"
+        or not isinstance(columns, dict)
+        or not columns
+        or str(raw.get("NumberOfQuestions")) != str(len(columns))
+    ):
+        raise ValueError("Side-by-side column count or layout requires review")
+    policy = raw.get("Randomization")
+    shuffled = simple_order(policy, "All")
+    if policy and not (shuffled or simple_order(policy, "None")):
+        raise ValueError("Side-by-side row selection requires review")
+    row_ids = _static_axis(raw["Choices"], raw.get("ChoiceOrder"))
+    definitions, mappings = zip(
+        *(
+            _column(q, raw, key, column, notes, row_ids)
+            for key, column in columns.items()
+        )
+    )
+    first = definitions[0]
+    rows = list(mappings[0]["rows"].values())
+    if len(columns) == 1 and first["kind"] in ("radio", "dropdown"):
+        if first["kind"] == "dropdown":
+            notes.append("Dropdown matrix rendered as a single-choice grid")
+        prompt = "\n".join(filter(None, (display(q.raw_text), first["label"])))
+        return QuestionMatrix(
+            question_name=name,
+            question_text=prompt or "Rate each item.",
+            question_items=rows,
+            question_options=first["options"],
+            randomize_items=shuffled,
+            allow_partial=not first["required"],
+        ), mappings[0]
+    if shuffled:
+        raise ValueError("Randomized side-by-side tables require one shared row order")
+    table = QuestionSideBySide(
+        question_name=name,
+        question_text=display(q.raw_text) or "Complete the table.",
+        question_items=rows,
+        question_columns=list(definitions),
+    )
+    return table, {"columns": {m["column_id"]: m for m in mappings}}

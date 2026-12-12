@@ -109,3 +109,40 @@ def test_archived_matrix_keeps_the_column_crosswalk():
     assert not r.side_by_side
     assert r.archived_questions.side_by_side["feedback"]["qid"] == "QID2#4"
     assert r.archived_questions.survey.questions[0].question_type == "matrix"
+
+
+def test_mixed_table_keeps_independent_cells_and_nested_export_keys():
+    from copy import deepcopy
+
+    data, raw, first = table()
+    second = deepcopy(first)
+    second.update(
+        QuestionID="QID2#9",
+        DataExportTag="feedback#9",
+        Selector="TE",
+        SubSelector="Medium",
+        QuestionText="Distance",
+        Answers={"5": {"Display": "km"}},
+        AnswerOrder=[5],
+        RecodeValues={},
+        Validation={
+            "Settings": {
+                "Type": "ContentType",
+                "ContentType": "ValidNumber",
+                "ForceResponse": "ON",
+            }
+        },
+    )
+    raw.update(NumberOfQuestions=2, AdditionalQuestions={"4": first, "9": second})
+    report = import_qsf(data)
+    q = report.survey.questions[-1]
+    assert q.question_type == "side_by_side" and q.question_items == ["Second", "First"]
+    assert [c["key"] for c in q.question_columns] == ["4", "9"]
+    assert q.question_columns[1]["fields"] == [{"key": "5", "label": "km"}]
+    answer = {"First": {"9": {"5": 0}}, "Second": {"4": "Never", "9": {"5": 1.5}}}
+    assert q._validate_answer({"answer": answer})["answer"] == answer
+    mapping = report.side_by_side[q.question_name]["columns"]
+    assert (
+        mapping["9"]["export_tag"] == "feedback#9"
+        and mapping["4"]["recodes"]["7"] == "0"
+    )

@@ -1,8 +1,12 @@
 """Recognize literal Qualtrics treatment tuples and equality predicates over those fields."""
 
 from collections import Counter
+from decimal import Decimal
+import operator
 import json
 import re
+
+from .logic import boolean_expression
 
 
 def known_field_writers(flow):
@@ -224,7 +228,78 @@ def field_template(draw_name, values, *, conditional=False):
     return "{{ " + expression + " }}"
 
 
-def field_predicate(test, fields):
+_NUMERIC_TESTS = {
+    "GreaterThan": operator.gt,
+    "GreaterThanOrEqual": operator.ge,
+    "LessThan": operator.lt,
+    "LessThanOrEqual": operator.le,
+}
+_DECIMAL_LITERAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+
+
+def matching_field_values(test, domain):
+    """Resolve a comparison over authored field values while keeping their text codes."""
+    if (
+        not domain
+        or test.keys()
+        - {
+            "Type",
+            "LogicType",
+            "LeftOperand",
+            "RightOperand",
+            "Operator",
+            "Description",
+            "Conjunction",
+            "Conjuction",
+            "_HiddenExpression",
+        }
+        or test.get("_HiddenExpression") not in (None, False)
+    ):
+        return None
+    value, op = test.get("RightOperand"), test.get("Operator")
+    if op in ("Empty", "NotEmpty") and value in (None, ""):
+        return {item for item in domain if (item == "") == (op == "Empty")}
+    if op in ("EqualTo", "NotEqualTo") and isinstance(value, str):
+        return {item for item in domain if (item == value) == (op == "EqualTo")}
+    if (
+        not isinstance(op, str)
+        or not isinstance(value, str)
+        or not value
+        or any(c in value for c in "{}<>")
+    ):
+        return None
+    if op in ("Contains", "DoesNotContain"):
+        return {item for item in domain if (value in item) == (op == "Contains")}
+    if op in _NUMERIC_TESTS and all(
+        _DECIMAL_LITERAL.fullmatch(text) for text in (*domain, value)
+    ):
+        limit = Decimal(value)
+        return {item for item in domain if _NUMERIC_TESTS[op](Decimal(item), limit)}
+    return None
+
+
+def field_values_for_logic(logic, field, domain, *, other_tests_match):
+    """Project a translated condition onto one known field.
+
+    For branch reachability, another input could match. To guarantee a visible
+    prompt, the condition must hold even if another input does not match.
+    """
+    unknown = domain if other_tests_match else set()
+
+    def project(test):
+        if test.get("LogicType") != "EmbeddedField" or test.get("LeftOperand") != field:
+            return unknown
+        matches = matching_field_values(test, domain)
+        return unknown if matches is None else matches
+
+    def combine(op, parts):
+        return set.intersection(*parts) if op == "and" else set.union(*parts)
+
+    values = boolean_expression(logic, project, combine)
+    return unknown if values is None else values
+
+
+def field_predicate(test, fields, guaranteed_domains):
     field, value, op = (
         test.get("LeftOperand"),
         test.get("RightOperand"),
@@ -236,7 +311,19 @@ def field_predicate(test, fields):
     if op in ("Empty", "NotEmpty") and value in (None, ""):
         operation = "==" if op == "Empty" else "!="
         return "{{ " + name + ".answer }} " + operation + " ''"
-    if op not in ("EqualTo", "NotEqualTo") or not isinstance(value, str):
+    if op not in ("EqualTo", "NotEqualTo"):
+        if guaranteed_domains.get(field) != domain:
+            return None
+        matches = matching_field_values(test, domain)
+        if matches is None:
+            return None
+        answer = "{{ " + name + ".answer }}"
+        if op in ("Contains", "DoesNotContain"):
+            operation = " in " if op == "Contains" else " not in "
+            return repr(value) + operation + answer
+        # Compare the numeric codes exactly, retaining text answers at runtime.
+        return answer + " in " + repr(sorted(matches))
+    if not isinstance(value, str):
         return None
     # Match a declared arm label without assuming unspecified Qualtrics coercion.
     if value not in domain or any(

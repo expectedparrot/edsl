@@ -409,4 +409,9 @@ row order, answer scale, response requirement and any full row shuffle.
 `report.side_by_side` and `report.archived_questions.side_by_side` map the
 native question name back to the nested column QID, export tag, row and answer
 IDs, labels and recodes. Dropdowns use the native single-choice grid.
-Multi-column tables and customized row or column behavior require review.
+Tables with independent static response columns import as one
+`QuestionSideBySide`. This preserves the shared rows, column order and each
+column's radio, dropdown, checkbox, text or numeric cells. Its crosswalk
+under `report.side_by_side[name]["columns"]` is keyed by source column ID.
+Numeric zero and text such as `"05"` retain their original types. Shared row
+shuffles on multi-column tables and custom scripts or validation require review.
