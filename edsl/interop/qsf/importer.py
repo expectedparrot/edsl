@@ -498,12 +498,21 @@ class _Compiler:
                         raise ValueError(
                             "multiple independent question-sampling pools are not supported"
                         )
-                    indices = {candidate.question_names.index(n) for n in names}
+                    positions = candidate.question_name_to_index
+                    indices = {positions[name] for name in names}
                     candidate.question_groups = {
                         name: window
                         for name, window in candidate.question_groups.items()
-                        if not indices.intersection(range(window[0], window[1] + 1))
+                        if window[0] == window[1]
+                        or not indices.intersection(range(window[0], window[1] + 1))
                     }
+                    covered = set(candidate.question_groups.values())
+                    used_names = self.names | set(candidate.question_groups)
+                    for name in names:
+                        page = (positions[name], positions[name])
+                        if page not in covered:
+                            group = make_name(f"{name}_page", name, used_names)
+                            candidate.question_groups[group] = page
                     candidate.randomize_question_order(plan["name"], names)
                     if plan["sample_size"] < len(names):
                         candidate.sample_questions(names, plan["sample_size"])

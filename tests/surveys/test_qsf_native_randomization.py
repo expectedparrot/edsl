@@ -550,3 +550,42 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
         assert sorted(pages) == [("a1", "a2"), ("b1", "b2"), ("c",)]
         orders.add(tuple(pages))
     assert len(orders) == 6
+
+
+@pytest.mark.parametrize("count", [None, 2])
+def test_one_question_per_page_draws_preserve_other_timed_groups(tmp_path, count):
+    from tests.surveys.test_qsf_page_timers import source
+
+    data = instrument([["a", "b", "c"], ["read"]])
+    set_options(data, ["a", "b", "c"], count)
+    _, _, raw = source()
+    data["SurveyElements"][-2]["Payload"][1]["BlockElements"].append(
+        {"Type": "Question", "QuestionID": raw["QuestionID"]}
+    )
+    data["SurveyElements"].insert(
+        0, {"Element": "SQ", "PrimaryAttribute": raw["QuestionID"], "Payload": raw}
+    )
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    path = str(tmp_path / "random-pages.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    observed = set()
+    for seed in range(64):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        current = None
+        visited = []
+        for _ in range(5):
+            group = survey.next_group(
+                current, order=plan["order"], unselected=plan["unselected"]
+            )
+            if group["is_end"]:
+                break
+            current = group["group_name"]
+            (item,) = group["question_names"]
+            assert (current == timer["page"]["group"]) == (item == "read")
+            visited.append(item)
+        assert group["is_end"] and visited == plan["order"]
+        assert visited[-1] == "read"
+        observed.add(tuple(visited[:-1]))
+    assert observed == set(permutations(("a", "b", "c"), count or 3))
