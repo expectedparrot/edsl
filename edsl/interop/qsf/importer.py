@@ -32,7 +32,7 @@ from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
     full_block_shuffle,
-    question_draw,
+    question_layout,
     selected_single_child,
     ordered_flow_blocks,
 )
@@ -70,6 +70,16 @@ _EMPTY_HOOKS = re.compile(
 
 def _compiler_payload(raw):
     # Keep the parsed source intact. Conversion checks the effective settings.
+    for key in ("Randomization", "AnswerRandomization"):
+        policy = raw.get(key)
+        if isinstance(policy, dict) and (
+            policy.get("EvenPresentation") is False
+            or policy.get("EvenPresentation") == "false"
+        ):
+            raw = {
+                **raw,
+                key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
+            }
     if simple_order(raw.get("Randomization"), "None"):
         raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
@@ -1554,7 +1564,7 @@ class _Compiler:
         options = block.raw.get("Options") or {}
         draw = None
         try:
-            draw = question_draw(block, self.raw)
+            block, draw = question_layout(block, self.raw)
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
