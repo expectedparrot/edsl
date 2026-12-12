@@ -107,10 +107,11 @@ def _block_placements(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets, rankings):
+def _question_schema(questions, protected, optional_budgets, rankings, uploads):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
+    entries.update(uploads)
     entries.update(
         {
             name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
@@ -142,6 +143,7 @@ class QSFArchivedQuestions:
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     optional_budgets: list[str] = field(default_factory=list)
+    file_uploads: dict[str, dict] = field(default_factory=dict)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
@@ -156,7 +158,11 @@ class QSFArchivedQuestions:
             row["qid"] for row in self.questions if row["source_type"] == "Captcha"
         }
         return _question_schema(
-            self.questions, protected, self.optional_budgets, self.rankings
+            self.questions,
+            protected,
+            self.optional_budgets,
+            self.rankings,
+            self.file_uploads,
         )
 
 
@@ -180,6 +186,7 @@ class QSFImportResult:
     scenario_list_method: str | None = None
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
+    file_uploads: dict[str, dict] = field(default_factory=dict)
 
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -200,7 +207,11 @@ class QSFImportResult:
     def humanize_schema(self):
         """Humanize settings for imported verification steps and page timers."""
         schema = _question_schema(
-            self.questions, set(self.captcha_ids), self.optional_budgets, self.rankings
+            self.questions,
+            set(self.captcha_ids),
+            self.optional_budgets,
+            self.rankings,
+            self.file_uploads,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -334,6 +345,7 @@ class _Compiler:
         self.checkboxes = {}
         self.side_by_side = {}
         self.optional_budgets = []
+        self.file_uploads = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -510,6 +522,7 @@ class _Compiler:
             page_timers=timers,
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
+            file_uploads=self.file_uploads,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
@@ -673,6 +686,7 @@ class _Compiler:
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
+            file_uploads=self.file_uploads,
         )
 
     def unresolved_order(self, locations):
@@ -1989,6 +2003,13 @@ class _Compiler:
         for note in notes:
             self.report(q.id, raw.get("QuestionType") or "Question", note)
         for item in items:
+            if item.question_type == "file_upload":
+                self.file_uploads[item.question_name] = {
+                    "max_files": 1,
+                    "max_file_size_bytes": 50 * 1024**2,
+                    "blocked_extensions": ["bat", "cmd", "com", "exe", "msi", "scr"],
+                    "optional": not (q.validation and q.validation.force_response is True),
+                }
             if item.question_type == "budget" and not (
                 q.validation and q.validation.force_response
             ):
