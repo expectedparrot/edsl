@@ -34,8 +34,8 @@ class SliderValues:
         total = " + ".join(values)
         if len(values) > 1:
             total = f"({total}) | round({self.decimals})"
-            if self.decimals == 0:
-                total += " | int"
+        if self.decimals == 0:
+            total += " | int"
         return "{{ (" + total + " if " + ready + " else '') }}"
 
 

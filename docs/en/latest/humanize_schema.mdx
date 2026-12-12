@@ -178,6 +178,24 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
 
+  <Expandable title="Slider presentation">
+    A numerical slider can show scale labels, tick marks, and an initial thumb position.
+    The example below marks five intervals from 0 to 100. Respondents can select any
+    whole number in that range. The thumb starts at 50 and the answer stays empty
+    until the respondent moves it.
+
+    ```python
+    schema = {"questions": {"confidence": {"format": {
+        "type": "slider", "min": 0, "max": 100, "step": 1,
+        "initial_position": 50, "grid_intervals": 5,
+        "labels": ["Uncertain", "Certain"], "show_value": False,
+    }}}}
+    ```
+
+    Set `show_value` to `True` to display the selected number. Endpoints stay
+    visible in either mode. Omitting `initial_position` starts the thumb at the minimum.
+  </Expandable>
+
   <Expandable title="matrix carousel properties">
     <ParamField path="advance_on_select" type="boolean" default={true}>
       **`carousel` only.** Whether answering an item moves to the next one on its own, rather than waiting for the respondent to click Next.
