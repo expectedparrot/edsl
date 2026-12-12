@@ -246,6 +246,21 @@ def test_ordinary_followups_leave_separate_timed_page_intact(consent, visible):
     assert (page["group_name"], page["question_names"]) == (timer_page, ["closing"])
 
 
+def test_known_displayed_status_does_not_create_an_answer_dependency():
+    data, block, timer, feedback = conditional_source()
+    group = feedback["DisplayLogic"]["0"]
+    group.pop("1")
+    group["0"].update(
+        Operator="Displayed", ChoiceLocator="q://QID1/DisplayableQuestion/1"
+    )
+    del timer["DisplayLogic"]
+    choice, page_break, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup, page_break, closing, clock]
+    report = import_qsf(data)
+    assert sorted(report.survey.question_groups.values()) == [(0, 1), (2, 2)]
+    assert report.page_timers[0]["timer"]["source"]["qid"] == "QID3"
+
+
 def test_unconditional_timer_on_a_partly_conditional_page():
     data, block, timer, _ = conditional_source()
     del timer["DisplayLogic"]

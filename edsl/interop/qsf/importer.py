@@ -1629,6 +1629,7 @@ class _Compiler:
                 # Keep all native items expanded from a source question together.
                 reads_page_answer = any(
                     test.get("LogicType") == "Question"
+                    and test.get("Operator") in ("Selected", "NotSelected")
                     and test.get("QuestionID") in page_answers
                     for group_key, group in display.items()
                     if group_key.isdigit()
