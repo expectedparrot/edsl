@@ -11,7 +11,7 @@ from ...coop.coop_humanize_schema import (
 from ...coop.exceptions import HumanizeSchemaValidationError
 from .questions import source_number
 from .randomization import uses_source_order
-from .skips import skip_statements
+from .skips import skip_statements, source_page_elements
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -323,14 +323,11 @@ def bind_timers(
     }
     records = []
     for block, flow_id, _, rows, eligibility in occurrences:
-        pages = [[]]
-        for element in block.elements:
-            if element.kind == "page_break":
-                pages.append([])
-            else:
-                pages[-1].append(element)
+        pages = defaultdict(list)
+        for page_number, element in source_page_elements(block, raw_questions):
+            pages[page_number].append(element)
         source_order = uses_source_order(block)
-        for page_number, page in enumerate(pages, 1):
+        for page_number, page in pages.items():
             timed = [
                 e
                 for e in page

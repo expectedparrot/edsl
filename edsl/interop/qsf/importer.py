@@ -24,7 +24,7 @@ from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import block_arm_steps, full_block_shuffle, question_draw
-from .skips import install_block_skips, predicate
+from .skips import install_block_skips, predicate, source_page_elements
 from .treatment import (
     exclude_when,
     field_predicate,
@@ -1237,13 +1237,14 @@ class _Compiler:
                 for e in block.elements
             )
         )
-        for element in block.elements:
+        current_page = 1
+        for page_number, element in source_page_elements(block, self.raw):
             qid = element.question_id
-            if element.kind == "page_break":
+            if page_number != current_page:
                 if page_start < len(self.items):
                     self.pages.append((block, page_start, len(self.items)))
                 page_start = len(self.items)
-                continue
+                current_page = page_number
             if element.kind != "question":
                 track_display = False
                 self.report(
