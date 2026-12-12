@@ -1014,3 +1014,21 @@ def test_shuffled_subgroup_cannot_move_out_of_its_page():
     with pytest.raises(SurveyError, match="split display group"):
         survey.randomize_block_order("move", {name: ["a", "b"], "tail": ["next_page"]})
     assert survey.question_order == before
+
+
+def test_same_timer_export_tag_preserves_distinct_source_questions():
+    data, block, raw = source()
+    other = dict(raw, QuestionID="QID4")
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID4", "Payload": other}
+    )
+    block["BlockElements"].insert(1, {"Type": "Question", "QuestionID": "QID4"})
+    report = import_qsf(data)
+    timers = report.humanize_schema["survey"]["page_timers"]
+    assert [t["source"]["qid"] for t in timers] == ["QID4", "QID3"]
+    assert {t["source"]["export_tag"] for t in timers} == {"ReadTime"}
+    assert len({t["page"]["group"] for t in timers}) == 2
+    block["BlockElements"][1]["QuestionID"] = "QID3"
+    repeated = import_qsf(data)
+    assert repeated.humanize_schema is None
+    assert all("QID is repeated" in r["reason"] for r in repeated.page_timers)
