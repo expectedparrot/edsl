@@ -84,7 +84,10 @@ def _compiler_payload(raw):
                 **raw,
                 key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
             }
-    if simple_order(raw.get("Randomization"), "None"):
+    # Some MC exports retain an empty subset box after the draw is disabled.
+    if simple_order(raw.get("Randomization"), "None") or (
+        raw.get("QuestionType") == "MC" and raw.get("Randomization") == {"TotalRandSubset": ""}
+    ):
         raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
     if (
@@ -2451,11 +2454,6 @@ class _Compiler:
                 shuffle
                 or sample_size
                 or shuffles_all_choices(raw)
-                # The editor can save an empty subset field without a draw type.
-                or (
-                    raw.get("QuestionType") == "MC"
-                    and raw.get(key) == {"TotalRandSubset": ""}
-                )
                 or shuffles_matrix_statements(q, raw)
                 or (
                     q.type == "side_by_side"

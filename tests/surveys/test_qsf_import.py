@@ -803,9 +803,12 @@ def choice_free_passage():
     return data, raw
 
 
-def test_choice_free_passage_round_trip(tmp_path):
-    data, _ = choice_free_passage()
+@pytest.mark.parametrize("policy", [{}, {"TotalRandSubset": ""}])
+def test_choice_free_passage_round_trip(tmp_path, policy):
+    data, raw = choice_free_passage()
+    raw["Randomization"] = policy
     report = import_qsf(data)
+    assert raw["Randomization"] == policy
     assert report.questions[0]["edsl_names"] == ["consent"]
     package = str(tmp_path / "reading.ep")
     report.survey.save(package)
@@ -821,6 +824,8 @@ def test_choice_free_passage_round_trip(tmp_path):
     "changes",
     [
         {"DynamicChoices": {"Locator": "q://QID2/ChoiceGroup/AllChoices"}},
+        {"Randomization": {"TotalRandSubset": "1"}},
+        {"Randomization": {"TotalRandSubset": "", "Advanced": {"Pool": [1]}}},
         {"Choices": None},
         {"ChoiceOrder": ["4"]},
         {"Selector": "NPS"},
