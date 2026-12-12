@@ -1,6 +1,6 @@
 import pytest
 
-from edsl import Agent, Model, QuestionFreeText, QuestionMultipleChoice, Survey
+from edsl import Agent, Model, QuestionFreeText, QuestionMultipleChoice, Results, Survey
 from edsl.runner.service import JobService
 from edsl.runner.storage import InMemoryStorage
 from edsl.instructions import Instruction
@@ -246,3 +246,171 @@ def test_randomized_question_order_runs_with_local_test_models():
         assert result["randomization"]["exposure_order"] == orders[0]
         assert set(result.answer) == set(orders[0])
         assert set(result.answer.values()) == {"local answer"}
+
+
+def test_routed_order_block_in_native_interviews(tmp_path, monkeypatch):
+    import itertools
+    import random
+
+    menus = {
+        ("yes", "yes"): "both",
+        ("yes", "no"): "natural_only",
+        ("no", "yes"): "rating_only",
+        ("no", "no"): "neither",
+    }
+    names = ["consent", "natural", "rating", *menus.values(), "done"]
+    survey = Survey([QuestionFreeText(question_name=n, question_text=n) for n in names])
+    survey.randomize_question_order("filters", ["natural", "rating"])
+    survey.add_stop_rule("consent", "{{ consent.answer }} == 'no'")
+    survey.add_rule("consent", "{{ consent.answer }} == 'bypass'", "done")
+    for (natural, rating), menu in menus.items():
+        survey.add_block_exit_rule(
+            "filters",
+            f"{{{{ natural.answer }}}} == '{natural}' and {{{{ rating.answer }}}} == '{rating}'",
+            menu,
+        )
+        survey.add_rule(menu, "True", "done")
+    path = tmp_path / "routed.ep"
+    survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+
+    seeds = itertools.cycle([0, 1])
+    monkeypatch.setattr(random, "getrandbits", lambda bits: next(seeds))
+    cases = [("no", "yes", "yes", None), ("bypass", "yes", "yes", None)]
+    cases.extend(("enter", *answers, menu) for answers, menu in menus.items())
+    for consent, natural, rating, menu in cases:
+        replies = dict.fromkeys(names, "ok")
+        replies.update(consent=consent, natural=natural, rating=rating)
+        results = survey.by(Model("test", canned_response=replies)).run(
+            n=2,
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exception=True,
+        )
+        results_path = tmp_path / f"{consent}-{natural}-{rating}.ep"
+        results.git.save(results_path, sync_coop=False)
+        reopened = Results.git.load(results_path, sync_coop=False)
+        assert len(reopened) == 2
+        orders = set()
+        for row in reopened:
+            history = row["randomization"]
+            order = history["planned_question_order"][1:3]
+            expected = ["consent"]
+            if menu:
+                expected += order + [menu]
+                orders.add(tuple(order))
+                assert row.answer["natural"] == natural and row.answer["rating"] == rating
+            if consent != "no":
+                expected.append("done")
+            assert history["exposure_order"] == expected
+            assert {q for q in names if row.answer.get(q) is not None} == set(expected)
+        if menu:
+            assert orders == {("natural", "rating"), ("rating", "natural")}
+
+
+def test_rule_cannot_enter_middle_of_permutation():
+    survey = make_survey().add_rule("intro", "True", "fairness")
+    with pytest.raises(SurveyError, match="jumps into the middle"):
+        survey.randomize_question_order("attitudes", ["trust", "fairness"])
+
+
+def test_before_rule_cannot_read_its_own_answer():
+    survey = make_survey().add_skip_rule("age", "{{ age.answer }} == 'skip'")
+    with pytest.raises(SurveyError, match="before delivery"):
+        survey.randomize_question_order("attitudes", ["trust", "fairness"])
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda s: s.add_rule("intro", "True", "fairness"), "middle"),
+        (lambda s: s.add_skip_rule("fairness", "{{ trust.answer }} == 'no'"), "skipped based on"),
+        (lambda s: s.add_skip_rule("age", "{{ age.answer }} == 'no'"), "before delivery"),
+        (lambda s: s.add_block_exit_rule("missing", "True", "age"), "Unknown question-order block"),
+    ],
+)
+def test_rejected_rule_edits_preserve_survey(edit, message):
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match=message):
+        edit(survey)
+    assert survey.to_dict() == before
+
+
+def test_block_exit_obeys_other_blocks_and_ordinary_rule_priority():
+    survey = make_survey()
+    survey.randomize_question_order("early", ["intro", "trust"])
+    survey.randomize_question_order("late", ["fairness", "satisfaction"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match="middle"):
+        survey.add_block_exit_rule("early", "True", "satisfaction")
+    assert survey.to_dict() == before
+    survey.add_block_exit_rule("early", "True", "fairness")
+    survey.add_block_exit_rule("early", "True", "age")
+    assert survey.next_question("trust", {}).name == "age"
+
+
+def test_replace_rule_cannot_retarget_to_middle_of_block():
+    from edsl.cli_commands.survey_edits import replace_rule
+
+    survey = make_survey().add_rule("intro", "True", "age")
+    survey.randomize_question_order("items", ["trust", "fairness"])
+    before = survey.to_dict()
+    with pytest.raises(SurveyError, match="middle"):
+        replace_rule(survey, "intro", "True", "after", None, "fairness", None)
+    assert survey.to_dict() == before
+
+
+def test_block_exit_and_question_stop_keep_their_timing_after_edit_and_reload():
+    from edsl.cli_commands.survey_edits import replace_rule
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    survey.add_stop_rule("fairness", "{{ fairness.answer }} == 'stop'")
+    survey.add_block_exit_rule("items", "{{ trust.answer }} == 'yes'", "age")
+    replace_rule(
+        survey, "fairness", "{{ trust.answer }} == 'skip'", "after", None,
+        "age", "{{ trust.answer }} == 'yes'",
+    )
+    reopened = Survey.from_dict(survey.to_dict())
+    route = OrderedRoute(reopened, ["intro", "fairness", "trust", "satisfaction", "age"])
+    assert route.next("fairness", {"fairness.answer": "stop"}) is None
+    answers = {"fairness.answer": "keep", "trust.answer": "skip"}
+    assert route.next("fairness", answers) == "trust"
+    assert route.next("trust", answers) == "age"
+
+
+@pytest.mark.parametrize("stopper", ["trust", "fairness"])
+@pytest.mark.parametrize("exit_first", [True, False])
+def test_a_stop_in_a_block_beats_its_exit_in_every_order(stopper, exit_first):
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    if exit_first:
+        survey.add_block_exit_rule("items", "True", "age")
+    survey.add_stop_rule(stopper, f"{{{{ {stopper}.answer }}}} == 'stop'")
+    if not exit_first:
+        survey.add_block_exit_rule("items", "True", "age")
+
+    for block in (["trust", "fairness"], ["fairness", "trust"]):
+        route = OrderedRoute(survey, ["intro", *block, "satisfaction", "age"])
+        answers = {"trust.answer": "go", "fairness.answer": "go"}
+        assert route.next(block[-1], answers) == "age"
+        answers[f"{stopper}.answer"] = "stop"
+        assert route.next(stopper, answers) is None
+
+
+def test_block_exit_enters_the_first_presented_member_of_the_next_block():
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey()
+    survey.randomize_question_order("early", ["intro", "trust"])
+    survey.randomize_question_order("late", ["fairness", "satisfaction"])
+    survey.add_block_exit_rule("early", "True", "fairness")
+    restored = Survey.from_dict(survey.to_dict())
+    route = OrderedRoute(restored, ["trust", "intro", "satisfaction", "fairness", "age"])
+    assert route.next("trust", {}) == "intro"
+    assert route.next("intro", {}) == "satisfaction"
+    assert route.next("satisfaction", {}) == "fairness"

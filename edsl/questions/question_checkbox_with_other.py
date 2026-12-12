@@ -150,6 +150,21 @@ class QuestionCheckBoxWithOther(QuestionCheckBox):
             permissive=self.permissive,
         )
 
+    def _translate_answer_code_to_answer(self, answer_codes, scenario=None):
+        if not self._use_code:
+            return list(answer_codes)
+        translated = []
+        for choice in answer_codes:
+            if isinstance(choice, str) and (
+                choice == self.other_option_text or ":" in choice
+            ):
+                translated.append(choice)
+            else:
+                translated.extend(
+                    super()._translate_answer_code_to_answer([choice], scenario)
+                )
+        return translated
+
     @property
     def question_html_content(self) -> str:
         """Return checkbox inputs plus a text field for a custom response."""
