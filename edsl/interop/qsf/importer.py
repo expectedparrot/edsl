@@ -866,6 +866,10 @@ class _Compiler:
                     node.id, "EndSurvey", "termination or ending options require review"
                 )
         elif node.type not in ("root", "group"):
+            if node.type != "embedded_data":
+                # An opaque action may replace any incoming field. A later
+                # unconditional draw establishes fresh values at its own position.
+                self.guaranteed_field_domains.clear()
             self.report(
                 node.id,
                 node.raw.get("Type") or "Flow",
@@ -1729,7 +1733,7 @@ class _Compiler:
         domains = {
             field: self.branch_domains.get(name, values)
             for field, (name, values) in self.fields.items()
-            if self.literal_writes and self.guaranteed_field_domains.get(field) == values
+            if not self.scripted and self.guaranteed_field_domains.get(field) == values
         }
         self.occurrences.append(
             (block, node.id, len(self.items), rows, eligibility, domains)
