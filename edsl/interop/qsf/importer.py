@@ -813,10 +813,12 @@ class _Compiler:
                 self.assignments.append(plan)
         return survey
 
-    def condition(self, logic):
-        return boolean_expression(logic, self.condition_test)
+    def branch_condition(self, logic):
+        return boolean_expression(
+            logic, lambda test: self.condition_test(test, flow_branch=True)
+        )
 
-    def condition_test(self, test):
+    def condition_test(self, test, *, flow_branch=False):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
@@ -859,6 +861,12 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
+        # The source may be inside an earlier conditional block. A positive
+        # selection test can only match a choice that was actually submitted.
+        if flow_branch and previous is None and operator == "Selected":
+            source = self.prior_choice_pages.get(qid)
+            if source and test.get("QuestionIDFromLocator", qid) == qid:
+                return self.answer_test(test, source[3], allow_missing=True)
         return self.answer_test(test, previous)
 
     @staticmethod
@@ -1006,7 +1014,7 @@ class _Compiler:
         )
 
     def visit_branch(self, node, guard, uncertain):
-        expr = self.condition(node.branch_logic)
+        expr = self.branch_condition(node.branch_logic)
         enclosing = self.branch_domains
         self.branch_domains = enclosing.copy()
         try:
@@ -1060,7 +1068,9 @@ class _Compiler:
             for child in node.children
         ):
             return None
-        conditions = {self.condition(child.branch_logic) for child in node.children}
+        conditions = {
+            self.branch_condition(child.branch_logic) for child in node.children
+        }
         if len(conditions) != 1 or None in conditions:
             return None
         arms = [
@@ -1354,7 +1364,7 @@ class _Compiler:
                 - {"Flow", "Type", "FlowID", "Description", "BranchLogic"}
                 or not child.children
                 or not all(full_block_shuffle(step) for step in child.children)
-                or not self.condition(logic)
+                or not self.branch_condition(logic)
             ):
                 return False
             test = logic["0"]["0"]
@@ -2090,7 +2100,7 @@ class _Compiler:
                         reactive, block.id, page_number, guard
                     )
             else:
-                show = self.condition(display)
+                show = boolean_expression(display, self.condition_test)
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             display_unknown = (display or reactive) and not show
             if display_unknown:
