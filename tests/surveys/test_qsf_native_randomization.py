@@ -222,6 +222,24 @@ def test_multiple_pools_are_not_silently_replaced():
     assert len(report.survey.question_groups) == 2
 
 
+def test_single_question_pages_keep_their_sample_when_another_page_draw_is_unresolved():
+    from tests.surveys.test_qsf_page_timers import source
+
+    data = instrument([["a", "b"], ["c", "d"]])
+    first = set_options(data, ["a", "b"], 1)["Randomization"]["Advanced"]
+    first.update(QuestionsPerPage=0, FixedOrder=["QID3", "{~SubSet~}"])
+    set_options(data, ["c", "d"], 1, index=1)
+    block = data["SurveyElements"][-2]["Payload"][0]
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": source()[2]}
+    )
+    report = import_qsf(data)
+    assert report.survey.question_sampling["eligible_questions"] == ["c", "d"]
+    assert report.humanize_schema is None
+    assert "resolved page order" in report.page_timers[0]["reason"]
+
+
 def test_dependency_rejection_preserves_original_pages_and_no_policy():
     data = instrument([["a", "b"]])
     set_options(data, ["a", "b"])

@@ -2147,9 +2147,13 @@ class Survey(Base):
         index_by_name = {name: index for index, name in names_by_index.items()}
         for group_name, (start, end) in self.question_groups.items():
             grouped = set(self.question_names[start : end + 1])
-            if len(grouped) > 1 and grouped.intersection(eligible_set):
+            if (
+                len(grouped) > 1
+                and grouped.intersection(eligible_set)
+                and not eligible_set.issubset(grouped)
+            ):
                 raise SurveyError(
-                    f"Question sampling does not yet support display group {group_name!r}."
+                    f"The sampling pool crosses the boundary of display group {group_name!r}."
                 )
 
         from .dag.execution import content_dependencies
