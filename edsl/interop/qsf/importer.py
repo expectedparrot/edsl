@@ -193,6 +193,8 @@ class QSFImportResult:
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
+    flow_endings: list[dict] = field(default_factory=list)
+
     @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
@@ -337,6 +339,7 @@ class _Compiler:
         self.allocation_scope = allocation_scope
         self.state_prefixes = {}
         self.allocation_gates = []
+        self.flow_endings = []
         self.scenario_list = None
         self.scenario_list_method = None
         self.field_windows = []
@@ -418,6 +421,9 @@ class _Compiler:
             survey.add_stop_rule(
                 name, "{{ " + name + ".answer }} not in " + repr(alternatives)
             )
+        for ending in self.flow_endings:
+            name = ending["question"]
+            survey.add_stop_rule(name, "{{ " + name + ".answer }} == 'end'")
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
@@ -458,6 +464,7 @@ class _Compiler:
         # even when neither adjacent source page is eligible to be displayed.
         draws = [a["draw"] for a in self.assignments if "draw" in a]
         draws.extend(name for name, _ in self.allocation_gates)
+        draws.extend(e["question"] for e in self.flow_endings)
         for name in draws:
             index = survey.question_names.index(name)
             group = make_name(f"{name}_page", name, self.names)
@@ -521,6 +528,7 @@ class _Compiler:
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
+            flow_endings=self.flow_endings,
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
@@ -891,15 +899,7 @@ class _Compiler:
         elif node.type in ("block", "standard"):
             self.block(node, guard, uncertain, arm_guard)
         elif node.type == "end_survey":
-            if not (
-                self.source.flow.children
-                and node is selected_single_child(self.source.flow.children[-1])
-                and not node.raw.get("Options")
-                and not node.raw.get("EndingType")
-            ):
-                self.report(
-                    node.id, "EndSurvey", "termination or ending options require review"
-                )
+            self.end_survey(node, guard, uncertain)
         elif node.type not in ("root", "group"):
             if node.type != "embedded_data":
                 # An opaque action may replace any incoming field. A later
@@ -913,6 +913,53 @@ class _Compiler:
             uncertain = uncertain or "Untranslated enclosing flow action"
         for child in node.children:
             self.visit(child, guard, uncertain)
+
+    def end_survey(self, node, guard, uncertain):
+        options = node.raw.get("Options") or {}
+        plain = not options and node.raw.get("EndingType") in (None, "Default")
+        message = (
+            isinstance(options, dict)
+            and node.raw.get("EndingType") == "Advanced"
+            and options.get("SurveyTermination") == "DisplayMessage"
+            and not options.keys()
+            - {
+                "Advanced",
+                "SurveyTermination",
+                "EOSMessageLibrary",
+                "EOSMessage",
+                "EOSRedirectURL",
+            }
+        )
+        if (
+            uncertain
+            or node.children
+            or not (plain or message)
+            or node.raw.keys()
+            - {"Type", "FlowID", "Description", "Options", "EndingType"}
+        ):
+            self.report(
+                node.id, "EndSurvey", "termination or ending options require review"
+            )
+            return
+        if message:
+            self.report(
+                node.id,
+                "EndSurvey",
+                "Survey ends here; restore the Qualtrics library message separately",
+            )
+        if self.source.flow.children and node is selected_single_child(
+            self.source.flow.children[-1]
+        ):
+            return
+        name = make_name("qsf_end_survey", node.id, self.names)
+        self.items.append(
+            QuestionCompute(question_name=name, question_text="end", result_type="text")
+        )
+        if guard:
+            self.rules.append((name, guard))
+        self.flow_endings.append(
+            {"flow_id": node.id, "question": name, "skip_if": guard}
+        )
 
     def visit_branch(self, node, guard, uncertain):
         expr = self.condition(node.branch_logic)

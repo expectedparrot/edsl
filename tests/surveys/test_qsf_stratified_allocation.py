@@ -755,3 +755,48 @@ def test_recipient_overwrite_does_not_mask_other_sources(variant):
     report = import_qsf(data, allocation_scope="study")
     assert report.scenario_list is None
     assert not any(plan.get("flow_id") == "FL_draw" for plan in report.assignments)
+
+
+@pytest.mark.parametrize("message", [False, True])
+def test_screenout_stops_before_balanced_draw(tmp_path, message):
+    data = source()
+    root = data["SurveyElements"][-1]["Payload"]
+    end = {"Type": "EndSurvey", "FlowID": "FL_screened_out"}
+    if message:
+        end.update(
+            EndingType="Advanced",
+            Options={
+                "SurveyTermination": "DisplayMessage",
+                "EOSMessage": "MS_excluded",
+            },
+        )
+    root["Flow"].insert(1, branch("QIDgender", 2, [end], "FL_screen"))
+    report = import_qsf(data, allocation_scope="screening")
+    (exit_step,) = report.flow_endings
+    assert exit_step["flow_id"] == end["FlowID"]
+    assert bool([d for d in report.diagnostics if d.feature == "EndSurvey"]) is message
+    path = str(tmp_path / "screening.ep")
+    report.survey.save(path)
+    survey = Survey.load(path)
+    results = run(survey, [("no", "Man", ""), ("yes", "Woman", "")])
+    denied, allowed = results
+    assert denied.answer[exit_step["question"]] == "end"
+    assert not any(denied.answer.get(p["question"]) for p in report.assignments)
+    assert not denied.answer.get("end")
+    assert allowed.answer.get(exit_step["question"]) is None
+    assert allowed.answer["end"] == "ok"
+    assert any(allowed.answer.get(p["question"]) for p in report.assignments)
+
+
+@pytest.mark.parametrize(
+    "extra", [{"DoNotRecord": "true"}, {"SurveyTermination": "Redirect"}]
+)
+def test_unsupported_response_dispositions_stay_in_review(extra):
+    data = source()
+    end = {"Type": "EndSurvey", "EndingType": "Advanced", "Options": extra}
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(
+        1, branch("QIDgender", 2, [end], "FL_screen")
+    )
+    report = import_qsf(data, allocation_scope="screening")
+    assert not report.flow_endings
+    assert any(d.feature == "EndSurvey" for d in report.diagnostics)
