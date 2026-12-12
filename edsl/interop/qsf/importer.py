@@ -17,6 +17,7 @@ from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
 from ...surveys.exceptions import SurveyError
+from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .heat_maps import heat_map
 from .logic import boolean_expression
@@ -133,13 +134,13 @@ def _block_placements(source):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, group_rank_settings
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, choice_settings
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
     entries.update({name: {"prompt_content": content} for name, content in prompts.items()})
-    entries.update(group_rank_settings)
+    entries.update(choice_settings)
     entries.update(uploads)
     entries.update(preselected_choices)
     entries.update(
@@ -190,6 +191,7 @@ class QSFArchivedQuestions:
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
+    drill_down_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -206,7 +208,7 @@ class QSFArchivedQuestions:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings,
+            self.group_rank_settings | self.drill_down_settings,
         )
 
 
@@ -244,6 +246,7 @@ class QSFImportResult:
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
+    drill_down_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
     def captcha_ids(self):
@@ -268,7 +271,7 @@ class QSFImportResult:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
-            self.group_rank_settings,
+            self.group_rank_settings | self.drill_down_settings,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
@@ -426,6 +429,7 @@ class _Compiler:
         self.side_by_side = {}
         self.group_ranks = {}
         self.group_rank_settings = {}
+        self.drill_down_settings = {}
         self.map_prompts = {}
         self.message_prompts = {}
         self.preselected_choices = {}
@@ -625,6 +629,7 @@ class _Compiler:
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
+            drill_down_settings=self.drill_down_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
@@ -795,6 +800,7 @@ class _Compiler:
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
+            drill_down_settings=self.drill_down_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
             preselected_choices=self.preselected_choices,
@@ -2759,6 +2765,10 @@ class _Compiler:
         try:
             if raw.get("QuestionType") == "HeatMap":
                 items = [heat_map(q, raw, name, self.graphics, self.message_css, self.map_prompts)]
+            elif raw.get("QuestionType") == "DD":
+                item, settings = drill_down_question(raw, name, self.message_css)
+                self.drill_down_settings[name] = settings
+                items = [item]
             elif raw.get("QuestionType") == "PGR":
                 item, mapping, presentation = group_rank_question(raw, name, self.message_css)
                 self.group_ranks[name] = mapping

@@ -15,6 +15,7 @@ class _PromptParser(HTMLParser):
         "color",
         "text-align",
         "text-decoration",
+        "text-decoration-line",
         "text-indent",
         "text-transform",
         "letter-spacing",

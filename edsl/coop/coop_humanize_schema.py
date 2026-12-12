@@ -1289,15 +1289,62 @@ class MultipleChoiceCustomValidation(HumanizeSchemaBase):
     select_exact_answer: Optional[str] = None
 
 
+class DrillDownSource(HumanizeSchemaBase):
+    """Qualtrics export columns and the original answer ID for each path."""
+    columns: list[str] = Field(min_length=1)
+    codes: dict[str, str]
+
+
+class DrillDownFormat(HumanizeSchemaBase):
+    """Render paths separated by ' ~ ' as linked dropdowns on one page."""
+    type: Literal["drill_down"]
+    levels: list[str] = Field(min_length=1)
+    source: Optional[DrillDownSource] = None
+
+    @model_validator(mode="after")
+    def check_levels(self):
+        if any(not level.strip() for level in self.levels):
+            raise ValueError("Drill-down levels need visible labels")
+        if self.source is not None:
+            columns = self.source.columns
+            if len(columns) != len(self.levels) or len(set(columns)) != len(columns) or not all(columns):
+                raise ValueError("Each drill-down level needs a distinct export column")
+        return self
+
+    def validate_options(self, options):
+        if not isinstance(options, list) or not options:
+            raise ValueError("Drill-down options must be literal paths")
+        paths = set()
+        for option in options:
+            parts = option.split(" ~ ") if isinstance(option, str) else []
+            if not parts or len(parts) > len(self.levels) or any(not part.strip() for part in parts):
+                raise ValueError("Invalid drill-down option path")
+            paths.update(" ~ ".join(parts[:i]) for i in range(1, len(parts) + 1))
+        if self.source and (self.source.codes.keys() != paths or
+                            len(set(self.source.codes.values())) != len(paths) or
+                            not all(self.source.codes.values())):
+            raise ValueError("Each selectable drill-down prefix needs its own source code")
+
+    def export_values(self, answer):
+        if self.source is None:
+            return {}
+        parts = answer.split(" ~ ") if isinstance(answer, str) and answer in self.source.codes else []
+        return {
+            column: self.source.codes.get(" ~ ".join(parts[:i])) if i <= len(parts) else None
+            for i, column in enumerate(self.source.columns, start=1)
+        }
+
+
 class MultipleChoiceHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the multiple choice question type."""
 
     preselected_option: Optional[str] = Field(
         default=None, description="Answer label initially selected for the respondent."
     )
+    prompt_content: Optional[list[Union[str, PromptElement]]] = None
     optional: bool = False
     time_limit: Optional[TimeLimit] = None
-    format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
+    format: Union[MCSubclassFormatSchema, DrillDownFormat] = Field(default_factory=MCSubclassFormatSchema)
     custom_validation: Optional[MultipleChoiceCustomValidation] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1486,6 +1533,18 @@ class HumanizeSchema(HumanizeSchemaBase):
     questions: dict[str, HumanizeQuestionSchema] = {}
     survey: Optional[SurveyHumanizeSchema] = None
 
+    @model_validator(mode="after")
+    def unique_drill_down_export_columns(self):
+        columns = set()
+        for settings in self.questions.values():
+            fmt = getattr(settings, "format", None)
+            if isinstance(fmt, DrillDownFormat) and fmt.source:
+                if columns.intersection(fmt.source.columns):
+                    raise ValueError("Drill-down export columns must be distinct across questions")
+                columns.update(fmt.source.columns)
+        return self
+
+
 
 # Map each EDSL question_type to the humanize schema class that must be used
 # for that question. Validation uses this to model_validate each schema entry
@@ -1578,6 +1637,11 @@ def _validate_preselection_targets(
     if isinstance(question_schema, MultipleChoiceHumanizeSchema):
         selected = question_schema.preselected_option
         options = getattr(question, "question_options", None)
+        if isinstance(question_schema.format, DrillDownFormat):
+            try:
+                question_schema.format.validate_options(options)
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
         if selected is not None and isinstance(options, list) and options.count(selected) != 1:
             raise HumanizeSchemaValidationError(
                 f"Preselected option {selected!r} must match one option in question {question_name!r}."
