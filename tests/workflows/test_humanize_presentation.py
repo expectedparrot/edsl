@@ -81,7 +81,7 @@ class RecordingCoop:
         return {"delivery_uuid": "delivery-1"}
 
 
-def setup(tmp_path, provider):
+def build_dispatcher(tmp_path, provider):
     spec = experiment()
     spec.save(tmp_path / "experiment.json")
     spec = WorkflowExperiment.load(tmp_path / "experiment.json")
@@ -94,7 +94,7 @@ def setup(tmp_path, provider):
 
 def test_roundtripped_workflow_forwards_exact_customization_once(tmp_path):
     provider = RecordingCoop()
-    spec, store, adapter, dispatcher = setup(tmp_path, provider)
+    spec, store, adapter, dispatcher = build_dispatcher(tmp_path, provider)
     assert dispatcher.dispatch()[0].external_id == "survey-1"
     assert dispatcher.dispatch() == []
     assert provider.schemas == [SCHEMA]
@@ -122,7 +122,7 @@ def test_invalid_presentation_fails_during_workflow_validation(schema):
 
 def test_provider_rejection_is_not_bypassed_or_followed_by_delivery(tmp_path):
     provider = RecordingCoop(fail=True)
-    _, store, _, dispatcher = setup(tmp_path, provider)
+    _, store, _, dispatcher = build_dispatcher(tmp_path, provider)
     with pytest.raises(RuntimeError, match="review rejected"):
         dispatcher.dispatch()
     assert provider.deliveries == []
