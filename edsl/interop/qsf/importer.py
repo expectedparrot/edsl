@@ -36,7 +36,7 @@ from .randomization import (
     selected_single_child,
     ordered_flow_blocks,
 )
-from .side_by_side import single_column_matrix
+from .side_by_side import side_by_side_question
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
     exclude_when,
@@ -1840,7 +1840,7 @@ class _Compiler:
         notes = []
         try:
             if q.type == "side_by_side":
-                item, mapping = single_column_matrix(q, raw, name, notes)
+                item, mapping = side_by_side_question(q, raw, name, notes)
                 self.side_by_side[name] = mapping
                 items = [item]
             else:
