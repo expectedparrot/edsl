@@ -7,6 +7,23 @@ import click
 from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, output
 
 
+def _option_audit(row, name):
+    from edsl.results.exposure_order import recorded_menu
+
+    menu = recorded_menu(row, name)
+    answer = (row.get("answer") or {}).get(name)
+    trace = ((row.get("randomization") or {}).get("option_orders") or {}).get(name)
+    position = None
+    if isinstance(menu, list) and answer is not None and menu.count(answer) == 1:
+        position = menu.index(answer) + 1
+    return {
+        "displayed": menu,
+        "answer": answer,
+        "answer_position": position,
+        "order_matches": trace == menu if trace is not None and menu is not None else None,
+    }
+
+
 @click.command()
 @click.argument("path", required=False, type=click.Path(exists=True))
 @click.option(
@@ -23,9 +40,13 @@ from edsl.cli_shared import EXIT_ERROR, EXIT_USAGE, error, load_results_object, 
     multiple=True,
     help="Include a qualified Results column such as scenario.session.",
 )
+@click.option(
+    "--options", is_flag=True,
+    help="Include recorded choices, answer, one-based answer position and agreement with the saved order trace. Missing evidence yields null.",
+)
 @click.option("--offset", type=click.IntRange(min=0), default=0, show_default=True)
 @click.option("--limit", type=click.IntRange(min=1), default=20, show_default=True)
-def exposure(path, file_option, question, column, offset, limit):
+def exposure(path, file_option, question, column, options, offset, limit):
     """Check which questions were shown and which appeared first.
 
     first_question is known only when every selected question was shown, has
@@ -81,6 +102,8 @@ def exposure(path, file_option, question, column, offset, limit):
             observed = {name: recorded_exposure(row, name) for name in selected}
             audit = presentation_order(observed, selected)
             audit["row_index"] = index
+            if options:
+                audit["options"] = {name: _option_audit(row, name) for name in selected}
             if column_paths:
                 fields = row.sub_dicts
                 audit["columns"] = {

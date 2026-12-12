@@ -21,6 +21,8 @@ Rename a question with `ep surveys rename-question survey.ep comments improvemen
 
 Edit wording with `ep surveys update-question survey.ep NAME --question-text "..." --output revised.ep`. Repeated `--option` flags supply the complete ordered choice list. For optional answer constraints, inspect `constructor_parameters` in `ep schema show --question-type TYPE`.
 
+To draw a random subset per interview, keep the multiple-choice option list or template and run `ep surveys update-question draft.ep NAME --patch '{"option_sample_size":2}' -o revised.ep`. Sampling occurs after resolving the list. For a full shuffle use `ep surveys set-option-randomization`. Check saved interviews with `ep results exposure results.ep --question NAME --options`. Compare the displayed list and one-based answer position with the recorded prompt.
+
 - [Construction and editing](references/construction-and-editing.md) covers piping, grouping, per-question models and rehearsals. For a follow-up that explains an answer, `set-memory --target FOLLOWUP=PRIOR` includes the earlier wording and answer.
 - [Question path cases](references/question-path-cases.md) verify branching and stop rules.
 - [Qualtrics migration](references/qualtrics-migration.md) handles survey URLs and QSFs.

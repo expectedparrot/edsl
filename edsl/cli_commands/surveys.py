@@ -603,9 +603,9 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Shuffle the order of answer choices for each interview.
 
-        To change which choices appear, inspect the question's own settings
-        with ep schema show --question-type multiple_choice and apply the
-        relevant field with ep surveys update-question --patch.
+        To sample a subset per interview, keep the multiple-choice option
+        source and run ep surveys update-question survey.ep q0 --patch
+        '{"option_sample_size":2}'. Sampling also randomizes the order.
 
         \b
         Examples:

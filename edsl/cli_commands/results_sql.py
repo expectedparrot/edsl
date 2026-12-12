@@ -344,10 +344,15 @@ def _column_hint(missing, columns_by_table):
     type=click.IntRange(min=1),
     help="Maximum preview rows (default 20). For a CSV subset use LIMIT in the query.",
 )
+@click.option(
+    "--all-rows",
+    is_flag=True,
+    help="Return every query row as JSON for scripts. For large results, stream to CSV with --output instead.",
+)
 @click.option("--count-by", metavar="HEADER", help="Count exported CSV rows by an output header or SQL alias (top 20 in receipt).")
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels, exposure, describe, count_by, preview_rows,
+    pair, pair_keys, across, levels, exposure, describe, count_by, preview_rows, all_rows,
 ):
     """Query saved EDSL tables, CSV or JSON Lines files locally using SQLite.
 
@@ -370,6 +375,8 @@ def results_sql(
     and the fields [presented.NAME] and [has_answer.NAME]. Unknown display
     is SQL NULL. A shown blank has presented=1 and has_answer=0.
 
+    JSON previews default to 20 rows. Check data.truncated before computing
+    from a preview. Use --all-rows for complete JSON in a script.
     Without --output, --preview-rows N limits the JSON rows like --limit N.
     To save a report and see its first five rows in the same receipt, use
     --output report.csv --preview-rows 5. Preview cells contain CSV text,
@@ -417,6 +424,12 @@ def results_sql(
         error("USAGE_ERROR", "Supply a positional file when using --as, --column, or --pair.", exit_code=EXIT_USAGE)
     if not inputs:
         error("USAGE_ERROR", "Provide a file or at least one --table NAME FILE.", exit_code=EXIT_USAGE)
+    if all_rows and (describe or output_path or limit is not None or preview_rows is not None):
+        error(
+            "USAGE_ERROR",
+            "Use --all-rows without --describe, --output, --limit or --preview-rows.",
+            exit_code=EXIT_USAGE,
+        )
     if describe and any(value is not None for value in (query, query_file, output_path, limit, preview_rows)):
         error("USAGE_ERROR", "Use --describe without a query, output, or preview limit.", exit_code=EXIT_USAGE)
     if pair and not describe and not query_file and query is None:
@@ -509,15 +522,20 @@ def results_sql(
                 data = {"columns": names, "path": str(output_path), **receipt}
             else:
                 limit = 20 if limit is None else limit
-                rows = cursor.fetchmany(limit + 1)
-                data = {
-                    "columns": names,
-                    "rows": [dict(zip(names, row)) for row in rows[:limit]],
-                    "truncated": len(rows) > limit,
-                }
+                rows = [dict(zip(names, row)) for row in (cursor if all_rows else cursor.fetchmany(limit + 1))]
+                truncated = not all_rows and len(rows) > limit
+                if truncated:
+                    rows.pop()
+                data = {"columns": names, "rows": rows, "truncated": truncated}
         if pair:
             data["pairing"] = pairing
-        output(data)
+        warnings = []
+        if data.get("truncated"):
+            warnings.append(
+                f"Only the first {len(data['rows'])} rows are shown. "
+                "Use --all-rows for complete JSON or --output report.csv to save the full query."
+            )
+        output(data, warnings=warnings)
     except sqlite3.Error as exc:
         suggestion = "Use a read-only query. Run --describe with the same inputs to check available tables and fields."
         if str(exc).startswith("no such column: "):

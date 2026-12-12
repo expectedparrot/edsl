@@ -654,3 +654,33 @@ def test_sql_column_hints_for_shell_and_scopes():
     assert '"answer.days_late"' in _column_hint("answer.late_days", tables)
     assert "single quotes" in _column_hint("", tables)
     assert "rowid AS source_row" in _column_hint("ROWID", tables)
+
+
+def test_all_rows_for_scripts_and_truncated_preview_warning(tmp_path):
+    src = tmp_path / "data.csv"
+    src.write_text("badge\n" + "".join(f"{i:03}\n" for i in range(28)))
+    runner = CliRunner()
+    base = ["results", "sql", str(src)]
+    args = [*base, "--query", "SELECT badge, NULL AS x FROM self ORDER BY rowid"]
+
+    def read(*options):
+        result = runner.invoke(app, [*args, *options])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    preview = read()
+    assert len(preview["data"]["rows"]) == 20 and preview["data"]["truncated"]
+    assert "--all-rows" in preview["warnings"][0]
+    full = read("--all-rows")
+    assert full["warnings"] == [] and not full["data"]["truncated"]
+    assert full["data"]["rows"] == [{"badge": f"{i:03}", "x": None} for i in range(28)]
+    assert full == read("--limit", "28")
+    assert read("--preview-rows", "0")["warnings"]
+
+    dest = tmp_path / "report.csv"
+    for flags in (["--limit", "1"], ["--preview-rows", "0"], ["-o", str(dest)]):
+        assert runner.invoke(app, [*args, "--all-rows", *flags]).exit_code == 2
+    assert runner.invoke(app, [*base, "--describe", "--all-rows"]).exit_code == 2
+    assert not dest.exists()
+    receipt = read("-o", str(dest), "--preview-rows", "2")
+    assert not receipt["warnings"] and receipt["data"]["row_count"] == 28

@@ -4,9 +4,8 @@ import csv
 import json
 
 
-def row(ev, folder):
-    s = ev.read(folder / "summary.json")
-    calls = ev.read(folder / "tool-calls.json")
+def router_first(folder):
+    calls = json.loads((folder / "tool-calls.json").read_text())
     shell = [c for c in calls if c["name"] == "command_execution"]
     lookup = [
         c["id"]
@@ -35,12 +34,17 @@ def row(ev, folder):
                     ):
                         successes.add(step["id"])
                         break
+    return bool(shell and shell[0]["id"] in successes)
+
+
+def row(ev, folder):
+    s = ev.read(folder / "summary.json")
     return dict(
         case=s["case"],
         earned=s["earned"],
         possible=s["possible"],
         turns=s["user_turns"],
-        router_first=bool(shell and shell[0]["id"] in successes),
+        router_first=router_first(folder),
         tool_errors=s["tool_errors"],
         failed=", ".join(k for k, v in s["criterion_points"].items() if not v),
     )
@@ -61,7 +65,7 @@ def report(ev, work):
     lines = [
         "# EDSL vignette results",
         "",
-        f"Codex ({plan['model']}) earned **{earned}/{total}** points. {perfect} of {len(rows)} cases earned full credit.",
+        f"{plan.get('candidate', 'codex')} ({plan['model']}) earned **{earned}/{total}** points. {perfect} of {len(rows)} cases earned full credit.",
         "",
         f"The first shell command successfully loaded edsl-harness in {first} of {len(rows)} cases. Each case ran once. The original local checks supplied evidence to {judge['model']}, which made one independent decision per rubric criterion. Scores measure the delivered artifacts and the final reply.",
         "",

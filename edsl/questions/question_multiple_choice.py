@@ -527,6 +527,7 @@ class QuestionMultipleChoice(QuestionBase):
         question_presentation: Optional[str] = None,
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
+        option_sample_size: Optional[int] = None,
     ):
         """
         Initialize a new multiple choice question.
@@ -547,6 +548,10 @@ class QuestionMultipleChoice(QuestionBase):
             - Lists: Used for nested or complex options
             - Numbers: [1, 2, 3, 4, 5] or [0.1, 0.2, 0.3]
             - Template strings: ["{{var1}}", "{{var2}}"] which will be rendered with scenario variables
+
+        option_sample_size : int, optional
+            Draw this many distinct options without replacement per interview
+            after resolving the option list. The default displays every option.
 
         include_comment : bool, default=True
             Whether to include a comment field in the response, allowing the model to provide
@@ -623,6 +628,13 @@ class QuestionMultipleChoice(QuestionBase):
         self.question_text = question_text
         self.question_options = self._clean_nan_from_options(question_options)
 
+        if option_sample_size is not None:
+            if type(option_sample_size) is not int or option_sample_size < 2:
+                raise ValueError("option_sample_size must be an integer of at least 2.")
+            if isinstance(question_options, list) and option_sample_size > len(question_options):
+                raise ValueError("option_sample_size exceeds the number of options.")
+            self._option_sample_size = option_sample_size
+
         self._include_comment = include_comment
         # use_code property is derived from _enumeration for backward compat
         self._use_code = self._enumeration == AnswerEnumeration.NUMERIC_STARTS_WITH_0
@@ -691,6 +703,10 @@ class QuestionMultipleChoice(QuestionBase):
             return create_response_model(codes, self.permissive)
         else:
             return create_response_model(self.question_options, self.permissive)
+
+    @property
+    def option_sample_size(self) -> Optional[int]:
+        return getattr(self, "_option_sample_size", None)
 
     def to_dict(self, add_edsl_version: bool = True):
         data = super().to_dict(add_edsl_version=add_edsl_version)

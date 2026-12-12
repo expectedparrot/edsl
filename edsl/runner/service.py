@@ -776,6 +776,27 @@ class JobService:
         questions_to_randomize = getattr(survey, "questions_to_randomize", []) or []
         scale_policy = getattr(survey, "scale_direction_randomization", None)
         scale_question_names = (scale_policy or {}).get("questions", [])
+        sampled_options = {
+            q["question_name"]
+            for q in questions_batch.values()
+            if q.get("option_sample_size") is not None
+        }
+        for name in sampled_options:
+            if survey.options_to_pin.get(name) or name in scale_question_names:
+                raise ValueError(
+                    f"Cannot combine option sampling with pins or scale direction for {name!r}."
+                )
+        # Sampling already randomizes order. Keep the full pool until render.
+        if sampled_options:
+            questions_to_randomize = [
+                name for name in questions_to_randomize if name not in sampled_options
+            ]
+        deferred_draws = sampled_options | {
+            q["question_name"]
+            for q in questions_batch.values()
+            if q.get("question_name") in questions_to_randomize
+            and isinstance(q.get("question_options"), (str, dict))
+        }
         scale_assignments = {}
         scale_assignment_ids = {}
 
@@ -883,12 +904,7 @@ class JobService:
                         "pin_options": list(survey.options_to_pin.get(q_name, [])),
                     }
                     for question in interview_questions
-                    if (
-                        q_name := self._get_question_name(question)
-                    ) in questions_to_randomize
-                    and isinstance(
-                        self._to_dict(question).get("question_options"), (str, dict)
-                    )
+                    if (q_name := self._get_question_name(question)) in deferred_draws
                 }
 
                 # A survey that orders nothing keeps its written order, recorded as
@@ -4210,9 +4226,22 @@ class JobService:
                     f"got {type(options).__name__}."
                 )
             return options
-        return JobService._shuffle_pinned(
-            options, draw["pin_options"], random.Random(draw["seed"])
-        )
+        rng = random.Random(draw["seed"])
+        size = question_data.get("option_sample_size")
+        if size is not None:
+            # Resolve first: distinct templates may evaluate to the same choice.
+            unique = []
+            for value in options:
+                if value not in unique:
+                    unique.append(value)
+            if len(unique) < size:
+                if not strict:
+                    return options
+                raise ValueError(
+                    f"Question {name!r} needs {size} distinct options, got {len(unique)}."
+                )
+            return rng.sample(unique, size)
+        return JobService._shuffle_pinned(options, draw["pin_options"], rng)
 
     @staticmethod
     def _resolve_question_items(

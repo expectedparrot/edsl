@@ -1,6 +1,14 @@
 # EDSL researcher vignettes in Harbor
 
-Can Codex infer the right EDSL question types, build a usable survey, and revise it after a follow-up? The default batch has 12 authoring and editing cases. The adapter reads the full [harness-evaluation catalog](https://github.com/expectedparrot/harness-evaluation) from a sibling checkout. It keeps the researcher messages, public files, local graders and point rubrics together by case.
+Can an agent infer the right EDSL question types, build a usable survey, and revise it after a follow-up? The default batch has 12 authoring and editing cases. The adapter reads the full [harness-evaluation catalog](https://github.com/expectedparrot/harness-evaluation) from a sibling checkout. It keeps the researcher messages, public files, local graders and point rubrics together by case.
+
+## Full four-harness comparison
+
+[Results for 198 tasks per harness](history/2026-12-12-full-harnesses.md) cover Codex, Pi, OpenCode and Claude Code. The [case-level CSV](history/2026-12-12-full-harnesses.csv) includes scores, missed criteria, routing, timing and tool usage.
+
+[Follow-up on rejected proofs and incomplete imports](history/2026-12-12-source-checks.md) compares the original and revised routing skill on two tasks.
+
+[Dynamic option sampling](history/2026-12-12-option-sampling.md) tests per-interview draws, saved display evidence and reuse with new scenarios.
 
 ## First authoring baseline
 
@@ -121,3 +129,27 @@ python3 paired.py --before "$OUT"/base{1,2} --after "$OUT"/revised{1,2} > "$OUT/
 ```
 
 `--guidance` mounts read-only copies of the router and Results skill files from the selected Git revision or the current working tree. Other skills and the CLI come from the same image in both arms. Each plan records the image ID and file hashes. Omitting the option uses the unmodified image. The comparison rejects different images, changed guidance within an arm, altered task snapshots in the plans, and incompatible grading protocols. Each bootstrap draw resamples whole cases with their paired repeats.
+
+See the [source-based reporting experiment](history/2026-12-12-computation.md) for the 12-task follow-up and its manual CSV checks.
+
+## Compare Codex, Pi, OpenCode and Claude Code
+
+The [four-harness report](history/2026-12-12-harnesses.md) covers two fresh rounds of 12 Results requests. Run from this directory with the same catalog, Docker and judge setup as above. The base evaluation image must provide Pi and OpenCode v2 alongside Codex. The panel image installs Claude Code and permits Anthropic API traffic through the model proxy. Codex uses its usual auth file. Pi and OpenCode use `OPENAI_API_KEY` and Claude Code uses `ANTHROPIC_API_KEY`. The runner reads the relevant variable from the environment or the EDSL checkout's private `.env`.
+
+```bash
+set -e
+python3 build.py
+docker build -t ep-vignettes:panel - < Dockerfile.panel
+for round in 1 2; do
+  for agent in codex pi opencode claude; do
+    batch="runs/four${round}-$agent"
+    ../../../evals/.venv/bin/python run.py run "$batch" --results-panel --harness "$agent" --parallel 3
+    ../../.venv/bin/python run.py grade "$batch" --parallel 4
+  done
+done
+python3 panel.py runs/four{1,2}-{codex,pi,opencode,claude} > runs/harnesses.csv
+```
+
+Use fresh directories for each run. `panel.py` assigns rounds in argument order for each harness and checks input digests, grading protocol, models, trial uniqueness and image identity. For a full comparison, replace `--results-panel` with `--all --panel-image` on every run, including Codex. Use `--case` with `--panel-image` for subsets. All four adapters resume the same conversation for follow-ups, deliver late fixtures after saving the previous workspace, and point archive tasks at the same local job service. OpenCode emits one event stream per turn, so retain the numbered logs alongside the last trajectory. Granting all four jobs high concurrency simultaneously can exhaust Docker network slots.
+
+Each agent gets the same EDSL routing text through its own instruction mechanism. The grader uses the original catalog's checks and independent judge. The report counts successful router loads in the first shell invocation. Agents can group multiple shell commands in a single call. Native tool errors and token accounting differ across harnesses. Keep all provider logs and generated jobs private.

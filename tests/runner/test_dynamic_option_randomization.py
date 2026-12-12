@@ -289,3 +289,91 @@ def test_unresolved_options_are_not_shuffled_or_replaced_with_placeholders():
         )
         == "{{ missing.answer }}"
     )
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_option_sample_saved_per_interview(tmp_path, dynamic):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    pool = ["red", "blue", "green", "gold"]
+    source = "{{ scenario.colors }}" if dynamic else pool
+    q = QuestionMultipleChoice(
+        question_name="color",
+        question_text="Pick one.",
+        question_options=source,
+        option_sample_size=2,
+        use_code=True,
+    )
+    path = tmp_path / "survey.ep"
+    Survey([q]).git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.questions[0].question_options == source
+    assert survey.questions[0].option_sample_size == 2
+    job = survey.by(Model("test", canned_response="0"))
+    if dynamic:
+        job = job.by(Scenario({"colors": pool}))
+    results = job.run(
+        n=3,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        cache=False,
+        stop_on_exception=True,
+    )
+    saved = tmp_path / "rehearsal.ep"
+    results.git.save(saved, sync_coop=False)
+    run = CliRunner().invoke(
+        app, ["results", "exposure", str(saved), "--question", "color", "--options"]
+    )
+    assert run.exit_code == 0, run.output
+    data = json.loads(run.output)
+    assert data["status"] == "ok"
+    assert len(data["data"]["rows"]) == 3
+    for row, audit in zip(results, data["data"]["rows"]):
+        check = audit["options"]["color"]
+        menu = check["displayed"]
+        assert len(menu) == len(set(menu)) == 2
+        assert set(menu) <= set(pool)
+        assert check["order_matches"] is True
+        assert check["answer_position"] == 1
+        assert check["answer"] == menu[0]
+        prompt = str(row["prompt"]["color_user_prompt"])
+        assert f"0: {menu[0]}" in prompt and f"1: {menu[1]}" in prompt
+
+
+@pytest.mark.parametrize("size", [0, 1, -2, 2.5, True, 4])
+def test_invalid_option_sample_size(size):
+    with pytest.raises(ValueError, match="option_sample_size"):
+        QuestionMultipleChoice(
+            question_name="color",
+            question_text="Pick one.",
+            question_options=["red", "green", "blue"],
+            option_sample_size=size,
+        )
+
+
+def test_sampling_resolves_duplicates_before_drawing():
+    definition = InterviewDefinition(
+        interview_id="interview",
+        job_id="job",
+        scenario_id="scenario",
+        agent_id="agent",
+        model_id="model",
+        total_tasks=0,
+        task_ids=[],
+        question_option_randomizations={"pick": {"seed": 17, "pin_options": []}},
+    )
+    question = {
+        "question_name": "pick",
+        "question_options": "{{ scenario.options }}",
+        "option_sample_size": 2,
+    }
+
+    def draw(options):
+        return JobService._resolve_interview_options(
+            question, definition, {}, {"options": options}
+        )
+
+    assert draw(["x", "x", "y", "z"]) == random.Random(17).sample(["x", "y", "z"], 2)
+    with pytest.raises(ValueError, match="needs 2 distinct options"):
+        draw(["x", "x"])

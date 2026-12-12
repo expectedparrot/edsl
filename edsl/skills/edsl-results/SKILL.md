@@ -8,11 +8,13 @@ tags: [edsl, results, analysis]
 
 ```bash
 ep results sql results.ep --describe
-ep results sql results.ep --query "SELECT [answer.rating], [answer.comments] FROM self" --preview-rows 5
-ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
+ep results sql results.ep --query "SELECT [scenario.region] AS region, COUNT([answer.rating]) AS replies, AVG([answer.rating]) AS mean_rating FROM self GROUP BY 1" -o report.csv
+ep results sql results.ep --table report report.csv --query "SELECT (SELECT SUM(replies) FROM report) AS exported, COUNT([answer.rating]) AS expected FROM self"
 ```
 
-Compute from SQLite rows (table `self`) or process `select` JSON directly. Avoid transcribing previews. With `ep results select`, repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
+SQL JSON previews default to 20 rows. In scripts, use `--all-rows` and check `data.truncated`. For large tables use `--query-file report.sql -o report.csv`. Join waves on stored IDs (`[agent.name]` can be null, `[agent.agent_name]` can be generated).
+
+With `ep results select`, repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
 
 - For grouped or weighted percentages use `ep results rate --help`. `--all-options` includes unused choices. Add `--among-offered` for respondent-specific menus.
 - For recorded display, add `--exposure NAME` to `ep results sql`. Keep unknown `[presented.NAME]` separate from false, regardless of the answer.

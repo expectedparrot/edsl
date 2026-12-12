@@ -51,6 +51,8 @@ Both inputs map question names to values. Use `--expect-rejection QUESTION` for 
 
 ## Randomization and inspection
 
+For a different random subset on each multiple-choice interview, use `ep surveys update-question draft.ep NAME --patch '{"option_sample_size":2}' -o revised.ep`. Keep the original option template so new scenarios work. Each resolved list needs at least that many distinct choices. Sampling starts at two and cannot be combined with pins or scale reversal. Check `ep results exposure results.ep --question NAME --options` for the recorded menu and one-based answer position. A null order match means comparison evidence is missing.
+
 Use `set-option-randomization --add --question stall --pin-options '{"stall":["No preference"]}'` to extend an existing shuffle. Validate for stale pins or invariant shuffles. Dynamic menus in `data.option_order_check.requires_interview_data` need representative interviews. Use `ep surveys set-scale-direction-randomization` for a forward/backward web scale. An assigned direction alone cannot establish that a participant reached it. Inspect the response ID, assigned directions and displayed options using `scale_direction_results.human_results_example`.
 
 `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"]}'` takes adjacent blocks in authored order. Use `--allowed-orders` to restrict permutations. A nested order’s blocks must fit inside one outer block. `randomization.planned_block_order` records the assignment shared across model variants for the same agent, scenario and iteration. [Counterbalancing](counterbalancing.md)

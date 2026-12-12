@@ -122,9 +122,16 @@ def snapshot(ev, work, name, plan):
     (trial,) = trials
     agent = trial / "agent"
     messages = ev.messages_for(case)
-    calls, transcript, final = unpack(agent, messages)
     result = ev.read(trial / "result.json")
-    models, tokens, _ = usage(agent, accounting)
+    harness = plan.get("candidate", "codex")
+    provider = plan.get("candidate_provider", "openai")
+    if harness == "codex":
+        calls, transcript, final = unpack(agent, messages)
+        models, tokens, _ = usage(agent, accounting)
+    else:
+        from panel_review import read_trial
+
+        calls, transcript, final, models, tokens = read_trial(agent, messages, plan)
     seconds = (
         datetime.fromisoformat(result["finished_at"])
         - datetime.fromisoformat(result["started_at"])
@@ -165,8 +172,8 @@ def snapshot(ev, work, name, plan):
                 case=name,
                 trial=trial.name,
                 case_sha256=plan["tasks"][name],
-                harness="codex",
-                provider="openai",
+                harness=harness,
+                provider=provider,
                 thinking="default",
                 status="completed",
                 started_utc=result["started_at"],
@@ -181,7 +188,7 @@ def snapshot(ev, work, name, plan):
                 tool_calls=len(calls),
                 tool_errors=sum(c["error"] for c in calls),
                 tokens=tokens,
-                observed_models=[["openai", m] for m in sorted(models)],
+                observed_models=[[provider, m] for m in sorted(models)],
                 cost_usd=(result.get("agent_result") or {}).get("cost_usd"),
             ),
         )
