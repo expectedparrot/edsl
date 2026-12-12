@@ -22,6 +22,7 @@ from ..questions import (
     QuestionCompute,
     QuestionDetectAI,
     QuestionImageGeneration,
+    QuestionRandom,
 )
 
 from .exceptions import HumanizeSchemaValidationError
@@ -1543,14 +1544,20 @@ def _validate_preselection_targets(
 def _is_background_question(question: Any) -> bool:
     """Whether a question is answered by the server rather than the respondent.
 
-    Thinking, compute, image generation and detect AI questions all run without
+    Thinking, compute, random, image generation and detect AI questions run without
     the respondent and are never rendered to one, so a group made up entirely of
     them is never shown as a page.
     """
     return isinstance(question, QuestionBase) and (
         getattr(question, "_is_thinking_question", False)
         or isinstance(
-            question, (QuestionCompute, QuestionDetectAI, QuestionImageGeneration)
+            question,
+            (
+                QuestionCompute,
+                QuestionDetectAI,
+                QuestionImageGeneration,
+                QuestionRandom,
+            ),
         )
     )
 
