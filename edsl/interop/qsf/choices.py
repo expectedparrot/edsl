@@ -16,6 +16,48 @@ def flagged(value):
     return str(value).lower() in ("true", "on", "1", "yes")
 
 
+def simple_order(policy, kind):
+    """The QSF editor can retain an explicit no-op or full-order policy."""
+    return (
+        isinstance(policy, dict)
+        and policy.get("Type") == kind
+        and not policy.keys() - {"Type", "Advanced", "TotalRandSubset"}
+        and policy.get("Advanced") is None
+        and policy.get("TotalRandSubset") in (None, "")
+    )
+
+
+def shuffles_matrix_statements(q, raw):
+    """Only static single-answer Likert rows map to the native matrix row draw."""
+    if (
+        q.type != "matrix_single"
+        or raw.get("Selector") != "Likert"
+        or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+        or not simple_order(raw.get("Randomization"), "All")
+        or any(
+            raw.get(key)
+            for key in (
+                "DynamicChoices",
+                "DynamicChoicesData",
+                "DynamicAnswers",
+                "DynamicAnswersData",
+                "ChoiceDisplayLogic",
+            )
+        )
+        or (
+            raw.get("AnswerRandomization")
+            and not simple_order(raw["AnswerRandomization"], "None")
+        )
+    ):
+        return False
+    return all(
+        isinstance(row, dict)
+        and not row.get("DisplayLogic")
+        and not flagged(row.get("TextEntry"))
+        for row in choice_definitions(raw).values()
+    )
+
+
 def simple_choice_draw(q, raw):
     """Return (shuffle all, subset size) for a static single-answer MC layout."""
     policy = raw.get("Randomization")
