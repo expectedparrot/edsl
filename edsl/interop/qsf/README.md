@@ -55,7 +55,9 @@ the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
 and, for a smaller subset, `sample_questions()`. Every source question must
 produce exactly one native question. Source page breaks are replaced by the
-explicit one-question-per-page layout. The configuration fields follow the
+explicit one-question-per-page layout. Each eligible question keeps a singleton
+display group, so Humanize can serve the sampled pages in their drawn order
+and preserve other grouped pages and timers in the survey. The configuration fields follow the
 [Qualtrics block-options schema](https://developer-docs.qualtrics.com/docs/public-api/surveyDefinitions/schemas/block-options/).
 
 The report's `assignments` records successful mappings with their source IDs,

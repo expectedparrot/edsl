@@ -2143,7 +2143,7 @@ class Survey(Base):
         index_by_name = {name: index for index, name in names_by_index.items()}
         for group_name, (start, end) in self.question_groups.items():
             grouped = set(self.question_names[start : end + 1])
-            if grouped.intersection(eligible_set):
+            if len(grouped) > 1 and grouped.intersection(eligible_set):
                 raise SurveyError(
                     f"Question sampling does not yet support display group {group_name!r}."
                 )
@@ -2304,7 +2304,7 @@ class Survey(Base):
                 intersection = grouped.intersection(members)
                 if block["method"] == "fixed" and grouped.issubset(members):
                     continue
-                if intersection and grouped != set(members):
+                if len(grouped) > 1 and intersection and grouped != set(members):
                     raise SurveyError(
                         f"Question-order block {name!r} intersects display group "
                         f"{group_name!r}; the group must contain exactly the block members."
