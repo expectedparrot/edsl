@@ -3008,6 +3008,9 @@ class Coop(CoopFunctionsMixin):
             raise CoopValueError(
                 "You must specify both a scenario list and a scenario list method to use scenarios with your survey."
             )
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
             survey_entry = humanize_schema.get("survey") or {}
@@ -5878,6 +5881,9 @@ class Coop(CoopFunctionsMixin):
 
         if not isinstance(survey, Survey):
             raise CoopObjectTypeError("This is not a survey.")
+        from .coop_humanize_schema import refuse_rank_choice_fields
+
+        refuse_rank_choice_fields(survey)
         if humanize_schema is not None:
             self.validate_human_survey_humanize_schema(survey, humanize_schema)
         survey_dict = survey.to_dict()

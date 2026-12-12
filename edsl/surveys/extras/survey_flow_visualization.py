@@ -1,194 +1,227 @@
-"""A mixin for visualizing the flow of a survey with parameter nodes.
+"""Read-only survey design diagrams, with grouping, policies, and state steps."""
 
-Supports both Mermaid (text-based, no dependencies) and pydot/graphviz backends.
-"""
-
+import html
+import re
+import textwrap
 from typing import Optional, TYPE_CHECKING
 
-from edsl.surveys.base import RulePriority, EndOfSurvey
+from edsl.surveys.base import EndOfSurvey
+from .flow_structure import StateNodes, add_containers
 
 if TYPE_CHECKING:
     from edsl.surveys.survey import Survey
-    from edsl.scenarios import Scenario
-    from edsl.agents import Agent
 
 
-_QUESTION_TYPE_ICONS = {
-    "free_text": "Free Text",
-    "multiple_choice": "Multiple Choice",
-    "checkbox": "Checkbox",
-    "linear_scale": "Linear Scale",
-    "numerical": "Numerical",
-    "yes_no": "Yes/No",
-    "likert_five": "Likert",
-    "top_k": "Top-K",
-    "rank": "Rank",
-    "budget": "Budget",
-    "extract": "Extract",
-    "list": "List",
-    "dropdown": "Dropdown",
-    "matrix": "Matrix",
-    "file_upload": "File Upload",
-}
-
-
-def _question_label(question) -> str:
-    """Build a rich label for a question node."""
-    question_type = getattr(question, "question_type", "")
-    type_label = _QUESTION_TYPE_ICONS.get(question_type, question_type)
+def _question_label(question, survey):
+    text = html.unescape(re.sub(r"<[^>]*>", "", question.question_text or ""))
+    text = textwrap.fill(textwrap.shorten(text, width=180, placeholder="…"), width=48)
     name = question.question_name
-    text = getattr(question, "question_text", "") or ""
-    return f"{name}\n<i>{text}</i>\n({type_label})"
+    label = f"{name}\n{question.question_type.replace('_', ' ').title()}\n{text}"
+    if name in survey.questions_to_randomize:
+        label += "\nShuffle answer options"
+    if name in survey.options_to_pin:
+        label += f"\nPinned options: {survey.options_to_pin[name]}"
+    count = getattr(question, "option_sample_size", None)
+    if count is not None:
+        label += f"\nSample {count} answer options"
+    if getattr(question, "randomize_items", False):
+        label += "\nShuffle matrix rows"
+    scale = survey.scale_direction_randomization
+    if scale and name in scale["questions"]:
+        label += "\nRandomize scale direction"
+    return label
 
 
 class SurveyFlowVisualization:
-    """Visualize the flow of a survey with parameter visualization."""
+    """Show authored structure, not a sampled interview or live machine state."""
 
-    def __init__(
-        self,
-        survey: "Survey",
-        scenario: Optional["Scenario"] = None,
-        agent: Optional["Agent"] = None,
-    ):
+    def __init__(self, survey: "Survey", scenario=None, agent=None):
         self.survey = survey
         self.scenario = scenario or {}
         self.agent = agent
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
-        """Create a visualization showing the survey flow and question parameters.
+        """Render a design diagram with Mermaid or pydot/Graphviz.
 
-        Args:
-            filename: Optional path to save the output.
-            renderer: "mermaid" or "pydot" (default: auto-detect).
+        Page groups, nested order blocks, sampling, routing, and anchored state
+        operations are read from the saved Survey. No draws or state commands
+        execute. Arrows describe authored order; policies may reorder or omit
+        questions at execution time.
         """
+        return self.build_graph(renderer=renderer).show(filename=filename)
+
+    def build_graph(self, renderer=None):
+        """Build a DiGraph for rendering/export without displaying a window."""
         from edsl.utilities.graph_renderer import DiGraph
 
+        survey = self.survey
         graph = DiGraph(renderer=renderer)
+        names = survey.question_names
+        ids = {name: f"Q{i}" for i, name in enumerate(names)}
+        containers, block_ids = add_containers(graph, survey)
+        state = StateNodes(graph, ids)
+        before = {}
+        after = {}
+        for rule in survey.rule_collection.non_default_rules:
+            (before if rule.before_rule else after).setdefault(
+                rule.current_q, []
+            ).append(rule)
 
-        reference_colors = {
-            "answer": "purple",
-            "question_text": "red",
-            "question_options": "orange",
-            "comment": "blue",
-            "default": "grey",
-        }
-
-        # Build question-to-group mapping
-        question_to_group = {}
-        if self.survey.question_groups:
-            for group_name, (start_idx, end_idx) in self.survey.question_groups.items():
-                for q_idx in range(start_idx, end_idx + 1):
-                    if q_idx < len(self.survey.questions):
-                        question_to_group[q_idx] = group_name
-
-        # Create group subgraphs
-        group_colors = [
-            "lightblue", "lightgreen", "lightyellow", "lightcyan",
-            "lightpink", "lavender", "mistyrose", "honeydew",
-        ]
-        if self.survey.question_groups:
-            for i, (group_name, _) in enumerate(self.survey.question_groups.items()):
-                color = group_colors[i % len(group_colors)]
-                graph.add_subgraph(
-                    f"cluster_{group_name}",
-                    label=f"Group: {group_name}",
-                    fill_color=color,
+        graph.add_node(
+            "Start",
+            label="Survey design\nAuthored order; policies may shuffle, sample, or skip\nDashed links: policy, data, or shared-state dependency",
+            shape="stadium",
+            fill_color="lightgrey",
+        )
+        graph.add_node(
+            "EndOfSurvey",
+            label="End of Survey",
+            shape="stadium",
+            fill_color="lightgrey",
+        )
+        entries, exits = {}, {}
+        for index, question in enumerate(survey.questions):
+            name, node = question.question_name, ids[question.question_name]
+            cluster = containers.get(name)
+            chain = []
+            if index in before:
+                gate = f"Gate{index}"
+                graph.add_node(
+                    gate,
+                    label=f"Before {name}\nCheck skip rules in order",
+                    shape="diamond",
+                    fill_color="lightyellow",
+                    subgraph=cluster,
+                )
+                chain.append(gate)
+            for step in survey._state_before_writes.get(name, []):
+                chain.append(state.add(step, "Before question", cluster))
+            for step in survey._state_reads.get(name, []):
+                chain.append(state.add(step, "Read before question", cluster))
+            graph.add_node(
+                node,
+                label=_question_label(question, survey),
+                shape="box",
+                subgraph=cluster,
+            )
+            chain.append(node)
+            for step in survey._state_writes.get(name, []):
+                chain.append(state.add(step, "After answer", cluster))
+            entries[index], exits[index] = chain[0], chain[-1]
+            for src, dst in zip(chain, chain[1:]):
+                graph.add_edge(
+                    src, dst, label="otherwise" if src == f"Gate{index}" else ""
                 )
 
-        # Collect parameters and references
-        params_and_refs = set()
-        param_to_questions = {}
-        reference_types = {}
-
-        for index, question in enumerate(self.survey.questions):
-            subgraph = None
-            if index in question_to_group:
-                subgraph = f"cluster_{question_to_group[index]}"
-
-            graph.add_node(
-                f"Q{index}",
-                label=_question_label(question),
-                shape="box",
-                subgraph=subgraph,
+        graph.add_edge("Start", entries.get(0, "EndOfSurvey"))
+        randomized = bool(survey.question_order["blocks"] or survey.question_sampling)
+        for index in range(len(names)):
+            graph.add_edge(
+                exits[index],
+                entries.get(index + 1, "EndOfSurvey"),
+                label="authored next" if randomized else "next",
+                color="grey" if randomized else None,
             )
 
-            if hasattr(question, "detailed_parameters"):
-                for param in question.detailed_parameters:
-                    if "agent." in param or "scenario." in param:
-                        params_and_refs.add(param)
-                        param_to_questions.setdefault(param, []).append(index)
-                    elif "." in param:
-                        source_q, ref_type = param.split(".", 1)
-                        reference_types.setdefault(ref_type, set()).add((source_q, index, param))
-                    else:
-                        params_and_refs.add(param)
-                        param_to_questions.setdefault(param, []).append(index)
-
-        # Add reference edges
-        for ref_type, references in reference_types.items():
-            color = reference_colors.get(ref_type, reference_colors["default"])
-            for source_q_name, target_q_index, full_param in references:
-                try:
-                    source_q_index = next(
-                        i for i, q in enumerate(self.survey.questions)
-                        if q.question_name == source_q_name
-                    )
-                except StopIteration:
-                    continue
-                # Skip dashed reference edge when questions are adjacent —
-                # the normal flow arrow already shows the connection.
-                if target_q_index == source_q_index + 1:
-                    continue
-                graph.add_edge(
-                    f"Q{source_q_index}", f"Q{target_q_index}",
-                    label=f"{{{{ {full_param} }}}}", style="dashed", color=color, font_color=color,
-                )
-
-        # Add parameter nodes
-        for param in params_and_refs:
-            node_id = f"param_{param}"
-            if param.startswith("agent."):
-                graph.add_node(node_id, label=f"Agent Trait\n{{{{ {param} }}}}", shape="stadium", fill_color="lightpink")
-            elif self.scenario and param.startswith("scenario."):
-                graph.add_node(node_id, label=f"Scenario\n{{{{ {param} }}}}", shape="stadium", fill_color="lightgreen")
-            else:
-                graph.add_node(node_id, label=f"{{{{ {param} }}}}", shape="stadium", fill_color="lightgrey")
-
-            for q_index in param_to_questions[param]:
-                graph.add_edge(node_id, f"Q{q_index}", style="dotted")
-
-        # End of survey node
-        graph.add_node("EndOfSurvey", label="End of Survey", shape="box", fill_color="lightgrey")
-
-        # Normal flow edges
-        num_questions = len(self.survey.questions)
-        for index in range(num_questions - 1):
-            graph.add_edge(f"Q{index}", f"Q{index + 1}")
-        if num_questions > 0:
-            graph.add_edge(f"Q{num_questions - 1}", "EndOfSurvey")
-
-        # Rule edges
-        relevant_rules = [
-            rule for rule in self.survey.rule_collection
-            if rule.priority > RulePriority.DEFAULT.value
-        ]
-        colors = ["blue", "red", "orange", "purple", "brown", "cyan", "darkgreen"]
-
-        for i, rule in enumerate(relevant_rules):
-            color = colors[i % len(colors)]
-            target = (
-                f"Q{rule.next_q}"
-                if rule.next_q != EndOfSurvey and rule.next_q < num_questions
+        def target(rule):
+            return (
+                entries.get(rule.next_q, "EndOfSurvey")
+                if rule.next_q != EndOfSurvey
                 else "EndOfSurvey"
             )
-            if rule.before_rule and rule.current_q > 0:
-                # Skip rule: draw bypass from the question *before* the skipped one
-                source = f"Q{rule.current_q - 1}"
-            else:
-                source = f"Q{rule.current_q}"
-            graph.add_edge(
-                source, target,
-                label=rule.expression, color=color, font_color=color,
-            )
 
-        return graph.show(filename=filename)
+        for index, rules in before.items():
+            for position, rule in enumerate(rules, 1):
+                graph.add_edge(
+                    f"Gate{index}",
+                    target(rule),
+                    label=f"Skip {position}: {rule.expression}",
+                    color="darkgreen",
+                    constraint=False,
+                )
+        for index, rules in after.items():
+            for rule in rules:
+                origin = exits[index]
+                label = rule.expression
+                if rule.block_exit:
+                    block = next(
+                        (
+                            b
+                            for b in survey.question_order["blocks"]
+                            if b["method"] == "permute"
+                            and b["questions"][-1] == names[index]
+                        ),
+                        None,
+                    )
+                    if block:
+                        origin = block_ids[block["name"]]
+                        label = "After last presented block member: " + label
+                graph.add_edge(
+                    origin, target(rule), label=label, color="blue", constraint=False
+                )
+
+        sampling = survey.question_sampling
+        if sampling:
+            required = sampling["required_questions"]
+            label = f"Question sample: {sampling['sample_size']} of {len(sampling['eligible_questions'])}\nWithout replacement"
+            label += "\nRequired (included in count): " + (
+                ", ".join(required) or "none"
+            )
+            graph.add_node(
+                "Sampling", label=label, shape="hexagon", fill_color="lightyellow"
+            )
+            for name in sampling["eligible_questions"]:
+                graph.add_edge(
+                    "Sampling",
+                    ids[name],
+                    label="required" if name in required else "eligible",
+                    style="dotted",
+                    color="orange",
+                )
+        self._add_references(graph, ids)
+        return graph
+
+    def _add_references(self, graph, ids):
+        """Keep parameter/data dependencies distinct from navigation arrows."""
+        params = {}
+        for question in self.survey.questions:
+            for param in sorted(getattr(question, "detailed_parameters", ())):
+                source, _, kind = param.partition(".")
+                if source == "shared_state":
+                    # The anchored read operation already shows this dependency.
+                    continue
+                if source in ids:
+                    graph.add_edge(
+                        ids[source],
+                        ids[question.question_name],
+                        label=param,
+                        style="dashed",
+                        color="purple",
+                        constraint=False,
+                    )
+                elif source in {"agent", "scenario", "persona"} or not kind:
+                    if param not in params:
+                        node = f"Parameter{len(params)}"
+                        params[param] = node
+                        label = (
+                            (
+                                "Agent trait"
+                                if source in {"agent", "persona"}
+                                else "Scenario input"
+                            )
+                            + "\n"
+                            + param
+                        )
+                        graph.add_node(
+                            node,
+                            label=label,
+                            shape="stadium",
+                            fill_color=(
+                                "lightpink"
+                                if source in {"agent", "persona"}
+                                else "lightgrey"
+                            ),
+                        )
+                    graph.add_edge(
+                        params[param], ids[question.question_name], style="dotted"
+                    )
