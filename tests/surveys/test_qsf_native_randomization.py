@@ -194,7 +194,7 @@ def test_unsupported_flow_draw_keeps_diagnostic(settings):
     [
         ("FixedOrder", ["QIDa", "{~SubSet~}"]),
         ("Undisplayed", ["QIDc"]),
-        ("QuestionsPerPage", "2"),
+        ("QuestionsPerPage", "-2"),
         ("TotalRandSubset", 0),
         ("RandomSubSet", ["QIDa", "QIDa", "QIDc"]),
         ("RandomSubSet", [{}, "QIDb", "QIDc"]),
@@ -211,6 +211,21 @@ def test_unsupported_question_layout_stays_reviewable(field, value):
     assert report.survey.question_sampling is None
 
 
+def test_subset_that_fits_one_page_stays_on_one_page():
+    data = instrument([["a", "b", "c"]])
+    options = set_options(data, ["a", "b", "c"], 2)
+    options["Randomization"]["Advanced"]["QuestionsPerPage"] = "2"
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = Survey.from_dict(report.survey.to_dict())
+    for seed in range(6):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        args = {"order": plan["order"], "unselected": plan["unselected"]}
+        first = survey.next_group(**args)
+        assert first["question_names"] == plan["order"] and len(plan["order"]) == 2
+        assert survey.next_group(first["group_name"], **args)["is_end"]
+
+
 def test_multiple_pools_are_not_silently_replaced():
     data = instrument([["a", "b"], ["c", "d"]])
     set_options(data, ["a", "b"], 1)
@@ -220,6 +235,24 @@ def test_multiple_pools_are_not_silently_replaced():
     assert report.survey.question_sampling is None
     assert report.survey.question_order["blocks"] == []
     assert len(report.survey.question_groups) == 2
+
+
+def test_single_question_pages_keep_their_sample_when_another_page_draw_is_unresolved():
+    from tests.surveys.test_qsf_page_timers import source
+
+    data = instrument([["a", "b"], ["c", "d"]])
+    first = set_options(data, ["a", "b"], 1)["Randomization"]["Advanced"]
+    first.update(QuestionsPerPage=0, FixedOrder=["QID3", "{~SubSet~}"])
+    set_options(data, ["c", "d"], 1, index=1)
+    block = data["SurveyElements"][-2]["Payload"][0]
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": source()[2]}
+    )
+    report = import_qsf(data)
+    assert report.survey.question_sampling["eligible_questions"] == ["c", "d"]
+    assert report.humanize_schema is None
+    assert "resolved page order" in report.page_timers[0]["reason"]
 
 
 def test_dependency_rejection_preserves_original_pages_and_no_policy():
@@ -503,7 +536,17 @@ def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
         assert restored[name].question_type == "survey_message"
 
 
-@pytest.mark.parametrize("failure", [None, "missing block", "incompatible sampling"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "missing block",
+        "incompatible sampling",
+        "omitted matrix",
+        "omitted message",
+        "script",
+    ],
+)
 def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failure):
     from tests.surveys.test_qsf_page_timers import source
 
@@ -513,6 +556,24 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     data["SurveyElements"][0]["Payload"]["Validation"] = {
         "Settings": {"ForceResponse": "ON", "ForceResponseType": "ON"}
     }
+    matrix = data["SurveyElements"][0]["Payload"]
+    matrix.update(
+        QuestionType="Matrix",
+        Selector="Likert",
+        SubSelector="SingleAnswer",
+        Choices={"1": {"Display": "First"}, "2": {"Display": "Second"}},
+        Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+    )
+    if failure == "omitted matrix":
+        matrix["Answers"] = {}
+    elif failure == "omitted message":
+        data["SurveyElements"][1]["Payload"].update(
+            QuestionType="DB", Selector="TB", QuestionText=""
+        )
+    elif failure == "script":
+        matrix["QuestionJS"] = (
+            "Qualtrics.SurveyEngine.addOnload(function(){this.hideNextButton();});"
+        )
     _, _, timer_source = source()
     blocks[1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
     if failure == "missing block":
@@ -525,6 +586,11 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     )
     report = import_qsf(data)
     assert any(d.feature == "Validation" for d in report.diagnostics)
+    if failure != "omitted matrix":
+        assert any(
+            d.feature == "Matrix" and d.category == "question_content"
+            for d in report.diagnostics
+        )
     if failure:
         assert report.humanize_schema is None
         assert "unresolved block order" in report.page_timers[0]["reason"]
@@ -845,3 +911,214 @@ def test_scripts_only_guard_fields_when_their_code_can_run(script, placement, at
         assert any(
             d.feature == "QuestionJS" for d in report.archived_questions.diagnostics
         )
+
+
+@pytest.mark.parametrize("even", [False, True])
+@pytest.mark.parametrize("at_entry", [False, True])
+def test_one_arm_writes_only_its_own_fields(tmp_path, even, at_entry):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("intro",), ("follow",)))
+    data["SurveyElements"][1]["Payload"][
+        "QuestionText"
+    ] = "Values: ${e://Field/a} / ${e://Field/b}"
+    root = data["SurveyElements"][-1]["Payload"]
+    inputs = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_in",
+        "EmbeddedData": [{"Type": "Recipient", "Field": "b"}],
+    }
+    alternatives = [{"a": "01", "both": "left"}, {"b": "02", "both": "right"}]
+    arms = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": f"FL_write{i}",
+            "EmbeddedData": [
+                {"Type": "Custom", "Field": k, "Value": v} for k, v in row.items()
+            ],
+        }
+        for i, row in enumerate(alternatives)
+    ]
+    draw = randomizer(arms, SubSet=1, EvenPresentation=even)
+    intro, follow = root["Flow"]
+    root["Flow"] = (
+        [inputs, draw, intro, follow] if at_entry else [inputs, intro, draw, follow]
+    )
+    report = import_qsf(data, allocation_scope="sparse_test")
+    path = str(tmp_path / "survey.ep")
+    report.survey.save(path)
+    survey = Survey.load(path)
+    (plan,) = [p for p in report.assignments if p.get("fields")]
+    if at_entry:
+        row_path = str(tmp_path / "treatment.ep")
+        report.scenario_list.save(row_path, sync_coop=False)
+        rows = ScenarioList.load(row_path)
+        assert [dict(row) for row in rows] == alternatives
+        assert report.scenario_list_method == ("balanced" if even else "randomize")
+        results = (
+            survey.by(rows)
+            .by(Model("test", canned_response="ok"))
+            .run(
+                cache=False,
+                disable_remote_inference=True,
+                disable_remote_cache=True,
+                stop_on_exceptions=True,
+                progress_bar=False,
+            )
+        )
+        assert {
+            (r.answer[plan["fields"]["a"]], r.answer[plan["fields"]["b"]])
+            for r in results
+        } == {("01", ""), ("", "02")}
+    else:
+        assert report.scenario_list is None
+    for i, row in enumerate(alternatives):
+        incoming = {"b": "contact"}
+        context = {"scenario": incoming | row if at_entry else incoming}
+        if not at_entry:
+            draw_name = plan.get("question") or plan["draw"]
+            context[draw_name] = {"answer": str(i) if even else (i + 0.5) / 2}
+        actual = {
+            field: survey[name].answer_question_directly(context)["answer"]
+            for field, name in plan["fields"].items()
+        }
+        assert actual == {"a": "", **incoming, **row}
+
+
+def test_unbalanced_draw_keeps_grouped_and_shuffled_alternatives():
+    data = instrument([["a"], ["b"], ["c"], ["d"], ["end"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, c, d, end = root["Flow"]
+    group = {"Type": "Group", "FlowID": "FL_group", "Flow": [c, d]}
+    root["Flow"] = [
+        randomizer([randomizer([a, b], "FL_shuffle"), group], SubSet=1),
+        end,
+    ]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    (draw,) = [p["draw"] for p in report.assignments if "draw" in p]
+    seen = set()
+    for seed in range(16):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        for index, value in enumerate((0.25, 0.75)):
+            current = survey.next_group(order=order)
+            visible = []
+            while not current["is_end"]:
+                visible.extend(n for n in current["question_names"] if n != draw)
+                current = survey.next_group(
+                    current["group_name"], {draw: value}, order=order
+                )
+            assert visible[-1] == "end"
+            if index == 0:
+                assert sorted(visible[:-1]) == ["a", "b"]
+                seen.add(tuple(visible[:-1]))
+            else:
+                assert visible[:-1] == ["c", "d"]
+    assert seen == {("a", "b"), ("b", "a")}
+
+
+def test_nested_unbalanced_draw_is_unanswered_in_the_other_arm():
+    data = instrument([["a"], ["b"], ["c"], ["end"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, c, end = root["Flow"]
+    root["Flow"] = [
+        randomizer([randomizer([a, b], "FL_inner", SubSet=1), c], SubSet=1),
+        end,
+    ]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    draws = {p["flow_id"]: p["draw"] for p in report.assignments if "draw" in p}
+    for outer, inner, expected in [
+        (0.75, None, "c"),
+        (0.25, 0.75, "b"),
+        (0.25, 0.25, "a"),
+    ]:
+        answers = {draws["FL_order"]: outer}
+        if inner is not None:
+            answers[draws["FL_inner"]] = inner
+        page = survey.next_group()
+        visible = []
+        while not page["is_end"]:
+            visible.extend(page["question_names"])
+            page = survey.next_group(page["group_name"], answers)
+        assert [n for n in visible if n not in draws.values()] == [expected, "end"]
+        assert (draws["FL_inner"] in visible) == (inner is not None)
+
+
+def test_full_shuffle_filters_branch_and_visits_one_inner_alternative():
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["entry"], ["a"], ["b"], ["conditional"], ["fixed"], ["end"]])
+    question = data["SurveyElements"][0]["Payload"]
+    question.update(
+        QuestionType="MC",
+        Selector="SAVR",
+        Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+        ChoiceOrder=[1, 2],
+    )
+    root = data["SurveyElements"][-1]["Payload"]
+    entry, a, b, optional, fixed, end = root["Flow"]
+    root["Flow"] = [
+        entry,
+        randomizer(
+            [
+                randomizer([a, b], "FL_inner", SubSet=1),
+                branch("QIDentry", 1, [optional], "FL_optional"),
+                fixed,
+            ]
+        ),
+        end,
+    ]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    (inner,) = [p["draw"] for p in report.assignments if p.get("flow_id") == "FL_inner"]
+    observed = set()
+    for seed in range(30):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        for entry in ("Yes", "No"):
+            for value in (0.25, 0.75):
+                answers = {"entry": entry, inner: value}
+                page = survey.next_group(order=order)
+                visited = []
+                while not page["is_end"]:
+                    visited.extend(n for n in page["question_names"] if n != inner)
+                    page = survey.next_group(page["group_name"], answers, order=order)
+                assert visited[0] == "entry" and visited[-1] == "end"
+                expected = ["a" if value < 0.5 else "b", "fixed"]
+                if entry == "Yes":
+                    expected.append("conditional")
+                assert sorted(visited[1:-1]) == sorted(expected)
+                observed.add(tuple(visited[1:-1]))
+    assert len(observed) == 2 * (6 + 2)
+
+
+@pytest.mark.parametrize(
+    "unsupported", ["unresolved branch", "side effect", "unequal draw"]
+)
+def test_composite_shuffle_only_accepts_known_members_and_eligibility(unsupported):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["a"], ["b"], ["c"], ["end"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, c, end = root["Flow"]
+    conditional = branch("QIDexternal", 1, [c], "FL_unknown")
+    if unsupported == "side effect":
+        child = {
+            "Type": "Group",
+            "FlowID": "FL_action",
+            "Flow": [c, {"Type": "WebService", "FlowID": "FL_call"}],
+        }
+    elif unsupported == "unequal draw":
+        child = randomizer([a, b, c], "FL_subset", SubSet=2)
+    else:
+        child = conditional
+    root["Flow"] = [randomizer([randomizer([a, b], "FL_inner", SubSet=1), child]), end]
+    report = import_qsf(data)
+    assert any(
+        d.source_id == "FL_order" and d.feature == "Randomizer"
+        for d in report.diagnostics
+    )
+    assert all(p.get("source_id") != "FL_order" for p in report.assignments)

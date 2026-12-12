@@ -19,6 +19,30 @@ def make_survey():
     )
 
 
+def test_sampling_two_members_of_one_display_page():
+    survey = make_survey()
+    survey.add_question_group("intro", "q4", "timed")
+    survey.add_question_group("end", "end", "next")
+    pool = ["q1", "q2", "q3", "q4"]
+    survey.randomize_question_order("shuffled", pool)
+    survey.sample_questions(pool, 2)
+    seen = set()
+    for seed in range(96):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        route = {"order": plan["order"], "unselected": plan["unselected"]}
+        page = survey.next_group(**route)
+        assert page["group_name"] == "timed"
+        heading, *draw = page["question_names"]
+        assert heading == "intro" and set(draw) == set(plan["sampled"])
+        assert len(draw) == len(set(draw)) == 2
+        seen.add(tuple(draw))
+        assert survey.next_group("timed", **route)["question_names"] == ["end"]
+    assert len(seen) == 12
+    with pytest.raises(SurveyError, match="crosses the boundary"):
+        survey.sample_questions(["q1", "end"], 1)
+    assert survey.question_sampling["eligible_questions"] == pool
+
+
 def test_question_sampling_policy_round_trips_json_jsonl_and_ep(tmp_path):
     survey = make_survey().sample_questions(
         ["q1", "q2", "q3", "q4"], sample_size=2, required_questions=["q1"]
