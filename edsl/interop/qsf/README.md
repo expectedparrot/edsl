@@ -388,3 +388,10 @@ participant finishes the page. `MaxSeconds` sets the automatic deadline and
 [Anagrams study](https://osf.io/spkya/) the authors describe the 20-second
 countdown. In the [team-task study](https://osf.io/kzrxp/) they instruct
 participants to click after zero.
+
+
+An unconditional page timer or browser metadata capture can accompany prompts
+with complementary visibility tests. For example, one prompt can appear when
+an earlier choice is selected and another when that same choice is unselected.
+The importer checks the operand and the translated condition on both prompts.
+A test that depends on an answer on the page still requires review.
