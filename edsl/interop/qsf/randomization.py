@@ -10,18 +10,37 @@ class QuestionDraw:
     single_page: bool = False
 
 
-def block_arm_members(node):
-    """Return the ordered block placements in one arm of a one-of-N draw."""
-    if node.type in ("block", "standard") and not node.children and node.block_id:
-        return [node]
-    if node.type != "group" or node.raw.keys() - {
+def block_arm_steps(node, blocks, allocation_scope):
+    """Keep the executable draws in an arm while unwrapping ordered groups."""
+    if node.type in ("block", "standard") and not node.children:
+        return [node] if node.block_id in blocks else []
+    if node.type == "randomizer":
+        if node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        }:
+            return []
+        if len(node.children) < 2 or not (
+            full_block_shuffle(node)
+            or (
+                allocation_scope
+                and node.randomizer.evenly is True
+                and node.randomizer.present == 1
+            )
+        ):
+            return []
+    elif node.type != "group" or node.raw.keys() - {
         "Type",
         "FlowID",
         "Flow",
         "Description",
     }:
         return []
-    blocks = []
+    steps = []
     for child in node.children:
         if child.type in ("block", "standard") and any(
             value
@@ -29,11 +48,11 @@ def block_arm_members(node):
             if key not in {"Type", "ID", "FlowID"}
         ):
             return []
-        members = block_arm_members(child)
+        members = block_arm_steps(child, blocks, allocation_scope)
         if not members:
             return []
-        blocks.extend(members)
-    return blocks
+        steps.extend(members)
+    return [node] if node.type == "randomizer" else steps
 
 
 def full_block_shuffle(node):

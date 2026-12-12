@@ -167,8 +167,11 @@ The Survey package contains the machine definition and identity, not the live
 ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
 This path has been tested with local model execution, not Humanize or remote
-offload. Balanced randomizers whose alternatives are themselves branches or
-randomizers, balanced embedded-data tuples, and balanced subsets still need review.
+offload. A balanced arm can contain ordered groups, another scoped one-of-N block draw,
+or a shuffle that presents every child block. Each reached inner allocation
+keeps its own ledger. A full shuffle behind a translated branch preserves its
+page order for respondents who enter. Eligible alternatives made from branch
+predicates and balanced selections of several children still require review.
 
 ### Answer-based strata in conditional branches
 
