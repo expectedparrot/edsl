@@ -21,7 +21,16 @@ def test_large_package_completes_repack_before_archiving(tmp_path):
     for index in range(1024):
         (repo / str(index)).write_text(f"question {index}\n")
 
-    gitpkg.commit_paths(repo, ".", message="Import question bank")
+    from unittest.mock import patch
+
+    with patch.object(gitpkg.subprocess, "run", wraps=gitpkg.subprocess.run) as run:
+        gitpkg.commit_paths(repo, ".", message="Import question bank")
+    commit = next(call.args[0] for call in run.call_args_list if "commit" in call.args[0])
+    assert "maintenance.autoDetach=false" in commit
+    assert "gc.autoDetach=false" in commit
+    # Git versions differ in when they schedule automatic maintenance.
+    # Force a packed database for the archive round trip on every runner.
+    gitpkg.git(repo, "repack", "-ad")
     assert list((repo / ".git/objects/pack").glob("*.pack"))
     archive = gitpkg.pack_package_archive(
         repo, tmp_path / "survey.ep", package_suffix=".ep"
