@@ -7,14 +7,18 @@ tags: [edsl, results, analysis]
 # Read saved answers
 
 ```bash
-ep results columns --file results.ep
+ep results sql results.ep --describe
 ep results select --file results.ep --column answer.rating --column answer.comments
-ep results export results.ep --column answer.rating --column answer.comments --output answers.csv
+ep results sql results.ep --query-file report.sql -o report.csv --preview-rows 5
 ```
 
-Repeat `--column` for aligned fields. To set a CSV heading explicitly, use `--field answer.rating Rating`. `select` returns JSON by default or raw CSV with `--csv`. `--limit` restricts the rows returned. `ep validate --file results.ep` checks deserialization and reports row count and question names. Assignment coverage, failed answers and exposure denominators require `edsl:edsl-results-validation`.
+Compute from SQLite rows (table `self`) or process `select` JSON directly. Avoid transcribing previews. Repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
 
-Use `ep results event-summary` with full Humanize event downloads for respondent-level event counts. For custom joins and grouped reports use `ep results sql results.ep --query-file analysis.sql --output report.csv`.
+- For grouped or weighted percentages use `ep results rate --help`. `--all-options` includes unused choices. Add `--among-offered` for respondent-specific menus.
+- For recorded display, add `--exposure NAME` to `ep results sql`. Keep unknown `[presented.NAME]` separate from false, regardless of the answer.
+- For Humanize events use `ep results event-summary` with full downloads. For coverage, failures and denominators see `edsl:edsl-results-validation`.
+
+`ep validate --file results.ep` checks deserialization and reports row count and question names.
 
 ## Rake survey weights
 

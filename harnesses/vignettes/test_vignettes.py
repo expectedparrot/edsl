@@ -1,5 +1,6 @@
 """No credentials or Docker needed. The original sibling catalog supplies cases."""
 
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -71,6 +72,22 @@ class BridgeTests(unittest.TestCase):
             ).is_file()
         )
 
+    def test_guidance_mounts(self):
+        env = self.work / "tasks/example/environment"
+        env.mkdir(parents=True)
+        compose = env / "docker-compose.yaml"
+        compose.write_text((run.HERE / "docker-compose.yaml").read_text())
+        hashes = run.mount_guidance(self.work, ["example"], "working")
+        self.assertEqual(set(hashes), {"edsl-harness", "edsl-results"})
+        for skill, digest in hashes.items():
+            expected = (run.ROOT / "edsl/skills" / skill / "SKILL.md").read_bytes()
+            self.assertEqual((env / f"{skill}.md").read_bytes(), expected)
+            self.assertEqual(hashlib.sha256(expected).hexdigest(), digest)
+            self.assertIn(
+                f"./{skill}.md:/opt/edsl/edsl/skills/{skill}/SKILL.md:ro",
+                compose.read_text(),
+            )
+
     def test_reject_unrelated_session(self):
         messages = [{"role": "user", "content": s} for s in ("draft", "change")]
 
@@ -95,6 +112,21 @@ class BridgeTests(unittest.TestCase):
         _, transcript, final = unpack(self.work, messages)
         self.assertEqual(final, "2")
         self.assertEqual([r["text"] for r in transcript], ["draft", "1", "change", "2"])
+
+    def test_diagnostic_with_quoted_source_line(self):
+        events = [
+            {"type": "thread.started", "thread_id": "a"},
+            "quoted line from a diagnostic",
+            {"detail": "untyped diagnostic"},
+            {
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": "done"},
+            },
+            {"type": "turn.completed"},
+        ]
+        (self.work / "turn-1.jsonl").write_text("\n".join(map(json.dumps, events)))
+        calls, _, final = unpack(self.work, [{"content": "analyze"}])
+        self.assertEqual((calls, final), ([], "done"))
 
     def test_jsonl_embedded_line_separator(self):
         from review import usage

@@ -82,3 +82,42 @@ Start improvements with `clinic-household-flow` and `library-priorities`. Check 
 Choose **Check and judge disagree** to audit 17 criterion decisions across 10 cases. A disagreement is a review signal. Of the 70 cases with at least one tool error, 59 earned full credit.
 
 Two valid logs needed Unicode-safe parsing. For `repair-coding-queue`, artifact capture dropped the execute bit. The recorded successful direct invocation established the intended permission. The grading copy was repaired and regraded from 7 to 10, with original evidence retained in the private run directory. Subsequent captures preserve execute bits.
+
+## Diagnose and compare runs
+
+See the [ranked backlog and error taxonomy](history/2026-12-12-analysis.md) and [case review](history/2026-12-12-review.csv). The [Harbor analysis rubric](failure-analysis.toml) is for diagnosis after grading. Supply it with `--rubric` to `harbor analyze` on a scored viewer job. Include successful trials when investigating retries.
+
+Compare two complete sets of graded batches from this directory. The comparison checks case digests, candidate and judge settings, criterion IDs and point values. It reads the original scores and excludes transcript text from the CSV.
+
+```bash
+python3 compare.py --before runs/{authoring,adapter-checks,remaining}-20261212 \
+  --after runs/results-reviewed > runs/comparison.csv
+```
+
+Check improvements and regressions together. Keep the model, catalog, evaluation protocol and inputs fixed across repeat runs. Record source changes and fixture instructions separately. Keep private Hub links, session logs and raw jobs out of Git.
+
+The [first rerun](history/2026-12-12-comparison.csv) earned 1,841/1,980, down nine points. A subsequent [12-case follow-up](history/2026-12-12-panel.csv) earned 113/120 with the revised display guidance. See the [analysis](history/2026-12-12-analysis.md) for the trial replacement, scoring issues and tool costs.
+
+## Repeat the 75 Results tasks
+
+The [paired Results report](history/2026-12-12-results.md) covers two rounds of the same 75 requests. Each batch has a fresh output directory. The commands below use Bash from this directory, with the built image, original catalog and judge setup above. Set `OUT` to an unused directory under `runs/`.
+
+```bash
+set -e
+OUT=runs/new-comparison
+mkdir "$OUT"
+args=()
+while IFS=, read -r round name rest; do
+  if [[ $round == 1 ]]; then args+=(--case "$name"); fi
+done < history/2026-12-12-results-pairs.csv
+for batch in base1 revised1 revised2 base2; do
+  guidance=working
+  if [[ $batch == base* ]]; then guidance=5c428eba7; fi
+  ../../../evals/.venv/bin/python run.py run "$OUT/$batch" --parallel 10 \
+    --guidance "$guidance" "${args[@]}"
+  ../../.venv/bin/python run.py grade "$OUT/$batch" --parallel 4
+done
+python3 paired.py --before "$OUT"/base{1,2} --after "$OUT"/revised{1,2} > "$OUT/pairs.csv"
+```
+
+`--guidance` mounts read-only copies of the router and Results skill files from the selected Git revision or the current working tree. Other skills and the CLI come from the same image in both arms. Each plan records the image ID and file hashes. Omitting the option uses the unmodified image. The comparison rejects different images, changed guidance within an arm, altered task snapshots in the plans, and incompatible grading protocols. Each bootstrap draw resamples whole cases with their paired repeats.

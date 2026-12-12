@@ -16,6 +16,7 @@ Run `ep skills show NAME --reference SKILL.md` for the matching task.
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
 | Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
+| Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
 
 For other operations use `ep skills search "<task topic>" --snippets`. Follow `reference_commands` for a specific reference. Omitting `--reference` loads the whole bundle. For research methods and companion packages, use `ep search "<research decision>"` and follow `data.results[].next_command`.

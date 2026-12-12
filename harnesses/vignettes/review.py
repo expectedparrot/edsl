@@ -21,9 +21,12 @@ def unpack(agent, messages):
         events = []
         for line in (agent / f"turn-{turn}.jsonl").read_text().split("\n"):
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            # Codex diagnostics can include lines of valid JSON source code.
+            if isinstance(event, dict) and isinstance(event.get("type"), str):
+                events.append(event)
         threads = [e["thread_id"] for e in events if e["type"] == "thread.started"]
         if len(threads) != 1 or (thread and threads[0] != thread):
             raise ValueError("Researcher turns must share one session")
@@ -103,6 +106,10 @@ def snapshot(ev, work, name, plan):
     case = work / "private" / name
     if ev.case_digest(case) != plan["tasks"][name]:
         raise ValueError(f"{name}: case snapshot changed")
+    for skill, digest in plan.get("guidance_sha256", {}).items():
+        source = work / "tasks" / name / "environment" / f"{skill}.md"
+        if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"{name}: {skill} guidance changed")
     trials = [
         f.parent
         for f in (work / "jobs/vignettes").glob(name + "__*/result.json")
@@ -167,7 +174,8 @@ def snapshot(ev, work, name, plan):
                 user_turns=len(messages),
                 dialogue_mode="script",
                 skills="harness",
-                skill_sha256=hashlib.sha256(
+                skill_sha256=plan.get("guidance_sha256", {}).get("edsl-harness")
+                or hashlib.sha256(
                     (ROOT / "edsl/skills/edsl-harness/SKILL.md").read_bytes()
                 ).hexdigest(),
                 tool_calls=len(calls),

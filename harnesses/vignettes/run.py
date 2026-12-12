@@ -1,6 +1,7 @@
 """Materialize the original case catalog as Harbor tasks, with private snapshots."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from build import HERE, ROOT, IMAGE, fingerprint
+from build import HERE, ROOT, IMAGE, fingerprint, git
 
 AUTHORING = [
     "bakery-exit",
@@ -88,6 +89,31 @@ timeout_sec = 90
     return ev.case_digest(case)
 
 
+def mount_guidance(work, names, revision):
+    """Vary only the router and Results guide in otherwise identical containers."""
+    hashes = {}
+    for skill in ("edsl-harness", "edsl-results"):
+        path = f"edsl/skills/{skill}/SKILL.md"
+        content = (
+            (ROOT / path).read_bytes()
+            if revision == "working"
+            else git("show", f"{revision}:{path}")
+        )
+        hashes[skill] = hashlib.sha256(content).hexdigest()
+        for name in names:
+            env = work / "tasks" / name / "environment"
+            filename = f"{skill}.md"
+            (env / filename).write_bytes(content)
+            compose = env / "docker-compose.yaml"
+            text = compose.read_text()
+            marker = "      - ./packet:/packet:ro"
+            if text.count(marker) != 1:
+                raise ValueError("Expected a single input packet mount")
+            mount = f"      - ./{filename}:/opt/edsl/{path}:ro"
+            compose.write_text(text.replace(marker, marker + "\n" + mount))
+    return hashes
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("action", choices=["prepare", "run", "grade"])
@@ -95,6 +121,10 @@ def main():
     ap.add_argument("--catalog", type=Path, default=ROOT.parent / "harness-evaluation")
     ap.add_argument("--model", default="gpt-6-luna")
     ap.add_argument("--parallel", type=int, default=4)
+    ap.add_argument(
+        "--guidance",
+        help="Mount router and Results skills from a Git revision or 'working'",
+    )
     opts = ap.add_mutually_exclusive_group()
     opts.add_argument("--case", action="append")
     opts.add_argument("--all", action="store_true")
@@ -126,6 +156,16 @@ def main():
         meta["container_image_id"] = info["Id"]
     work.mkdir(parents=True)
     tasks = {n: generate(ev, work, n) for n in names}
+    if args.guidance:
+        revision = args.guidance
+        if revision != "working":
+            revision = (
+                git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
+                .decode()
+                .strip()
+            )
+        meta["guidance_revision"] = revision
+        meta["guidance_sha256"] = mount_guidance(work, names, revision)
     ev.write(work / "plan.json", dict(tasks=tasks, model=args.model, **meta))
     print(f"Prepared {len(tasks)} Harbor tasks.", flush=True)
     if args.action == "prepare":

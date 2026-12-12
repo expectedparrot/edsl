@@ -24,6 +24,10 @@ class ResearchCodex(Codex):
             raise ValueError("Unexpected first researcher message")
         self._base_config["developer_instructions"] = ROUTER
         if script["remote"]:
+            self._base_config["developer_instructions"] += (
+                " The ep CLI is connected to a local archive of existing remote jobs"
+                " and results. You can query it offline."
+            )
             result = await self.exec_as_root(environment, command="cat /root/endpoint")
             service = json.loads(result.stdout)
             self._base_config["shell_environment_policy"] = {"set": service}
