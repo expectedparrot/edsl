@@ -1,62 +1,20 @@
-"""Recognize static passage markup that Humanize can reproduce without source code."""
+"""Translate passive choice-free QSF passages to native SurveyMessage Markdown."""
 
+from dataclasses import dataclass
 from html.parser import HTMLParser
 import re
-
-TAGS = set(
-    "p div span o:p br hr strong b em i u s sub sup ol ul li h1 h2 h3 h4 h5 h6".split()
-)
-STYLES = set(
-    "color background-color font-size font-family font-weight font-style text-align "
-    "text-decoration text-indent text-transform letter-spacing word-spacing white-space "
-    "line-height vertical-align margin margin-top margin-right margin-bottom margin-left "
-    "padding padding-top padding-right padding-bottom padding-left".split()
-)
-
-
-class _PassageParser(HTMLParser):
-    def handle_starttag(self, tag, attrs):
-        if tag not in TAGS:
-            raise ValueError("unsupported passage element")
-        for key, value in attrs:
-            if key != "style" or not isinstance(value, str):
-                raise ValueError("unsupported passage attribute")
-            for declaration in value.split(";"):
-                if declaration.strip():
-                    prop, sep, val = declaration.partition(":")
-                    if (
-                        not sep
-                        or prop.strip().lower() not in STYLES
-                        or not re.fullmatch(
-                            r"""[\w\s#.,%'"\-]+|rgba?\([\d.,%\s]+\)""", val.strip()
-                        )
-                    ):
-                        raise ValueError("unsupported passage style")
-
-    def handle_endtag(self, tag):
-        if tag not in TAGS:
-            raise ValueError("unsupported closing element")
-
-    def handle_decl(self, decl):
-        raise ValueError("unsupported passage declaration")
-
-    def unknown_decl(self, data):
-        raise ValueError("unsupported passage declaration")
-
-    def handle_pi(self, data):
-        raise ValueError("unsupported passage instruction")
 
 
 def supported_markup(text):
     if not isinstance(text, str) or any(t in text for t in ("${", "{{", "{%", "{#")):
         return False
-    try:
-        parser = _PassageParser()
-        parser.feed(text)
-        parser.close()
-    except (ValueError, AssertionError):
-        return False
-    return True
+    # Plain paragraph and break markup has always been imported as text.
+    remainder = re.sub(r"</?(?:p|div|br)\s*/?>", "", text, flags=re.I)
+    return (
+        not re.search(r"<[a-zA-Z!/?]", remainder)
+        or markdown_passage(text) is not None
+        or styled_passage(text) is not None
+    )
 
 
 class _MarkdownPassage(HTMLParser):
@@ -123,3 +81,172 @@ def markdown_passage(text):
     # A blank line ends a Markdown paragraph. Preserve successive authored
     # line breaks by placing a nonbreaking space on the intervening line.
     return result.replace("  \n  \n", "  \n\u00a0  \n").strip(" \t\r\n") or "\u00a0"
+
+
+@dataclass
+class _Line:
+    text: str
+    style: dict
+    list_id: int = 0
+    underline: bool = False
+
+
+class _StyledLines(HTMLParser):
+    """Map authored lines to Markdown paragraphs with individually scoped typography."""
+
+    inline = {"span", "o:p", "strong", "b", "em", "i", "s", "u"}
+    blocks = {"p", "div"}
+    properties = {"font-family", "font-size", "color", "text-align"}
+    markers = {"u": "__", "strong": "**", "b": "**", "em": "*", "i": "*", "s": "~~"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.lines = []
+        self.parts = []
+        self.line_style = None
+        self.emphasis = set()
+        self.list_count = 0
+
+    def finish_line(self, *, blank=False):
+        content = "".join(self.parts).strip(" ")
+        if content or blank:
+            style = self.line_style or (self.stack[-1][1] if self.stack else {})
+            in_item = any(tag == "li" for tag, _ in self.stack)
+            self.lines.append(
+                _Line(
+                    content or "\u00a0",
+                    style,
+                    self.list_count if in_item else 0,
+                    "u" in self.emphasis,
+                )
+            )
+        self.parts.clear()
+        self.emphasis.clear()
+        self.line_style = None
+
+    def handle_starttag(self, tag, attrs):
+        parents = [parent for parent, _ in self.stack]
+        if tag == "li" and parents[-1:] != ["ul"]:
+            raise ValueError("list item outside an unordered list")
+        if "ul" in parents and tag not in self.inline | {"li"}:
+            raise ValueError("complex list item")
+        if tag in {"hr", "br"} and not attrs:
+            self.finish_line(blank=tag == "br")
+            if tag == "hr":
+                self.lines.append(_Line("---", {}))
+            return
+        if tag not in self.blocks | self.inline | {"ul", "li"}:
+            raise ValueError("unsupported layout")
+        if tag in self.blocks | {"ul", "li"}:
+            self.finish_line()
+        if tag == "ul":
+            self.list_count += 1
+        style = dict(self.stack[-1][1]) if self.stack else {}
+        for key, value in attrs:
+            if key != "style" or value is None:
+                raise ValueError("unsupported attribute")
+            for entry in filter(str.strip, value.split(";")):
+                prop, _, val = entry.partition(":")
+                prop, val = prop.strip().lower(), val.strip()
+                if prop not in self.properties or not re.fullmatch(
+                    r"""[\w .,%#'"-]+""", val
+                ):
+                    raise ValueError("unsupported style")
+                # Alignment on an inline span does not align the containing line.
+                if prop != "text-align" or tag in self.blocks:
+                    style[prop] = val
+        self.stack.append((tag, style))
+
+    def handle_endtag(self, tag):
+        if tag in {"br", "hr"}:
+            return
+        if not self.stack or self.stack[-1][0] != tag:
+            raise ValueError("unmatched passage tag")
+        if tag in self.blocks | {"ul", "li"}:
+            self.finish_line(blank=tag == "li")
+        self.stack.pop()
+
+    def handle_data(self, data):
+        text = re.sub(r"[\t\r\n\f ]+", " ", data)
+        if not text.strip(" "):
+            if self.parts:
+                self.parts.append(" ")
+            return
+        style = self.stack[-1][1] if self.stack else {}
+        if self.line_style is not None and self.line_style != style:
+            raise ValueError("different typography within one Markdown paragraph")
+        self.line_style = style
+        text = re.sub(r"([\\`*_{}\[\]()<>#+.!|~$&=:\-])", r"\\\1", text)
+        text = (
+            text.replace(r"\&", "&#38;").replace(r"\>", "&#62;").replace(r"\<", "&#60;")
+        )
+        self.emphasis.update(tag for tag, _ in self.stack if tag in self.markers)
+        if "u" in self.emphasis and self.emphasis.intersection({"strong", "b"}):
+            raise ValueError("underline and bold need separate inline targets")
+        markers = [self.markers[tag] for tag, _ in self.stack if tag in self.markers]
+        if markers and text.strip():
+            middle = text.strip()
+            text = (
+                text[: len(text) - len(text.lstrip())]
+                + "".join(markers)
+                + middle
+                + "".join(reversed(markers))
+                + text[len(text.rstrip()) :]
+            )
+        self.parts.append(text)
+
+    def handle_decl(self, decl):
+        raise ValueError("unsupported declaration")
+
+    handle_pi = handle_decl
+    unknown_decl = handle_decl
+
+
+def styled_passage(text):
+    if not text or "<" not in text or any(t in text for t in ("${", "{{", "{%", "{#")):
+        return None
+    parser = _StyledLines()
+    try:
+        parser.feed(text)
+        parser.close()
+        if parser.stack:
+            return None
+        parser.finish_line()
+    except ValueError:
+        return None
+    return parser.lines
+
+
+def render_styled_passage(name, lines):
+    """Emit only native Markdown and rules scoped to its rendered elements."""
+    root = f'.edsl-survey-item[data-question-name="{name}"] .edsl-question-text'
+    if not lines:
+        return "&#160;", root + " > p { display: none; }"
+    rules = [root + " { white-space: normal; }", root + " > p { margin: 0; }"]
+    paragraphs = []
+    previous_list = 0
+    for line in lines:
+        text = line.text.replace("\u00a0", "&#160;")
+        if line.list_id:
+            if line.list_id != previous_list:
+                paragraphs.append([])
+            paragraphs[-1].append("- " + text)
+            selector = f"{root} > ul:nth-child({len(paragraphs)}) > li:nth-child({len(paragraphs[-1])})"
+        else:
+            paragraphs.append([text])
+            selector = f"{root} > p:nth-child({len(paragraphs)})"
+        previous_list = line.list_id
+        if line.style:
+            props = " ".join(
+                f"{key}: {value};" for key, value in sorted(line.style.items())
+            )
+            rules.append(f"{selector} {{ {props} }}")
+        if line.underline:
+            # Markdown supplies an inline emphasis element for this source run.
+            # Its original font weight comes from the surrounding passage.
+            rules.append(
+                selector
+                + " strong { font-weight: inherit; text-decoration: underline; }"
+            )
+    return "\n\n".join("\n".join(p) for p in paragraphs), "\n".join(rules)

@@ -1013,54 +1013,6 @@ def test_custom_file_upload_remains_in_review(setting):
     assert "consent" not in report.humanize_schema["questions"]
 
 
-@pytest.mark.parametrize("archived", [False, True])
-def test_static_formatted_choice_without_response_slots(tmp_path, archived):
-    from edsl.coop.coop_humanize_schema import validate_humanize_schema
-
-    data, raw = choice_free_passage()
-    raw.pop("Choices")
-    markup = '<div style="text-align:center"><strong>Read</strong> <span style="font-size:18px">this</span></div>'
-    raw.update(QuestionText=markup, QuestionText_Safe=markup)
-    if archived:
-        data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
-    report = import_qsf(data, include_archived_questions=True)
-    package = report.archived_questions if archived else report
-    path = str(tmp_path / "passage.ep")
-    package.survey.save(path)
-    reopened = Survey.load(path)
-    assert reopened["consent"].question_text == "Read this"
-    assert reopened["consent"].answer_question_directly()["answer"] == "continued"
-    assert package.humanize_schema["questions"]["consent"] == {"static_html": markup}
-    validate_humanize_schema(reopened, package.humanize_schema)
-
-
-def test_archived_spacer_stays_out_of_live_survey_and_restores_source_format(tmp_path):
-    data, raw = choice_free_passage()
-    raw.update(QuestionType="DB", Selector="TB", QuestionText="<hr><br>&nbsp;")
-    block = data["SurveyElements"][2]["Payload"][0]
-    element = block["BlockElements"].pop(0)
-    data["SurveyElements"][2]["Payload"].append(
-        {"ID": "BL_trash", "Type": "Trash", "BlockElements": [element]}
-    )
-    result = import_qsf(data, include_archived_questions=True)
-    assert result.survey.question_names == ["feedback"]
-    bank = result.archived_questions
-    assert bank.questions[0]["locations"] == [
-        {"scope": "trash", "block_id": "BL_trash"}
-    ]
-    path = str(tmp_path / "restored.ep")
-    bank.survey.save(path)
-    restored = Survey.load(path)
-    assert restored["consent"].question_type == "survey_message"
-    assert (
-        bank.humanize_schema["questions"]["consent"]["static_html"] == "<hr><br>&nbsp;"
-    )
-    raw["Graphics"] = "source-library-id"
-    assert not import_qsf(
-        data, include_archived_questions=True
-    ).archived_questions.questions[0]["edsl_names"]
-
-
 def test_plain_emphasis_uses_native_markdown_without_humanize_settings():
     data, raw = choice_free_passage()
     raw.pop("Choices")
@@ -1080,3 +1032,48 @@ def test_plain_textless_archive_uses_native_nonbreaking_space():
     bank = import_qsf(data, include_archived_questions=True).archived_questions
     assert bank.survey["consent"].question_text == "\u00a0"
     assert "consent" not in bank.humanize_schema["questions"]
+
+
+@pytest.mark.parametrize("archived", [True, False])
+def test_scoped_message_css_is_in_existing_survey_settings(archived):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, raw = choice_free_passage()
+    text = (
+        '<p><span style="font-size:16px">First line</span></p><p><b>Next line</b></p>'
+    )
+    raw.update(QuestionText=text, QuestionText_Safe=text)
+    if archived:
+        data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(0)
+    result = import_qsf(data, include_archived_questions=True)
+    bank = result.archived_questions if archived else result
+    schema = bank.humanize_schema
+    assert schema["questions"] == {}
+    assert '[data-question-name="consent"]' in schema["survey"]["custom_css"]
+    assert "font-size: 16px;" in schema["survey"]["custom_css"]
+    assert bank.survey["consent"].question_text == "First line\n\n**Next line**"
+    validate_humanize_schema(bank.survey, schema)
+    if archived:
+        assert not result.message_css
+
+
+def test_different_styles_inside_unmarked_text_are_reported():
+    data, raw = choice_free_passage()
+    raw["QuestionText"] = 'Read <span style="color:red">this</span> first.'
+    assert not import_qsf(data).questions[0]["edsl_names"]
+
+
+def test_underlined_text_and_unordered_list_use_scoped_markdown_styles():
+    data, raw = choice_free_passage()
+    text = "<p><em>Use <u>this</u> pen.</em></p><ul><li>A &amp; B</li><li>C</li></ul>"
+    raw.update(QuestionText=text, QuestionText_Safe=text)
+    result = import_qsf(data)
+    prompt = result.survey["consent"].question_text
+    assert "__this__" in prompt
+    assert "- A &#38; B\n- C" in prompt
+    css = result.humanize_schema["survey"]["custom_css"]
+    assert (
+        "p:nth-child(1) strong { font-weight: inherit; text-decoration: underline; }"
+        in css
+    )
+    assert not result.humanize_schema["questions"]
