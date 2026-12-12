@@ -17,6 +17,50 @@ def writer_counts(flow):
     return counts
 
 
+def writers_after_entry_inputs(root, writers):
+    """A top-level overwrite supersedes an incoming value for subsequent flow.
+
+    Only discount leading nodes that exclusively declare external inputs. Later
+    declarations, conditional actions and authored values still count as writers.
+    """
+    counts = writers.copy()
+    for node in root.children:
+        if (
+            node.type != "embedded_data"
+            or node.children
+            or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        ):
+            break
+        fields = node.raw.get("EmbeddedData")
+        if (
+            not isinstance(fields, list)
+            or not fields
+            or not all(
+                isinstance(field, dict)
+                and isinstance(field.get("Field"), str)
+                and field.get("Type") == "Recipient"
+                and field.get("Value") is None
+                and field.get("VariableType") in (None, "String", "Nominal")
+                and not field.get("DataVisibility")
+                and field.get("AnalyzeText") in (None, False)
+                and not field.keys()
+                - {
+                    "Field",
+                    "Type",
+                    "Value",
+                    "VariableType",
+                    "DataVisibility",
+                    "AnalyzeText",
+                    "Description",
+                }
+                for field in fields
+            )
+        ):
+            break
+        counts.subtract(field["Field"] for field in fields)
+    return counts
+
+
 def initial_literals(node, writers):
     """Read a root declaration whose only actions are static writes or recipient inputs."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
