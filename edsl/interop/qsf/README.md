@@ -199,12 +199,16 @@ SQLite backend under the system temporary directory's `edsl-shared-state` folder
 The Survey package contains the machine definition and identity, not the live
 ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
-This path has been tested with local model execution, not Humanize or remote
-offload. A balanced arm can contain ordered groups, another scoped one-of-N block draw,
+Local model execution and local Coopr Humanize interviews have exercised the
+allocator. In a two-of-four Humanize survey, each completed respondent's export
+contained the eight page times for their assigned blocks. Leaving at consent
+consumed no reservation.
+
+A balanced arm can contain ordered groups, another scoped one-of-N block draw,
 or a shuffle that presents every child block. Each reached inner allocation
 keeps its own ledger. A full shuffle behind a translated branch preserves its
-page order for respondents who enter. Eligible alternatives made from branch
-predicates and balanced selections of several children still require review.
+page order for respondents who enter. Draws with different eligibility conditions
+require review when the eligible count can exceed the requested subset size.
 
 A later Qualtrics branch can ask whether the respondent saw a question in a
 treatment block. For an unconditional one-of-N block draw, the importer uses
