@@ -146,6 +146,10 @@ class FileStore(Scenario):
 
         self._path = path  # Store the original path privately
         self._temp_path = None  # Track any generated temporary file
+        # Whether this object was reconstructed from a (possibly untrusted) dict.
+        # When True, `self._path` is attacker-controllable metadata and must
+        # never be opened off disk; content is served only from inline bytes.
+        self._from_serialization = bool(_from_serialization)
 
         self.suffix = suffix or (path.split(".")[-1] if path else "")
         self.binary = binary or False
@@ -363,7 +367,26 @@ class FileStore(Scenario):
                 )
             self._restore_from_gcs()
 
-        # Check if original path exists and is accessible
+        # A FileStore reconstructed from a dict must never open an arbitrary
+        # pre-existing path carried in that dict: `self._path` is untrusted
+        # metadata, not a file this process created. Serve such objects only
+        # from their inline content (base64 -> temp file); do NOT fall back to
+        # os.path.isfile(self._path), which would be an arbitrary-file read.
+        # (Deferred read left open after the deserialization-time fix in #3006.)
+        if self._from_serialization:
+            if not self.base64_string or self.base64_string == "offloaded":
+                raise ValueError(
+                    "This FileStore was reconstructed without inline content, so "
+                    "it has no readable file. Its stored `path` is untrusted "
+                    "metadata and is not read from disk."
+                )
+            if self._temp_path and os.path.isfile(self._temp_path):
+                return self._temp_path
+            self._temp_path = self.to_tempfile(self.suffix)
+            return self._temp_path
+
+        # Locally constructed FileStore: the path was provided in-process and is
+        # trusted. Check if the original path exists and is accessible.
         if self._path and os.path.isfile(self._path):
             return self._path
 
