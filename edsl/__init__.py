@@ -85,6 +85,7 @@ _EXPORT_TO_MODULE = {
     "ProbabilisticResponse": "questions",
     "QuestionCheckBox": "questions",
     "QuestionCheckboxMatrix": "questions",
+    "QuestionImageClick": "questions",
     "QuestionDate": "questions",
     "QuestionDateTime": "questions",
     "QuestionLinearScale": "questions",
