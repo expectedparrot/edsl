@@ -88,19 +88,23 @@ class _Line:
     text: str
     style: dict
     list_id: int = 0
-    underline: bool = False
+    underline: str = ""
+    element: str = "p"
 
 
 class _StyledLines(HTMLParser):
     """Map authored lines to Markdown paragraphs with individually scoped typography."""
 
     inline = {"span", "o:p", "strong", "b", "em", "i", "s", "u"}
-    blocks = {"p", "div"}
-    properties = {"font-family", "font-size", "color", "text-align"}
+    headings = {"h1", "h2", "h3", "h4", "h5", "h6"}
+    blocks = {"p", "div"} | headings
+    properties = {"font-family", "font-size", "font-weight", "color", "text-align"}
     markers = {"u": "__", "strong": "**", "b": "**", "em": "*", "i": "*", "s": "~~"}
 
-    def __init__(self):
+    def __init__(self, has_italics):
         super().__init__()
+        self.underline_tag = "strong" if has_italics else "em"
+        self.markers = dict(self.markers, u="__" if has_italics else "_")
         self.stack = []
         self.lines = []
         self.parts = []
@@ -118,7 +122,8 @@ class _StyledLines(HTMLParser):
                     content or "\u00a0",
                     style,
                     self.list_count if in_item else 0,
-                    "u" in self.emphasis,
+                    self.underline_tag if "u" in self.emphasis else "",
+                    next((tag for tag, _ in self.stack if tag in self.headings), "p"),
                 )
             )
         self.parts.clear()
@@ -182,7 +187,11 @@ class _StyledLines(HTMLParser):
             text.replace(r"\&", "&#38;").replace(r"\>", "&#62;").replace(r"\<", "&#60;")
         )
         self.emphasis.update(tag for tag, _ in self.stack if tag in self.markers)
-        if "u" in self.emphasis and self.emphasis.intersection({"strong", "b"}):
+        if (
+            self.underline_tag == "strong"
+            and "u" in self.emphasis
+            and self.emphasis.intersection({"strong", "b"})
+        ):
             raise ValueError("underline and bold need separate inline targets")
         markers = [self.markers[tag] for tag, _ in self.stack if tag in self.markers]
         if markers and text.strip():
@@ -206,7 +215,7 @@ class _StyledLines(HTMLParser):
 def styled_passage(text):
     if not text or "<" not in text or any(t in text for t in ("${", "{{", "{%", "{#")):
         return None
-    parser = _StyledLines()
+    parser = _StyledLines(has_italics=bool(re.search(r"<(?:em|i)\b", text, re.I)))
     try:
         parser.feed(text)
         parser.close()
@@ -234,8 +243,10 @@ def render_styled_passage(name, lines):
             paragraphs[-1].append("- " + text)
             selector = f"{root} > ul:nth-child({len(paragraphs)}) > li:nth-child({len(paragraphs[-1])})"
         else:
+            if line.element != "p":
+                text = "#" * int(line.element[1]) + " " + text
             paragraphs.append([text])
-            selector = f"{root} > p:nth-child({len(paragraphs)})"
+            selector = f"{root} > {line.element}:nth-child({len(paragraphs)})"
         previous_list = line.list_id
         if line.style:
             props = " ".join(
@@ -245,8 +256,8 @@ def render_styled_passage(name, lines):
         if line.underline:
             # Markdown supplies an inline emphasis element for this source run.
             # Its original font weight comes from the surrounding passage.
+            reset = "font-style" if line.underline == "em" else "font-weight"
             rules.append(
-                selector
-                + " strong { font-weight: inherit; text-decoration: underline; }"
+                f"{selector} {line.underline} {{ {reset}: inherit; text-decoration: underline; }}"
             )
     return "\n\n".join("\n".join(p) for p in paragraphs), "\n".join(rules)
