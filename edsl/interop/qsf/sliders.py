@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 import re
 
-from .choices import simple_order
+from .choices import simple_order, static_row_layout
 
 from .questions import display
 from .prompt_content import styled_prompt
@@ -24,7 +24,28 @@ def slider_labels(captions, name):
     return labels, "\n".join(rules)
 
 
-def slider_settings(raw, question, items, message_css):
+def slider_row_pool(q, raw):
+    """Return the row IDs that may trade slots in this expanded question."""
+    if (
+        raw.get("Selector") != "HSLIDER"
+        or len(q.choices) < 2
+        or not isinstance(raw.get("Randomization"), dict)
+        or raw["Randomization"].get("Type") not in ("All", "Advanced")
+    ):
+        return None
+    layout = static_row_layout(q, raw)
+    if layout is None:
+        return None
+    slots, fixed = layout
+    ids = [choice.id for choice in q.choices]
+    if len(slots) != len(ids) or any(
+        slot != cid for slot, cid in zip(slots, ids) if slot in fixed
+    ):
+        return None
+    return [cid for cid in ids if cid not in fixed]
+
+
+def slider_settings(raw, question, items, message_css, *, row_pool=None):
     if (
         raw.get("Selector") != "HSLIDER"
         or not items
@@ -33,6 +54,7 @@ def slider_settings(raw, question, items, message_css):
         or raw.get("ChoiceDisplayLogic")
         or (
             raw.get("Randomization")
+            and row_pool is None
             and not simple_order(raw["Randomization"], "None")
             and not (len(items) == 1 and simple_order(raw["Randomization"], "All"))
         )

@@ -1,0 +1,58 @@
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_native_randomization import instrument
+
+
+def slider_source(policy):
+    data = instrument(groups=[("rating_1", "rating", "after")])
+    source = data["SurveyElements"][1]["Payload"]
+    source.update(
+        QuestionType="Slider", Selector="HSLIDER",
+        Choices={str(i): {"Display": f"Row {i}"} for i in (1, 2, 3)},
+        ChoiceOrder=[1, 2, 3], Randomization=policy,
+        Configuration={
+            "CSSliderMin": 0, "CSSliderMax": 100, "CustomStart": True,
+            "SliderStartPositions": {"1": 0, "2": 0.5, "3": 1},
+        },
+    )
+    return data
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+def test_saved_row_slots_keep_prompts_and_starts_together(fixed):
+    policy = {"Type": "All", "EvenPresentation": False}
+    if fixed:
+        policy.update(Type="Advanced", Advanced={
+            "FixedOrder": ["{~Randomized~}", "2", "{~Randomized~}"],
+            "RandomizeAll": ["3", "1"],
+        })
+    report = import_qsf(slider_source(policy))
+    (plan,) = report.assignments
+    names = plan["rows"]
+    assert names == report.questions[1]["edsl_names"]
+    assert "rating_1" not in names
+    survey = Survey.from_dict(report.survey.to_dict())
+    for i, name in enumerate(names, start=1):
+        assert f"Row {i}" in survey[name].question_text
+        assert report.humanize_schema["questions"][name]["format"]["initial_position"] == 50 * (i - 1)
+    orders = set()
+    for seed in range(24):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        assert order[0] == "rating_1" and order[-1] == "after"
+        assert set(order[1:-1]) == set(names)
+        if fixed:
+            assert order[2] == names[1]
+        orders.add(tuple(order))
+    assert len(orders) == (2 if fixed else 6)
+
+
+@pytest.mark.parametrize("policy", [
+    {"Type": "All", "EvenPresentation": True},
+    {"Type": "Advanced", "Advanced": {"FixedOrder": ["1", "2"], "Undisplayed": ["3"]}},
+])
+def test_other_row_policies_retain_their_import_finding(policy):
+    report = import_qsf(slider_source(policy))
+    assert not report.assignments
+    assert any(d.feature == "Randomization" for d in report.diagnostics)

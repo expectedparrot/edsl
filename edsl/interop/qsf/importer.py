@@ -28,7 +28,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .sliders import slider_settings
+from .sliders import slider_row_pool, slider_settings
 from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
@@ -974,7 +974,17 @@ class _Compiler:
             # A failed mapping must leave both the saved policy and pages intact.
             candidate = copy.deepcopy(survey)
             try:
-                if plan["kind"] == "question_order":
+                if plan["kind"] == "slider_row_order":
+                    rows = set(plan["rows"])
+                    if not any(
+                        rows <= set(candidate.question_names[a : b + 1])
+                        for a, b in candidate.question_groups.values()
+                    ):
+                        raise ValueError("Slider rows require a shared source page")
+                    candidate.randomize_question_order(
+                        plan["name"], plan["questions"], fixed_page_slots=True
+                    )
+                elif plan["kind"] == "question_order":
                     names = plan["questions"]
                     if (
                         plan["sample_size"] < len(names)
@@ -1055,11 +1065,11 @@ class _Compiler:
                     self.unresolved_order(self.order_occurrences[plan["name"]])
                 self.report(
                     plan["source_id"],
-                    (
-                        "Randomizer"
-                        if plan["kind"] == "block_order"
-                        else "RandomizeQuestions"
-                    ),
+                    {
+                        "block_order": "Randomizer",
+                        "question_order": "RandomizeQuestions",
+                        "slider_row_order": "Randomization",
+                    }[plan["kind"]],
                     str(exc),
                 )
             else:
@@ -2961,7 +2971,7 @@ class _Compiler:
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, text_answers=text_answers
+                    q, raw, text_answers=text_answers, flow_id=node.id
                 )
             )
             if items and fixed_display_pages and show and not reactive:
@@ -3177,7 +3187,7 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw, *, archived=False, text_answers=None):
+    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -3199,6 +3209,7 @@ class _Compiler:
             )
             if not supported:
                 return []
+        row_pool = slider_row_pool(q, raw) if q.type == "slider" and not archived else None
         shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",
@@ -3217,6 +3228,7 @@ class _Compiler:
                 or sample_size
                 or shuffles_all_choices(raw)
                 or (raw.get("QuestionType") == "PGR" and simple_order(raw.get(key), "All"))
+                or row_pool is not None
                 or matrix_row_layout(q, raw) is not None
                 or (
                     q.type == "side_by_side"
@@ -3383,8 +3395,6 @@ class _Compiler:
                     self.response_reminders[item.question_name] = reminder
                 else:
                     self.report(q.id, "RequestResponse", "Humanize cannot request a response for this item")
-        if raw.get("QuestionType") == "Slider":
-            self.slider_settings.update(slider_settings(raw, q, items, self.message_css))
         defaults = raw.get("DefaultChoices")
         if defaults:
             selected = None
@@ -3496,4 +3506,22 @@ class _Compiler:
                     self.shuffled_questions.append(name)
             if item.question_name != name:
                 item.question_name = make_name(item.question_name, q.id, self.names)
+        if raw.get("QuestionType") == "Slider":
+            self.slider_settings.update(
+                slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
+            )
+            if row_pool and len(row_pool) > 1 and len(items) == len(q.choices):
+                pool_ids = set(row_pool)
+                self.question_plans.append(dict(
+                    kind="slider_row_order",
+                    source_id=q.id,
+                    flow_id=flow_id,
+                    name=make_name(f"{name}_row_order", q.id, self.names),
+                    rows=[item.question_name for item in items],
+                    questions=[
+                        item.question_name for choice, item in zip(q.choices, items)
+                        if choice.id in pool_ids
+                    ],
+                    sample_size=len(row_pool),
+                ))
         return items

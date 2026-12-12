@@ -29,8 +29,8 @@ def simple_order(policy, kind):
     )
 
 
-def _matrix_policy(policy):
-    """Ignore explicitly disabled switches on either axis of a matrix."""
+def _row_policy(policy):
+    """Ignore explicitly disabled presentation switches."""
     if not isinstance(policy, dict):
         return policy
     return {
@@ -43,12 +43,20 @@ def _matrix_policy(policy):
 
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
-    policy = _matrix_policy(raw.get("Randomization"))
     if (
         q.type != "matrix_single"
         or raw.get("Selector") != "Likert"
         or raw.get("SubSelector") not in ("SingleAnswer", "DL")
-        or not isinstance(policy, dict)
+    ):
+        return None
+    return static_row_layout(q, raw)
+
+
+def static_row_layout(q, raw):
+    """Decode static choice rows, including advanced permutation slots."""
+    policy = _row_policy(raw.get("Randomization"))
+    if (
+        not isinstance(policy, dict)
         or policy.keys() - {"Type", "Advanced", "TotalRandSubset"}
         or policy.get("TotalRandSubset") not in (None, "")
         or any(
@@ -69,7 +77,7 @@ def matrix_row_layout(q, raw):
         )
     ):
         return None
-    scale = _matrix_policy(raw.get("AnswerRandomization"))
+    scale = _row_policy(raw.get("AnswerRandomization"))
     if scale and scale != {"TotalRandSubset": ""} and not simple_order(scale, "None"):
         return None
     ids = [choice.id for choice in q.choices]
