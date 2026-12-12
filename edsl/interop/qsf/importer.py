@@ -376,6 +376,7 @@ class _Compiler:
         self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
+        self.recipient_fields = set()
         self.guaranteed_field_domains = {}
         self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
@@ -826,6 +827,7 @@ class _Compiler:
                 test,
                 self.fields,
                 self.guaranteed_field_domains if self.literal_writes else {},
+                recipient_fields=self.recipient_fields,
             )
         if test.get("LogicType") != "Question":
             return None
@@ -1194,10 +1196,24 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
+        inputs = self.recipient_branch_fields(root) if self.literal_writes else set()
+        spellings = Counter()
+        for field, count in self.writers.items():
+            if isinstance(field, str):
+                spellings[field.casefold()] += count
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
-            if not values or len(values) != len(node.raw["EmbeddedData"]):
+            recipients = [
+                k
+                for k in recipient_inputs(node)
+                if k in inputs and spellings[k.casefold()] == 1
+            ]
+            if recipients:
+                self.bind_recipient_fields(node, recipients)
+            if (not values and not recipients) or len(values) + len(recipients) != len(
+                node.raw["EmbeddedData"]
+            ):
                 self.report(
                     node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
@@ -1572,6 +1588,60 @@ class _Compiler:
                     else "recipient fields require external inputs"
                 ),
             )
+
+    @staticmethod
+    def recipient_branch_fields(root):
+        """Read text inputs that the authored flow actually uses for routing."""
+        fields = set()
+        nodes = [root]
+        while nodes:
+            node = nodes.pop()
+            nodes.extend(node.children)
+            logic = node.branch_logic
+            if not isinstance(logic, dict):
+                continue
+            for group in logic.values():
+                if not isinstance(group, dict):
+                    continue
+                for test in group.values():
+                    if (
+                        not isinstance(test, dict)
+                        or test.get("LogicType") != "EmbeddedField"
+                    ):
+                        continue
+                    key = test.get("LeftOperand")
+                    if (
+                        isinstance(key, str)
+                        and key.isidentifier()
+                        and not key.startswith(("_", "Q_"))
+                    ):
+                        fields.add(key)
+        return fields
+
+    def bind_recipient_fields(self, node, keys):
+        start = len(self.items)
+        mapping = {}
+        for field in keys:
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text=(
+                        "{% set value = (scenario | default({}))["
+                        + repr(field)
+                        + "] | default('') %}{{ value if value is not none else '' }}"
+                    ),
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, set()
+            self.recipient_fields.add(field)
+            self.positioned_fields[field] = name
+            mapping[field] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(
+            dict(kind="recipient_scenario_input", flow_id=node.id, fields=mapping)
+        )
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
