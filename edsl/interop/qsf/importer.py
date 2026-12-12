@@ -1007,9 +1007,7 @@ class _Compiler:
                 )
             )
             fields[field] = name
-            self.fields[field] = name, set(values.values())
-            if guard is None:
-                self.guaranteed_field_domains[field] = set(values.values())
+            self.record_draw_domain(field, name, values.values(), guard)
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit.update(kind="shuffled_field_writes", flow_id=node.id, fields=fields)
@@ -1160,9 +1158,7 @@ class _Compiler:
                     result_type="text",
                 )
             )
-            self.fields[key] = name, set(values)
-            if guard is None:
-                self.guaranteed_field_domains[key] = set(values)
+            self.record_draw_domain(key, name, values, guard)
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(names)
@@ -1214,6 +1210,15 @@ class _Compiler:
             eligibility=None if guard is None else f"not ({guard})",
         )
 
+    def record_draw_domain(self, key, name, values, guard):
+        domain = set(values)
+        if guard is None:
+            self.guaranteed_field_domains[key] = domain.copy()
+        else:
+            # The conditional compute yields a blank when the draw is skipped.
+            domain.add("")
+        self.fields[key] = name, domain
+
     def balanced_fields(self, node, rows, guard):
         audit = self.allocate_at_entry(node, guard)
         self.bind_selected_fields(node, rows, guard, audit)
@@ -1245,12 +1250,7 @@ class _Compiler:
                     question_name=name, question_text=text, result_type="text"
                 )
             )
-            domain = set(values)
-            if guard:
-                domain.add("")
-            self.fields[key] = name, domain
-            if guard is None:
-                self.guaranteed_field_domains[key] = set(values)
+            self.record_draw_domain(key, name, values, guard)
             fields[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
