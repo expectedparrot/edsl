@@ -105,10 +105,10 @@ def start(root: Path, topic: str, summary_limit: int, create: bool):
 @click.argument("path", type=click.Path(path_type=Path))
 @click.option("--root", type=click.Path(path_type=Path), default=None, help="Resolve a relative PATH from this workspace root.")
 @click.option("--type", "study_type", type=click.Choice(["edsl", "simulation"]), default="edsl")
-@click.option("--template", type=click.Choice(["survey", "agent-list", "qualitative-analysis", "digital-twins"]))
+@click.option("--template", type=click.Choice(["survey", "agent-list", "persona-list", "qualitative-analysis", "digital-twins"]))
 @click.option("--expected-rows", type=int)
 @click.option("--required-answer", multiple=True)
-@click.option("--expected-agents", type=int)
+@click.option("--expected-agents", "--expected-personas", type=int)
 @click.option("--required-trait", multiple=True)
 @click.option("--group-trait")
 @click.option("--expected-group-size", type=int)
@@ -131,7 +131,7 @@ def scaffold(path: Path, root: Path | None, study_type: str, template: str | Non
             resolved_path = (root.resolve() / path) if root is not None and not path.is_absolute() else path
             create_project(
                 str(resolved_path), list(jobs) or None, study_type=study_type, sims=list(sims) or None,
-                template=template, expected_rows=expected_rows,
+                template="agent-list" if template == "persona-list" else template, expected_rows=expected_rows,
                 required_answers=list(required_answer), expected_agents=expected_agents,
                 required_traits=list(required_trait), group_trait=group_trait,
                 expected_group_size=expected_group_size,

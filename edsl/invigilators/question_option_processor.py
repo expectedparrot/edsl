@@ -141,7 +141,11 @@ class QuestionOptionProcessor(QuestionAttributeProcessor):
 
             # Concatenate with additional options
             if base_options and base_options != self._get_default_options():
-                return base_options + rendered_additional_options
+                options = list(base_options)
+                for option in rendered_additional_options:
+                    if option not in options:
+                        options.append(option)
+                return options
             else:
                 # If we can't resolve the template, just return additional options
                 # or default if no additional options

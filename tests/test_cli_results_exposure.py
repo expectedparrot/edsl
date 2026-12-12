@@ -120,3 +120,49 @@ def test_completed_model_answers_do_not_prove_presentation_order(tmp_path):
     assert row["all_presented"] is True
     assert row["first_question"] is None
     assert row["start_time_groups"] == []
+
+
+def test_sql_and_outcomes_reconcile_display_without_inferring_it_from_answers(tmp_path):
+    from edsl import QuestionList, QuestionNumerical
+
+    survey = Survey([
+        QuestionFreeText(question_name="note", question_text="Any comments?"),
+        QuestionNumerical(question_name="count", question_text="How many?"),
+        QuestionList(question_name="names", question_text="Which names?"),
+    ])
+    # Absent event field, explicit unknown, and event-only evidence are distinct.
+    cases = [(True, {}, "  \t"), (True, {"presented": None}, "text"),
+             (None, {"presented": False}, None), (False, {"presented": True}, None)]
+    rows = []
+    for n, (raw, event, answer) in enumerate(cases):
+        rows.append({
+            "response_uuid": str(n),
+            "response_json_string": json.dumps({
+                "note": {"question_presented": raw, "answer": answer},
+                "count": {"answer": 0}, "names": {"answer": []},
+            }),
+            "randomization_json_string": json.dumps({"exposure_events": {"note": event}}),
+        })
+    source = tmp_path / "responses.ep"
+    Results.from_human_responses(survey, rows).git.save(source, sync_coop=False)
+    runner = CliRunner()
+    args = ["results", "sql", str(source), "--column", "iteration.iteration"]
+    query = ("SELECT [presented.note] AS display, [has_answer.note] AS filled,"
+             " [has_answer.count] AS zero, [has_answer.names] AS empty FROM self ORDER BY rowid")
+    response = runner.invoke(app, [*args, "--exposure", "note", "--exposure", "count",
+                                   "--exposure", "names", "--query", query])
+    assert response.exit_code == 0, response.output
+    observed = json.loads(response.output)["data"]["rows"]
+    expected = [(1, 0), (None, 1), (0, 0), (1, 0)]
+    assert [(r["display"], r["filled"]) for r in observed] == expected
+    assert all(r["zero"] == r["empty"] == 1 for r in observed)
+    audit = runner.invoke(app, ["results", "outcomes", str(source), "--question", "note"])
+    assert audit.exit_code == 0, audit.output
+    outcomes = json.loads(audit.output)["data"]["rows"]
+    assert [(r["presented"], r["has_answer"]) for r in outcomes] == expected
+    assert outcomes[2]["status"] == "skipped" and outcomes[3]["status"] != "skipped"
+    report = tmp_path / "previous.csv"
+    report.write_text("keep")
+    invalid = runner.invoke(app, [*args, "--exposure", "typo", "--query", "SELECT * FROM self", "-o", str(report)])
+    assert invalid.exit_code == 5 and "typo" in invalid.output
+    assert report.read_text() == "keep"

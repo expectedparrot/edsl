@@ -1896,6 +1896,7 @@ class TestPackageHelpers:
         assert out["data"]["package"] == str(package_path)
         assert out["data"]["temp"] is True
         assert out["data"]["object_type"] == "Survey"
+        assert "analysis" not in out["data"]
         assert extract_path.is_dir()
         assert (extract_path / "manifest.json").is_file()
         assert (extract_path / ".git").is_dir()
@@ -3164,6 +3165,38 @@ class TestBalanceAlert:
         assert out["error"]["code"] == "AUTH_REQUIRED"
 
 
+def test_edit_pushes_local_content_without_prompting(tmp_path, monkeypatch):
+    from edsl import Survey
+    from edsl.cli_commands import edit
+    from edsl.coop import Coop
+    from requests import Response
+
+    path = tmp_path / "local.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    load = edit.load_git_object
+    def load_local(path, *, sync_coop):
+        assert sync_coop is False
+        return load(path, sync_coop=sync_coop)
+
+    def push(accessor, **kwargs):
+        print("Server diagnostic")
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"
+        response._content = b'{"detail":"The API key you provided is invalid"}'
+        Coop()._resolve_server_response(response)
+
+    monkeypatch.setattr(edit, "load_git_object", load_local)
+    monkeypatch.setattr(type(survey.git), "coop_push", push)
+    monkeypatch.setattr("builtins.input", lambda: pytest.fail("Unexpected update prompt"))
+    monkeypatch.setattr(Coop, "_poll_for_api_key", lambda *args: pytest.fail("Unexpected browser login"))
+    response = CliRunner().invoke(cli_module.app, ["edit", str(path), "--no-browser"])
+    assert response.exit_code == 6, response.output
+    assert "API key" in json.loads(response.stdout)["error"]["message"]
+    assert "Server diagnostic" in response.stderr
+
+
 class TestCredits:
     def test_credits_returns_url_without_browser(self):
         result = CliRunner().invoke(cli_module.app, ["credits", "--no-browser"])
@@ -3374,20 +3407,9 @@ class TestJobsCli:
 
         assert result.exit_code == 0, result.output
         out = json.loads(result.output)
-        assert out["data"]["commands"] == [
-            "build",
-            "edit",
-            "set-treatment-assignment",
-            "list",
-            "status",
-            "wait",
-            "results",
-            "errors",
-            "manifest",
-            "page",
-            "cancel",
-            "cost",
-        ]
+        commands = out["data"]["commands"]
+        assert commands == sorted(cli_module.jobs.commands)
+        assert {"build", "status", "variants", "compare-assignments"}.issubset(commands)
 
     def test_jobs_set_treatment_assignment_and_clear(self, tmp_path):
         from edsl import Agent, Jobs, Model, QuestionFreeText, Scenario, ScenarioList, Survey
@@ -4007,6 +4029,7 @@ class TestHumanizeCli:
             "deliveries",
             "callbacks",
             "agent-list",
+            "persona-list",
             "agent-access",
             "schema",
             "css",
@@ -7474,6 +7497,56 @@ class TestHumanizeCli:
             result = CliRunner().invoke(cli_module.app, command)
             assert result.exit_code == 0, result.output
 
+    @pytest.mark.parametrize(
+        "type_args,callback_type",
+        [
+            ([], "human_survey.answer_matched"),
+            (["--type", "human_survey.response_submitted"], "human_survey.response_submitted"),
+        ],
+    )
+    def test_humanize_answer_callback(self, type_args, callback_type, monkeypatch):
+        from edsl.coop import Coop
+
+        requests = []
+        def send(self, *, uri, method, payload):
+            requests.append(payload)
+            return MockResponse()
+
+        class MockResponse:
+            def json(self):
+                return {"callback_uuid": "callback-id"}
+
+        monkeypatch.setattr(Coop, "_send_server_request", send)
+        monkeypatch.setattr(Coop, "_resolve_server_response", lambda *args: None)
+        args = ["humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+                "--question", "priority", "--equals", "urgent", *type_args]
+        result = CliRunner().invoke(cli_module.app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["data"]["callback_uuid"] == "callback-id"
+        assert requests[0]["callback_type"] == callback_type
+        assert requests[0]["answer_condition"] == {
+            "question_name": "priority", "operator": "equals", "value": "urgent",
+        }
+        assert requests[0]["routes"][0]["subtype"] == "owner"
+        webhook = {"channel": "webhook", "subtype": "endpoint", "url": "https://alerts.example.org/triage"}
+        result = CliRunner().invoke(cli_module.app, args + ["--callback-url", webhook["url"]])
+        assert result.exit_code == 0, result.output
+        assert requests[-1]["routes"] == [webhook]
+        result = CliRunner().invoke(cli_module.app, args + [
+            "--callback-url", webhook["url"], "--owner-email-template", "owner_answer_matched",
+        ])
+        assert result.exit_code == 0, result.output
+        assert [route["channel"] for route in requests[-1]["routes"]] == ["email", "webhook"]
+        invalid = CliRunner().invoke(cli_module.app, args + ["--contains", "urgent"])
+        assert invalid.exit_code == 2
+        wrong_type = CliRunner().invoke(cli_module.app, [
+            "humanize", "callbacks", "create", "survey-id", "--name", "Urgent",
+            "--type", "human_survey_respondent.completed",
+            "--question", "priority", "--equals", "urgent",
+        ])
+        assert wrong_type.exit_code == 2
+        assert len(requests) == 3
+
     def test_humanize_callback_commands(self, tmp_path, monkeypatch):
         import edsl.coop
 
@@ -10325,3 +10398,24 @@ class TestPull:
         out = json.loads(result.output)
         assert out["status"] == "error"
         assert out["error"]["code"] == "NO_REMOTE"
+
+
+@pytest.mark.parametrize("interactive,use_context", [(False, False), (True, True), (False, True)])
+def test_coop_login_respects_instance_and_context_settings(monkeypatch, interactive, use_context):
+    from contextlib import nullcontext
+    from requests import Response
+    from edsl.coop.coop import Coop, noninteractive_requests
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    def unexpected_login(*args, **kwargs):
+        pytest.fail("Noninteractive request attempted browser login")
+
+    monkeypatch.setattr(Coop, "_display_login_url", unexpected_login)
+    monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_login)
+    response = Response()
+    response.status_code = 401
+    response._content = b'{"detail":"The API key you provided is invalid"}'
+    client = Coop(interactive=interactive)
+    with noninteractive_requests() if use_context else nullcontext():
+        with pytest.raises(CoopServerResponseError, match="API key"):
+            client._resolve_server_response(response)

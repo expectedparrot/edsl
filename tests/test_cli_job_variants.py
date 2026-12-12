@@ -271,3 +271,38 @@ def test_audit_blinded_crossover_from_realized_assignments(tmp_path):
     assert result.exit_code == 0, result.output
     flags = shlex.split(json.loads(result.output)["data"]["commands"]["export_schedule_csv"])
     assert {"iteration", "treatment.condition"} <= set(flags)
+
+
+def test_report_unused_source_rows_and_export_named_fields(tmp_path):
+    import csv
+
+    survey = Survey([QuestionFreeText(question_name="review", question_text="Review {{ ticket }}.")])
+    job = (survey.by(Agent(name="Alex", traits={"desk": "A"}), Agent(name="Alex", traits={"desk": "B"}))
+           .by(Scenario(ticket="007"), Scenario(ticket="07"))
+           .by(Model("test", temperature=0.2), Model("test", temperature=0.8)))
+    job.assign([(0, 0, 0), (0, 0, 0)])
+    source, dest = tmp_path / "job.ep", tmp_path / "report.csv"
+    job.git.save(source, sync_coop=False)
+    opts = ("--unassigned", "agent.name", "--unassigned", "agent.desk",
+            "--unassigned", "scenario", "--unassigned", "model.temperature")
+    args = ("variants", source, *opts, "--csv", dest, "--field", "scenario.ticket", "ticket",
+            "--field", "agent.name", "reviewer")
+    data = invoke(*args)
+    assert data["unassigned"] == {
+        "agent": [{"index": 1, "agent.name": "Alex", "agent.desk": "B"}],
+        "scenario": [{"index": 1}],
+        "model": [{"index": 1, "model.temperature": 0.8}],
+    }
+    with dest.open(newline="") as stream:
+        assert list(csv.reader(stream)) == [["ticket", "reviewer"], ["007", "Alex"], ["007", "Alex"]]
+    assert data["saved"]["headings"] == ["ticket", "reviewer"]
+    before = dest.read_bytes()
+    invoke(*args, "--field", "model.model", "ticket", code=2)
+    invoke(*args, "--unassigned", "scenario.missing", code=5)
+    assert dest.read_bytes() == before
+
+    job.assign([])
+    job.git.save(source, sync_coop=False)
+    empty = invoke("variants", source, "--unassigned", "agent.name")
+    assert empty["planned_interviews"] == 0
+    assert empty["unassigned"]["agent"] == [{"index": n, "agent.name": "Alex"} for n in range(2)]

@@ -7,6 +7,7 @@ from pathlib import Path
 import click
 
 from edsl.cli_shared import (
+    cli_object_type,
     EXIT_ERROR,
     EXIT_REMOTE,
     EXIT_USAGE,
@@ -44,7 +45,7 @@ def register(collections_group: click.Group) -> None:
     @click.option("--purpose", default="", help="What this collection is for.")
     @click.option("--tag", "tags", multiple=True, help="Collection tag. Repeat for multiple tags.")
     @click.option("--query", "query", default=None, help="Search Coop descriptions.")
-    @click.option("--type", "object_type", default=None, help="Filter by Coop object type.")
+    @click.option("--type", "object_type", type=cli_object_type, metavar="TEXT", default=None, help="Filter by Coop object type.")
     @click.option("--visibility", default=None, help="Filter by visibility: public, private, or unlisted.")
     @click.option("--community", is_flag=True, help="Search public community objects.")
     @click.option("--page", default=1, type=click.IntRange(min=1), show_default=True)
@@ -123,7 +124,7 @@ def register(collections_group: click.Group) -> None:
     @collections_group.command("add")
     @click.argument("collection_path", type=click.Path(exists=True))
     @click.argument("object_uuid")
-    @click.option("--type", "object_type", required=True, help="Coop object type, such as prompt or survey.")
+    @click.option("--type", "object_type", type=cli_object_type, metavar="TEXT", required=True, help="Coop object type, such as prompt or survey.")
     def add_item(collection_path: str, object_uuid: str, object_type: str) -> None:
         """Add a typed Coop UUID reference to a local Collection."""
         try:
@@ -139,7 +140,7 @@ def register(collections_group: click.Group) -> None:
     @collections_group.command("remove")
     @click.argument("collection_path", type=click.Path(exists=True))
     @click.argument("object_uuid")
-    @click.option("--type", "object_type", default=None, help="Required when the UUID appears under multiple types.")
+    @click.option("--type", "object_type", type=cli_object_type, metavar="TEXT", default=None, help="Required when the UUID appears under multiple types.")
     def remove_item(collection_path: str, object_uuid: str, object_type: str | None) -> None:
         """Remove a UUID reference from a local Collection."""
         try:

@@ -13,7 +13,6 @@ import time
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 import random
-import secrets
 import threading
 from contextlib import nullcontext
 
@@ -54,8 +53,17 @@ from .models import (
 from ..language_models import LanguageModel
 from ..surveys import Survey
 from ..surveys.dag.execution import execution_dependencies
+from ..surveys.option_draw import (
+    draw_deferred_options,
+    draw_option_permutations,
+    draw_row_seeds,
+    draw_scale_directions,
+    present_scale,
+    replay_option_draw,
+    replay_row_draw,
+)
 from ..surveys.ordered_route import OrderedRoute
-from ..surveys.question_plan import draw_order, draw_sample
+from ..surveys.question_plan import draw_question_plan
 from ..results import Result, Results
 from ..agents import Agent
 from ..scenarios import Scenario
@@ -645,6 +653,18 @@ class JobService:
         # Extract components from the EDSL Job
         t0 = time.time()
         survey = job.survey if hasattr(job, "survey") else job._survey
+        option_sample_sizes = {
+            q.question_name: q.option_sample_size
+            for q in survey.questions
+            if getattr(q, "option_sample_size", None) is not None
+        }
+        for name in option_sample_sizes:
+            if survey.options_to_pin.get(name):
+                from ..surveys.exceptions import SurveyError
+
+                raise SurveyError(
+                    f"{name!r}: option sampling cannot be combined with pinned choices."
+                )
         if survey.question_sampling is not None:
             survey._validate_question_sampling(survey.question_sampling)
         if survey.question_order["blocks"]:
@@ -775,6 +795,7 @@ class JobService:
 
         # Get questions to randomize (if any)
         questions_to_randomize = getattr(survey, "questions_to_randomize", []) or []
+        full_shuffles = [name for name in questions_to_randomize if name not in option_sample_sizes]
         scale_policy = getattr(survey, "scale_direction_randomization", None)
         scale_question_names = (scale_policy or {}).get("questions", [])
         scale_assignments = {}
@@ -787,9 +808,9 @@ class JobService:
         all_task_definitions = []  # Collect for job_data cache
         all_direct_task_info = []  # Collect all direct-answer task info
         total_tasks_created = 0
-        question_sampling_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ] = {}
+        # One question plan per respondent/scenario/iteration, shared by every
+        # model: draw_question_plan, the same function Humanize draws with.
+        plans_by_unit: dict[tuple[int, int, int], dict] = {}
         order_plan = survey.question_order
         members_of = {
             block["name"]: block["questions"] for block in order_plan["blocks"]
@@ -803,7 +824,6 @@ class JobService:
             }
             for policy in order_plan.get("block_order", [])
         }
-        order_seeds_by_unit: dict[tuple[int, int, int], int] = {}
 
         for agent_index, scenario_index, model_index in assignment_plan.iter_indices():
             scenario_id = scenario_ids[scenario_index]
@@ -824,14 +844,13 @@ class JobService:
                 interview_id = generate_id()
                 interview_ids.append(interview_id)
 
-                sampled_questions, unselected_questions, question_sampling_seed = (
-                    self._realize_question_sample(
-                        survey,
-                        questions,
-                        question_sampling_by_unit,
-                        (agent_index, scenario_index, iteration),
-                    )
-                )
+                unit = (agent_index, scenario_index, iteration)
+                if unit not in plans_by_unit:
+                    plans_by_unit[unit] = draw_question_plan(survey)
+                question_plan = plans_by_unit[unit]
+                sampled_questions = list(question_plan["sampled"])
+                unselected_questions = list(question_plan["unselected"])
+                question_sampling_seed = question_plan["sampling_seed"]
                 unselected_set = set(unselected_questions)
                 interview_questions = [
                     question
@@ -840,24 +859,26 @@ class JobService:
                 ]
 
                 # Generate randomized question options for this interview
-                question_option_permutations = self._generate_question_permutations(
+                option_permutation_draws = draw_option_permutations(
                     interview_questions,
-                    questions_to_randomize,
+                    full_shuffles,
                     getattr(survey, "options_to_pin", None),
                 )
+                question_option_permutations = {
+                    name: order for name, (_, order) in option_permutation_draws.items()
+                }
+                question_option_permutation_seeds = {
+                    name: seed for name, (seed, _) in option_permutation_draws.items()
+                }
                 scale_directions = {}
                 scale_direction_seeds = {}
                 assignment_key = (agent_index, scenario_index, iteration)
                 if scale_question_names:
                     if assignment_key not in scale_assignments:
                         scale_assignment_ids[assignment_key] = generate_id()
-                        scale_assignments[assignment_key] = {
-                            name: (
-                                seed := random.getrandbits(64),
-                                random.Random(seed).choice(("forward", "reverse")),
-                            )
-                            for name in scale_question_names
-                        }
+                        scale_assignments[assignment_key] = draw_scale_directions(
+                            scale_question_names
+                        )
                     questions_by_name = {
                         self._get_question_name(question): question
                         for question in questions
@@ -865,41 +886,29 @@ class JobService:
                     for name, (seed, direction) in scale_assignments[
                         assignment_key
                     ].items():
-                        options = list(questions_by_name[name].question_options)
                         scale_directions[name] = direction
                         scale_direction_seeds[name] = seed
-                        question_option_permutations[name] = (
-                            options
-                            if direction == "forward"
-                            else list(reversed(options))
+                        question_option_permutations[name] = present_scale(
+                            questions_by_name[name].question_options, direction
                         )
-                question_item_randomization_seeds = {
-                    self._get_question_name(question): random.getrandbits(64)
-                    for question in interview_questions
-                    if self._to_dict(question).get("randomize_items")
-                }
+                question_item_randomization_seeds = draw_row_seeds(interview_questions)
                 # Whole-list templates cannot be permuted until their inputs exist.
                 # Persist the draw now so rendering/retries/validation use one order.
-                question_option_randomizations = {
-                    q_name: {
-                        "seed": random.getrandbits(64),
-                        "pin_options": list(survey.options_to_pin.get(q_name, [])),
-                    }
-                    for question in interview_questions
-                    if (
-                        q_name := self._get_question_name(question)
-                    ) in questions_to_randomize
-                    and isinstance(
-                        self._to_dict(question).get("question_options"), (str, dict)
-                    )
-                }
-
-                question_order, question_order_seeds = self._realize_question_order(
-                    survey,
+                question_option_randomizations = draw_deferred_options(
                     interview_questions,
-                    order_seeds_by_unit,
-                    (agent_index, scenario_index, iteration),
+                    full_shuffles,
+                    option_sample_sizes,
+                    survey.options_to_pin,
                 )
+
+                # A survey that orders nothing keeps its written order, recorded as
+                # no planned order.
+                if survey.question_order["blocks"]:
+                    question_order = list(question_plan["order"])
+                else:
+                    question_order = []
+                question_order_seeds = dict(question_plan["question_order_seeds"])
+                question_order_root_seed = question_plan["question_order_root_seed"]
                 interview_dag = {name: set(parents) for name, parents in dag.items()}
                 if question_order:
                     for before, after in zip(question_order, question_order[1:]):
@@ -957,6 +966,7 @@ class JobService:
                     task_ids=task_ids,
                     iteration=iteration,
                     question_option_permutations=question_option_permutations,
+                    question_option_permutation_seeds=question_option_permutation_seeds,
                     question_item_randomization_seeds=question_item_randomization_seeds,
                     treatment_assignment=(
                         treatment_realization.to_dict()
@@ -985,6 +995,7 @@ class JobService:
                     },
                     question_order=question_order,
                     question_order_seeds=question_order_seeds,
+                    question_order_root_seed=question_order_root_seed,
                     question_order_blocks={block["name"]: list(block["questions"]) for block in survey.question_order["blocks"]},
                     randomization_assignment_id=(
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
@@ -3167,6 +3178,7 @@ class JobService:
         # Build the answer dict (matches EDSL's answer_dict structure)
         # Include None for failed/skipped questions so all questions appear in results
         _t_dicts = _time.time()
+        answer_by_name = {a.question_name: a for a in answers}
         answer_dict = {a.question_name: a.answer for a in answers}
         for qname in question_names:
             if qname not in answer_dict:
@@ -3376,9 +3388,15 @@ class JobService:
                 q_data = questions_data.get(q_id)
                 if q_data:
                     q_name = q_data.get("question_name", q_id)
-                    q_options = self._resolve_interview_options(
-                        q_data, interview_def, answer_dict, scenario, strict=False
-                    )
+                    # A skipped question has no displayed sample to reconstruct.
+                    q_options = None
+                    if (
+                        option_randomizations.get(q_name, {}).get("sample_size") is None
+                        or q_name in answer_by_name
+                    ):
+                        q_options = self._resolve_interview_options(
+                            q_data, interview_def, answer_dict, scenario, strict=False
+                        )
                     question_to_attributes[q_name] = {
                         "question_text": q_data.get("question_text", ""),
                         "question_type": q_data.get("question_type", ""),
@@ -3439,7 +3457,6 @@ class JobService:
             for name in item_randomization_seeds
             if question_to_attributes.get(name, {}).get("question_items") is not None
         }
-        answer_by_name = {a.question_name: a for a in answers}
         completion_order = sorted(answers, key=lambda a: a.created_at)
         scale_randomized_questions = set(scale_directions)
         ordinary_option_randomized_questions = (
@@ -3483,7 +3500,11 @@ class JobService:
                 "agent_scenario_iteration" if scale_directions else None
             ),
             "option_seeds": {
-                name: draw["seed"] for name, draw in option_randomizations.items()
+                **(
+                    getattr(interview_def, "question_option_permutation_seeds", {})
+                    or {}
+                ),
+                **{name: draw["seed"] for name, draw in option_randomizations.items()},
             },
             "matrix_row_seeds": dict(item_randomization_seeds),
             "planned_question_order": list(
@@ -3491,6 +3512,9 @@ class JobService:
             ),
             "question_order_seeds": dict(
                 getattr(interview_def, "question_order_seeds", {}) or {}
+            ),
+            "question_order_root_seed": getattr(
+                interview_def, "question_order_root_seed", None
             ),
             "question_order_blocks": dict(
                 getattr(interview_def, "question_order_blocks", {}) or {}
@@ -3507,6 +3531,10 @@ class JobService:
                         (
                             name in scale_randomized_questions,
                             "randomized_scale_direction",
+                        ),
+                        (
+                            option_randomizations.get(name, {}).get("sample_size") is not None,
+                            "sampled_options",
                         ),
                         (name in matrix_row_orders, "randomized_matrix_row_order"),
                     )
@@ -3984,45 +4012,6 @@ class JobService:
     # Helper Methods
     # =========================================================================
 
-    def _realize_question_sample(
-        self,
-        survey: Any,
-        questions: list,
-        samples_by_unit: dict[
-            tuple[int, int, int], tuple[int, list[str], list[str]]
-        ],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], list[str], int | None]:
-        """Draw an exact-size sample once per respondent/scenario/iteration unit."""
-        policy = getattr(survey, "question_sampling", None)
-        if policy is None:
-            return [], [], None
-        if assignment_unit not in samples_by_unit:
-            seed = random.getrandbits(64)
-            sampled, unselected = draw_sample(policy, seed)
-            samples_by_unit[assignment_unit] = (seed, sampled, unselected)
-
-        seed, sampled, unselected = samples_by_unit[assignment_unit]
-        return list(sampled), list(unselected), seed
-    def _realize_question_order(
-        self, survey: Any, questions: list,
-        seeds_by_unit: dict[tuple[int, int, int], int],
-        assignment_unit: tuple[int, int, int],
-    ) -> tuple[list[str], dict[str, int]]:
-        """Use a shared assignment seed and independent draws for the two levels."""
-        plan = survey.question_order
-        if not plan["blocks"]:
-            return [], {}
-        orders = plan.get("block_order", [])
-        if assignment_unit not in seeds_by_unit:
-            # Survey.draw() can reseed the global RNG to the survey hash. Whole
-            # blocks need fresh assignments even in separately submitted jobs.
-            seeds_by_unit[assignment_unit] = secrets.randbits(64) if orders else random.getrandbits(64)
-        seed = seeds_by_unit[assignment_unit]
-        names = [self._get_question_name(q) for q in questions]
-        order, block_seeds, _ = draw_order(plan, names, seed)
-        return order, block_seeds
-
     def _extract_questions(self, survey: Any) -> list:
         """Extract questions from an EDSL Survey."""
         if hasattr(survey, "questions"):
@@ -4055,7 +4044,7 @@ class JobService:
 
     @staticmethod
     def _resolve_question_options(
-        options: Any, answer_dict: dict, scenario: Any
+        options: Any, answer_dict: dict, scenario: Any, *, require_base: bool = False
     ) -> Any:
         """Resolve template variables in question_options.
 
@@ -4079,7 +4068,9 @@ class JobService:
                     if option not in resolved:
                         resolved.append(option)
                 return resolved
-            # Couldn't resolve the "from" template
+            # A sample requires the full population, including its dynamic part.
+            if require_base:
+                return base
             return additional if additional else options
 
         # String template: "{{ q1.answer }}"
@@ -4161,54 +4152,6 @@ class JobService:
         # Fallback: store the repr
         return {"_repr": repr(obj), "_type": type(obj).__name__}
 
-    def _generate_question_permutations(
-        self,
-        questions: list,
-        questions_to_randomize: list[str],
-        options_to_pin: dict[str, list] | None = None,
-    ) -> dict[str, list]:
-        """
-        Generate randomized question option permutations.
-
-        For each question in questions_to_randomize that has question_options,
-        generates a random permutation of those options.
-
-        Args:
-            questions: List of question objects from the survey
-            questions_to_randomize: List of question names that should have
-                                    their options randomized
-            options_to_pin: Option values to retain at their original positions,
-                            keyed by question name.
-
-        Returns:
-            Dict mapping question_name -> permuted options list
-        """
-        import random
-
-        if not questions_to_randomize:
-            return {}
-
-        permutations = {}
-        for question in questions:
-            q_name = self._get_question_name(question)
-            if q_name not in questions_to_randomize:
-                continue
-
-            # Get question options
-            options = None
-            if hasattr(question, "question_options"):
-                options = question.question_options
-            elif isinstance(question, dict) and "question_options" in question:
-                options = question["question_options"]
-
-            if options and isinstance(options, list) and len(options) > 1:
-                # Generate a random permutation
-                permutations[q_name] = self._shuffle_pinned(
-                    options, (options_to_pin or {}).get(q_name, []), random
-                )
-
-        return permutations
-
     @staticmethod
     def _resolve_interview_options(
         question_data: dict,
@@ -4227,28 +4170,20 @@ class JobService:
         permutations = (
             interview_def.question_option_permutations if interview_def else {}
         )
-        options = JobService._resolve_question_options(
-            permutations.get(name, question_data.get("question_options")),
-            answer_dict,
-            scenario,
-        )
         draw = (
             interview_def.question_option_randomizations.get(name)
             if interview_def
             else None
         )
+        options = JobService._resolve_question_options(
+            permutations.get(name, question_data.get("question_options")),
+            answer_dict,
+            scenario,
+            require_base=draw is not None and draw.get("sample_size") is not None,
+        )
         if draw is None:
             return options
-        if not isinstance(options, list):
-            if strict:
-                raise ValueError(
-                    f"Randomized options for question {name!r} must resolve to a list; "
-                    f"got {type(options).__name__}."
-                )
-            return options
-        return JobService._shuffle_pinned(
-            options, draw["pin_options"], random.Random(draw["seed"])
-        )
+        return replay_option_draw(name, options, draw, strict=strict)
 
     @staticmethod
     def _resolve_question_items(
@@ -4265,24 +4200,9 @@ class JobService:
             return items
         if not question_data.get("randomize_items") or randomization_seed is None:
             return items
-        return JobService._shuffle_pinned(
-            items,
-            question_data.get("items_to_pin") or [],
-            random.Random(randomization_seed),
+        return replay_row_draw(
+            items, question_data.get("items_to_pin") or [], randomization_seed
         )
-
-    @staticmethod
-    def _shuffle_pinned(items: list, pinned_values: list, rng) -> list:
-        pinned = {i: value for i, value in enumerate(items) if value in pinned_values}
-        movable = rng.sample(
-            [value for value in items if value not in pinned_values],
-            len(items) - len(pinned),
-        )
-        result = [None] * len(items)
-        for index, value in pinned.items():
-            result[index] = value
-        movable_iter = iter(movable)
-        return [next(movable_iter) if value is None else value for value in result]
 
     # =========================================================================
     # FileStore Blob Handling

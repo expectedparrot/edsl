@@ -15,7 +15,7 @@ class CheckTemplateSyntax:
         self.survey = survey
 
     def check(self) -> None:
-        """Check if templates use correct syntax ({{scenario.field}}, {{agent.field}}, or {{question_name.field}}).
+        """Check dotted template references to context fields and survey questions.
 
         Raises:
             JobsCompatibilityError: If incorrect template syntax is found
@@ -34,9 +34,8 @@ class CheckTemplateSyntax:
             matches = pattern.findall(text_to_check)
 
             for var_name, field_name in matches:
-                # Check if the variable name is not 'scenario', 'agent', and not a question name
                 if (
-                    var_name not in {"scenario", "agent", "run", "shared_state"}
+                    var_name not in {"scenario", "agent", "persona", "run", "shared_state"}
                     and var_name not in question_names
                 ):
                     # Try to find a similar question name (likely misspelled)
@@ -59,7 +58,7 @@ class CheckTemplateSyntax:
                             f"If you're trying to reference a scenario field:\n"
                             f"  Use: '{{{{scenario.{field_name}}}}}'\n\n"
                             f"If you're trying to reference an agent field:\n"
-                            f"  Use: '{{{{agent.{field_name}}}}}'\n\n"
+                            f"  Use: '{{{{agent.{field_name}}}}}' or '{{{{persona.{field_name}}}}}'\n\n"
                             f"If you're trying to reference a question answer:\n"
                             f"  Make sure the question name is spelled correctly and exists in the survey.\n"
                             f"  Available questions: {sorted(question_names)}"

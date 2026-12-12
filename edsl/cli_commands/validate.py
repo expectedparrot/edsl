@@ -13,6 +13,7 @@ import click
 from .matrix_rows import matrix_row_warnings
 
 from edsl.cli_shared import (
+    cli_object_type,
     EXIT_NOT_FOUND,
     EXIT_ERROR,
     EXIT_USAGE,
@@ -65,7 +66,7 @@ def register(app: click.Group) -> None:
     @app.command()
     @click.option("--file", "file_path", default=None, help="Local .ep package, JSON file, or EDSL programming .docx to validate. Checks tracked archive contents against the saved revision.")
     @click.option("--json", "--json_data", "json_data", default=None, help="Inline JSON string.")
-    @click.option("--type", "force_type", default=None, help="Force validation as type.")
+    @click.option("--type", "force_type", type=cli_object_type, metavar="TEXT", default=None, help="Force validation as type, e.g. persona_list.")
     @click.option("--warnings-csv", type=click.Path(dir_okay=False, path_type=Path), help="Save one CSV row per warning, including a header when there are none.")
     @click.option("--warning-column", multiple=True, help="Write only these warning fields to --warnings-csv. Repeat in desired order.")
     @click.option("--warning-code", multiple=True, help="Limit the exported CSV to these structured warning codes. Repeat to include more than one.")
@@ -155,8 +156,10 @@ def register(app: click.Group) -> None:
             serialized_types = {
                 "Survey": "survey",
                 "Evaluation": "evaluation",
+                "ResearchAgentSession": "research_agent_session",
                 "FileTree": "file_tree",
                 "Jobs": "job",
+                "Agent": "agent",
                 "AgentList": "agent_list",
                 "ScenarioList": "scenario_list",
             }
@@ -177,7 +180,11 @@ def register(app: click.Group) -> None:
             error("USAGE_ERROR", "--allow-scenario-field applies to an Evaluation.",
                   suggestion="Validate a saved Evaluation with --type evaluation.", exit_code=EXIT_USAGE)
         try:
-            if obj_type == "file_tree":
+            if obj_type == "research_agent_session":
+                from edsl import ResearchAgentSession
+                session = loaded if loaded_type == "ResearchAgentSession" else ResearchAgentSession.from_dict(raw)
+                report({"valid": True, "object_type": obj_type, "message_count": len(session.messages), "file_count": len(session.files)})
+            elif obj_type == "file_tree":
                 from edsl.file_trees import FileTree
 
                 if raw.get("edsl_class_name", "FileTree") != "FileTree":
@@ -231,6 +238,12 @@ def register(app: click.Group) -> None:
                 option_scope, option_findings = review_option_order(survey)
                 warnings_list.extend(option_findings)
                 report({"valid": True, "object_type": "survey", "routing_label_check": scope, "option_order_check": option_scope, "normalized": raw})
+            elif obj_type == "agent":
+                from edsl.agents import Agent
+                if raw.get("edsl_class_name", "Agent") != "Agent" or not isinstance(raw.get("traits"), dict):
+                    raise ValueError("Expected a serialized Agent with a traits dictionary.")
+                Agent.from_dict(raw)
+                report({"valid": True, "object_type": "agent", "normalized": raw})
             elif obj_type == "agent_list":
                 from edsl.agents import AgentList
                 AgentList.from_dict(raw)
@@ -243,7 +256,7 @@ def register(app: click.Group) -> None:
                 report(_validate_prompt(raw, warnings_list))
             else:
                 error("VALIDATION_ERROR", "Could not determine object type from input.",
-                       suggestion="Use --type to specify: question, survey, job, evaluation, file_tree, agent_list, scenario_list, prompt.",
+                       suggestion="Use --type to specify: question, survey, job, evaluation, file_tree, agent (persona), agent_list (persona_list), scenario_list, prompt.",
                        exit_code=EXIT_VALIDATION)
         except SystemExit:
             raise

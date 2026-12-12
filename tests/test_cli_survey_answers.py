@@ -193,3 +193,56 @@ def test_checkbox_checks_explain_advisory_counts(tmp_path):
         assert "permissive is true" in checks[index]["reason"]
     assert "reason" not in checks[1]
     assert "permissive is true" not in checks[3]["reason"]
+
+
+def test_runtime_menus_bind_schemas_and_checks_without_editing_the_survey(tmp_path):
+    from edsl import QuestionMultipleChoice, QuestionCheckBox
+
+    survey = Survey([
+        QuestionMultipleChoice(question_name="service", question_text="Which service?",
+                               question_options="{{ scenario.services }}"),
+        QuestionCheckBox(question_name="faults", question_text="Which faults?",
+                         question_options=["{{ left }}", "{{ right }}"], use_code=True),
+        QuestionMultipleChoice(question_name="fixed", question_text="Visit type?",
+                               question_options=["Booked", "Walk-in"]),
+    ])
+    source, menus, contracts = [tmp_path / name for name in ("survey.ep", "menu.json", "contracts.json")]
+    survey.git.save(source, sync_coop=False)
+    before = source.read_bytes()
+    for command in ("questions", "show"):
+        detail = CliRunner().invoke(app, ["surveys", command, str(source)])
+        assert detail.exit_code == 0, detail.output
+        hint = json.loads(detail.output)["data"]["raw_reply_schemas"]
+        assert hint["questions_requiring_displayed_options"] == ["service", "faults"]
+        assert "--displayed-options" in hint["command_template"]
+    menus.write_text(json.dumps({"service": ["07", "007", "Lift"], "faults": ["Hinge", "Bell"]}))
+    contracts.write_text("previous export")
+    runner = CliRunner()
+    schema = ["surveys", "response-schema", str(source)]
+    check = ["surveys", "check-answers", str(source), "--case",
+             '{"question":"faults","answer":[2],"expected":"reject"}']
+    for args in ([*schema, "service", "-o", str(contracts)], check):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 5, result.output
+        failure = json.loads(result.output)["error"]
+        assert failure["code"] == "DISPLAYED_OPTIONS_REQUIRED"
+        assert "--displayed-options" in failure["suggestion"]
+    assert contracts.read_text() == "previous export"
+    fixed = runner.invoke(app, [*schema, "fixed"])
+    assert fixed.exit_code == 0, fixed.output
+    flags = ["--displayed-options", str(menus)]
+    result = runner.invoke(app, [*schema, *flags, "-o", str(contracts)])
+    assert result.exit_code == 0, result.output
+    data = json.loads(contracts.read_text())
+    assert data["service"]["properties"]["answer"]["enum"] == ["07", "007", "Lift"]
+    assert data["faults"]["properties"]["answer"]["items"]["enum"] == [0, 1]
+    result = runner.invoke(app, [*check, *flags])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["checks"][0]["observed"] == "reject"
+    original_menu = menus.read_bytes()
+    assert runner.invoke(app, [*schema, *flags, "-o", str(menus)]).exit_code == 2
+    assert menus.read_bytes() == original_menu
+    menus.write_text('{"fixed":["Walk-in","Invented"]}')
+    result = runner.invoke(app, [*schema, "fixed", *flags])
+    assert result.exit_code == 5 and "outside its saved options" in result.output
+    assert source.read_bytes() == before

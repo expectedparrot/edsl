@@ -41,6 +41,7 @@ class TestBaseModels:
             "Notebook",
             "ModelList",
             "FileTree",
+            "ResearchAgentSession",
             "FileStore",
             "HTMLFileStore",
             "CSVFileStore",

@@ -1393,11 +1393,14 @@ class Survey(Base):
             return []
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
-        """Show the flow of the survey.
+        """Show authored routing, groups, randomization policies, and state steps.
+
+        This is a design diagram, not a sampled interview or live state snapshot.
+        Rendering does not draw assignments or read/write a state backend.
 
         Args:
-            filename: Optional path to save the output.
-            renderer: "mermaid" or "pydot" (default: auto-detect).
+            filename: Optional path to save the output without opening a window.
+            renderer: "mermaid" (default, text) or "pydot" (PNG, requires Graphviz).
         """
         from edsl.surveys.extras.survey_flow_visualization import (
             SurveyFlowVisualization,
@@ -1790,386 +1793,30 @@ class Survey(Base):
 
         return survey
 
-    # @classmethod
-    # def from_qsf(
-    #     cls, qsf_path: Union[str, "Path"], encoding: str = "utf-8"
-    # ) -> "Survey":
-    #     """Create a Survey from a Qualtrics QSF file or URL.
+    @classmethod
+    def from_qsf(
+        cls,
+        source,
+        encoding: str = "utf-8",
+        *,
+        strict: bool = False,
+        allocation_scope: Optional[str] = None,
+    ) -> Survey:
+        """Import a Qualtrics instrument in survey-flow order.
 
-    #     This class method converts a Qualtrics Survey Format (QSF) file into an EDSL Survey.
-    #     It handles the parsing of QSF JSON structure and maps Qualtrics question types to
-    #     appropriate EDSL question types.
+        Accepts a path, HTTP(S) URL, FileStore or decoded QSF dictionary.
+        Partial translations emit a QSFImportWarning with source locations.
+        Set strict=True to raise on reported limitations. For the question
+        crosswalk and the complete list of findings use edsl.interop.qsf.import_qsf.
+        Set allocation_scope to opt into shared-state balanced one-of-N blocks.
+        This requires stable agent.respondent_id traits and counts reservations
+        on entry, not completed responses or confirmed browser exposure.
+        """
+        from ..interop.qsf import import_qsf
 
-    #     Args:
-    #         qsf_path: Path to the QSF file, Path object, or URL to download the QSF from
-    #         encoding: File encoding, defaults to "utf-8"
-
-    #     Returns:
-    #         Survey: A new Survey object with questions converted from the QSF file
-
-    #     Examples:
-    #         Load a survey from a local QSF file:
-
-    #         >>> survey = Survey.from_qsf("my_survey.qsf")  # doctest: +SKIP
-    #         >>> print(f"Loaded survey with {len(survey.questions)} questions")  # doctest: +SKIP
-
-    #         Load a survey from a URL:
-
-    #         >>> url = "https://dataverse.harvard.edu/api/access/datafile/:persistentId?persistentId=doi:10.7910/DVN/EOFAKX/T10GWZ"  # doctest: +SKIP
-    #         >>> survey = Survey.from_qsf(url)  # doctest: +SKIP
-
-    #         Run the converted survey with an agent:
-
-    #         >>> from edsl import Agent  # doctest: +SKIP
-    #         >>> results = survey.by(Agent()).run()  # doctest: +SKIP
-
-    #     Note:
-    #         This method requires a valid QSF file with proper Qualtrics format.
-    #         Complex QSF features like advanced branching logic may require manual
-    #         adjustment after conversion.
-    #     """
-    #     from pathlib import Path
-    #     import tempfile
-    #     import urllib.request
-    #     import urllib.parse
-    #     from .qsf_parser import QSFParser
-
-    #     # Check if qsf_path is a URL
-    #     if isinstance(qsf_path, str) and (
-    #         qsf_path.startswith("http://") or qsf_path.startswith("https://")
-    #     ):
-    #         print(f"Downloading QSF from URL: {qsf_path}")
-
-    #         try:
-    #             # Create a temporary file to store the downloaded QSF
-    #             with tempfile.NamedTemporaryFile(
-    #                 mode="w+b", suffix=".qsf", delete=False
-    #             ) as temp_file:
-    #                 # Create request with user agent to avoid 403 errors
-    #                 req = urllib.request.Request(
-    #                     qsf_path,
-    #                     headers={
-    #                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-    #                     },
-    #                 )
-
-    #                 # Download the file
-    #                 with urllib.request.urlopen(req) as response:
-    #                     temp_file.write(response.read())
-    #                 temp_file_path = temp_file.name
-
-    #             print(f"Downloaded to temporary file: {temp_file_path}")
-
-    #             # Parse the downloaded file
-    #             parser = QSFParser.from_file(temp_file_path, encoding)
-    #             qsf_survey = parser.parse()
-
-    #             # Clean up the temporary file
-    #             Path(temp_file_path).unlink()
-    #             print("Temporary file cleaned up")
-
-    #         except Exception as e:
-    #             # Clean up temp file if it was created
-    #             if "temp_file_path" in locals() and Path(temp_file_path).exists():
-    #                 Path(temp_file_path).unlink()
-
-    #             # Try curl as fallback
-    #             print("urllib failed, trying curl as fallback...")
-    #             try:
-    #                 import subprocess
-    #                 import tempfile
-
-    #                 with tempfile.NamedTemporaryFile(
-    #                     mode="w+b", suffix=".qsf", delete=False
-    #                 ) as temp_file:
-    #                     temp_file_path = temp_file.name
-
-    #                 # Use curl to download
-    #                 result = subprocess.run(
-    #                     ["curl", "-L", qsf_path, "-o", temp_file_path],
-    #                     capture_output=True,
-    #                     text=True,
-    #                     timeout=60,
-    #                 )
-
-    #                 if result.returncode == 0:
-    #                     print(f"Downloaded successfully with curl to: {temp_file_path}")
-    #                     # Parse the downloaded file
-    #                     parser = QSFParser.from_file(temp_file_path, encoding)
-    #                     qsf_survey = parser.parse()
-
-    #                     # Clean up the temporary file
-    #                     Path(temp_file_path).unlink()
-    #                     print("Temporary file cleaned up")
-    #                 else:
-    #                     # Clean up temp file on curl failure
-    #                     if Path(temp_file_path).exists():
-    #                         Path(temp_file_path).unlink()
-    #                     raise Exception(f"Curl download failed: {result.stderr}")
-
-    #             except Exception as curl_error:
-    #                 # Clean up temp file
-    #                 if "temp_file_path" in locals() and Path(temp_file_path).exists():
-    #                     Path(temp_file_path).unlink()
-    #                 raise Exception(
-    #                     f"Failed to download QSF from URL. urllib error: {e}, curl error: {curl_error}"
-    #                 )
-
-    #     else:
-    #         # Handle as local file path
-    #         parser = QSFParser.from_file(qsf_path, encoding)
-    #         qsf_survey = parser.parse()
-
-    #     # Convert QSF questions to EDSL questions
-    #     questions = cls._convert_qsf_questions(qsf_survey.questions)
-
-    #     # Extract question groups from QSF blocks
-    #     question_groups = cls._extract_question_groups(qsf_survey.blocks, questions)
-
-    #     # Extract questions to randomize from QSF flow
-    #     questions_to_randomize = cls._extract_randomized_questions(
-    #         qsf_survey.flow, qsf_survey.blocks, questions
-    #     )
-
-    #     # Create the Survey
-    #     survey = cls(
-    #         questions=questions,
-    #         question_groups=question_groups if question_groups else None,
-    #         questions_to_randomize=(
-    #             questions_to_randomize if questions_to_randomize else None
-    #         ),
-    #     )
-
-    #     # Set survey name from QSF
-    #     if hasattr(survey, "_name"):
-    #         survey._name = qsf_survey.name
-
-    #     return survey
-
-    # @classmethod
-    # def _convert_qsf_questions(cls, qsf_questions: List) -> List["QuestionType"]:
-    #     """Convert QSF questions to EDSL questions."""
-    #     from ..questions import (
-    #         QuestionMultipleChoice,
-    #         QuestionCheckBox,
-    #         QuestionFreeText,
-    #         QuestionMatrix,
-    #         QuestionLinearScale,
-    #         QuestionYesNo,
-    #     )
-    #     from ..instructions import Instruction
-
-    #     edsl_questions = []
-    #     used_names = set()  # Track used names to ensure uniqueness
-
-    #     for qsf_q in qsf_questions:
-    #         base_question_name = cls._sanitize_name(qsf_q.export_tag or qsf_q.id)
-    #         question_text = qsf_q.text
-
-    #         # Ensure unique question names
-    #         question_name = base_question_name
-    #         counter = 1
-    #         while question_name in used_names:
-    #             question_name = f"{base_question_name}_{counter}"
-    #             counter += 1
-    #         used_names.add(question_name)
-
-    #         # Ensure question text meets EDSL minimum length requirements
-    #         if not question_text or len(question_text.strip()) < 3:
-    #             question_text = (
-    #                 f"Question {question_name}"
-    #                 if not question_text
-    #                 else f"Question {question_name}: {question_text}"
-    #             )
-
-    #         try:
-    #             if qsf_q.type == "descriptive":
-    #                 # Convert descriptive text to instructions
-    #                 edsl_questions.append(
-    #                     Instruction(name=question_name, text=question_text)
-    #                 )
-
-    #             elif qsf_q.type == "single_choice":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                     ]  # Default options if none found
-
-    #                 if len(options) == 2 and cls._is_yes_no(options):
-    #                     edsl_questions.append(
-    #                         QuestionYesNo(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-    #                 else:
-    #                     edsl_questions.append(
-    #                         QuestionMultipleChoice(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-
-    #             elif qsf_q.type == "multi_choice":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                         "Option 3",
-    #                     ]  # Default options if none found
-
-    #                 edsl_questions.append(
-    #                     QuestionCheckBox(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "text":
-    #                 edsl_questions.append(
-    #                     QuestionFreeText(
-    #                         question_name=question_name, question_text=question_text
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "matrix_single":
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 items = (
-    #                     [
-    #                         scale_item.text
-    #                         for scale_item in qsf_q.scale
-    #                         if scale_item.text and scale_item.text.strip()
-    #                     ]
-    #                     if qsf_q.scale
-    #                     else []
-    #                 )
-
-    #                 if not options:
-    #                     options = ["Poor", "Fair", "Good", "Excellent"]
-    #                 if not items:
-    #                     items = ["Item 1", "Item 2"]
-
-    #                 edsl_questions.append(
-    #                     QuestionMatrix(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                         question_items=items,
-    #                     )
-    #                 )
-
-    #             elif qsf_q.type == "slider":
-    #                 try:
-    #                     if qsf_q.choices:
-    #                         options = []
-    #                         option_labels = {}
-    #                         for choice in qsf_q.choices:
-    #                             try:
-    #                                 num_value = int(choice.text)
-    #                                 options.append(num_value)
-    #                             except ValueError:
-    #                                 options.append(choice.order)
-    #                                 option_labels[choice.order] = choice.text
-
-    #                         edsl_questions.append(
-    #                             QuestionLinearScale(
-    #                                 question_name=question_name,
-    #                                 question_text=question_text,
-    #                                 question_options=sorted(options),
-    #                                 option_labels=(
-    #                                     option_labels if option_labels else {}
-    #                                 ),
-    #                             )
-    #                         )
-    #                     else:
-    #                         edsl_questions.append(
-    #                             QuestionLinearScale(
-    #                                 question_name=question_name,
-    #                                 question_text=question_text,
-    #                                 question_options=list(range(1, 8)),
-    #                             )
-    #                         )
-    #                 except Exception:
-    #                     # Fallback to multiple choice
-    #                     options = [
-    #                         choice.text
-    #                         for choice in qsf_q.choices
-    #                         if choice.text and choice.text.strip()
-    #                     ]
-    #                     if not options:
-    #                         options = [
-    #                             "1",
-    #                             "2",
-    #                             "3",
-    #                             "4",
-    #                             "5",
-    #                         ]  # Default scale if none found
-
-    #                     edsl_questions.append(
-    #                         QuestionMultipleChoice(
-    #                             question_name=question_name,
-    #                             question_text=question_text,
-    #                             question_options=options,
-    #                         )
-    #                     )
-
-    #             elif qsf_q.type in ["dropdown", "choice"]:
-    #                 options = [
-    #                     choice.text
-    #                     for choice in qsf_q.choices
-    #                     if choice.text and choice.text.strip()
-    #                 ]
-    #                 if not options:
-    #                     options = [
-    #                         "Option 1",
-    #                         "Option 2",
-    #                         "Option 3",
-    #                     ]  # Default options if none found
-
-    #                 edsl_questions.append(
-    #                     QuestionMultipleChoice(
-    #                         question_name=question_name,
-    #                         question_text=question_text,
-    #                         question_options=options,
-    #                     )
-    #                 )
-
-    #             else:
-    #                 # Default to free text for unknown types
-    #                 edsl_questions.append(
-    #                     QuestionFreeText(
-    #                         question_name=question_name, question_text=question_text
-    #                     )
-    #                 )
-
-    #         except Exception as e:
-    #             print(f"Warning: Could not convert question '{question_name}': {e}")
-    #             # Fallback to free text
-    #             edsl_questions.append(
-    #                 QuestionFreeText(
-    #                     question_name=question_name, question_text=question_text
-    #                 )
-    #             )
-
-    #     return edsl_questions
+        return import_qsf(
+            source, encoding=encoding, survey_class=cls, allocation_scope=allocation_scope
+        ).as_survey(strict=strict)
 
     @classmethod
     def _extract_question_groups(
@@ -2676,6 +2323,36 @@ class Survey(Base):
                 plan, sequence_names, execution_dependencies(self, written_order=False)
             )
 
+    def add_block_exit_rule(
+        self,
+        block: str,
+        expression: str,
+        next_question: Union["QuestionBase", str, int, EndOfSurveyParent],
+    ) -> Survey:
+        """Branch after every question in a named question-order block has been answered.
+
+        Declare the block with `randomize_question_order` first. Expressions can
+        read any of its named answers, regardless of presentation order. Rules
+        use the same destinations as `add_rule`. A stop rule on a question in the
+        block comes first; among exit rules, the most recently added match wins.
+
+        >>> from edsl import QuestionFreeText
+        >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
+        >>> _ = s.randomize_question_order("first_two", ["q0", "q1"])
+        >>> s.add_block_exit_rule("first_two", "{{ q0.answer }} == 'yes'", EndOfSurvey) is s
+        True
+        """
+
+        for entry in self._question_order["blocks"]:
+            if entry["name"] == block:
+                # The runner evaluates an after-rule on the last declared slot at block exit.
+                return RuleManager(self).add_rule(
+                    entry["questions"][-1], expression, next_question, block_exit=True
+                )
+        raise SurveyError(
+            f"Unknown question-order block {block!r}. Declare it with randomize_question_order first."
+        )
+
     def randomize_question_order(self, block: str, questions: list[str]) -> Survey:
         """Add a named contiguous block whose questions may be permuted per interview."""
         from .exceptions import SurveyError
@@ -2767,31 +2444,42 @@ class Survey(Base):
         self._question_order = candidate
         return self
 
-    def draw_question_plan(self, seed: Optional[int] = None) -> dict:
+    def draw_question_plan(
+        self,
+        sampling_seed: Optional[int] = None,
+        order_seed: Optional[int] = None,
+    ) -> dict:
         """Draw which questions one respondent is asked, and in what order.
 
         Applies question sampling first, then every block order and every
-        shuffle inside a block, the same way model runs do. The same seed
-        always gives the same plan; without one, a fresh seed is drawn and
-        returned in the plan so it can be stored and reproduced.
+        shuffle inside a block. Model runs draw each respondent's plan with
+        this, so a human survey drawing with it matches them.
 
-        Returns a dict with ``seed``, ``order`` (the questions asked, in the
-        order shown), ``sampled``, ``unselected`` and ``block_order`` (each
-        block order's blocks as drawn). Pass ``order`` and ``unselected`` to
+        Two independent seeds: ``sampling_seed`` for the sample, and
+        ``order_seed`` for the order. A seed that isn't given is drawn fresh
+        and returned in the plan, so the same seeds always replay the same
+        plan.
+
+        Returns a dict with ``order`` (the questions asked, in the order
+        shown), ``sampled``, ``unselected``, ``block_order`` (each block
+        order's blocks as drawn), ``sampling_seed``,
+        ``question_order_root_seed`` (the order seed, which replays the whole
+        order) and ``question_order_seeds`` (each shuffled block's seed,
+        derived from it). Pass ``order`` and ``unselected`` to
         ``next_question_with_instructions`` or ``next_group`` to navigate it.
 
         >>> from edsl import QuestionFreeText
         >>> s = Survey([QuestionFreeText(question_name=n, question_text=n) for n in ["q0", "q1", "q2"]])
         >>> _ = s.randomize_question_order("pair", ["q1", "q2"])
-        >>> plan = s.draw_question_plan(seed=7)
+        >>> plan = s.draw_question_plan(order_seed=7)
         >>> plan["order"][0], sorted(plan["order"][1:])
         ('q0', ['q1', 'q2'])
-        >>> s.draw_question_plan(seed=7) == plan
+        >>> s.draw_question_plan(order_seed=7) == plan
         True
         """
         from .question_plan import draw_question_plan
 
-        return draw_question_plan(self, seed)
+        return draw_question_plan(self, sampling_seed, order_seed)
 
     def randomize_block_order(
         self,
@@ -3314,7 +3002,8 @@ class Survey(Base):
         Examples:
             >>> s = Survey.example().set_full_memory_mode()
         """
-        MemoryManagement(self)._set_memory_plan(lambda i: self.question_names[:i])
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[:i])
         return self
 
     def set_lagged_memory(self, lags: int) -> Survey:
@@ -3326,7 +3015,8 @@ class Survey(Base):
 
         Args:
             lags: The number of previous questions to remember. For example, if lags=2,
-                only the two most recent questions and answers will be remembered.
+                the two preceding questions in the saved order are eligible for recall.
+                Zero clears all recall. Setting a window replaces the previous plan.
 
         Returns:
             Survey: The modified survey instance (allows for method chaining).
@@ -3336,9 +3026,13 @@ class Survey(Base):
 
             >>> s = Survey.example().set_lagged_memory(2)
         """
-        MemoryManagement(self)._set_memory_plan(
-            lambda i: self.question_names[max(0, i - lags) : i]
-        )
+        from operator import index
+
+        lags = index(lags)
+        if lags < 0:
+            raise ValueError("lags must be a non-negative integer.")
+        names = self.question_names
+        MemoryManagement(self)._set_memory_plan(lambda i: names[max(0, i - lags) : i])
         return self
 
     def _set_memory_plan(self, prior_questions_func: Callable) -> None:
@@ -4985,7 +4679,9 @@ class Survey(Base):
         """Return a new Survey with the specified questions renamed.
 
         Args:
-            rename_dict: A dictionary mapping old question names to new question names.
+            rename_dict: Original question names mapped to their final names. Swaps
+                and cycles are applied simultaneously. Rule references, piped answers,
+                memory, and randomization settings follow the renamed questions.
 
         Returns:
             A new Survey instance with the renamed questions.
@@ -5008,37 +4704,9 @@ class Survey(Base):
             ...
             ValueError: The following question names in rename_dict do not exist in the survey: {'nonexistent'}
         """
-        # Validate that all keys in rename_dict exist in the survey
-        existing_question_names = set(self.question_names)
-        rename_keys = set(rename_dict.keys())
-        invalid_keys = rename_keys - existing_question_names
+        from .question_renamer import QuestionRenamer
 
-        if invalid_keys:
-            raise ValueError(
-                f"The following question names in rename_dict do not exist in the survey: {invalid_keys}"
-            )
-
-        new_questions = []
-        for question in self.questions:
-            new_question = question.duplicate()
-            if question.question_name in rename_dict:
-                new_question.question_name = rename_dict[question.question_name]
-            new_questions.append(new_question)
-        scale_policy = self.scale_direction_randomization
-        if scale_policy is not None:
-            scale_policy["questions"] = [
-                rename_dict.get(name, name) for name in scale_policy["questions"]
-            ]
-        question_sampling = copy.deepcopy(self._question_sampling)
-        if question_sampling is not None:
-            for key in ("eligible_questions", "required_questions"):
-                question_sampling[key] = [rename_dict.get(name, name) for name in question_sampling[key]]
-        question_order = copy.deepcopy(self._question_order)
-        for block in question_order["blocks"]:
-            block["questions"] = [rename_dict.get(name, name) for name in block["questions"]]
-        return Survey(questions=new_questions, scale_direction_randomization=scale_policy,
-                      question_sampling=question_sampling,
-                      question_order=question_order if question_order["blocks"] else None)
+        return QuestionRenamer.with_renamed_questions(self, rename_dict)
 
     def with_edited_question(
         self,

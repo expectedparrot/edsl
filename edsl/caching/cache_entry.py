@@ -60,7 +60,7 @@ class CacheEntry(RepresentationMixin):
         validated: bool = False,
     ):
         self.model = model
-        self.parameters = parameters
+        self.parameters = self._response_parameters(parameters)
         self.system_prompt = system_prompt
         self.user_prompt = user_prompt
         self.output = output
@@ -102,6 +102,16 @@ class CacheEntry(RepresentationMixin):
             raise CacheError("`service` should be either a string or None")
         if not isinstance(self.validated, bool):
             raise CacheError("`validated` should be a boolean")
+
+    @staticmethod
+    def _response_parameters(parameters):
+        """Exclude execution deadlines from both cache records and their keys."""
+        if isinstance(parameters, dict):
+            return {
+                key: value for key, value in parameters.items() if key != "api_timeout"
+            }
+        # Preserve legacy gen_key inputs and constructor type-validation errors.
+        return parameters
 
     @staticmethod
     def prompt_with_file_hashes(prompt, files):
@@ -149,6 +159,7 @@ class CacheEntry(RepresentationMixin):
             - The hash treats single and double quotes as equivalent
             - Parameters are sorted to ensure consistent hashing regardless of order
         """
+        parameters = cls._response_parameters(parameters)
         long_key = f"{model}{json.dumps(parameters, sort_keys=True)}{system_prompt}{user_prompt}{iteration}"
         return hashlib.md5(long_key.encode()).hexdigest()
 

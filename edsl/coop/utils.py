@@ -9,6 +9,7 @@ from ..results import Results
 from ..scenarios import Scenario, ScenarioList
 from ..collections import Collection
 from ..file_trees import FileTree
+from ..research_agent_sessions import ResearchAgentSession
 from ..surveys import Survey
 from ..macros.macro import Macro
 from ..macros.composite_macro import CompositeMacro
@@ -27,6 +28,7 @@ EDSLObject = Union[
     "ModelList",
     Collection,
     FileTree,
+    ResearchAgentSession,
     Notebook,
     Prompt,
     Type[QuestionBase],
@@ -53,6 +55,7 @@ ObjectType = Literal[
     "survey",
     "collection",
     "file_tree",
+    "research_agent_session",
     "macro",
     "composite_macro",
 ]
@@ -114,6 +117,7 @@ class ObjectRegistry:
             {"object_type": "scenario", "edsl_class": Scenario},
             {"object_type": "scenario_list", "edsl_class": ScenarioList},
             {"object_type": "survey", "edsl_class": Survey},
+            {"object_type": "research_agent_session", "edsl_class": ResearchAgentSession},
             {"object_type": "file_tree", "edsl_class": FileTree},
             {"object_type": "collection", "edsl_class": Collection},
             {"object_type": "macro", "edsl_class": Macro},

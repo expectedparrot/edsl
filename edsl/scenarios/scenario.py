@@ -46,7 +46,7 @@ class Scenario(MarkdownPreviewMixin, Base, UserDict):
     within question templates using Jinja syntax.
 
     Scenarios can be created directly with dictionary data or constructed from various
-    sources using class methods (from_file, from_url, from_pdf, etc.). They support
+    sources using class methods (from_file, from_url, from_docx, etc.). They support
     operations like addition (combining scenarios) and multiplication (creating cross
     products with other scenarios or scenario lists).
 
@@ -1096,40 +1096,6 @@ class Scenario(MarkdownPreviewMixin, Base, UserDict):
         return ScenarioFactory.from_image(image_path, image_name)
 
     @classmethod
-    def from_pdf(cls, pdf_path: str) -> "Scenario":
-        """
-        Creates a Scenario containing text extracted from a PDF file.
-
-        This method extracts text and metadata from a PDF file and creates a Scenario
-        containing this information. It uses the PdfExtractor class which provides
-        access to text content, metadata, and structure from PDF files.
-
-        Args:
-            pdf_path: Path to the PDF file to extract content from.
-
-        Returns:
-            A Scenario containing extracted text and metadata from the PDF.
-
-        Raises:
-            FileNotFoundError: If the specified PDF file does not exist.
-            ImportError: If the required PDF extraction libraries are not installed.
-
-        Examples:
-            >>> import os
-            >>> # Assuming a PDF file exists
-            >>> if os.path.exists("document.pdf"):
-            ...     s = Scenario.from_pdf("document.pdf")
-
-        Notes:
-            - The returned Scenario contains various keys with PDF content and metadata
-            - PDF extraction requires the PyMuPDF library
-            - The extraction process parses the PDF to maintain structure where possible
-        """
-        from .scenario_factory import ScenarioFactory
-
-        return ScenarioFactory.from_pdf(pdf_path)
-
-    @classmethod
     def from_html(cls, url: str, field_name: Optional[str] = None) -> "Scenario":
         """
         Creates a Scenario containing both HTML content and extracted text from a URL.
@@ -1167,46 +1133,6 @@ class Scenario(MarkdownPreviewMixin, Base, UserDict):
         from .scenario_factory import ScenarioFactory
 
         return ScenarioFactory.from_html(url, field_name)
-
-    @classmethod
-    def from_pdf_to_image(cls, pdf_path: str, image_format: str = "jpeg") -> "Scenario":
-        """
-        Converts each page of a PDF into an image and creates a Scenario containing them.
-
-        This method takes a PDF file, converts each page to an image in the specified
-        format, and creates a Scenario containing the original file path and FileStore
-        objects for each page image. This is particularly useful for visualizing PDF
-        content or for image-based processing of PDF documents.
-
-        Args:
-            pdf_path: Path to the PDF file to convert to images.
-            image_format: Format of the output images (default is 'jpeg').
-                         Other formats include 'png', 'tiff', etc.
-
-        Returns:
-            A Scenario containing the original PDF file path and FileStore objects
-            for each page image, with keys like "page_0", "page_1", etc.
-
-        Raises:
-            FileNotFoundError: If the specified PDF file does not exist.
-            ImportError: If pdf2image is not installed.
-
-        Examples:
-            >>> import os
-            >>> # Assuming a PDF file exists
-            >>> if os.path.exists("document.pdf"):
-            ...     s = Scenario.from_pdf_to_image("document.pdf")
-            ...     s_png = Scenario.from_pdf_to_image("document.pdf", "png")
-
-        Notes:
-            - Requires the pdf2image library which depends on poppler
-            - Creates a separate image for each page of the PDF
-            - Images are stored in FileStore objects for easy display and handling
-            - Images are created in a temporary directory which is automatically cleaned up
-        """
-        from .scenario_factory import ScenarioFactory
-
-        return ScenarioFactory.from_pdf_to_image(pdf_path, image_format)
 
     def to_scenario_list(self) -> "ScenarioList":
         """

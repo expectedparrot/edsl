@@ -18,7 +18,7 @@ def register(costs_group: click.Group) -> None:
     @click.option("--actual", default=None, type=float, help="Actual cost in USD.")
     @click.option("--actual-from", "actual_from", default=None, type=click.Path(exists=True), help="Results file to compute actual cost from.")
     @click.option("--model", default=None, help="Model name for the ledger record.")
-    @click.option("--agents", default=None, type=int, help="Agent count for the ledger record.")
+    @click.option("--agents", "--personas", default=None, type=int, help="Respondent count for the ledger record.")
     @click.option("--questions", default=None, type=int, help="Question count for the ledger record.")
     @click.option("--scenarios", default=None, type=int, help="Scenario count for the ledger record.")
     @click.option("--note", default=None, help="Free-form note.")
