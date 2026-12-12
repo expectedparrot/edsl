@@ -427,11 +427,6 @@ class PageTimer(TimingModel):
             raise ValueError("Each timing metric can be declared once.")
         if self.auto_advance_seconds == 0:
             self.auto_advance_seconds = None
-        if (
-            self.auto_advance_seconds is not None
-            and self.auto_advance_seconds < self.min_seconds
-        ):
-            raise ValueError("Automatic advancement precedes the minimum viewing time.")
         return self
 
 
