@@ -255,3 +255,72 @@ def test_declined_answer_creates_no_allocation_events():
     results = run(report.survey, [("one", "Prefer not to answer", "Younger")])
     assert results[0].answer["end"] == "ok"
     assert all(not binding["events"] for binding in results.shared_state["bindings"])
+
+
+def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_path):
+    data = source()
+    root = data["SurveyElements"][-1]["Payload"]
+    first, eligible, _, _, end = root["Flow"]
+    options = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": "FL_row_" + code,
+            "EmbeddedData": [
+                {"Field": "code", "Value": code},
+                {"Field": "label", "Value": label},
+            ],
+        }
+        for code, label in [("01", "red"), ("02", "blue")]
+    ]
+    eligible["Flow"] = [randomizer(options, "FL_draw", SubSet=1, EvenPresentation=True)]
+    chosen = branch(
+        "QIDgender",
+        1,
+        [{"Type": "Block", "ID": "BL_2", "FlowID": "FL_treated"}],
+        "FL_chosen",
+    )
+    chosen["BranchLogic"]["0"]["0"] = {
+        "Type": "Expression",
+        "LogicType": "EmbeddedField",
+        "LeftOperand": "code",
+        "Operator": "EqualTo",
+        "RightOperand": "01",
+    }
+    blank = deepcopy(chosen)
+    blank["FlowID"] = "FL_empty"
+    blank["Flow"] = [{"Type": "Block", "ID": "BL_1", "FlowID": "FL_unassigned"}]
+    blank_test = blank["BranchLogic"]["0"]["0"]
+    blank_test.pop("RightOperand")
+    blank_test["Operator"] = "Empty"
+    root["Flow"] = [first, eligible, chosen, blank, end]
+    report = import_qsf(data, allocation_scope="study")
+    assert report.diagnostics == []
+    assert report.scenario_list is None
+    (allocation,) = report.assignments
+    assert allocation["eligibility"]
+    path = str(tmp_path / "conditional.ep")
+    report.survey.save(path, sync_coop=False)
+    profiles = [(str(i), "Woman" if i < 4 else "Man", None) for i in range(8)]
+    results = run(Survey.git.load(path, sync_coop=False), profiles)
+    codes = Counter()
+    for row in results:
+        reached = row.answer["gender"] == "Woman"
+        code = row.answer["qsf_code"]
+        assert row.answer["end"] == "ok"
+        assert (row.answer.get("treatment") == "ok") == (code == "01")
+        assert (row.answer.get("control") == "ok") == (not reached)
+        if reached:
+            codes[code] += 1
+            assert row.answer["qsf_label"] == {"01": "red", "02": "blue"}[code]
+        else:
+            assert code == row.answer["qsf_label"] == ""
+            assert row.answer.get(allocation["question"]) is None
+    assert codes == {"01": 2, "02": 2}
+    events = results.shared_state["bindings"][0]["events"]
+    assignments = [e for e in events if e["kind"] == "write"][-1]["state"][
+        allocation["machine"]
+    ]["assignments"]
+    assert set(assignments) == {str(i) for i in range(4)}
+
+    eligible["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    assert not import_qsf(data, allocation_scope="study").assignments

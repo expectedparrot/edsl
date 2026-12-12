@@ -698,8 +698,7 @@ class _Compiler:
                 ):
                     return self.balanced_randomizer(node, arms, guard)
             if (
-                not (guard or uncertain or node.raw.get("BranchLogic"))
-                and any(node is child for child in self.source.flow.children)
+                not (uncertain or node.raw.get("BranchLogic"))
                 and all(child.type == "embedded_data" for child in node.children)
             ):
                 try:
@@ -707,7 +706,7 @@ class _Compiler:
                 except ValueError as exc:
                     self.report(node.id, "Randomizer", str(exc))
                     return False
-                return self.balanced_fields(node, rows)
+                return self.balanced_fields(node, rows, guard)
 
         if (
             len(node.children) >= 2
@@ -858,21 +857,21 @@ class _Compiler:
             eligibility=None if guard is None else f"not ({guard})",
         )
 
-    def balanced_fields(self, node, rows):
-        audit = self.allocate_at_entry(node, None)
+    def balanced_fields(self, node, rows, guard):
+        audit = self.allocate_at_entry(node, guard)
         draw = audit["question"]
         fields = {}
+        indices = [str(i) for i in range(len(rows))]
         start = len(self.items)
         for key in rows[0]:
             name = make_name(f"qsf_{key}", node.id, self.names)
             values = [row[key] for row in rows]
-            text = (
-                "{{ "
-                + json.dumps(values, ensure_ascii=False)
-                + "["
-                + draw
-                + ".answer | int] }}"
-            )
+            value = json.dumps(values, ensure_ascii=False) + "[" + draw + ".answer | int]"
+            if guard:
+                # A skipped draw has no alternative. Keep the source field blank
+                # for later piping and comparisons without allocating a row.
+                value += f" if {draw} is defined and {draw}.answer in {indices} else ''"
+            text = "{{ " + value + " }}"
             self.items.append(
                 QuestionCompute(
                     question_name=name, question_text=text, result_type="text"
