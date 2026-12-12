@@ -1,7 +1,9 @@
 """Conservative recognition of QSF randomization with native equivalents."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from ...surveys.qsf_parser import BlockElement
 
 
 @dataclass
@@ -123,28 +125,77 @@ def full_block_shuffle(node):
 
 
 def uses_source_order(block):
-    """Recognize the default order and explicit, single-page identity layouts."""
+    """Can the compiler serve the block elements in their current order?"""
     try:
-        return question_draw(block) is None
+        resolved, draw = question_layout(block)
+        return draw is None and resolved.elements == block.elements
     except ValueError:
         return False
 
 
-def fully_fixed_page(block, layout):
-    if str(layout.get("QuestionsPerPage")) != "0" or any(
-        layout.get(key, []) != []
-        for key in ("RandomizeAll", "RandomSubSet", "Undisplayed")
+def fixed_block_layout(block, layout):
+    """Materialize a complete advanced layout whose pools have only one outcome."""
+    slots = fixed_slots(layout)
+    per_page = str(layout.get("QuestionsPerPage"))
+    if (
+        not isinstance(slots, list)
+        or not slots
+        or not per_page.isascii()
+        or not per_page.isdecimal()
+        or layout.get("Undisplayed", []) != []
+        or str(layout.get("TotalRandSubset", 0)) not in ("0", "1")
     ):
-        return False
-    if str(layout.get("TotalRandSubset", 0)) not in ("0", "1"):
-        return False
-    if any(
-        element.kind != "question" or not element.question_id
-        for element in block.elements
+        return None
+    for key, marker in (
+        ("RandomizeAll", "{~Randomized~}"),
+        ("RandomSubSet", "{~SubSet~}"),
     ):
-        return False
-    qids = [element.question_id for element in block.elements]
-    return bool(qids) and len(set(qids)) == len(qids) and fixed_slots(layout) == qids
+        pool = layout.get(key, [])
+        if (
+            not isinstance(pool, list)
+            or len(pool) > 1
+            or slots.count(marker) != len(pool)
+            or (pool and not isinstance(pool[0], str))
+            or (
+                key == "RandomSubSet"
+                and pool
+                and str(layout.get("TotalRandSubset")) != "1"
+            )
+        ):
+            return None
+        if pool:
+            slots = [pool[0] if qid == marker else qid for qid in slots]
+
+    if any(e.kind not in ("question", "page_break") for e in block.elements):
+        return None
+    by_id = {e.question_id: e for e in block.elements if e.kind == "question"}
+    if (
+        not all(isinstance(qid, str) and qid for qid in slots)
+        or len(by_id) != sum(e.kind == "question" for e in block.elements)
+        or len(slots) != len(by_id)
+        or set(slots) != by_id.keys()
+    ):
+        return None
+
+    # Advanced randomization overrides the block's manual page breaks and skip
+    # logic. Only this execution copy changes; the report retains the source.
+    elements = []
+    page_size = int(per_page)
+    for index, qid in enumerate(slots):
+        if page_size and index and index % page_size == 0:
+            elements.append(
+                BlockElement(
+                    kind="page_break", question_id=None, raw={"Type": "Page Break"}
+                )
+            )
+        element = by_id[qid]
+        if element.raw.get("SkipLogic"):
+            element = replace(
+                element, raw={k: v for k, v in element.raw.items() if k != "SkipLogic"}
+            )
+        elements.append(element)
+    options = {**block.raw["Options"], "RandomizeQuestions": False}
+    return replace(block, elements=elements, raw={**block.raw, "Options": options})
 
 
 def fixed_slots(layout):
@@ -195,11 +246,11 @@ def timed_page_draw(block, layout, raw_questions):
     return QuestionDraw(members, len(members), single_page=True)
 
 
-def question_draw(block, raw_questions=None):
-    """Recognize native sequential draws and shuffles within one timed page."""
+def question_layout(block, raw_questions=None):
+    """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
-        return None
+        return block, None
     if options.get("RandomizeQuestions") != "Advanced":
         raise ValueError("question-randomization mode requires review")
     config = options.get("Randomization")
@@ -218,13 +269,14 @@ def question_draw(block, raw_questions=None):
     }
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
-    if fully_fixed_page(block, advanced):
-        return None
+    resolved = fixed_block_layout(block, advanced)
+    if resolved is not None:
+        return resolved, None
     per_page = advanced.get("QuestionsPerPage")
     if str(per_page) == "0":
         page_draw = timed_page_draw(block, advanced, raw_questions)
         if page_draw:
-            return page_draw
+            return block, page_draw
     if isinstance(per_page, bool) or per_page not in (1, "1"):
         raise ValueError(
             "randomized page layout requires review; only one question per page is mapped"
@@ -261,4 +313,4 @@ def question_draw(block, raw_questions=None):
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if not isinstance(fixed, list) or fixed != [marker] * count:
         raise ValueError("fixed positions or mixed randomization require review")
-    return QuestionDraw(qids, count)
+    return block, QuestionDraw(qids, count)

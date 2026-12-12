@@ -9,7 +9,7 @@ from ...coop.coop_humanize_schema import (
     validate_humanize_schema,
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
-from .treatment import matching_field_values
+from .treatment import field_values_for_logic
 from .questions import source_number
 from .randomization import uses_source_order
 from .skips import skip_statements, source_page_elements
@@ -283,7 +283,14 @@ COMPLEMENTARY_TESTS = (
 
 def covers_page_conditions(guards, field_domains):
     """Does at least one prompt appear for every outcome of these translated tests?"""
-    covered = defaultdict(set)
+    for field, domain in field_domains.items():
+        covered = set()
+        for logic in guards:
+            covered.update(
+                field_values_for_logic(logic, field, domain, other_tests_match=False)
+            )
+        if domain and domain <= covered:
+            return True
     predicates = defaultdict(set)
     for logic in guards:
         # Each predicate was already compiled against fields in scope at the
@@ -297,12 +304,6 @@ def covers_page_conditions(guards, field_domains):
         kind, op = test.get("LogicType"), test.get("Operator")
         if kind == "EmbeddedField":
             field, value = test["LeftOperand"], test.get("RightOperand")
-            if op == "EqualTo":
-                covered[field].add(value)
-            else:
-                matches = matching_field_values(test, field_domains.get(field))
-                if matches:
-                    covered[field].update(matches)
             operand = (kind, field, value)
         elif kind == "Question":
             operand = (kind, test["QuestionID"], test["ChoiceLocator"])
@@ -312,9 +313,7 @@ def covers_page_conditions(guards, field_domains):
         operators.add(op)
         if any(pair <= operators for pair in COMPLEMENTARY_TESTS):
             return True
-    return any(
-        domain and domain <= covered[field] for field, domain in field_domains.items()
-    )
+    return False
 
 
 def check_page_visibility(timer, members, rows, raw_questions, field_domains):
@@ -359,7 +358,6 @@ def bind_timers(
     occurrences,
     raw_questions,
     survey_options,
-    field_domains,
     shuffled_pages,
     bound_metadata=(),
 ):
@@ -372,7 +370,7 @@ def bind_timers(
         for name, (a, b) in survey.question_groups.items()
     }
     records = []
-    for block, flow_id, _, rows, eligibility in occurrences:
+    for block, flow_id, _, rows, eligibility, field_domains in occurrences:
         pages = defaultdict(list)
         for page_number, element in source_page_elements(block, raw_questions):
             pages[page_number].append(element)
