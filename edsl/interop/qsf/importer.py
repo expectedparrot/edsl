@@ -15,7 +15,8 @@ from urllib.request import Request, urlopen
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
-from ...surveys.qsf_parser import QSFParser, StandardSurvey
+from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey
+from ...surveys.exceptions import SurveyError
 from .logic import boolean_expression
 from .timing import bind_timers
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
@@ -60,6 +61,8 @@ class QSFArchivedQuestions:
     diagnostics: list[QSFDiagnostic]
     rankings: dict[str, RankColumns]
     checkboxes: dict[str, CheckboxChoices]
+
+    timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     @property
     def humanize_schema(self):
@@ -180,20 +183,25 @@ def import_qsf(
         raise ValueError("allocation_scope must be a nonempty study identifier")
     data = _load(source, encoding)
     parsed = QSFParser(data).parse()
-    result = _Compiler(parsed, data, allocation_scope=allocation_scope).build(survey_class)
+    raw_questions = {
+        e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
+        for e in data["SurveyElements"]
+        if e["Element"] == "SQ"
+    }
+    result = _Compiler(parsed, raw_questions, allocation_scope=allocation_scope).build(
+        survey_class
+    )
     if include_archived_questions:
-        result.archived_questions = _Compiler(parsed, data).archived_bank(survey_class)
+        result.archived_questions = _Compiler(parsed, raw_questions).archived_bank(
+            survey_class
+        )
     return result
 
 
 class _Compiler:
-    def __init__(self, parsed, data, allocation_scope=None):
+    def __init__(self, parsed, raw_questions, allocation_scope=None):
         self.source = parsed
-        self.raw = {
-            e["Payload"].get("QuestionID", e["PrimaryAttribute"]): e["Payload"]
-            for e in data["SurveyElements"]
-            if e["Element"] == "SQ"
-        }
+        self.raw = raw_questions
         self.questions = {q.id: q for q in parsed.questions}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
@@ -369,6 +377,67 @@ class _Compiler:
                         }
                     )
 
+        timed_blocks = {}
+        timer_notes = {}
+        for block in self.blocks.values():
+            if block.id in active_blocks:
+                continue
+            qids = [e.question_id for e in block.elements if e.kind == "question"]
+            timers = [
+                qid
+                for qid in qids
+                if self.raw.get(qid, {}).get("QuestionType") == "Timing"
+            ]
+            if not timers or any(
+                qid in active_questions or len(locations[qid]) != 1 for qid in timers
+            ):
+                continue
+            if any(qid not in self.questions for qid in qids) or any(
+                e.kind not in ("question", "page_break") for e in block.elements
+            ):
+                continue
+            # An unused block has no flow placement. Compile its actual block
+            # elements under an independent root, leaving the live flow intact.
+            standalone = replace(
+                self.source,
+                name=block.name,
+                blocks=[block],
+                questions=[self.questions[qid] for qid in dict.fromkeys(qids)],
+                flow=FlowNode(
+                    id=None,
+                    type="root",
+                    children=[FlowNode(id=None, type="block", block_id=block.id)],
+                ),
+            )
+            try:
+                result = _Compiler(standalone, {q: self.raw[q] for q in qids}).build(
+                    survey_class
+                )
+            except (ValueError, TypeError, QuestionErrors, SurveyError) as exc:
+                for qid in timers:
+                    timer_notes[qid] = (
+                        f"Archived block {block.id} requires review: {exc}"
+                    )
+                continue
+            if (
+                result.humanize_schema is None
+                or any(
+                    not row["edsl_names"] and row["qid"] not in timers
+                    for row in result.questions
+                )
+                or {r["qid"] for r in result.page_timers} != set(timers)
+            ):
+                for row in result.page_timers:
+                    timer_notes[row["qid"]] = row.get(
+                        "reason", "Archived block has unresolved items"
+                    )
+                continue
+            timed_blocks[block.id] = result
+            for qid in timers:
+                timer_notes[qid] = (
+                    f"Bound to its source page in archived timed block {block.id}"
+                )
+
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
@@ -376,7 +445,11 @@ class _Compiler:
             kind = raw.get("QuestionType")
             if kind == "Timing":
                 self.report(
-                    qid, kind, "Archived human control requires a page placement"
+                    qid,
+                    kind,
+                    timer_notes.get(
+                        qid, "Archived human control requires a page placement"
+                    ),
                 )
                 items = []
             else:
@@ -395,7 +468,12 @@ class _Compiler:
             )
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions)
         return QSFArchivedQuestions(
-            bank, self.crosswalk, self.diagnostics, self.rankings, self.checkboxes
+            bank,
+            self.crosswalk,
+            self.diagnostics,
+            self.rankings,
+            self.checkboxes,
+            timed_blocks,
         )
 
     def install_randomization(self, survey):

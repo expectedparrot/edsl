@@ -452,3 +452,135 @@ def test_ambiguous_or_independent_legacy_clocks_require_review(selector, config)
     data, _, raw = source()
     raw.update(Selector=selector, Configuration=config)
     assert import_qsf(data).humanize_schema is None
+
+
+def archived_source():
+    data, block, timer = source()
+    block["BlockElements"].remove({"Type": "Question", "QuestionID": "QID1"})
+    live = {
+        "ID": "BL_live",
+        "Description": "Live",
+        "BlockElements": [{"Type": "Question", "QuestionID": "QID1"}],
+    }
+    data["SurveyElements"][2]["Payload"].append(live)
+    data["SurveyElements"][3]["Payload"]["Flow"][0]["ID"] = "BL_live"
+    return data, block, timer
+
+
+def test_unused_timed_block_is_independently_reloadable(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, block, _ = archived_source()
+    ordinary = import_qsf(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert report.humanize_schema == ordinary.humanize_schema == {"questions": {}}
+    assert report.survey.to_dict() == ordinary.survey.to_dict()
+    assert report.survey.question_names == ["consent"]
+    assert report.archived_questions.survey.question_names == ["feedback"]
+    archived = report.archived_questions.timed_blocks["BL_1"]
+    (timer,) = archived.page_timers
+    assert (timer["qid"], timer["source_page"], timer["flow_id"]) == ("QID3", 2, None)
+    assert timer["timer"]["source"]["export_tag"] == "ReadTime"
+    source_path, output = tmp_path / "timed.qsf", tmp_path / "live.json"
+    source_path.write_text(json.dumps(data))
+    receipt = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source_path),
+            "-o",
+            str(output),
+            "--include-archived-questions",
+        ],
+    )
+    assert receipt.exit_code == 0, receipt.output
+    artifact = json.loads((tmp_path / "live.json.qsf-report.json").read_text())[
+        "archived_questions"
+    ]["timed_blocks"]["BL_1"]
+    survey = Survey.from_dict(artifact["survey"])
+    assert artifact["humanize_schema"]["survey"]["page_timers"] == [timer["timer"]]
+    assert survey.question_groups[timer["timer"]["page"]["group"]] == (0, 0)
+    assert survey.question_names == ["feedback"]
+
+
+@pytest.mark.parametrize(
+    "change", ["trash", "orphan", "repeated", "dynamic_page", "missing_member"]
+)
+def test_archived_timer_needs_an_unambiguous_intact_source_block(change):
+    data, block, raw = archived_source()
+    elements = block["BlockElements"]
+    if change == "trash":
+        block["Type"] = "Trash"
+    elif change == "orphan":
+        elements.pop()
+    elif change == "repeated":
+        elements.append(dict(elements[-1]))
+    elif change == "dynamic_page":
+        block["Options"] = {"RandomizeQuestions": "Advanced"}
+    else:
+        elements.append({"Type": "Question", "QuestionID": "QID_missing"})
+    report = import_qsf(data, include_archived_questions=True)
+    assert not report.archived_questions.timed_blocks
+    assert not report.page_timers
+
+
+def test_archived_cli_uses_response_maps_local_to_each_timed_block(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data, block, _ = archived_source()
+    elements = data["SurveyElements"]
+    prompt = elements[0]["Payload"]
+    prompt.update(
+        QuestionType="MC",
+        Selector="MAVR",
+        DataExportTag="pick",
+        Choices={"7": {"Display": "Blue"}, "9": {"Display": "Green"}},
+        ChoiceOrder=["7", "9"],
+    )
+    orphan = dict(
+        prompt,
+        QuestionID="QIDunused",
+        Choices={"1": {"Display": "Red"}, "2": {"Display": "Gray"}},
+        ChoiceOrder=["1", "2"],
+    )
+    ranking = dict(
+        prompt,
+        QuestionID="QIDrank",
+        DataExportTag="ranked",
+        QuestionType="RO",
+        Selector="RB",
+        Validation={"Settings": {"Type": "Consecutive"}},
+    )
+    elements.insert(
+        0, {"Element": "SQ", "PrimaryAttribute": "QIDunused", "Payload": orphan}
+    )
+    elements.append(
+        {"Element": "SQ", "PrimaryAttribute": "QIDrank", "Payload": ranking}
+    )
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QIDrank"})
+    source, output = tmp_path / "maps.qsf", tmp_path / "live.json"
+    source.write_text(json.dumps(data))
+    receipt = CliRunner().invoke(
+        app,
+        [
+            "surveys",
+            "import-qsf",
+            str(source),
+            "-o",
+            str(output),
+            "--include-archived-questions",
+        ],
+    )
+    assert receipt.exit_code == 0, receipt.output
+    bank = json.loads((tmp_path / "live.json.qsf-report.json").read_text())[
+        "archived_questions"
+    ]
+    saved = bank["timed_blocks"]["BL_1"]
+    assert bank["checkboxes"]["pick"]["choices"] == {"1": "Red", "2": "Gray"}
+    assert saved["checkboxes"]["pick"]["choices"] == {"7": "Blue", "9": "Green"}
+    assert saved["rankings"]["ranked"]["choices"] == {"7": "Blue", "9": "Green"}
