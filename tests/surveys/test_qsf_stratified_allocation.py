@@ -257,7 +257,8 @@ def test_declined_answer_creates_no_allocation_events():
     assert all(not binding["events"] for binding in results.shared_state["bindings"])
 
 
-def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_path):
+@pytest.mark.parametrize("operator", ["Empty", "EqualTo"])
+def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_path, operator):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     first, eligible, _, _, end = root["Flow"]
@@ -290,8 +291,11 @@ def test_conditional_embedded_rows_only_allocate_for_eligible_respondents(tmp_pa
     blank["FlowID"] = "FL_empty"
     blank["Flow"] = [{"Type": "Block", "ID": "BL_1", "FlowID": "FL_unassigned"}]
     blank_test = blank["BranchLogic"]["0"]["0"]
-    blank_test.pop("RightOperand")
-    blank_test["Operator"] = "Empty"
+    blank_test["Operator"] = operator
+    if operator == "Empty":
+        blank_test.pop("RightOperand")
+    else:
+        blank_test["RightOperand"] = ""
     root["Flow"] = [first, eligible, chosen, blank, end]
     report = import_qsf(data, allocation_scope="study")
     assert report.diagnostics == []
