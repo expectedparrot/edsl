@@ -5,6 +5,20 @@ import json
 import re
 
 
+def known_field_writers(flow):
+    """Opaque flow actions (such as web services) may also update embedded data."""
+    return flow.type in {
+        "root",
+        "block",
+        "standard",
+        "group",
+        "branch",
+        "randomizer",
+        "embedded_data",
+        "end_survey",
+    } and all(known_field_writers(child) for child in flow.children)
+
+
 def writer_counts(flow):
     counts = Counter()
     pending = [flow]
