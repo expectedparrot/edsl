@@ -12,7 +12,7 @@ from ...coop.exceptions import HumanizeSchemaValidationError
 from .treatment import field_values_for_logic
 from .questions import source_number
 from .randomization import uses_source_order
-from .skips import skip_statements, source_page_elements
+from .skips import skip_statements, source_pages
 
 
 # Exact display labels from QSF timing choices. Choice IDs and order vary by item.
@@ -316,7 +316,9 @@ def covers_page_conditions(guards, field_domains):
     return False
 
 
-def check_page_visibility(timer, members, rows, raw_questions, field_domains):
+def check_page_visibility(
+    timer, members, rows, raw_questions, field_domains, choice_covers_page=False
+):
     """A group timer runs on every visit, so its visibility must match the page."""
     guard = timer.get("DisplayLogic") or None
     visible = [
@@ -343,8 +345,10 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
         ):
             raise ValueError("Display predicate reads an answer from the timed page")
     if guard is None:
-        if None not in member_guards and not covers_page_conditions(
-            member_guards, field_domains
+        if (
+            not choice_covers_page
+            and None not in member_guards
+            and not covers_page_conditions(member_guards, field_domains)
         ):
             raise ValueError("Unconditional timer has no always-visible page member")
     elif any(condition != guard for condition in member_guards):
@@ -371,11 +375,8 @@ def bind_timers(
     }
     records = []
     for block, flow_id, _, rows, eligibility, field_domains in occurrences:
-        pages = defaultdict(list)
-        for page_number, element in source_page_elements(block, raw_questions):
-            pages[page_number].append(element)
         source_order = uses_source_order(block)
-        for page_number, page in pages.items():
+        for page_number, page, choice_covers_page in source_pages(block, raw_questions):
             timed = [
                 e
                 for e in page
@@ -429,7 +430,12 @@ def bind_timers(
                     ):
                         raise ValueError("Timer requires a visible non-interview page")
                     check_page_visibility(
-                        raw, members, rows, raw_questions, field_domains
+                        raw,
+                        members,
+                        rows,
+                        raw_questions,
+                        field_domains,
+                        choice_covers_page,
                     )
                     if names not in groups:
                         raise ValueError("Native group does not match the source page")

@@ -40,6 +40,7 @@ from .side_by_side import side_by_side_question
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
     field_values_for_logic,
+    matching_field_values,
     exclude_when,
     field_predicate,
     field_template,
@@ -108,7 +109,9 @@ def _block_placements(source):
     return ids
 
 
-def _question_schema(questions, protected, optional_budgets, rankings, uploads):
+def _question_schema(
+    questions, protected, optional_budgets, rankings, uploads, message_css
+):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
@@ -128,7 +131,10 @@ def _question_schema(questions, protected, optional_budgets, rankings, uploads):
             for name in row["edsl_names"]
         }
     )
-    return {"questions": entries}
+    schema = {"questions": entries}
+    if message_css:
+        schema["survey"] = {"custom_css": "\n".join(message_css.values())}
+    return schema
 
 
 @dataclass
@@ -145,6 +151,7 @@ class QSFArchivedQuestions:
 
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_css: dict[str, str] = field(default_factory=dict)
 
     timer_templates: dict[str, dict] = field(default_factory=dict)
     metadata_templates: dict[str, dict] = field(default_factory=dict)
@@ -164,6 +171,7 @@ class QSFArchivedQuestions:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_css,
         )
 
 
@@ -188,6 +196,7 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
+    message_css: dict[str, str] = field(default_factory=dict)
 
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -215,15 +224,18 @@ class QSFImportResult:
             self.optional_budgets,
             self.rankings,
             self.file_uploads,
+            self.message_css,
         )
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
         if self.page_timers:
-            schema["survey"] = {
-                "presentation": "group",
-                "page_timers": [r["timer"] for r in self.page_timers],
-            }
+            schema.setdefault("survey", {}).update(
+                {
+                    "presentation": "group",
+                    "page_timers": [r["timer"] for r in self.page_timers],
+                }
+            )
         captures = [r["capture"] for r in self.browser_metadata if "capture" in r]
         if captures:
             schema.setdefault("survey", {})["presentation"] = "group"
@@ -350,6 +362,7 @@ class _Compiler:
         self.side_by_side = {}
         self.optional_budgets = []
         self.file_uploads = {}
+        self.message_css = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -363,19 +376,25 @@ class _Compiler:
         self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
+        self.recipient_fields = set()
         self.guaranteed_field_domains = {}
         self.branch_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.literal_writes = not self.scripted and known_field_writers(parsed.flow)
+        self.stratified_fields = (
+            self.stratified_draw_fields(parsed.flow) if self.literal_writes else set()
+        )
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
-    def report(self, location, feature, message):
+    def report(self, location, feature, message, *, category="import_review"):
         self.diagnostics.append(
-            QSFDiagnostic(str(location or self.source.id or "Survey"), feature, message)
+            QSFDiagnostic(
+                str(location or self.source.id or "Survey"), feature, message, category
+            )
         )
 
     def build(self, survey_class):
@@ -417,10 +436,8 @@ class _Compiler:
         )
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
-        for name, alternatives in self.allocation_gates:
-            survey.add_stop_rule(
-                name, "{{ " + name + ".answer }} not in " + repr(alternatives)
-            )
+        for name, invalid in self.allocation_gates:
+            survey.add_stop_rule(name, invalid)
         for ending in self.flow_endings:
             name = ending["question"]
             survey.add_stop_rule(name, "{{ " + name + ".answer }} == 'end'")
@@ -532,6 +549,7 @@ class _Compiler:
             browser_metadata=metadata,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_css=self.message_css,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
         )
@@ -669,7 +687,7 @@ class _Compiler:
                 )
                 items = []
             else:
-                items = self.question(question, raw)
+                items = self.question(question, raw, archived=True)
             self.items.extend(items)
             self.crosswalk.append(
                 {
@@ -696,6 +714,7 @@ class _Compiler:
             metadata_blocks=metadata_blocks,
             optional_budgets=self.optional_budgets,
             file_uploads=self.file_uploads,
+            message_css=self.message_css,
         )
 
     def unresolved_order(self, locations):
@@ -795,10 +814,12 @@ class _Compiler:
                 self.assignments.append(plan)
         return survey
 
-    def condition(self, logic):
-        return boolean_expression(logic, self.condition_test)
+    def branch_condition(self, logic):
+        return boolean_expression(
+            logic, lambda test: self.condition_test(test, flow_branch=True)
+        )
 
-    def condition_test(self, test):
+    def condition_test(self, test, *, flow_branch=False):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if test.get("LogicType") == "EmbeddedField":
@@ -806,25 +827,49 @@ class _Compiler:
                 test,
                 self.fields,
                 self.guaranteed_field_domains if self.literal_writes else {},
+                recipient_fields=self.recipient_fields,
             )
         if test.get("LogicType") != "Question":
             return None
         qid = test.get("QuestionID")
+        previous = self.earlier_answers.get(qid)
+        operator = test.get("Operator")
         if (
-            qid in self.arm_skip_by_qid
-            and self.referenced[qid] == 1
+            self.referenced[qid] == 1
+            and operator in ("Displayed", "NotDisplayed")
             and test.get("QuestionIsInLoop") in (None, "no")
             and test.get("QuestionIDFromLocator", qid) == qid
             and test.get("ChoiceLocator") == f"q://{qid}/DisplayableQuestion/1"
             and test.get("LeftOperand", test["ChoiceLocator"])
             in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
         ):
-            skipped = self.arm_skip_by_qid[qid]
-            if test.get("Operator") == "Displayed":
-                return f"not ({skipped})"
-            if test.get("Operator") == "NotDisplayed":
-                return skipped
-        return self.answer_test(test, self.earlier_answers.get(qid))
+            if qid in self.arm_skip_by_qid:
+                skipped = self.arm_skip_by_qid[qid]
+                return f"not ({skipped})" if operator == "Displayed" else skipped
+            # An advanced SurveyMessage records continued even without an answer control.
+            if (
+                previous
+                and len(previous[1]) == 1
+                and previous[1][0].question_type == "survey_message"
+            ):
+                name = previous[1][0].question_name
+                op = "==" if operator == "Displayed" else "!="
+                return (
+                    "{{ "
+                    + name
+                    + ".answer if "
+                    + name
+                    + " else 'None' }} "
+                    + op
+                    + " 'continued'"
+                )
+        # The source may be inside an earlier conditional block. A positive
+        # selection test can only match a choice that was actually submitted.
+        if flow_branch and previous is None and operator == "Selected":
+            source = self.prior_choice_pages.get(qid)
+            if source and test.get("QuestionIDFromLocator", qid) == qid:
+                return self.answer_test(test, source[3], allow_missing=True)
+        return self.answer_test(test, previous)
 
     @staticmethod
     def answer_test(test, answer, *, allow_missing=False):
@@ -888,6 +933,15 @@ class _Compiler:
                 self.writers if root_writers is None else root_writers,
             ):
                 return
+            # An unresolved draw can overwrite its field. Later branches cannot
+            # assume an earlier value survived it.
+            for key in self.stratified_fields.intersection(
+                writer_counts(node) if self.stratified_fields else ()
+            ):
+                self.stratified_fields.discard(key)
+                self.fields.pop(key, None)
+                self.positioned_fields.pop(key, None)
+                self.guaranteed_field_domains.pop(key, None)
             uncertain = uncertain or (
                 "Unresolved evenly presented flow randomizer"
                 if node.randomizer.evenly
@@ -962,7 +1016,7 @@ class _Compiler:
         )
 
     def visit_branch(self, node, guard, uncertain):
-        expr = self.condition(node.branch_logic)
+        expr = self.branch_condition(node.branch_logic)
         enclosing = self.branch_domains
         self.branch_domains = enclosing.copy()
         try:
@@ -996,6 +1050,44 @@ class _Compiler:
                 self.visit(child, guard, uncertain)
         finally:
             self.branch_domains = enclosing
+
+    def common_branch_draw(self, node):
+        """Return the ordered arms when a single translated gate admits all of them."""
+        if node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        }:
+            return None
+        if not node.children or any(
+            child.type != "branch"
+            or not child.branch_logic
+            or child.raw.keys()
+            - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+            for child in node.children
+        ):
+            return None
+        conditions = {
+            self.branch_condition(child.branch_logic) for child in node.children
+        }
+        if len(conditions) != 1 or None in conditions:
+            return None
+        arms = [
+            replace(
+                child,
+                type="group",
+                branch_logic=None,
+                raw={
+                    **{k: v for k, v in child.raw.items() if k != "BranchLogic"},
+                    "Type": "Group",
+                },
+            )
+            for child in node.children
+        ]
+        return replace(node, children=arms), conditions.pop()
 
     def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -1104,10 +1196,24 @@ class _Compiler:
                     if draw.randomizer.evenly and not last_field
                     else "randomize"
                 )
+        inputs = self.recipient_branch_fields(root) if self.literal_writes else set()
+        spellings = Counter()
+        for field, count in self.writers.items():
+            if isinstance(field, str):
+                spellings[field.casefold()] += count
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
-            if not values or len(values) != len(node.raw["EmbeddedData"]):
+            recipients = [
+                k
+                for k in recipient_inputs(node)
+                if k in inputs and spellings[k.casefold()] == 1
+            ]
+            if recipients:
+                self.bind_recipient_fields(node, recipients)
+            if (not values and not recipients) or len(values) + len(recipients) != len(
+                node.raw["EmbeddedData"]
+            ):
                 self.report(
                     node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
@@ -1126,7 +1232,15 @@ class _Compiler:
                         result_type="text",
                     )
                 )
-                self.allocation_gates.append((name, [str(i) for i in range(len(rows))]))
+                self.allocation_gates.append(
+                    (
+                        name,
+                        "{{ "
+                        + name
+                        + ".answer }} not in "
+                        + repr([str(i) for i in range(len(rows))]),
+                    )
+                )
                 assignment.update(
                     question=name,
                     arm_index_field=arm_field,
@@ -1135,14 +1249,228 @@ class _Compiler:
             children = children[1:]
         if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children)
-        for child in children:
-            values = initial_literals(child, writers) if self.literal_writes else None
+        defaults, subsets = (
+            self.root_subset_writes(children)
+            if self.literal_writes and self.allocation_scope
+            else ({}, {})
+        )
+        for index, child in enumerate(children):
+            if index in subsets:
+                self.bind_subset_writes(child, subsets[index])
+                continue
+            values = defaults.get(index) or (
+                initial_literals(child, writers) if self.literal_writes else None
+            )
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
             else:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def root_subset_writes(self, children):
+        """Prove which earlier literal a disjoint subset write can leave intact."""
+        defaults, subsets, prior = {}, {}, {}
+
+        def row(node):
+            values = initial_literals(node)
+            if (
+                values
+                and len(values) == len(node.raw["EmbeddedData"])
+                and self.supports_positioned_literal(node)
+            ):
+                return values
+            return None
+
+        for index, node in enumerate(children):
+            values = row(node)
+            if values:
+                prior.update({field: (index, values) for field in values})
+                continue
+            if (
+                node.type != "randomizer"
+                or node.randomizer.evenly is not True
+                or not (1 < (node.randomizer.present or 0) < len(node.children))
+                or not self.plain_draw(node)
+            ):
+                continue
+            rows = [row(child) for child in node.children]
+            if not all(rows):
+                continue
+            fields = [key for values in rows for key in values]
+            keys = set(fields)
+            if len(fields) != len(keys) or not all(
+                key in prior and self.writers[key] == 2 and prior[key][1].keys() <= keys
+                for key in keys
+            ):
+                continue
+            defaults.update({prior[key][0]: prior[key][1] for key in keys})
+            subsets[index] = rows
+        return defaults, subsets
+
+    def bind_subset_writes(self, node, rows):
+        count = node.randomizer.present
+        plan = self.allocate_at_entry(node, None, sample_size=count)
+        draw = plan["question"]
+        fields = {}
+        start = len(self.items)
+        for index, row in enumerate(rows):
+            for field, value in row.items():
+                previous, old_values = self.fields[field]
+                name = make_name(f"qsf_{field}", node.id, self.names)
+                expression = f"{json.dumps(value, ensure_ascii=False)} if '|{index}|' in {draw}.answer else {previous}.answer"
+                self.items.append(
+                    QuestionCompute(
+                        question_name=name,
+                        question_text="{{ " + expression + " }}",
+                        result_type="text",
+                    )
+                )
+                domain = old_values | {value}
+                self.fields[field] = name, domain
+                self.guaranteed_field_domains[field] = domain
+                fields[field] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.positioned_fields.update(fields)
+        plan.update(
+            kind="balanced_subset_writes",
+            sample_size=count,
+            fields=fields,
+            alternatives=[
+                dict(alternative=str(i), flow_id=child.id, values=values)
+                for i, (child, values) in enumerate(zip(node.children, rows))
+            ],
+        )
+        self.assignments.append(plan)
+
+    @staticmethod
+    def plain_draw(node):
+        return not node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        } and (
+            "Count" not in node.raw
+            or str(node.raw["Count"]).strip() == str(node.randomizer.present)
+        )
+
+    def full_draw_with_conditional_arms(self, node):
+        """A permutation visits every eligible child; each child keeps its own draws."""
+        if (
+            not self.plain_draw(node)
+            or self.scripted
+            or node.randomizer.evenly is None
+            or node.randomizer.present != len(node.children)
+        ):
+            return False
+        for child in node.children:
+            if child.type == "branch":
+                if (
+                    child.raw.keys()
+                    - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+                    or not child.children
+                    or not self.branch_condition(child.branch_logic)
+                ):
+                    return False
+                steps = child.children
+            else:
+                steps = [child]
+            if not all(
+                block_arm_steps(step, self.blocks, self.allocation_scope, nested=True)
+                for step in steps
+            ):
+                return False
+        return True
+
+    def exhausts_eligible_branches(self, node):
+        """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
+        if (
+            node.randomizer.evenly is None
+            or not node.randomizer.present
+            or not self.literal_writes
+            or not self.guaranteed_field_domains
+            or not self.plain_draw(node)
+        ):
+            return False
+        coverage = defaultdict(Counter)
+        for child in node.children:
+            logic = child.branch_logic
+            if (
+                child.type != "branch"
+                or not isinstance(logic, dict)
+                or set(logic) != {"Type", "0"}
+                or not isinstance(logic["0"], dict)
+                or set(logic["0"]) != {"Type", "0"}
+                or child.raw.keys()
+                - {"Flow", "Type", "FlowID", "Description", "BranchLogic"}
+                or not child.children
+                or not all(full_block_shuffle(step) for step in child.children)
+                or not self.branch_condition(logic)
+            ):
+                return False
+            test = logic["0"]["0"]
+            key = test.get("LeftOperand")
+            domain = self.guaranteed_field_domains.get(key)
+            if (
+                test.get("LogicType") != "EmbeddedField"
+                or not domain
+                or self.fields[key][1] != domain
+            ):
+                return False
+            matches = matching_field_values(test, domain)
+            if matches is None:
+                return False
+            coverage[key].update(matches)
+        # Count each field separately, so independent fields can vary freely.
+        total = 0
+        for key, counts in coverage.items():
+            frequencies = {
+                counts[value] for value in self.guaranteed_field_domains[key]
+            }
+            if len(frequencies) != 1:
+                return False
+            total += frequencies.pop()
+        return total == node.randomizer.present
+
+    def stratified_draw_fields(self, root):
+        """Find fields whose only writers are complete row draws in ordered branches."""
+        covered, draws = Counter(), Counter()
+        pending = [(root, False)]
+        while pending:
+            node, conditional = pending.pop()
+            if node.type in ("root", "group", "branch"):
+                pending.extend(
+                    (c, conditional or node.type == "branch") for c in node.children
+                )
+            elif (
+                conditional
+                and node.type == "randomizer"
+                and node.randomizer.evenly is not None
+                and not node.raw.keys()
+                - {"Flow", "Type", "FlowID", "EvenPresentation", "Count", "SubSet"}
+                and all(
+                    c.type == "embedded_data"
+                    and isinstance(c.raw.get("EmbeddedData"), list)
+                    and all(isinstance(field, dict) for field in c.raw["EmbeddedData"])
+                    and self.supports_positioned_literal(c)
+                    for c in node.children
+                )
+            ):
+                counts = writer_counts(node)
+                try:
+                    rows = treatment_rows(node, counts, scenario_rows=True)
+                except ValueError:
+                    continue
+                covered.update(counts)
+                draws.update(rows[0].keys())
+        return {
+            key
+            for key, n in draws.items()
+            if n > 1 and covered[key] == self.writers[key]
+        }
 
     def conditional_literal_fields(self, children):
         """Fields written exclusively by literal declarations in ordered branches."""
@@ -1261,6 +1589,60 @@ class _Compiler:
                 ),
             )
 
+    @staticmethod
+    def recipient_branch_fields(root):
+        """Read text inputs that the authored flow actually uses for routing."""
+        fields = set()
+        nodes = [root]
+        while nodes:
+            node = nodes.pop()
+            nodes.extend(node.children)
+            logic = node.branch_logic
+            if not isinstance(logic, dict):
+                continue
+            for group in logic.values():
+                if not isinstance(group, dict):
+                    continue
+                for test in group.values():
+                    if (
+                        not isinstance(test, dict)
+                        or test.get("LogicType") != "EmbeddedField"
+                    ):
+                        continue
+                    key = test.get("LeftOperand")
+                    if (
+                        isinstance(key, str)
+                        and key.isidentifier()
+                        and not key.startswith(("_", "Q_"))
+                    ):
+                        fields.add(key)
+        return fields
+
+    def bind_recipient_fields(self, node, keys):
+        start = len(self.items)
+        mapping = {}
+        for field in keys:
+            name = make_name(f"qsf_{field}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(
+                    question_name=name,
+                    question_text=(
+                        "{% set value = (scenario | default({}))["
+                        + repr(field)
+                        + "] | default('') %}{{ value if value is not none else '' }}"
+                    ),
+                    result_type="text",
+                )
+            )
+            self.fields[field] = name, set()
+            self.recipient_fields.add(field)
+            self.positioned_fields[field] = name
+            mapping[field] = name
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(
+            dict(kind="recipient_scenario_input", flow_id=node.id, fields=mapping)
+        )
+
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
         keys = dict.fromkeys(field for row in rows for field in row)
@@ -1344,6 +1726,17 @@ class _Compiler:
 
     def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
+        if (
+            guard
+            and not uncertain
+            and self.stratified_fields
+            and all(c.type == "embedded_data" for c in node.children)
+        ):
+            local = writer_counts(node)
+            writers = {
+                **writers,
+                **{k: n for k, n in local.items() if k in self.stratified_fields},
+            }
         if len(node.children) == 1:
             self.report(
                 node.id,
@@ -1368,16 +1761,28 @@ class _Compiler:
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
             ):
-                grouped = self.treatment_group_arms(node, writers)
+                # Qualtrics filters direct branch alternatives before allocation.
+                # With one shared predicate, all arms become eligible together.
+                candidate, eligible = node, guard
+                common = self.common_branch_draw(node)
+                if common is not None:
+                    candidate, condition = common
+                    eligible = exclude_when(guard, f"not ({condition})")
+                grouped = self.treatment_group_arms(candidate, writers)
                 if grouped:
                     rows, arms = grouped
-                    return self.balanced_randomizer(node, arms, guard, rows)
+                    return self.balanced_randomizer(candidate, arms, eligible, rows)
                 arms = [
-                    block_arm_steps(child, self.blocks, self.allocation_scope)
-                    for child in node.children
+                    block_arm_steps(
+                        child,
+                        self.blocks,
+                        self.allocation_scope,
+                        branch_draw=self.common_branch_draw,
+                    )
+                    for child in candidate.children
                 ]
                 if all(arms):
-                    return self.balanced_randomizer(node, arms, guard)
+                    return self.balanced_randomizer(candidate, arms, eligible)
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
             ):
@@ -1395,7 +1800,11 @@ class _Compiler:
 
         if (
             len(node.children) >= 2
-            and full_block_shuffle(node)
+            and (
+                full_block_shuffle(node)
+                or self.full_draw_with_conditional_arms(node)
+                or self.exhausts_eligible_branches(node)
+            )
             and not uncertain
             and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
         ):
@@ -1417,7 +1826,8 @@ class _Compiler:
                 "Validation",
             }
             unresolved = any(
-                d.feature not in content_findings for d in self.diagnostics[before:]
+                d.feature not in content_findings and d.category != "question_content"
+                for d in self.diagnostics[before:]
             )
             if unresolved or not all(blocks.values()):
                 self.unresolved_order(locations)
@@ -1453,7 +1863,15 @@ class _Compiler:
             )
             return False
         draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
-        if all(c.type in ("block", "standard") for c in node.children):
+        direct = all(c.type in ("block", "standard") for c in node.children)
+        if direct or (
+            not uncertain
+            and self.plain_draw(node)
+            and all(
+                block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                for child in node.children
+            )
+        ):
             self.items.append(QuestionRandom(question_name=draw))
             if guard:
                 self.rules.append((draw, guard))
@@ -1464,8 +1882,12 @@ class _Compiler:
                     alternatives=[c.id for c in node.children],
                 )
             )
+            # A skipped inner draw has no answer. Its alternatives should all
+            # be skipped even when the navigator evaluates their rules.
+            answer = "{{ " + draw + ".answer }}"
+            if guard:
+                answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
             for i, child in enumerate(node.children):
-                answer = "{{ " + draw + ".answer }}"
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
                 self.visit(
@@ -1510,7 +1932,9 @@ class _Compiler:
         self.assignments.append(assignment)
         return True
 
-    def allocate_at_entry(self, node, guard, alternatives=None, position=None):
+    def allocate_at_entry(
+        self, node, guard, alternatives=None, position=None, *, sample_size=1
+    ):
         from ...sharedstate import (
             SharedState,
             SharedStateMap,
@@ -1523,20 +1947,42 @@ class _Compiler:
         name = make_name("qsf_assignment", node.id, self.names)
         machine_name = make_name("qsf_allocator", node.id, self.names)
         states = SharedStateMap(
-            SharedState(**{machine_name: balanced_allocator(alternatives)})
+            SharedState(
+                **{
+                    machine_name: balanced_allocator(
+                        alternatives, sample_size=sample_size
+                    )
+                }
+            )
         )
         handle = getattr(states.by(self.allocation_scope), machine_name)
         self.state_prefixes[name] = [
             handle.allocate(respondent_id=current.agent.respondent_id),
             handle.read(),
         ]
+        view = "shared_state." + machine_name + ".alternative"
+        answer = "{{ " + name + ".answer }}"
+        if sample_size == 1:
+            text = "{{ " + view + " }}"
+            invalid = answer + " not in " + repr(alternatives)
+        else:
+            # Delimit indices so arm 1 cannot match arm 10. An unavailable
+            # shared-state reader or malformed compute result must stop the run.
+            text = (
+                "{{ ('|' ~ "
+                + view
+                + " | join('|') ~ '|') if shared_state is defined and "
+                + view
+                + " | default([], true) | length == "
+                + str(sample_size)
+                + " else '' }}"
+            )
+            invalid = "not " + answer + " or " + answer + "[:1] != '|'"
         item = QuestionCompute(
-            question_name=name,
-            question_text="{{ shared_state." + machine_name + ".alternative }}",
-            result_type="text",
+            question_name=name, question_text=text, result_type="text"
         )
         self.items.insert(len(self.items) if position is None else position, item)
-        self.allocation_gates.append((name, alternatives))
+        self.allocation_gates.append((name, invalid))
         if guard:
             self.rules.append((name, guard))
         return dict(
@@ -1562,6 +2008,12 @@ class _Compiler:
                 "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
             )
             domain = {value if value is not None else "" for value in values}
+            if key in self.stratified_fields:
+                # The field question always runs. A skipped draw forwards the
+                # latest value, including a value set by an earlier stratum.
+                previous, previous_values = self.fields.get(key, (None, {""}))
+                fallback = previous + ".answer" if previous else "''"
+                domain.update(previous_values)
             yield key, values, fallback, domain, inherited
 
     def balanced_fields(self, node, rows, guard):
@@ -1762,7 +2214,7 @@ class _Compiler:
                         reactive, block.id, page_number, guard
                     )
             else:
-                show = self.condition(display)
+                show = boolean_expression(display, self.condition_test)
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             display_unknown = (display or reactive) and not show
             if display_unknown:
@@ -1919,7 +2371,7 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw):
+    def question(self, q, raw, *, archived=False):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -2068,7 +2520,13 @@ class _Compiler:
                 items = [item]
             else:
                 items = convert_item(
-                    q, raw, name, notes, option_sample_size=sample_size
+                    q,
+                    raw,
+                    name,
+                    notes,
+                    message_css=self.message_css,
+                    option_sample_size=sample_size,
+                    archived=archived,
                 )
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
@@ -2078,14 +2536,23 @@ class _Compiler:
         if not items and not notes:
             notes.append("Source item yielded no questions")
         for note in notes:
-            self.report(q.id, raw.get("QuestionType") or "Question", note)
+            # Conversion notes describe the rendered item. If conversion produced
+            # nothing, its absence still prevents a faithful block shuffle.
+            self.report(
+                q.id,
+                raw.get("QuestionType") or "Question",
+                note,
+                category="question_content" if items else "import_review",
+            )
         for item in items:
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
                     "max_files": 1,
                     "max_file_size_bytes": 50 * 1024**2,
                     "blocked_extensions": ["bat", "cmd", "com", "exe", "msi", "scr"],
-                    "optional": not (q.validation and q.validation.force_response is True),
+                    "optional": not (
+                        q.validation and q.validation.force_response is True
+                    ),
                 }
             if item.question_type == "budget" and not (
                 q.validation and q.validation.force_response
