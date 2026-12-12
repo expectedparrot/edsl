@@ -22,7 +22,12 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .choices import CheckboxChoices, simple_choice_draw
+from .choices import (
+    CheckboxChoices,
+    shuffles_matrix_statements,
+    simple_choice_draw,
+    simple_order,
+)
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import block_arm_steps, full_block_shuffle, question_draw
 from .skips import install_block_skips, predicate, source_page_elements
@@ -36,6 +41,7 @@ from .treatment import (
     write_order_template,
     treatment_rows,
     writer_counts,
+    recipient_inputs,
 )
 from ...surveys.survey import Survey
 
@@ -54,6 +60,9 @@ _EMPTY_HOOKS = re.compile(
 
 
 def _compiler_payload(raw):
+    # Keep the parsed source intact. Conversion checks the effective settings.
+    if simple_order(raw.get("Randomization"), "None"):
+        raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
     if (
         isinstance(script, str)
@@ -747,9 +756,16 @@ class _Compiler:
         except ValueError:
             return None
 
-    def visit(self, node, guard=None, uncertain=False, *, arm_guard=None):
+    def visit(
+        self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None
+    ):
         if node.type == "randomizer":
-            if self.randomizer(node, guard, uncertain):
+            if self.randomizer(
+                node,
+                guard,
+                uncertain,
+                self.writers if root_writers is None else root_writers,
+            ):
                 return
             uncertain = uncertain or (
                 "Unresolved evenly presented flow randomizer"
@@ -789,7 +805,7 @@ class _Compiler:
         for child in node.children:
             self.visit(child, guard, uncertain)
 
-    def treatment_group_arms(self, node):
+    def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
         if len(node.children) < 2 or node.randomizer.present != 1 or self.scripted:
             return None
@@ -811,7 +827,7 @@ class _Compiler:
             arms.append(blocks)
         try:
             rows = treatment_rows(
-                replace(node, children=fields), self.writers, scenario_rows=True
+                replace(node, children=fields), writers, scenario_rows=True
             )
         except ValueError:
             return None
@@ -820,13 +836,18 @@ class _Compiler:
         return rows, arms
 
     def visit_root(self, root):
+        # A direct root write replaces incoming values. Guarded arms can leave
+        # those values intact, so nested draws still use the full writer count.
+        writers = self.writers.copy()
         prefix = []
         constants = {}
         for child in root.children:
-            values = initial_literals(child, self.writers)
+            values = initial_literals(child, writers)
             # An authored script can update embedded data between questions.
             if values is None or (values and self.scripted):
                 break
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
             prefix.append((child, values))
             constants.update(values)
 
@@ -843,9 +864,9 @@ class _Compiler:
             and not draw.raw.get("BranchLogic")
         ):
             try:
-                rows = treatment_rows(draw, self.writers, scenario_rows=True)
+                rows = treatment_rows(draw, writers, scenario_rows=True)
             except ValueError:
-                grouped = self.treatment_group_arms(draw)
+                grouped = self.treatment_group_arms(draw, writers)
                 if grouped:
                     rows, arms = grouped
 
@@ -855,7 +876,7 @@ class _Compiler:
             and self.attach_random_rows
             and not self.scripted
         ):
-            writes = shuffled_field_writes(draw, self.writers)
+            writes = shuffled_field_writes(draw, writers)
             if writes:
                 candidates = list(writes.values())
                 names = candidates[0].keys()
@@ -918,7 +939,9 @@ class _Compiler:
                 )
             children = children[1:]
         for child in children:
-            self.visit(child)
+            self.visit(child, root_writers=writers)
+            if not self.scripted:
+                writers.subtract(recipient_inputs(child))
 
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
@@ -994,10 +1017,10 @@ class _Compiler:
             audit["eligibility"] = guard
         return audit
 
-    def randomizer(self, node, guard, uncertain):
+    def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
         if not (uncertain or self.scripted):
-            writes = shuffled_field_writes(node, self.writers)
+            writes = shuffled_field_writes(node, writers)
             if writes:
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
@@ -1013,7 +1036,7 @@ class _Compiler:
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
             ):
-                grouped = self.treatment_group_arms(node)
+                grouped = self.treatment_group_arms(node, writers)
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(node, arms, guard, rows)
@@ -1027,7 +1050,7 @@ class _Compiler:
                 child.type == "embedded_data" for child in node.children
             ):
                 try:
-                    rows = treatment_rows(node, self.writers, scenario_rows=True)
+                    rows = treatment_rows(node, writers, scenario_rows=True)
                 except ValueError as exc:
                     self.report(node.id, "Randomizer", str(exc))
                     return False
@@ -1118,7 +1141,7 @@ class _Compiler:
         try:
             if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
-            rows = treatment_rows(node, self.writers)
+            rows = treatment_rows(node, writers)
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False
@@ -1479,7 +1502,10 @@ class _Compiler:
             "ChoiceDisplayLogic",
         ):
             if key == "Randomization" and (
-                shuffle or sample_size or shuffles_all_choices(raw)
+                shuffle
+                or sample_size
+                or shuffles_all_choices(raw)
+                or shuffles_matrix_statements(q, raw)
             ):
                 continue
             if raw.get(key):
