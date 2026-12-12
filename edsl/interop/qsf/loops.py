@@ -64,9 +64,17 @@ def prepare_rows(compiler, block):
         return None
     policy = spec.get("Randomization", "None")
     table = spec.get("Static")
-    if not isinstance(table, dict) or not table or policy not in ("None", "All"):
+    if (
+        not isinstance(table, dict)
+        or not table
+        or policy not in ("None", "All", "Subset")
+    ):
         return None
-    if spec.get("TotalRandSubset") not in (None, ""):
+    size = spec.get("TotalRandSubset")
+    if policy == "Subset":
+        if not re.fullmatch(r"[1-9][0-9]*", str(size)) or int(size) > len(table):
+            return None
+    elif size not in (None, ""):
         return None
     if any(
         not isinstance(k, str) or not re.fullmatch(r"[1-9][0-9]*", k) for k in table
@@ -182,7 +190,7 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
         row_name = make_name(f"qsf_loop_row_{row_id}", node.id, compiler.names)
         blocks[row_name] = names
         plan["rows"][row_id] = {"block": row_name, "questions": names}
-    if policy == "All" and len(rows) > 1:
+    if policy in ("All", "Subset") and len(rows) > 1:
         name = make_name("qsf_loop_order", node.id, compiler.names)
         plan["order"] = name
         compiler.order_occurrences[name] = compiler.occurrences[first:]
@@ -193,6 +201,15 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
                 source_id=node.id,
                 name=name,
                 blocks=blocks,
+                **(
+                    {
+                        "sample_size": int(
+                            block.raw["Options"]["LoopingOptions"]["TotalRandSubset"]
+                        )
+                    }
+                    if policy == "Subset"
+                    else {}
+                ),
             )
         )
     compiler.assignments.append(plan)

@@ -13,7 +13,7 @@ import hashlib
 import random
 import secrets
 
-from .block_order import arrange, block_orders
+from .block_order import arrange, block_orders, sampled_block_orders
 
 
 def draw_sample(policy, seed):
@@ -53,13 +53,16 @@ def draw_order(plan, names, seed):
     # One draw per block order, in the plan's order, from one generator.
     drawn = {}
     rng = random.Random(f"whole-block-order-v1:{seed}")
+    members = {b["name"]: b["questions"] for b in plan["blocks"]}
     for policy in block_orders(plan):
         if policy["allowed_orders"] is None:
             sequence = list(policy["blocks"])
             rng.shuffle(sequence)
         else:
             sequence = list(rng.choice(policy["allowed_orders"]))
-        drawn[policy["name"]] = sequence
+        shown = [b for b in sequence if any(q in present for q in members[b])]
+        if shown:
+            drawn[policy["name"]] = shown
     return arrange(plan, names, shuffled, drawn), block_seeds, drawn
 
 
@@ -77,16 +80,30 @@ def draw_question_plan(survey, sampling_seed=None, order_seed=None):
     names = survey.question_names
     sampled, unselected = [], []
     policy = survey.question_sampling
-    if policy:
+    plan = survey.question_order
+    pools = sampled_block_orders(plan)
+    if policy or pools:
         if sampling_seed is None:
             sampling_seed = random.getrandbits(64)
-        sampled, unselected = draw_sample(policy, sampling_seed)
+        if policy:
+            sampled, unselected = draw_sample(policy, sampling_seed)
+        if pools:
+            members = {b["name"]: b["questions"] for b in plan["blocks"]}
+            eligible, omitted = set(sampled) | set(unselected), set(unselected)
+            for pool in pools:
+                rng = random.Random(f"block-sampling-v1:{sampling_seed}:{pool['name']}")
+                selected = set(rng.sample(pool["blocks"], pool["sample_size"]))
+                for block in pool["blocks"]:
+                    eligible.update(members[block])
+                    if block not in selected:
+                        omitted.update(members[block])
+            sampled = [q for q in names if q in eligible and q not in omitted]
+            unselected = [q for q in names if q in omitted]
     else:
         sampling_seed = None
     left_out = set(unselected)
     asked = [name for name in names if name not in left_out]
 
-    plan = survey.question_order
     order, block_seeds, drawn = asked, {}, {}
     if plan["blocks"]:
         if order_seed is None:

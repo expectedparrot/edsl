@@ -3,7 +3,7 @@
 import ast
 import json
 from itertools import combinations, permutations, product
-from math import comb, factorial, prod
+from math import comb, factorial, perm, prod
 from pathlib import Path
 from typing import Any
 
@@ -99,11 +99,16 @@ def _routes(survey, case):
 
     def check_sequence(order_name, sequence):
         policy = policies[order_name]
-        if sorted(sequence) != sorted(policy["blocks"]):
+        size = policy.get("sample_size", len(policy["blocks"]))
+        if (
+            len(sequence) != size
+            or len(set(sequence)) != size
+            or not set(sequence) <= set(policy["blocks"])
+        ):
             raise _CaseError(
                 f"Case {case.name!r} has {order_name} order {sequence}; it must list "
-                f"each of {policy['blocks']} once.",
-                "Name every block exactly once.",
+                f"{size} distinct blocks from {policy['blocks']}.",
+                "List the blocks this respondent sees, in presentation order.",
             )
         allowed = policy["allowed_orders"]
         if allowed is not None and list(sequence) not in allowed:
@@ -144,19 +149,33 @@ def _routes(survey, case):
 
     if case.question_order is not None:
         order = list(case.question_order)
-        if sorted(order) != sorted(names):
+        samples_blocks = any("sample_size" in p for p in policies.values())
+        if (
+            len(set(order)) != len(order)
+            or not set(order) <= set(names)
+            or (not samples_blocks and sorted(order) != sorted(names))
+        ):
             raise _CaseError(
                 f"Case {case.name!r}: question_order must list every question once.",
                 "List each question in the order the respondent sees it.",
             )
         drawn = {
             order_name: sorted(
-                policy["blocks"],
-                key=lambda b: min(order.index(q) for q in members_of[b]),
+                [b for b in policy["blocks"] if any(q in order for q in members_of[b])],
+                key=lambda b: min(order.index(q) for q in members_of[b] if q in order),
             )
             for order_name, policy in policies.items()
         }
         for order_name, sequence in drawn.items():
+            if not sequence and samples_blocks:
+                policy = policies[order_name]
+                drawn[order_name] = named.get(
+                    order_name,
+                    (policy["allowed_orders"] or [policy["blocks"]])[0][
+                        : policy.get("sample_size")
+                    ],
+                )
+                continue
             check_sequence(order_name, sequence)
             if order_name in named and named[order_name] != sequence:
                 raise _CaseError(
@@ -179,9 +198,14 @@ def _routes(survey, case):
     else:
         open_orders = [n for n in policies if n not in named]
         order_count = prod(
-            len(policies[n]["allowed_orders"])
-            if policies[n]["allowed_orders"] is not None
-            else factorial(len(policies[n]["blocks"]))
+            (
+                len(policies[n]["allowed_orders"])
+                if policies[n]["allowed_orders"] is not None
+                else perm(
+                    len(policies[n]["blocks"]),
+                    policies[n].get("sample_size", len(policies[n]["blocks"])),
+                )
+            )
             for n in open_orders
         ) * prod(factorial(len(b["questions"])) for b in shuffled_blocks)
 
@@ -240,7 +264,10 @@ def _routes(survey, case):
             elif policy["allowed_orders"] is not None:
                 sequences = [list(o) for o in policy["allowed_orders"]]
             else:
-                sequences = [list(o) for o in permutations(policy["blocks"])]
+                sequences = [
+                    list(o)
+                    for o in permutations(policy["blocks"], policy.get("sample_size"))
+                ]
             order_options.append([(order_name, seq) for seq in sequences])
         shuffle_options = [
             [(b["name"], list(p)) for p in permutations(b["questions"])]
@@ -267,10 +294,12 @@ def _routes(survey, case):
                 labels["block_order"] = drawn
             if shuffled_blocks or case.question_order is not None:
                 labels["question_order"] = order
-            unselected = ()
+            unselected = set(names) - set(order)
             if sample is not None:
                 labels["sampled_questions"] = sample
-                unselected = [q for q in sampling["eligible_questions"] if q not in sample]
+                unselected.update(
+                    q for q in sampling["eligible_questions"] if q not in sample
+                )
             routes.append((labels, OrderedRoute(survey, order, unselected)))
     return routes
 

@@ -2601,12 +2601,15 @@ class Survey(Base):
         blocks: dict[str, list[str]],
         *,
         allowed_orders: Optional[list[list[str]]] = None,
+        sample_size: Optional[int] = None,
     ) -> Survey:
         """Move adjacent named blocks as units, once per agent/scenario/iteration.
 
         Name the order, then list its blocks and their members in questionnaire
         order. By default all permutations are equally likely. Supply
         allowed_orders to draw uniformly from a specific set of sequences.
+        With sample_size, uniformly select that many complete blocks without
+        replacement before shuffling them. Each named order has its own pool.
         Questions keep their within-block order unless the same block also uses
         randomize_question_order().
 
@@ -2654,6 +2657,7 @@ class Survey(Base):
                 "name": name,
                 "blocks": list(blocks),
                 "allowed_orders": copy.deepcopy(allowed_orders),
+                **({"sample_size": sample_size} if sample_size is not None else {}),
             },
         ]
         self._validate_question_order(candidate)
@@ -2664,6 +2668,20 @@ class Survey(Base):
     def _validate_block_order_sampling(plan, sampling):
         """Every moving block must remain intact in every interview."""
         from .exceptions import SurveyError
+
+        from .block_order import sampled_block_orders
+
+        if sampling:
+            members = {b["name"]: b["questions"] for b in plan["blocks"]}
+            eligible = set(sampling["eligible_questions"])
+            if any(
+                eligible.intersection(members[b])
+                for p in sampled_block_orders(plan)
+                for b in p["blocks"]
+            ):
+                raise SurveyError(
+                    "A question cannot be sampled both individually and as a whole block."
+                )
 
         if (
             not sampling

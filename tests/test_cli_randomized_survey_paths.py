@@ -464,3 +464,17 @@ def test_a_survey_without_randomization_accepts_its_written_question_order(tmp_p
         [{"name": "written", "question_order": NAMES, "answers": {}, "expected_path": NAMES}],
     )
     assert code == 0, result
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"block_order": ["A"]}, {"question_order": ["intro", "a1", "a2", "debrief"]}],
+)
+def test_case_selecting_a_whole_block(tmp_path, given):
+    s = questionnaire(*NAMES).randomize_block_order("rows", BLOCKS, sample_size=1)
+    code, result = check(
+        s,
+        tmp_path,
+        [{"name": "row A", "expected_path": ["intro", "a1", "a2", "debrief"], **given}],
+    )
+    assert code == 0, result

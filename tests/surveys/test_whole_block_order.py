@@ -230,3 +230,76 @@ def test_clear_preserves_shuffling_with_safe_cross_block_memory():
     assert set(order[:2]) == set(blocks["A"])
     assert set(order[2:]) == set(blocks["C"])
     assert result.answer == dict.fromkeys(names, "ok")
+
+
+def test_draw_two_whole_blocks_and_replay_both_seeds():
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=2)
+    survey = Survey.from_dict(survey.to_dict())
+    orders = set()
+    for seed in range(50):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=5)
+        chosen = plan["block_order"]["blocks"]
+        assert len(set(chosen)) == len(chosen) == 2
+        assert plan["order"] == expected(chosen)
+        assert set(plan["unselected"]) == set(NAMES) - set(plan["order"])
+        assert set(plan["sampled"]) == set(plan["order"]) - {"intro", "debrief"}
+        assert (
+            survey.draw_question_plan(sampling_seed=seed, order_seed=9)["sampled"]
+            == plan["sampled"]
+        )
+        assert survey.draw_question_plan(sampling_seed=seed, order_seed=5) == plan
+        orders.add(frozenset(chosen))
+    assert len(orders) == 3
+
+
+@pytest.mark.parametrize("size", [0, 4, -1, "2", True, 1.5])
+def test_reject_invalid_block_sample_size(size):
+    with pytest.raises(SurveyError, match="sample_size"):
+        questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=size)
+
+
+def test_block_sampling_rejects_missing_dependencies_and_overlapping_pools():
+    survey = questionnaire()
+    survey.add_skip_rule("debrief", "{{ a1.answer }} == 'no'")
+    with pytest.raises(SurveyError):
+        survey.randomize_block_order("blocks", BLOCKS, sample_size=1)
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=1)
+    with pytest.raises(SurveyError):
+        survey.sample_questions(["intro", "a1"], 1, required_questions=["a1"])
+
+
+def test_model_run_records_only_sampled_blocks():
+    survey = questionnaire().randomize_block_order("blocks", BLOCKS, sample_size=2)
+    answers = {name: f"reply to {name}" for name in NAMES}
+    result = survey.by(Model("test", canned_response=answers)).run(
+        n=2,
+        cache=False,
+        disable_remote_inference=True,
+        disable_remote_cache=True,
+        progress_bar=False,
+    )
+    for row in result:
+        record = row["randomization"]
+        chosen = record["planned_block_order"]["blocks"]
+        assert len(chosen) == 2
+        assert expected(chosen) == record["exposure_order"]
+        assert {q for q, a in row.answer.items() if a is not None} == set(
+            expected(chosen)
+        )
+
+
+def test_nested_block_samples_leave_omitted_inner_regions_empty():
+    s = questionnaire().randomize_block_order(
+        "inside", {"x": ["c1"], "y": ["c2", "c3"]}, sample_size=1
+    )
+    s.randomize_block_order("outside", BLOCKS, sample_size=1)
+    for seed in range(25):
+        draw = s.draw_question_plan(sampling_seed=seed, order_seed=3)
+        assert set(draw["order"]) == set(NAMES) - set(draw["unselected"])
+        (outer,) = draw["block_order"]["outside"]
+        if outer == "C":
+            (inner,) = draw["block_order"]["inside"]
+            assert draw["order"][1:-1] == (["c1"] if inner == "x" else ["c2", "c3"])
+        else:
+            assert "inside" not in draw["block_order"]
+            assert draw["order"] == expected([outer])

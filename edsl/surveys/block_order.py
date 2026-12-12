@@ -25,6 +25,15 @@ def block_orders(plan):
     return plan.get("block_order") or []
 
 
+def sampled_block_orders(plan):
+    """Orders that can leave whole blocks out of an interview."""
+    return [
+        p
+        for p in block_orders(plan)
+        if p.get("sample_size", len(p["blocks"])) < len(p["blocks"])
+    ]
+
+
 def validate_block_order(plan, sequence):
     """Check each block order, and that any two orders nest or stay apart."""
     orders = plan["block_order"]
@@ -34,7 +43,7 @@ def validate_block_order(plan, sequence):
     order_of = {}
     regions = {}
     for policy in orders:
-        if not isinstance(policy, dict) or set(policy) != {
+        if not isinstance(policy, dict) or set(policy) - {"sample_size"} != {
             "name",
             "blocks",
             "allowed_orders",
@@ -55,6 +64,16 @@ def validate_block_order(plan, sequence):
             raise SurveyError(
                 f"Block order {order_name!r} needs at least two distinct, declared blocks."
             )
+        if "sample_size" in policy:
+            count = policy["sample_size"]
+            if type(count) is not int or not 1 <= count <= len(names):
+                raise SurveyError(
+                    "sample_size must be an integer from one through the block count."
+                )
+            if policy["allowed_orders"] is not None:
+                raise SurveyError(
+                    "Sampling whole blocks requires an unrestricted block order."
+                )
         claimed = set()
         for name in names:
             overlap = claimed.intersection(blocks[name]["questions"])
@@ -139,6 +158,11 @@ class OrderLayout:
         self.members = {
             name: set(block["questions"]) for name, block in self.blocks.items()
         }
+        self.sampled_blocks = [
+            self.members[name]
+            for p in sampled_block_orders(plan)
+            for name in p["blocks"]
+        ]
         self.regions = {}
         for policy in self.orders:
             spots = [
@@ -174,6 +198,11 @@ class OrderLayout:
     def always_before(self, parent, child):
         """Whether every permitted order asks ``parent`` before ``child``."""
         if parent not in self.positions or child not in self.positions:
+            return False
+        if any(
+            parent in members and child not in members
+            for members in self.sampled_blocks
+        ):
             return False
         # Only one order can put the two in different blocks: any order inside
         # it sits within a single one of its blocks.
@@ -276,6 +305,13 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         ):
             continue
         target = names[rule.next_q]
+        if any(
+            target in members and question not in members
+            for members in layout.sampled_blocks
+        ):
+            raise SurveyError(
+                f"Jump target {target!r} can be omitted by block sampling."
+            )
         if any(target in members[1:] for members in shuffled):
             raise SurveyError(f"{question!r} jumps to {target!r}, which jumps into the middle of a shuffled block.")
         entry = any(target == members[0] and question not in members for members in shuffled)
@@ -324,5 +360,6 @@ def arrange(plan, names, shuffled, drawn):
             spot[q] for name in policy["blocks"] for q in members_of[name] if q in spot
         )
         region = [q for name in sequence for q in chunks[name]]
-        order[start : start + len(region)] = region
+        width = sum(len(chunk) for chunk in chunks.values())
+        order[start : start + width] = region
     return order

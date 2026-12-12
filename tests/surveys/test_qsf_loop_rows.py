@@ -54,7 +54,7 @@ def test_unresolved_loop_keeps_finding(unsupported):
     if unsupported == "missing_cell":
         del spec["Static"]["2"]["1"]
     elif unsupported == "subset":
-        spec.update(Randomization="Subset", TotalRandSubset="1")
+        spec.update(Randomization="Subset", TotalRandSubset="3")
     else:
         elements[0]["Payload"][
             "QuestionText"
@@ -62,3 +62,22 @@ def test_unresolved_loop_keeps_finding(unsupported):
     report = import_qsf(data)
     assert any(d.feature == "Looping" for d in report.diagnostics)
     assert all("loop_row" not in row for row in report.questions)
+
+
+def test_subset_loop_selects_whole_rows_without_replacement():
+    data = source("Subset")
+    spec = data["SurveyElements"][2]["Payload"][0]["Options"]["LoopingOptions"]
+    spec["TotalRandSubset"] = "1"
+    report = import_qsf(data)
+    selected = set()
+    for seed in range(12):
+        plan = report.survey.draw_question_plan(sampling_seed=seed, order_seed=0)
+        assert len(plan["order"]) == len(plan["unselected"]) == 2
+        row_ids = {
+            q["loop_row"]
+            for q in report.questions
+            if q["edsl_names"][0] in plan["order"]
+        }
+        assert len(row_ids) == 1
+        selected.update(row_ids)
+    assert selected == {"2", "10"}

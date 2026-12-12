@@ -976,7 +976,7 @@ class JobService:
                     question_sampling_seed=question_sampling_seed,
                     question_sampling_assignment_id=(
                         str(uuid.uuid5(uuid.NAMESPACE_URL, f"edsl:{job_id}:{agent_index}:{scenario_index}:{iteration}"))
-                        if survey.question_sampling is not None else None
+                        if question_sampling_seed is not None else None
                     ),
                     planned_block_order={
                         order_name: list(

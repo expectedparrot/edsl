@@ -936,7 +936,9 @@ class _Compiler:
                             name,
                         )
                         blocks[existing] = members
-                    candidate.randomize_block_order(plan["name"], blocks)
+                    candidate.randomize_block_order(
+                        plan["name"], blocks, sample_size=plan.get("sample_size")
+                    )
                     plan = dict(plan, blocks=blocks)
             except (SurveyError, ValueError) as exc:
                 if plan["kind"] == "block_order":
