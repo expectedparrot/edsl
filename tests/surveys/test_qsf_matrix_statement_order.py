@@ -62,3 +62,17 @@ def test_explicit_fixed_and_unsupported_policy(edit):
     assert any(d.feature == "Randomization" for d in report.diagnostics) == (
         edit != "none"
     )
+
+
+def test_explicit_fixed_policy_preserves_rank_and_choice_ids():
+    data = rank_instrument()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw["Randomization"]["Type"] = "None"
+    fixed = import_qsf(data)
+    control = deepcopy(data)
+    del control["SurveyElements"][1]["Payload"]["Randomization"]
+    ordinary = import_qsf(control)
+    assert fixed.survey.to_dict() == ordinary.survey.to_dict()
+    assert fixed.rankings == ordinary.rankings
+    assert fixed.survey.questions[0].question_options == ["Juice", "Tea", "Water"]
+    assert not fixed.survey.questions_to_randomize

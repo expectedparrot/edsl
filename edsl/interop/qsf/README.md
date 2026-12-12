@@ -346,3 +346,10 @@ Trash items appear under `archived_questions.metadata_templates`. To restore
 one, use `bind_metadata_to_page(template, page_name)` and add the result to the
 destination survey's `survey.browser_metadata` list. The page name must match
 the presentation mode (question or group).
+
+For a static single-answer Likert matrix, a simple `Randomization.Type = All`
+sets `QuestionMatrix.randomize_items`. The respondent's statements shuffle,
+the answer scale stays in its authored order, and answers are keyed by
+statement. A per-statement display condition, dynamic choices or an additional
+scale randomization requires review. An explicit `Type = None` with empty
+advanced and subset settings preserves the authored order.
