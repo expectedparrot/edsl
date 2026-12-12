@@ -71,3 +71,13 @@ def test_unavailable_or_inconsistent_tree_stays_unmapped(changes):
     result = import_qsf(data)
     assert not result.drill_down_settings
     assert "consent" not in result.survey.question_names
+
+
+def test_formatted_prompt_converts_literal_rgb_to_scoped_css():
+    data = source()
+    data["SurveyElements"][1]["Payload"]["QuestionText"] = (
+        '<span style="color: rgb(51, 0, 255);">Where?</span>'
+    )
+    result = import_qsf(data)
+    assert "color: #3300ff;" in result.humanize_schema["survey"]["custom_css"]
+    assert result.survey["consent"].question_text == "Where?"

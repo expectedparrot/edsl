@@ -64,6 +64,16 @@ class _PromptParser(HTMLParser):
                     val = " ".join(val.split())
                     if prop in self.office_hints:
                         continue
+                    if prop in {"color", "background-color"}:
+                        rgb = re.fullmatch(
+                            r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)",
+                            val,
+                            re.I,
+                        )
+                        if rgb and all(int(channel) <= 255 for channel in rgb.groups()):
+                            val = "#" + "".join(
+                                f"{int(channel):02x}" for channel in rgb.groups()
+                            )
                     if prop not in self.properties or not re.fullmatch(
                         r"""[\w .,%#'"-]+""", val
                     ):
