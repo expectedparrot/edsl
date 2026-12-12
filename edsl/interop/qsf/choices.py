@@ -29,26 +29,27 @@ def simple_order(policy, kind):
     )
 
 
+def _matrix_policy(policy):
+    """Ignore explicitly disabled switches on either axis of a matrix."""
+    if not isinstance(policy, dict):
+        return policy
+    return {
+        key: value
+        for key, value in policy.items()
+        if key not in {"ConsistentScaleReversal", "EvenPresentation"}
+        or value not in (None, False, "false")
+    }
+
+
 def matrix_row_layout(q, raw):
-    """Return ordered row IDs and pinned row IDs for a static Likert layout."""
-    policy = raw.get("Randomization")
+    """Return the visible row IDs in slot order and the IDs fixed in place."""
+    policy = _matrix_policy(raw.get("Randomization"))
     if (
         q.type != "matrix_single"
         or raw.get("Selector") != "Likert"
         or raw.get("SubSelector") not in ("SingleAnswer", "DL")
         or not isinstance(policy, dict)
-        or not policy.keys()
-        <= {
-            "Type",
-            "Advanced",
-            "TotalRandSubset",
-            "ConsistentScaleReversal",
-            "EvenPresentation",
-        }
-        or any(
-            policy.get(k) not in (None, False, "false")
-            for k in ("ConsistentScaleReversal", "EvenPresentation")
-        )
+        or policy.keys() - {"Type", "Advanced", "TotalRandSubset"}
         or policy.get("TotalRandSubset") not in (None, "")
         or any(
             raw.get(k)
@@ -68,7 +69,7 @@ def matrix_row_layout(q, raw):
         )
     ):
         return None
-    scale = raw.get("AnswerRandomization")
+    scale = _matrix_policy(raw.get("AnswerRandomization"))
     if scale and scale != {"TotalRandSubset": ""} and not simple_order(scale, "None"):
         return None
     ids = [choice.id for choice in q.choices]
@@ -89,23 +90,26 @@ def matrix_row_layout(q, raw):
             "Undisplayed",
             "TotalRandSubset",
         }
-        or any(
-            advanced.get(k) for k in ("RandomSubSet", "ScaleReversal", "Undisplayed")
-        )
+        or any(advanced.get(k) for k in ("RandomSubSet", "ScaleReversal"))
         or advanced.get("TotalRandSubset") not in (None, "", 0, "0")
     ):
         return None
     slots = position_list(advanced.get("FixedOrder"))
     pool = position_list(advanced.get("RandomizeAll", []))
-    if not isinstance(slots, list) or not isinstance(pool, list):
+    hidden = position_list(advanced.get("Undisplayed", []))
+    if not slots or not all(isinstance(ids, list) for ids in (slots, pool, hidden)):
         return None
     marker = "{~Randomized~}"
     pinned = [str(slot) for slot in slots if slot != marker]
     pool = [str(cid) for cid in pool]
-    if slots.count(marker) != len(pool) or sorted(pinned + pool) != sorted(ids):
+    if slots.count(marker) != len(pool) or sorted(
+        pinned + pool + [str(cid) for cid in hidden]
+    ) != sorted(ids):
         return None
     shuffled = iter(pool)
-    return [next(shuffled) if slot == marker else str(slot) for slot in slots], set(pinned)
+    return [next(shuffled) if slot == marker else str(slot) for slot in slots], set(
+        pinned
+    )
 
 
 def simple_choice_draw(q, raw):

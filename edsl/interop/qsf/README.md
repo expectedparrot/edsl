@@ -421,10 +421,10 @@ scale randomization requires review. An explicit `Type = None` with empty
 advanced and subset settings preserves the authored order.
 
 Advanced statement order also maps to the native matrix when every row is
-either in the full shuffle pool or assigned a fixed slot. The importer uses
+accounted for in the shuffle pool, a fixed slot, or the list of hidden rows. The importer uses
 `items_to_pin` for the fixed statements, including fixed slots that differ
-from the original choice order. A subset, hidden rows, or scale reversal
-requires review.
+from the original choice order. Explicitly hidden rows are omitted from the response grid. A
+random subset or scale reversal requires review.
 
 A recipient field can take an initial value from the contact record or survey
 link. When every arm of a later top-level randomizer explicitly writes this

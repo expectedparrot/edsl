@@ -4,6 +4,7 @@ import random
 import pytest
 
 from edsl import Survey
+from edsl.questions.exceptions import QuestionAnswerValidationError
 from edsl.interop.qsf import import_qsf
 from edsl.surveys.option_draw import draw_row_seeds, shuffle_pinned
 from tests.surveys.test_qsf_import import rank_instrument
@@ -143,3 +144,21 @@ def test_ambiguous_advanced_matrix_draw_remains_reviewable(field, value):
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.survey.questions[0].randomize_items
+
+
+def test_authored_hidden_rows_are_absent_from_display_and_answers():
+    data, raw = pinned_matrix_source()
+    raw["AnswerRandomization"] = {
+        "Type": "None",
+        "EvenPresentation": False,
+        "ConsistentScaleReversal": False,
+    }
+    policy = raw["Randomization"]["Advanced"]
+    policy.update(FixedOrder=["{~Randomized~}"] * 2, Undisplayed=["8"])
+    report = import_qsf(data)
+    (matrix,) = report.as_survey(strict=True).questions
+    assert matrix.question_items == ["Tea", "Juice"] and matrix.randomize_items
+    assert matrix.question_options == ["Low", "High"]
+    assert "8" in raw["Choices"]
+    with pytest.raises(QuestionAnswerValidationError):
+        matrix._validate_answer({"answer": {"Water": "High"}})
