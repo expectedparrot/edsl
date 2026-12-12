@@ -353,3 +353,12 @@ the answer scale stays in its authored order, and answers are keyed by
 statement. A per-statement display condition, dynamic choices or an additional
 scale randomization requires review. An explicit `Type = None` with empty
 advanced and subset settings preserves the authored order.
+
+A recipient field can take an initial value from the contact record or survey
+link. When every arm of a later top-level randomizer explicitly writes this
+field, subsequent pages read the selected arm's value. The compiler still
+reports the external input. A draw at survey entry can use a ScenarioList.
+After an intervening page, a balanced draw runs when that respondent reaches
+the randomizer, and its computed fields are available to subsequent pages.
+Conditional overwrites, additional writers and later recipient declarations
+can still require review.
