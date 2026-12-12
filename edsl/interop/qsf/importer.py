@@ -1245,7 +1245,10 @@ class _Compiler:
                     question_name=name, question_text=text, result_type="text"
                 )
             )
-            self.fields[key] = name, set(values)
+            domain = set(values)
+            if guard:
+                domain.add("")
+            self.fields[key] = name, domain
             if guard is None:
                 self.guaranteed_field_domains[key] = set(values)
             fields[key] = name
