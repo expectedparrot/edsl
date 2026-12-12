@@ -222,6 +222,7 @@ class _Compiler:
         self.diagnostics = []
         self.assignments = []
         self.order_plans = []
+        self.order_occurrences = {}
         self.question_plans = []
         self.fields = {}
         self.writers = writer_counts(parsed.flow)
@@ -476,6 +477,13 @@ class _Compiler:
             timed_blocks,
         )
 
+    def unresolved_order(self, locations):
+        for _, _, _, rows, eligibility in locations:
+            for qid in rows:
+                eligibility.setdefault(
+                    qid, "Timed page belongs to an unresolved block order"
+                )
+
     def install_randomization(self, survey):
         from ...surveys.exceptions import SurveyError
 
@@ -521,6 +529,8 @@ class _Compiler:
                     candidate.randomize_block_order(plan["name"], blocks)
                     plan = dict(plan, blocks=blocks)
             except (SurveyError, ValueError) as exc:
+                if plan["kind"] == "block_order":
+                    self.unresolved_order(self.order_occurrences[plan["name"]])
                 self.report(
                     plan["source_id"],
                     (
@@ -696,25 +706,41 @@ class _Compiler:
             and not (guard or uncertain)
         ):
             blocks = {}
+            first_occurrence = len(self.occurrences)
             before = len(self.diagnostics)
             for child in node.children:
                 start = len(self.items)
                 self.visit(child)
                 name = make_name("qsf_block", child.id, self.names)
                 blocks[name] = [q.question_name for q in self.items[start:]]
-            if len(self.diagnostics) != before or not all(blocks.values()):
+            locations = self.occurrences[first_occurrence:]
+            # These findings concern a question's presentation or validation.
+            # They remain visible in the report and do not change block order.
+            content_findings = {
+                "Media",
+                "RequestResponse",
+                "StimulusContext",
+                "Validation",
+            }
+            unresolved = any(
+                d.feature not in content_findings for d in self.diagnostics[before:]
+            )
+            if unresolved or not all(blocks.values()):
+                self.unresolved_order(locations)
                 self.report(
                     node.id,
                     "Randomizer",
                     "shuffled subtree contains unresolved or empty blocks",
                 )
             else:
+                name = make_name("qsf_order", node.id, self.names)
+                self.order_occurrences[name] = locations
                 self.order_plans.append(
                     dict(
                         kind="block_order",
                         source_id=node.id,
                         flow_id=node.id,
-                        name=make_name("qsf_order", node.id, self.names),
+                        name=name,
                         blocks=blocks,
                     )
                 )
@@ -1083,8 +1109,13 @@ class _Compiler:
                 q.validation.type not in (None, "None")
                 and not (
                     has_numeric_validation(raw, q.validation.raw)
-                    and not q.validation.raw.keys() - {
-                        "Type", "ContentType", "ValidNumber", "ForceResponse", "ForceResponseType"
+                    and not q.validation.raw.keys()
+                    - {
+                        "Type",
+                        "ContentType",
+                        "ValidNumber",
+                        "ForceResponse",
+                        "ForceResponseType",
                     }
                 )
             )
