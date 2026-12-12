@@ -43,10 +43,11 @@ disabled becomes a persisted `QuestionRandom` draw and equal-probability routing
 Simple alternatives that assign fixed embedded-data tuples can also be
 translated; their source IDs and assignments are recorded in the report.
 
-A flow randomizer that presents **all** child blocks, with even presentation
-disabled, maps to native `randomize_block_order()`. Static groups and nested
-full-shuffle randomizers are supported. Each block travels as a unit; the
-importer does not flatten its questions into a common shuffle.
+A flow randomizer that presents **all** child blocks maps to native
+`randomize_block_order()`. With even presentation enabled, every draw includes
+each child once. Its order still varies by respondent. Static groups and nested
+full-shuffle randomizers are supported. Each block travels as a unit.
+[Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
 Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,

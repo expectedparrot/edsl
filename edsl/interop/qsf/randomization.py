@@ -33,8 +33,19 @@ def full_block_shuffle(node):
         return not node.children
     if node.type == "randomizer":
         policy = node.randomizer
+        # Even presentation balances element inclusion. A full draw includes
+        # every element once, while its order remains random.
+        if policy.evenly and node.raw.keys() - {
+            "Type",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+            "FlowID",
+            "Flow",
+        }:
+            return False
         if (
-            policy.evenly is not False
+            policy.evenly is None
             or policy.present != len(node.children)
             or node.raw.get("BranchLogic")
         ):

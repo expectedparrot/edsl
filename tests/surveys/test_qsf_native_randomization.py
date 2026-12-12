@@ -87,9 +87,11 @@ def set_options(data, names, size=None, index=0):
     return options
 
 
-def test_whole_blocks_keep_members_and_replay_after_package_round_trip(tmp_path):
+@pytest.mark.parametrize("even", [False, True])
+def test_whole_blocks_keep_members_and_replay_after_package_round_trip(tmp_path, even):
     data = instrument()
     shuffle(data)
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["EvenPresentation"] = even
     original = deepcopy(data)
     report = import_qsf(data)
     assert report.diagnostics == []
@@ -172,7 +174,11 @@ def test_imported_plan_runs_locally_and_records_actual_exposure():
 
 @pytest.mark.parametrize(
     "settings",
-    [{"SubSet": 2}, {"EvenPresentation": True}, {"EvenPresentation": "unknown"}],
+    [
+        {"SubSet": 2},
+        {"SubSet": 2, "EvenPresentation": True},
+        {"EvenPresentation": "unknown"},
+    ],
 )
 def test_unsupported_flow_draw_keeps_diagnostic(settings):
     data = instrument()
@@ -494,3 +500,49 @@ def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
         restored = Survey.from_dict(document["survey"])
         assert restored.question_names == [name]
         assert restored[name].question_type == "survey_message"
+
+
+@pytest.mark.parametrize("failure", [None, "missing block", "incompatible sampling"])
+def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failure):
+    from tests.surveys.test_qsf_page_timers import source
+
+    data = instrument()
+    blocks = data["SurveyElements"][-2]["Payload"]
+    root = data["SurveyElements"][-1]["Payload"]
+    _, _, timer_source = source()
+    blocks[1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
+    if failure == "missing block":
+        root["Flow"].append({"Type": "Block", "ID": "missing", "FlowID": "FL_missing"})
+    elif failure == "incompatible sampling":
+        set_options(data, ["a1", "a2"], 1)
+    root["Flow"] = [randomizer(root["Flow"], EvenPresentation=True)]
+    data["SurveyElements"].insert(
+        0, {"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": timer_source}
+    )
+    report = import_qsf(data)
+    if failure:
+        assert report.humanize_schema is None
+        assert "unresolved block order" in report.page_timers[0]["reason"]
+        return
+
+    path = tmp_path / "even-order.ep"
+    report.as_survey(strict=True).save(str(path))
+    survey = Survey.load(str(path))
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    orders = set()
+    for seed in range(32):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        group = None
+        pages = []
+        for _ in range(4):
+            page = survey.next_group(group, order=order)
+            if page["is_end"]:
+                break
+            group = page["group_name"]
+            members = tuple(page["question_names"])
+            assert (timer["page"]["group"] == group) == (members == ("b1", "b2"))
+            pages.append(members)
+        assert page["is_end"]
+        assert sorted(pages) == [("a1", "a2"), ("b1", "b2"), ("c",)]
+        orders.add(tuple(pages))
+    assert len(orders) == 6

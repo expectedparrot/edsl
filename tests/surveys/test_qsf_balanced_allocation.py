@@ -88,10 +88,9 @@ def test_missing_scope_stays_a_review_finding():
         report.as_survey(strict=True)
 
 
-@pytest.mark.parametrize("count", [2, 3])
-def test_balanced_subsets_and_full_orders_still_need_review(count):
+def test_balanced_proper_subset_still_needs_review():
     data = balanced_source()
-    data["SurveyElements"][-1]["Payload"]["Flow"][0]["SubSet"] = count
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["SubSet"] = 2
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
     assert not report.survey._state_before_writes
