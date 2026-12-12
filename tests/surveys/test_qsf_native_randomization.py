@@ -683,7 +683,7 @@ def test_initial_fixed_fields_survive_attachment_and_control_routing(
 
 
 @pytest.mark.parametrize(
-    "variant", ["later", "overwritten", "expression", "hidden", "numeric"]
+    "variant", ["later", "overwritten", "expression", "hidden", "numeric", "script"]
 )
 def test_nonconstant_embedded_writes_are_not_initial_scenario_values(variant):
     from copy import deepcopy
@@ -703,6 +703,10 @@ def test_nonconstant_embedded_writes_are_not_initial_scenario_values(variant):
         root["Flow"].append(deepcopy(node))
     elif variant == "expression":
         node["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
+    elif variant == "script":
+        data["SurveyElements"][0]["Payload"][
+            "QuestionJS"
+        ] = "Qualtrics.SurveyEngine.setEmbeddedData(nameFromInput, newValue);"
     elif variant == "hidden":
         node["EmbeddedData"][0]["DataVisibility"] = ["Private"]
     else:

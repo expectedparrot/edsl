@@ -633,9 +633,11 @@ class _Compiler:
     def visit_root(self, root):
         prefix = []
         constants = {}
+        scripted = any(q.get("QuestionJS") for q in self.raw.values())
         for child in root.children:
             values = initial_literals(child, self.writers)
-            if values is None:
+            # An authored script can update embedded data between questions.
+            if values is None or (values and scripted):
                 break
             prefix.append((child, values))
             constants.update(values)
