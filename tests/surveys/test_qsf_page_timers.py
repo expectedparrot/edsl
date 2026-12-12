@@ -213,6 +213,87 @@ def test_conditional_timer_follows_reloaded_survey_route(consent, expected):
     assert (page["group_name"] == group) == (expected == "feedback")
 
 
+@pytest.mark.parametrize("consent,visible", [("Oui", True), ("Non", False)])
+def test_ordinary_followups_leave_separate_timed_page_intact(consent, visible):
+    data, block, timer, feedback = conditional_source()
+    del timer["DisplayLogic"]
+    elements = block["BlockElements"]
+    choice, page_break, followup, clock, _, closing = elements
+    second = deepcopy(data["SurveyElements"][0])
+    second["PrimaryAttribute"] = second["Payload"]["QuestionID"] = "QID5"
+    second["Payload"]["DataExportTag"] = "more_feedback"
+    data["SurveyElements"].append(second)
+    block["BlockElements"] = [
+        choice,
+        followup,
+        {"Type": "Question", "QuestionID": "QID5"},
+        page_break,
+        closing,
+        clock,
+    ]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    timer_page = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    page = survey.next_group()
+    answers = {"consent": consent}
+    assert page["question_names"] == ["consent"]
+    for name in ["feedback", "more_feedback"] if visible else []:
+        page = survey.next_group(page["group_name"], answers)
+        assert page["question_names"] == [name]
+        answers[name] = "details"
+    page = survey.next_group(page["group_name"], answers)
+    assert (page["group_name"], page["question_names"]) == (timer_page, ["closing"])
+
+
+def test_followup_keeps_its_controlling_answer_in_a_shuffled_block():
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup]
+    data["SurveyElements"][2]["Payload"].append(
+        {"ID": "BL_2", "Description": "Timed block", "BlockElements": [closing, clock]}
+    )
+    root = data["SurveyElements"][3]["Payload"]
+    root["Flow"] = [
+        {
+            "Type": "BlockRandomizer",
+            "FlowID": "FL_draw",
+            "SubSet": 2,
+            "EvenPresentation": False,
+            "Flow": [*root["Flow"], {"Type": "Block", "ID": "BL_2", "FlowID": "FL_3"}],
+        }
+    ]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
+    assert survey.question_groups[group] == (2, 2)
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2)]
+    orders = {
+        tuple(survey.draw_question_plan(order_seed=seed, sampling_seed=seed)["order"])
+        for seed in range(16)
+    }
+    assert orders == {
+        ("consent", "feedback", "closing"),
+        ("closing", "consent", "feedback"),
+    }
+
+
+def test_known_displayed_status_does_not_create_an_answer_dependency():
+    data, block, timer, feedback = conditional_source()
+    group = feedback["DisplayLogic"]["0"]
+    group.pop("1")
+    group["0"].update(
+        Operator="Displayed", ChoiceLocator="q://QID1/DisplayableQuestion/1"
+    )
+    del timer["DisplayLogic"]
+    choice, page_break, followup, clock, _, closing = block["BlockElements"]
+    block["BlockElements"] = [choice, followup, page_break, closing, clock]
+    report = import_qsf(data)
+    assert sorted(report.survey.question_groups.values()) == [(0, 1), (2, 2)]
+    assert report.page_timers[0]["timer"]["source"]["qid"] == "QID3"
+
+
 def test_unconditional_timer_on_a_partly_conditional_page():
     data, block, timer, _ = conditional_source()
     del timer["DisplayLogic"]
@@ -687,6 +768,21 @@ def test_archived_cli_uses_response_maps_local_to_each_timed_block(tmp_path):
     assert saved["rankings"]["ranked"]["choices"] == {"7": "Blue", "9": "Green"}
 
 
+@pytest.mark.parametrize("value", [False, "false", True])
+def test_timer_respects_explicit_even_presentation_setting(value):
+    data, _, raw = source()
+    expected = import_qsf(data).humanize_schema
+    raw["Randomization"] = {
+        "Type": "None",
+        "Advanced": None,
+        "TotalRandSubset": "",
+        "EvenPresentation": value,
+    }
+    report = import_qsf(data)
+    assert report.humanize_schema == (None if value is True else expected)
+    assert raw["Randomization"]["EvenPresentation"] == value
+
+
 def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
     data, _, raw = source()
     expected = import_qsf(data).humanize_schema
@@ -714,6 +810,46 @@ def test_explicit_timer_defaults_produce_the_same_page_and_export_settings():
         changed = deepcopy(data)
         changed["SurveyElements"][-1]["Payload"][key] = value
         assert import_qsf(changed).humanize_schema is None
+
+
+@pytest.mark.parametrize("show_timer", [None, False, "0"])
+def test_localized_hidden_timer_title_round_trips_as_source_metadata(show_timer):
+    data, _, raw = source()
+    if show_timer is None:
+        del raw["Configuration"]["ShowTimer"]
+    else:
+        raw["Configuration"]["ShowTimer"] = show_timer
+    expected = import_qsf(data).humanize_schema
+    raw["Language"] = {
+        "JA": {"QuestionText": "時間"},
+        "PT": {"QuestionText": "<p>Cronômetro</p>"},
+        "IT": {"QuestionText": '<span style="font-size:13px;">Tempo</span>'},
+    }
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    assert timer["show_timer"] is False
+    assert report.humanize_schema == expected
+    question = next(
+        q for q in report.source.to_dict()["questions"] if q["id"] == "QID3"
+    )
+    assert question["metadata"]["qsf_language"] == raw["Language"]
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    [
+        {"QuestionText": "${e://Field/title}"},
+        {"QuestionText": '<img src="title.png">'},
+        {"QuestionText": {"Value": "Zeit"}},
+        {"QuestionText": "Zeit", "Choices": {"4": {"Display": "Last Click"}}},
+        {"QuestionText": "Zeit", "Configuration": {"MinSeconds": 5}},
+    ],
+)
+def test_hidden_timer_rejects_dynamic_titles_or_changed_locale_behavior(overlay):
+    data, _, raw = source()
+    raw["Configuration"]["ShowTimer"] = False
+    raw["Language"] = {"DE": overlay}
+    assert import_qsf(data).humanize_schema is None
 
 
 def test_discarded_timer_round_trips_and_binds_only_to_chosen_group(tmp_path):
@@ -882,6 +1018,110 @@ def test_incomplete_assigned_page_stays_in_review(case):
     assert "no always-visible" in report.page_timers[0]["reason"]
 
 
+def branched_timed_page():
+    data = assigned_page(["1", "2", "3", "4"])
+    elements = data["SurveyElements"]
+    flow = next(e["Payload"]["Flow"] for e in elements if e["Element"] == "FL")
+    block = flow.pop()
+    for e, code in zip(elements[:2], ["2", "3"]):
+        e["Payload"]["DisplayLogic"]["0"]["0"]["RightOperand"] = code
+    logic = elements[0]["Payload"]["DisplayLogic"]
+
+    def wrap(child, op, bound, flow_id):
+        gate = deepcopy(logic)
+        gate["0"]["0"].update(Operator=op, RightOperand=bound)
+        return {
+            "Type": "Branch",
+            "FlowID": flow_id,
+            "BranchLogic": gate,
+            "Flow": [child],
+        }
+
+    flow.append(
+        wrap(wrap(block, "LessThan", "4", "FL_inner"), "GreaterThan", "1", "FL_outer")
+    )
+    return data, flow, block
+
+
+@pytest.mark.parametrize("kind", ["Timing", "Meta"])
+def test_nested_branch_domains_bind_only_the_reachable_prompts(kind):
+    data, _, _ = branched_timed_page()
+    if kind == "Meta":
+        from tests.surveys.test_qsf_browser_metadata import instrument as capture_source
+
+        data["SurveyElements"][-1]["Payload"] = capture_source()[2]
+    report = import_qsf(data)
+    schema = report.humanize_schema["survey"]
+    if kind == "Timing":
+        group = schema["page_timers"][0]["page"]["group"]
+    else:
+        group = schema["browser_metadata"][0]["page"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()["group_name"]
+    for row in report.scenario_list:
+        arm = row["arm"]
+        result = survey.next_group(first, {"qsf_arm": arm})
+        if arm in ("2", "3"):
+            assert result["group_name"] == group
+            assert result["question_names"] == (["left"] if arm == "2" else ["right"])
+        else:
+            assert not result or not result.get("question_names")
+
+
+def test_branch_constraints_do_not_reach_a_sibling_placement():
+    data, flow, block = branched_timed_page()
+    flow.append(dict(block, FlowID="FL_again"))
+    report = import_qsf(data)
+    outside = next(r for r in report.page_timers if r["flow_id"] == "FL_again")
+    assert "no always-visible" in outside["reason"]
+
+
+def test_disjunction_with_another_field_allows_the_excluded_arm_to_enter():
+    data, flow, _ = branched_timed_page()
+    for row in flow[0]["Flow"]:
+        row["EmbeddedData"].append({"Field": "gate", "Value": "yes"})
+    condition = flow[1]["BranchLogic"]["0"]
+    condition["1"] = dict(
+        condition["0"],
+        Conjunction="Or",
+        LeftOperand="gate",
+        Operator="EqualTo",
+        RightOperand="yes",
+    )
+    report = import_qsf(data)
+    assert "no always-visible" in report.page_timers[0]["reason"]
+
+
+def test_grouped_prompt_covers_all_remaining_branch_values():
+    data, flow, _ = branched_timed_page()
+    flow[1]["Flow"] = flow[1]["Flow"][0]["Flow"]  # Arms 2, 3 and 4 now reach the block.
+    group = data["SurveyElements"][1]["Payload"]["DisplayLogic"]["0"]
+    group["1"] = dict(group["0"], Conjunction="Or", RightOperand="4")
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    page = survey.next_group(survey.next_group()["group_name"], {"qsf_arm": "4"})
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["right"]
+
+
+@pytest.mark.parametrize("service_first", [True, False])
+def test_only_a_draw_after_an_opaque_action_establishes_its_page_values(service_first):
+    data = assigned_page(["left", "right"])
+    flow = next(
+        e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL"
+    )
+    flow.insert(
+        0 if service_first else 1, {"Type": "WebService", "FlowID": "FL_service"}
+    )
+    report = import_qsf(data, allocation_scope="web_service")
+    (timer,) = report.page_timers
+    if service_first:
+        assert timer["timer"]["source"]["qid"] == "QID3"
+    else:
+        assert "no always-visible" in timer["reason"]
+
+
 def test_conditional_assignment_can_leave_the_timed_page_empty():
     data = assigned_page()
     elements = data["SurveyElements"]
@@ -904,6 +1144,82 @@ def test_conditional_assignment_can_leave_the_timed_page_empty():
     result = import_qsf(data, allocation_scope="conditional_page")
     assert any(a.get("eligibility") for a in result.assignments)
     assert "no always-visible" in result.page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "values,first,second,expected",
+    [
+        (
+            ["AIHI", "HMHI", "AILO", "HMLO"],
+            ("Contains", "HI"),
+            ("DoesNotContain", "HI"),
+            ["left", "left", "right", "right"],
+        ),
+        (
+            ["-2", "2", "10", "10.25"],
+            ("LessThan", "10"),
+            ("GreaterThanOrEqual", "10"),
+            ["left", "left", "right", "right"],
+        ),
+        (
+            ["-2", "2", "10", "10.25"],
+            ("LessThanOrEqual", "10"),
+            ("GreaterThan", "10"),
+            ["left", "left", "left", "right"],
+        ),
+    ],
+)
+def test_embedded_comparisons_route_each_attached_row_on_the_timed_page(
+    values, first, second, expected
+):
+    data = assigned_page(values)
+    for element, (op, value) in zip(data["SurveyElements"][:2], [first, second]):
+        element["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator=op, RightOperand=value
+        )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    for row, name in zip(report.scenario_list, expected, strict=True):
+        page = survey.next_group(
+            survey.next_group()["group_name"], {"qsf_arm": row["arm"]}
+        )
+        assert page["group_name"] == timer["page"]["group"]
+        assert page["question_names"] == [name]
+
+
+@pytest.mark.parametrize(
+    "values,op,bound,extra",
+    [
+        (["01", "10"], "GreaterThan", "2", {}),
+        (["2", "10"], ["LessThan"], "5", {}),
+        (["2", "10"], "LessThanOrEqual", "02", {}),
+        (["2", "unknown"], "LessThan", "10", {}),
+        (["AIHI", "AILO"], "Contains", "${e://Field/suffix}", {}),
+        (["AIHI", "AILO"], "Contains", "hi", {"IgnoreCase": True}),
+    ],
+)
+def test_unresolved_embedded_comparison_keeps_page_under_review(
+    values, op, bound, extra
+):
+    data = assigned_page(values)
+    for element in data["SurveyElements"][:2]:
+        element["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator=op, RightOperand=bound, **extra
+        )
+    report = import_qsf(data)
+    assert report.humanize_schema is None
+    assert "Untranslated question display predicate" in report.page_timers[0]["reason"]
+
+
+def test_substring_conditions_that_leave_a_treatment_without_a_prompt():
+    data = assigned_page(["AIHI", "HMHI", "OTHER"])
+    for e, value in zip(data["SurveyElements"][:2], ["AI", "HM"]):
+        e["Payload"]["DisplayLogic"]["0"]["0"].update(
+            Operator="Contains", RightOperand=value
+        )
+    report = import_qsf(data)
+    assert "no always-visible" in report.page_timers[0]["reason"]
 
 
 def test_opposite_embedded_field_tests_share_a_timer_without_exhausting_the_domain():
@@ -980,36 +1296,73 @@ def test_fully_fixed_layout_keeps_page_and_timer_after_reload():
 
 
 @pytest.mark.parametrize(
+    "pool,marker",
+    [
+        (None, "QID2"),
+        ("RandomizeAll", "{~Randomized~}"),
+        ("RandomSubSet", "{~SubSet~}"),
+    ],
+)
+def test_fixed_slots_set_the_served_order_and_override_manual_breaks(pool, marker):
+    data, block, layout = fully_fixed_page()
+    block["BlockElements"].insert(1, {"Type": "Page Break"})
+    block["BlockElements"][0]["SkipLogic"] = [
+        {"Condition": "Selected", "SkipToDestination": "ENDOFSURVEY"}
+    ]
+    layout["FixedOrder"] = {"10": "QID1", "2": marker, "9": "QID3"}
+    if pool:
+        layout[pool] = ["QID2"]
+    snapshot = deepcopy(data)
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    page = survey.next_group()
+    assert page["question_names"] == ["feedback", "consent"]
+    assert timer["page"]["group"] == page["group_name"]
+    assert not report.skips and not report.assignments
+    assert data == snapshot
+    original = next(b for b in report.source.blocks if b.id == block["ID"])
+    assert original.elements[1].kind == "page_break"
+    assert original.elements[0].raw["SkipLogic"]
+
+
+def test_advanced_questions_per_page_binds_to_its_actual_neighbor():
+    data, _, layout = fully_fixed_page()
+    layout.update(QuestionsPerPage="2", FixedOrder=["QID3", "QID2", "QID1"])
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    page = survey.next_group()
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["feedback"]
+    assert survey.next_group(page["group_name"])["question_names"] == ["consent"]
+    layout["QuestionsPerPage"] = 1
+    assert "empty" in import_qsf(data).page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "missing",
-        "reordered",
         "duplicate",
         "sample",
         "other_setting",
-        "per_page",
-        "page_break",
         "ambiguous_positions",
     ],
 )
 def test_similar_randomization_layouts_require_review(case):
     data, block, layout = fully_fixed_page()
-    if case == "page_break":
-        block["BlockElements"].insert(1, {"Type": "Page Break"})
-    else:
-        layout.update(
-            {
-                "missing": {"FixedOrder": ["QID1", "QID2"]},
-                "reordered": {"FixedOrder": ["QID2", "QID1", "QID3"]},
-                "duplicate": {"FixedOrder": ["QID1", "QID2", "QID2"]},
-                "sample": {"RandomSubSet": ["QID1"]},
-                "other_setting": {"TimingMode": "custom"},
-                "per_page": {"QuestionsPerPage": 1},
-                "ambiguous_positions": {
-                    "FixedOrder": {"00": "QID1", "0": "QID2", "1": "QID3"}
-                },
-            }[case]
-        )
+    layout.update(
+        {
+            "missing": {"FixedOrder": ["QID1", "QID2"]},
+            "duplicate": {"FixedOrder": ["QID1", "QID2", "QID2"]},
+            "sample": {"RandomSubSet": ["QID1"]},
+            "other_setting": {"TimingMode": "custom"},
+            "ambiguous_positions": {
+                "FixedOrder": {"00": "QID1", "0": "QID2", "1": "QID3"}
+            },
+        }[case]
+    )
     result = import_qsf(data)
     assert "resolved page order" in result.page_timers[0]["reason"]
 

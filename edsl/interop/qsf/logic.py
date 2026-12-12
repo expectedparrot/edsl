@@ -12,8 +12,12 @@ def _numbered(node, metadata):
     return values if all(isinstance(value, dict) for value in values) else []
 
 
-def _join(parts, operators):
-    if not parts or not all(parts):
+def _format_rule(op, parts):
+    return f" {op} ".join(f"({part})" for part in parts)
+
+
+def _join(parts, operators, combine):
+    if not parts or any(part is None or part == "" for part in parts):
         return None
     if len(parts) == 1:
         return parts[0]
@@ -21,11 +25,11 @@ def _join(parts, operators):
     if len(operators) != 1 or not operators <= {"and", "or"}:
         return None
     (op,) = operators
-    return f" {op} ".join(f"({part})" for part in parts)
+    return combine(op, parts)
 
 
-def boolean_expression(logic, compile_test):
-    """Return a native rule only when all source operands and joins are understood."""
+def boolean_expression(logic, compile_test, combine=_format_rule):
+    """Combine translated tests using the authored groups and conjunctions."""
     if (
         not isinstance(logic, dict)
         or logic.get("Type") != "BooleanExpression"
@@ -60,5 +64,5 @@ def boolean_expression(logic, compile_test):
                 )
             elif join is not None:
                 return None
-        parts.append(_join([compile_test(test) for test in tests], inside))
-    return _join(parts, outer)
+        parts.append(_join([compile_test(test) for test in tests], inside, combine))
+    return _join(parts, outer, combine)
