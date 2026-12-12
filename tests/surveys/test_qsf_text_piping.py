@@ -1,0 +1,59 @@
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_import import instrument
+
+
+PIPE = "${q://QID1/ChoiceTextEntryValue}"
+
+
+def source():
+    data = instrument()
+    follow, earlier, blocks, _ = data["SurveyElements"]
+    block = blocks["Payload"][0]
+    del block["BlockElements"][0]["SkipLogic"]
+    earlier["Payload"] = {
+        "QuestionID": "QID1",
+        "DataExportTag": "my goal",
+        "QuestionType": "TE",
+        "Selector": "SL",
+        "QuestionText": "Enter a goal",
+    }
+    follow["Payload"]["QuestionText"] = "You wrote «" + PIPE + "»."
+    return data, block, follow["Payload"]
+
+
+@pytest.mark.parametrize("answer", ["étudier", "{{ untouched }}", "", None])
+def test_reopened_followup_repeats_the_submitted_text(tmp_path, answer):
+    data, _, _ = source()
+    result = import_qsf(data)
+    assert not result.diagnostics
+    path = tmp_path / "study.ep"
+    result.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    name, follow = survey.question_names
+    question = survey[follow].render({name: {"answer": answer}, "untouched": "wrong"})
+    assert question.question_text == f"You wrote «{answer or ''}»."
+
+
+@pytest.mark.parametrize(
+    "variant", ["same_page", "later", "attribute", "repeat", "choice"]
+)
+def test_unproven_or_unsupported_pipes_keep_the_review_diagnostic(variant):
+    data, block, follow = source()
+    elements = block["BlockElements"]
+    if variant == "same_page":
+        elements.pop(1)
+    elif variant == "later":
+        elements.reverse()
+    elif variant == "attribute":
+        follow["QuestionText"] = f"""<span title='a > {PIPE}'>Your goal</span>"""
+    elif variant == "repeat":
+        elements.append(elements[0].copy())
+    else:
+        data["SurveyElements"][1] = instrument()["SurveyElements"][1]
+    result = import_qsf(data)
+    assert any(
+        d.feature == "PipedText" and d.source_id == "QID2" for d in result.diagnostics
+    )
