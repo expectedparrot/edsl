@@ -81,3 +81,35 @@ def test_required_and_invalid_configurations():
     for kwargs in ({"max_clicks": 0}, {"min_clicks": 2}, {"max_clicks": True}):
         with pytest.raises(QuestionCreationValidationError):
             QuestionImageClick("map", "Click", image, 2, 2, **kwargs)
+
+
+def test_hashing_keeps_the_complete_raster_and_distinguishes_matching_prefixes():
+    import base64
+
+    original = QuestionImageClick.example().stimulus_file()
+    raw = base64.b64decode(original.base64_string)
+
+    def question(tail):
+        # Insert a valid PNG text chunk before IEND. The image bodies share
+        # the first 1000 base64 characters and differ in the chunk's tail.
+        import struct
+        import zlib
+
+        text = b"tEXt" + b"Note\x00" + b"a" * 1800 + tail
+        chunk = (
+            struct.pack(">I", len(text) - 4)
+            + text
+            + struct.pack(">I", zlib.crc32(text))
+        )
+        encoded = base64.b64encode(raw[:-12] + chunk + raw[-12:]).decode()
+        q = QuestionImageClick(
+            "city", "Click.", {"mime_type": "image/png", "base64_string": encoded}, 2, 2
+        )
+        return q, encoded
+
+    first, encoded = question(b"first")
+    second, other = question(b"other")
+    assert encoded[:1000] == other[:1000]
+    assert hash(first) != hash(second)
+    assert first.stimulus_file().base64_string == encoded
+    assert first.render({}).stimulus_file().base64_string == encoded

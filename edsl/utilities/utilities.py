@@ -49,14 +49,13 @@ def time_all_functions(module_or_class):
             setattr(module_or_class, name, time_it(obj))
 
 
-def truncate_base64_in_place(obj):
-    """Recursively truncate any 'base64_string' value to 1000 chars (in place)."""
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            if k == "base64_string" and isinstance(v, str) and len(v) > 1000:
-                obj[k] = v[:1000]
-            else:
-                truncate_base64_in_place(v)
+def _hash_view(data):
+    """Build the existing abbreviated hash representation without modifying its input."""
+    return {
+        key: value[:1000] if key == "base64_string" and isinstance(value, str)
+        else _hash_view(value) if isinstance(value, dict) else value
+        for key, value in data.items()
+    }
 
 
 def _hash_json_default(value):
@@ -70,7 +69,7 @@ def _hash_json_default(value):
 
 
 def dict_hash(data: dict):
-    truncate_base64_in_place(data)
+    data = _hash_view(data)
 
     return hash(
         int(

@@ -1,6 +1,7 @@
 """Select ordered pixel coordinates on a portable raster stimulus."""
 
 import base64
+import hashlib
 from typing import Annotated, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -113,7 +114,13 @@ class QuestionImageClick(QuestionBase):
         )
         self.question_name = question_name
         self.question_text = question_text
+        digest = hashlib.sha256(raw).hexdigest()
+        if image.get("sha256", digest) != digest:
+            raise QuestionCreationValidationError(
+                "Image content differs from its saved checksum."
+            )
         self._image = {
+            "sha256": digest,
             "mime_type": image["mime_type"],
             "base64_string": image["base64_string"],
         }
@@ -147,7 +154,11 @@ class QuestionImageClick(QuestionBase):
 
         mime = self._image["mime_type"]
         return FileStore(
-            **self._image, suffix=mime.split("/")[1], binary=True, extracted_text=""
+            mime_type=mime,
+            base64_string=self._image["base64_string"],
+            suffix=mime.split("/")[1],
+            binary=True,
+            extracted_text="",
         )
 
     def create_response_model(self):
