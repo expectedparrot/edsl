@@ -319,6 +319,7 @@ class _Compiler:
         self.rules = []
         self.occurrences = []
         self.pages = []
+        self.display_page_breaks = set()
         self.crosswalk = []
         self.diagnostics = []
         self.assignments = []
@@ -395,9 +396,18 @@ class _Compiler:
         # dependencies once for all windows before registering native groups.
         dag = survey.rendering_dag() if self.pages else {}
         for block, page_start, page_end in self.pages:
+            boundaries = [page_start]
+            boundaries.extend(
+                i
+                for i in range(page_start + 1, page_end)
+                if i in self.display_page_breaks
+            )
+            boundaries.append(page_end)
+            windows = list(zip(boundaries, boundaries[1:]))
             if any(
-                page_start <= parent < page_end
-                for i in range(page_start, page_end)
+                start <= parent < end
+                for start, end in windows
+                for i in range(start, end)
                 for parent in dag.get(i, ())
             ):
                 self.report(
@@ -405,9 +415,10 @@ class _Compiler:
                     "Page",
                     "within-page dependencies require sequential presentation",
                 )
-            else:
+                continue
+            for start, end in windows:
                 group = make_name(block.name, block.id, self.names)
-                survey.question_groups[group] = (page_start, page_end - 1)
+                survey.question_groups[group] = (start, end - 1)
         # An allocation runs before its arms. A background-only group executes
         # even when neither adjacent source page is eligible to be displayed.
         draws = [a["draw"] for a in self.assignments if "draw" in a]
@@ -1549,6 +1560,7 @@ class _Compiler:
         )
         source_reachable = fixed_pages
         current_page = 1
+        page_answers = set()
         for page_number, element in source_page_elements(block, self.raw):
             qid = element.question_id
             if page_number != current_page:
@@ -1556,6 +1568,7 @@ class _Compiler:
                     self.pages.append((block, page_start, len(self.items)))
                 page_start = len(self.items)
                 current_page = page_number
+                page_answers.clear()
             if element.kind != "question":
                 source_reachable = False
                 track_display = False
@@ -1610,6 +1623,24 @@ class _Compiler:
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(q, raw)
             )
+            if items and fixed_pages and show and not reactive:
+                # An ordinary follow-up that reads an answer here needs a submit
+                # before it can render. Qualtrics also ends the follow-up's page.
+                # Keep all native items expanded from a source question together.
+                reads_page_answer = any(
+                    test.get("LogicType") == "Question"
+                    and test.get("QuestionID") in page_answers
+                    for group_key, group in display.items()
+                    if group_key.isdigit()
+                    for key, test in group.items()
+                    if key.isdigit()
+                )
+                if reads_page_answer:
+                    self.display_page_breaks.update(
+                        (len(self.items), len(self.items) + len(items))
+                    )
+            if items:
+                page_answers.add(qid)
             for item in items:
                 self.items.append(item)
                 if current_guard:
@@ -1742,7 +1773,12 @@ class _Compiler:
                 or sample_size
                 or shuffles_all_choices(raw)
                 or shuffles_matrix_statements(q, raw)
-                or (q.type == "side_by_side" and any(simple_order(raw.get(key), kind) for kind in ("All", "None")))
+                or (
+                    q.type == "side_by_side"
+                    and any(
+                        simple_order(raw.get(key), kind) for kind in ("All", "None")
+                    )
+                )
             ):
                 continue
             if raw.get(key):
@@ -1844,7 +1880,9 @@ class _Compiler:
                 self.side_by_side[name] = mapping
                 items = [item]
             else:
-                items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
+                items = convert_item(
+                    q, raw, name, notes, option_sample_size=sample_size
+                )
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
