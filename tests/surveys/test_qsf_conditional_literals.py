@@ -111,3 +111,67 @@ def test_write_and_visible_block_share_the_branch_in_an_ordered_group():
         assert result.answer[two["fields"]["site"]] == (
             "001" if result.answer["gender"] == "Woman" else "002"
         )
+
+
+def stratified_rows(even):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, flow = conditional_source()
+    for i, branch_node in enumerate(flow[1:3]):
+        values = ("001", "003") if i == 0 else ("002", "004")
+        rows = [field_node(f"FL_row_{i}_{j}", value) for j, value in enumerate(values)]
+        branch_node["Flow"] = [
+            randomizer(rows, f"FL_draw_{i}", SubSet=1, EvenPresentation=even)
+        ]
+    return data, flow
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_skipped_stratum_preserves_prior_row_and_reached_stratum_replaces_it(
+    tmp_path, even
+):
+    data, _ = stratified_rows(even)
+    report = import_qsf(data, allocation_scope="strata")
+    one, two = report.assignments
+    assert (one["flow_id"], two["flow_id"]) == ("FL_draw_0", "FL_draw_1")
+    path = str(tmp_path / "strata.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    profiles = [
+        ("both", "Woman", "Older"),
+        ("first", "Woman", "Younger"),
+        ("last", "Man", "Older"),
+        ("neither", "Man", "Younger"),
+    ]
+    for row in run(survey, profiles):
+        a = row.answer
+        first, last = a["gender"] == "Woman", a["age"] == "Older"
+        prior = a[one["fields"]["site"]]
+        value = a[two["fields"]["site"]]
+        assert prior in ({"001", "003"} if first else {""})
+        assert value in ({"002", "004"} if last else {prior})
+        assert (a.get("end") == "ok") == (value == "002")
+        for draw, reached in [(one, first), (two, last)]:
+            assert (a.get(draw.get("question") or draw["draw"]) is not None) == reached
+
+
+@pytest.mark.parametrize("change", ["unknown_gate", "recipient", "dynamic_row"])
+def test_uncertain_stratum_prevents_using_an_earlier_value(change):
+    data, flow = stratified_rows(True)
+    if change == "unknown_gate":
+        flow[2]["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    elif change == "recipient":
+        flow.insert(
+            0,
+            {
+                "Type": "EmbeddedData",
+                "EmbeddedData": [{"Field": "site", "Type": "Recipient"}],
+            },
+        )
+    else:
+        flow[2]["Flow"][0]["Flow"][1]["EmbeddedData"][0]["Value"] = "${e://Field/other}"
+    report = import_qsf(data, allocation_scope="strata")
+    assert any(
+        d.source_id == "FL_gate" and d.feature == "BranchLogic"
+        for d in report.diagnostics
+    )
