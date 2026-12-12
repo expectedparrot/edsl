@@ -824,21 +824,38 @@ class _Compiler:
         if test.get("LogicType") != "Question":
             return None
         qid = test.get("QuestionID")
+        previous = self.earlier_answers.get(qid)
+        operator = test.get("Operator")
         if (
-            qid in self.arm_skip_by_qid
-            and self.referenced[qid] == 1
+            self.referenced[qid] == 1
+            and operator in ("Displayed", "NotDisplayed")
             and test.get("QuestionIsInLoop") in (None, "no")
             and test.get("QuestionIDFromLocator", qid) == qid
             and test.get("ChoiceLocator") == f"q://{qid}/DisplayableQuestion/1"
             and test.get("LeftOperand", test["ChoiceLocator"])
             in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
         ):
-            skipped = self.arm_skip_by_qid[qid]
-            if test.get("Operator") == "Displayed":
-                return f"not ({skipped})"
-            if test.get("Operator") == "NotDisplayed":
-                return skipped
-        return self.answer_test(test, self.earlier_answers.get(qid))
+            if qid in self.arm_skip_by_qid:
+                skipped = self.arm_skip_by_qid[qid]
+                return f"not ({skipped})" if operator == "Displayed" else skipped
+            # An advanced SurveyMessage records continued even without an answer control.
+            if (
+                previous
+                and len(previous[1]) == 1
+                and previous[1][0].question_type == "survey_message"
+            ):
+                name = previous[1][0].question_name
+                op = "==" if operator == "Displayed" else "!="
+                return (
+                    "{{ "
+                    + name
+                    + ".answer if "
+                    + name
+                    + " else 'None' }} "
+                    + op
+                    + " 'continued'"
+                )
+        return self.answer_test(test, previous)
 
     @staticmethod
     def answer_test(test, answer, *, allow_missing=False):
@@ -1010,6 +1027,42 @@ class _Compiler:
                 self.visit(child, guard, uncertain)
         finally:
             self.branch_domains = enclosing
+
+    def common_branch_draw(self, node):
+        """Return the ordered arms when a single translated gate admits all of them."""
+        if node.raw.keys() - {
+            "Type",
+            "FlowID",
+            "Flow",
+            "SubSet",
+            "Count",
+            "EvenPresentation",
+        }:
+            return None
+        if not node.children or any(
+            child.type != "branch"
+            or not child.branch_logic
+            or child.raw.keys()
+            - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
+            for child in node.children
+        ):
+            return None
+        conditions = {self.condition(child.branch_logic) for child in node.children}
+        if len(conditions) != 1 or None in conditions:
+            return None
+        arms = [
+            replace(
+                child,
+                type="group",
+                branch_logic=None,
+                raw={
+                    **{k: v for k, v in child.raw.items() if k != "BranchLogic"},
+                    "Type": "Group",
+                },
+            )
+            for child in node.children
+        ]
+        return replace(node, children=arms), conditions.pop()
 
     def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -1382,16 +1435,28 @@ class _Compiler:
                 not (uncertain or node.raw.get("BranchLogic"))
                 and len(node.children) >= 2
             ):
-                grouped = self.treatment_group_arms(node, writers)
+                # Qualtrics filters direct branch alternatives before allocation.
+                # With one shared predicate, all arms become eligible together.
+                candidate, eligible = node, guard
+                common = self.common_branch_draw(node)
+                if common is not None:
+                    candidate, condition = common
+                    eligible = exclude_when(guard, f"not ({condition})")
+                grouped = self.treatment_group_arms(candidate, writers)
                 if grouped:
                     rows, arms = grouped
-                    return self.balanced_randomizer(node, arms, guard, rows)
+                    return self.balanced_randomizer(candidate, arms, eligible, rows)
                 arms = [
-                    block_arm_steps(child, self.blocks, self.allocation_scope)
-                    for child in node.children
+                    block_arm_steps(
+                        child,
+                        self.blocks,
+                        self.allocation_scope,
+                        branch_draw=self.common_branch_draw,
+                    )
+                    for child in candidate.children
                 ]
                 if all(arms):
-                    return self.balanced_randomizer(node, arms, guard)
+                    return self.balanced_randomizer(candidate, arms, eligible)
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
             ):
