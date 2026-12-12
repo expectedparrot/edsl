@@ -34,8 +34,9 @@ from .randomization import (
     full_block_shuffle,
     question_draw,
     selected_single_child,
+    ordered_flow_blocks,
 )
-from .skips import install_block_skips, predicate, source_page_elements
+from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
     exclude_when,
     field_predicate,
@@ -322,6 +323,8 @@ class _Compiler:
         self.guaranteed_field_domains = {}
         self.writers = writer_counts(parsed.flow)
         self.earlier_answers = {}
+        self.ordered_blocks = ordered_flow_blocks(parsed.flow)
+        self.prior_choice_pages = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
@@ -745,13 +748,15 @@ class _Compiler:
                 return f"not ({skipped})"
             if test.get("Operator") == "NotDisplayed":
                 return skipped
-        if test.get("LeftOperand", test.get("ChoiceLocator")) != test.get(
-            "ChoiceLocator"
-        ):
-            return None
-        if qid not in self.earlier_answers or test.get("QuestionIsInLoop") not in (
-            None,
-            "no",
+        return self.answer_test(test, self.earlier_answers.get(qid))
+
+    @staticmethod
+    def answer_test(test, answer):
+        if (
+            not answer
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or test.get("LeftOperand", test.get("ChoiceLocator"))
+            != test.get("ChoiceLocator")
         ):
             return None
         rule = {
@@ -759,9 +764,41 @@ class _Compiler:
             "ChoiceLocator": test.get("ChoiceLocator"),
         }
         try:
-            return predicate(rule, *self.earlier_answers[qid])[0]
+            return predicate(rule, *answer)[0]
         except ValueError:
             return None
+
+    def prior_page_display(self, logic, block_id, page, guard):
+        if not isinstance(logic, dict) or logic.get("inPage") not in (
+            True,
+            "true",
+            "True",
+        ):
+            return None
+
+        def previous_choice(test):
+            if (
+                test.get("Type") != "Expression"
+                or test.get("LogicType") != "Question"
+                or test.get("Operator")
+                not in (
+                    "Selected",
+                    "NotSelected",
+                )
+            ):
+                return None
+            qid = test.get("QuestionID")
+            source = self.prior_choice_pages.get(qid)
+            if not source or test.get("QuestionIDFromLocator", qid) != qid:
+                return None
+            previous_block, previous_page, previous_guard, answer = source
+            if previous_block == block_id and previous_page >= page:
+                return None
+            if previous_guard is not None and previous_guard != guard:
+                return None
+            return self.answer_test(test, answer)
+
+        return boolean_expression({**logic, "inPage": False}, previous_choice)
 
     def visit(
         self, node, guard=None, uncertain=False, *, arm_guard=None, root_writers=None
@@ -1491,6 +1528,18 @@ class _Compiler:
                 for e in block.elements
             )
         )
+        fixed_pages = (
+            block.id in self.ordered_blocks
+            and not self.scripted
+            and not uncertain
+            and draw is None
+            and not any(
+                value
+                for key, value in node.raw.items()
+                if key not in {"Type", "ID", "FlowID"}
+            )
+        )
+        source_reachable = fixed_pages
         current_page = 1
         for page_number, element in source_page_elements(block, self.raw):
             qid = element.question_id
@@ -1500,6 +1549,7 @@ class _Compiler:
                 page_start = len(self.items)
                 current_page = page_number
             if element.kind != "question":
+                source_reachable = False
                 track_display = False
                 self.report(
                     block.id,
@@ -1509,6 +1559,7 @@ class _Compiler:
                 continue
             self.referenced[qid] += 1
             if qid not in self.questions:
+                source_reachable = False
                 track_display = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
@@ -1516,15 +1567,28 @@ class _Compiler:
                 continue
             q = self.questions[qid]
             raw = self.raw[qid]
-            show = (
-                None
-                if raw.get("InPageDisplayLogic")
-                else self.condition(raw.get("DisplayLogic"))
-            )
+            display = raw.get("DisplayLogic")
+            reactive = raw.get("InPageDisplayLogic")
+            if (
+                not reactive
+                and isinstance(display, dict)
+                and display.get("inPage") in (True, "true", "True")
+            ):
+                reactive = display
+            if reactive:
+                show = None
+                if (
+                    fixed_pages
+                    and raw.get("QuestionType") not in ("Timing", "Meta")
+                    and (not display or display == reactive)
+                ):
+                    show = self.prior_page_display(
+                        reactive, block.id, page_number, guard
+                    )
+            else:
+                show = self.condition(display)
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
-            display_unknown = (raw.get("DisplayLogic") and not show) or raw.get(
-                "InPageDisplayLogic"
-            )
+            display_unknown = (display or reactive) and not show
             if display_unknown:
                 self.report(
                     qid, "DisplayLogic", "source display condition requires review"
@@ -1555,6 +1619,24 @@ class _Compiler:
                 self.earlier_answers[qid] = q, items
             else:
                 self.earlier_answers.pop(qid, None)
+            if (
+                source_reachable
+                and not (display or reactive)
+                and self.referenced[qid] == 1
+                and len(items) == 1
+                and items[0].question_type
+                in ("checkbox", "multiple_choice", "linear_scale")
+            ):
+                self.prior_choice_pages[qid] = (
+                    block.id,
+                    page_number,
+                    guard,
+                    (q, items),
+                )
+            else:
+                self.prior_choice_pages.pop(qid, None)
+            if skip_statements(element):
+                source_reachable = False
             self.crosswalk.append(
                 dict(
                     flow_id=node.id,
