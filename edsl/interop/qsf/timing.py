@@ -311,7 +311,13 @@ def check_page_visibility(timer, members, rows, raw_questions, field_domains):
 
 
 def bind_timers(
-    survey, occurrences, raw_questions, survey_options, field_domains, shuffled_pages
+    survey,
+    occurrences,
+    raw_questions,
+    survey_options,
+    field_domains,
+    shuffled_pages,
+    bound_metadata=(),
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -335,7 +341,11 @@ def bind_timers(
             ]
             if not timed:
                 continue
-            members = [e for e in page if e not in timed]
+            members = [
+                e
+                for e in page
+                if e not in timed and e.question_id not in bound_metadata
+            ]
             native = tuple(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )

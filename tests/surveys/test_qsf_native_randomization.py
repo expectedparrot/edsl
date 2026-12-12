@@ -787,3 +787,61 @@ def test_full_embedded_shuffle_keeps_the_order_and_last_assignment(tmp_path, at_
         else:
             group["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/external}"
         assert not any("write_order" in a for a in import_qsf(bad).assignments)
+
+
+@pytest.mark.parametrize(
+    "script, placement, attached",
+    [
+        ("this.hideNextButton();", "unused", True),
+        ("Qualtrics.SurveyEngine.setEmbeddedData('site', 'new');", "trash", True),
+        ("this.hideNextButton();", "nested", False),
+        ("this.hideNextButton();", "shared", False),
+        ("// The author left this empty.\n/* nothing */", "live", True),
+        (
+            "Qualtrics.SurveyEngine.addOnReady(function() { /* empty */ });",
+            "live",
+            True,
+        ),
+        (
+            "Qualtrics.SurveyEngine.addOnload(function(){ // comment\n });\n"
+            "Qualtrics.SurveyEngine.addOnUnload(function(){});",
+            "live",
+            True,
+        ),
+        (
+            "Qualtrics.SurveyEngine.addOnReady(function(){ this.hideNextButton(); });",
+            "live",
+            False,
+        ),
+        ("// empty\u2028this.hideNextButton();", "live", False),
+        ("/* unclosed comment", "live", False),
+        ('"https://example.org"; changeField();', "live", False),
+        ("Qualtrics.SurveyEngine.addOnReady(function(){}); run();", "live", False),
+    ],
+)
+def test_scripts_only_guard_fields_when_their_code_can_run(script, placement, attached):
+    data = instrument(groups=(("first",), ("other",)))
+    elements = data["SurveyElements"]
+    blocks, root = elements[-2]["Payload"], elements[-1]["Payload"]
+    first, second = root["Flow"]
+    root["Flow"] = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "site", "Value": "001"}]},
+        first,
+    ]
+    if placement == "nested":
+        root["Flow"].append({"Type": "Group", "Flow": [second]})
+    if placement == "shared":
+        blocks[0]["BlockElements"].extend(blocks[1]["BlockElements"])
+    if placement == "trash":
+        blocks[1]["Type"] = "Trash"
+    question = elements[0 if placement == "live" else 1]["Payload"]
+    question["QuestionJS"] = script
+    report = import_qsf(data, include_archived_questions=True)
+    assert (report.scenario_list is not None) == attached
+    if attached:
+        assert report.scenario_list[0]["site"] == "001"
+    assert question["QuestionJS"] == script
+    if placement in ("unused", "trash"):
+        assert any(
+            d.feature == "QuestionJS" for d in report.archived_questions.diagnostics
+        )

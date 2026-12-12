@@ -17,6 +17,40 @@ def writer_counts(flow):
     return counts
 
 
+def recipient_inputs(node):
+    """External inputs declared here, before a later unconditional overwrite."""
+    if (
+        node.type != "embedded_data"
+        or node.children
+        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+    ):
+        return
+    fields = node.raw.get("EmbeddedData")
+    if not isinstance(fields, list):
+        return
+    for field in fields:
+        if (
+            isinstance(field, dict)
+            and isinstance(field.get("Field"), str)
+            and field.get("Type") == "Recipient"
+            and field.get("Value") is None
+            and field.get("VariableType") in (None, "String", "Nominal")
+            and not field.get("DataVisibility")
+            and field.get("AnalyzeText") in (None, False)
+            and not field.keys()
+            - {
+                "Field",
+                "Type",
+                "Value",
+                "VariableType",
+                "DataVisibility",
+                "AnalyzeText",
+                "Description",
+            }
+        ):
+            yield field["Field"]
+
+
 def initial_literals(node, writers):
     """Read a root declaration whose only actions are static writes or recipient inputs."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):

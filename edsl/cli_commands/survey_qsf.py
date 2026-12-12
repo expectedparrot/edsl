@@ -179,6 +179,7 @@ def import_qsf_command(
         "survey": report.survey.to_dict(),
         "humanize_schema": report.humanize_schema,
         "page_timers": report.page_timers,
+        "browser_metadata": report.browser_metadata,
         "questions": report.questions,
         "diagnostics": [asdict(item) for item in report.diagnostics],
         "rankings": {name: asdict(item) for name, item in report.rankings.items()},
@@ -192,17 +193,27 @@ def import_qsf_command(
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
             "timer_templates": archive.timer_templates,
-            "timed_blocks": {
-                block_id: {
-                    "survey": block.survey.to_dict(),
-                    "humanize_schema": block.humanize_schema,
-                    "questions": block.questions,
-                    "page_timers": block.page_timers,
-                    "rankings": {k: asdict(v) for k, v in block.rankings.items()},
-                    "checkboxes": {k: asdict(v) for k, v in block.checkboxes.items()},
-                    "diagnostics": [asdict(item) for item in block.diagnostics],
+            "metadata_templates": archive.metadata_templates,
+            **{
+                field: {
+                    block_id: {
+                        "survey": block.survey.to_dict(),
+                        "humanize_schema": block.humanize_schema,
+                        "questions": block.questions,
+                        "page_timers": block.page_timers,
+                        "browser_metadata": block.browser_metadata,
+                        "rankings": {k: asdict(v) for k, v in block.rankings.items()},
+                        "checkboxes": {
+                            k: asdict(v) for k, v in block.checkboxes.items()
+                        },
+                        "diagnostics": [asdict(item) for item in block.diagnostics],
+                    }
+                    for block_id, block in packages.items()
                 }
-                for block_id, block in archive.timed_blocks.items()
+                for field, packages in (
+                    ("timed_blocks", archive.timed_blocks),
+                    ("metadata_blocks", archive.metadata_blocks),
+                )
             },
             "humanize_schema": archive.humanize_schema,
             "questions": archive.questions,
