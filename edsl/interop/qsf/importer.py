@@ -27,7 +27,7 @@ from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .piping import pipe_choices, pipe_text
+from .piping import NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
     shuffles_matrix_statements,
@@ -2636,6 +2636,11 @@ class _Compiler:
                         }
                     elif len(items) == 1:
                         fields[qid, "ChoiceTextEntryValue", None] = items[0].question_name
+                elif (
+                    raw.get("QuestionType") == "TE" and raw.get("Selector") == "SL"
+                    and len(items) == 1 and items[0].question_type == "numerical"
+                ):
+                    fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
                 elif (raw.get("QuestionType") == "MC" and len(items) == 1
                       and items[0].question_type == "multiple_choice"
                       and isinstance(raw.get("Choices"), dict)

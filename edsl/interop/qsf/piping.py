@@ -1,7 +1,7 @@
 """Translate Qualtrics answer references in respondent-facing text."""
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import combinations
 
 from .questions import display
@@ -15,6 +15,11 @@ _TEXT = re.compile(
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
 
 
+@dataclass(frozen=True)
+class NumericalEntry:
+    name: str
+
+
 def pipe_text(text, answers):
     if not isinstance(text, str) or "${q://" not in text:
         return text
@@ -23,6 +28,14 @@ def pipe_text(text, answers):
         name = answers.get(match.groups())
         if name is None:
             return match[0]
+        if isinstance(name, NumericalEntry):
+            name = name.name
+            return (
+                "{{ (" + name + ".entered_text | default(" + name + ".answer) if "
+                + name + " is defined and (" + name + ".answer is string or ("
+                + name + ".answer is number and " + name + ".answer is not boolean))"
+                " else '') | verbatim }}"
+            )
         return (
             "{{ (" + name + ".answer if " + name + " is defined and " + name
             + ".answer is string else '') | verbatim }}"

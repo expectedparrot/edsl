@@ -175,3 +175,26 @@ def test_piped_answer_labels_with_unstable_keys_stay_in_review(variant):
     report = import_qsf(data)
     assert any(PIPE in option for option in report.survey["feedback"].question_options)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def test_number_entry_spelling_with_typed_model_fallback(tmp_path):
+    data, _, _ = source()
+    earlier = data["SurveyElements"][1]["Payload"]
+    earlier["Validation"] = {"Settings": {
+        "Type": "ContentType", "ContentType": "ValidNumber",
+        "ValidNumber": {"Min": "0", "Max": "250", "NumDecimals": "2"},
+    }}
+    report = import_qsf(data)
+    report.survey.git.save(tmp_path / "numeric.ep")
+    survey = Survey.git.load(tmp_path / "numeric.ep", sync_coop=False)
+    assert survey["my_goal"].question_type == "numerical"
+    assert survey["my_goal"].max_decimal_places == 2
+    for prior, expected in [
+        ({"answer": 2.5, "entered_text": "02.50"}, "02.50"),
+        ({"answer": 2.5}, "2.5"),
+        ({"answer": 0}, "0"),
+        ({"answer": None}, ""),
+        ({"answer": True}, ""),
+        ({}, ""),
+    ]:
+        assert survey["feedback"].render({"my_goal": prior}).question_text == f"You wrote «{expected}»."
