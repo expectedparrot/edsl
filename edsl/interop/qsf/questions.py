@@ -199,7 +199,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
         force = validation.get("ForceResponse")
         force_type = validation.get("ForceResponseType")
         request = force == "RequestResponse" or force_type == "RequestResponse"
-        optional_rows = (
+        allow_partial = (
             raw.get("Selector") == "Likert"
             and raw.get("SubSelector") in ("SingleAnswer", "DL")
             and set(raw.get("Validation") or {}) == {"Settings"}
@@ -208,18 +208,13 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
             and force_type in (None, "ON", "OFF", "RequestResponse")
             and not (set(validation) - {"ForceResponse", "ForceResponseType", "Type"})
         )
-        if optional_rows:
+        if request and allow_partial:
             notes.append(
-                "The source lets respondents leave rows blank, but the imported matrix "
-                "requires every row. For human surveys, set optional in the humanize schema"
-            )
-        if request and optional_rows:
-            notes.append(
-                "Review the Qualtrics request-response reminder before using a human runner."
+                "Rows can be left blank. Review the Qualtrics request-response reminder before using a human runner."
             )
         if raw.get("SubSelector") == "DL":
             notes.append("Dropdown matrix rendered as a single-choice grid")
-        if not optional_rows:
+        if not allow_partial:
             notes.append(
                 "Review missing or partially answered matrix rows against source validation"
             )
@@ -229,6 +224,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 question_text=prompt or "Rate each item.",
                 question_items=opts,
                 question_options=choices,
+                allow_partial=allow_partial,
             )
         ]
     if q.type in ("single_choice", "multi_choice"):

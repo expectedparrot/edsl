@@ -75,6 +75,7 @@ def native_controls():
     for mode, settings in [
         ("standard", {}),
         ("permissive", {"permissive": True}),
+        ("optional_rows", {"allow_partial": True}),
     ]:
         question = QuestionMatrix(
             question_name="rating",
