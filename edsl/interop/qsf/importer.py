@@ -36,6 +36,7 @@ from .randomization import (
     selected_single_child,
     ordered_flow_blocks,
 )
+from .side_by_side import single_column_matrix
 from .skips import install_block_skips, predicate, skip_statements, source_page_elements
 from .treatment import (
     exclude_when,
@@ -128,6 +129,8 @@ class QSFArchivedQuestions:
     metadata_templates: dict[str, dict] = field(default_factory=dict)
     metadata_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
+    side_by_side: dict[str, dict] = field(default_factory=dict)
+
     @property
     def humanize_schema(self):
         """Verification settings confined to the archive when fielded on its own."""
@@ -159,6 +162,8 @@ class QSFImportResult:
     optional_budgets: list[str] = field(default_factory=list)
 
     browser_metadata: list[dict] = field(default_factory=list)
+
+    side_by_side: dict[str, dict] = field(default_factory=dict)
 
     @property
     def captcha_ids(self):
@@ -307,6 +312,7 @@ class _Compiler:
         self.conditional_fields = set()
         self.rankings = {}
         self.checkboxes = {}
+        self.side_by_side = {}
         self.optional_budgets = []
         self.shuffled_questions = []
         self.names = set()
@@ -467,6 +473,7 @@ class _Compiler:
             self.diagnostics,
             rankings=self.rankings,
             checkboxes=self.checkboxes,
+            side_by_side=self.side_by_side,
             assignments=self.assignments,
             skips=skips,
             page_timers=timers,
@@ -630,6 +637,7 @@ class _Compiler:
             self.rankings,
             self.checkboxes,
             timed_blocks,
+            side_by_side=self.side_by_side,
             timer_templates=templates,
             metadata_templates=metadata_templates,
             metadata_blocks=metadata_blocks,
@@ -1734,6 +1742,7 @@ class _Compiler:
                 or sample_size
                 or shuffles_all_choices(raw)
                 or shuffles_matrix_statements(q, raw)
+                or (q.type == "side_by_side" and any(simple_order(raw.get(key), kind) for kind in ("All", "None")))
             ):
                 continue
             if raw.get(key):
@@ -1830,7 +1839,12 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
+            if q.type == "side_by_side":
+                item, mapping = single_column_matrix(q, raw, name, notes)
+                self.side_by_side[name] = mapping
+                items = [item]
+            else:
+                items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"

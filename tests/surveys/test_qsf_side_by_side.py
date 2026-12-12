@@ -1,0 +1,111 @@
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from edsl.questions.exceptions import QuestionAnswerValidationError
+from tests.surveys.test_qsf_import import instrument
+
+
+def table():
+    data = instrument()
+    raw = data["SurveyElements"][0]["Payload"]
+    rows = {"3": {"Display": "First"}, "6": {"Display": "Second"}}
+    col = {
+        "QuestionID": "QID2#4",
+        "DataExportTag": "feedback#4",
+        "QuestionType": "Matrix",
+        "Selector": "Likert",
+        "SubSelector": "SingleAnswer",
+        "QuestionText": "<b>How often?</b>",
+        "Choices": rows,
+        "Answers": {"1": {"Display": "Always"}, "7": {"Display": "Never"}},
+        "AnswerOrder": [7, 1],
+        "RecodeValues": {"7": "0", "1": "-5"},
+        "ChoiceDataExportTags": {"3": "first_row"},
+    }
+    raw.update(
+        QuestionType="SBS",
+        Selector="SBSMatrix",
+        QuestionText="Habits",
+        Choices=rows,
+        ChoiceOrder=[6, 3],
+        NumberOfQuestions=1,
+        AdditionalQuestions={"4": col},
+    )
+    return data, raw, col
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_roundtrip_column_labels_response_domain_and_export_codes(required):
+    data, raw, col = table()
+    col["Validation"] = {"Settings": {"ForceResponse": "ON" if required else "OFF"}}
+    raw["Randomization"] = {"Type": "All", "Advanced": None, "TotalRandSubset": ""}
+    r = import_qsf(data)
+    native = Survey.from_dict(r.survey.to_dict()).questions[-1]
+    assert native.question_text == "Habits\nHow often?"
+    assert native.question_items == ["Second", "First"] and native.randomize_items
+    assert native.question_options == ["Never", "Always"]
+    mapping = r.side_by_side[native.question_name]
+    assert mapping["qid"] == "QID2#4" and mapping["export_tag"] == "feedback#4"
+    assert mapping["rows"] == {"6": "Second", "3": "First"}
+    assert mapping["row_export_tags"] == {"3": "first_row"}
+    assert mapping["choices"] == {"7": "Never", "1": "Always"}
+    assert mapping["recodes"] == {"7": "0", "1": "-5"}
+    assert native.allow_partial is not required
+    response = {"answer": {"First": "Always"}}
+    if required:
+        with pytest.raises(QuestionAnswerValidationError):
+            native._validate_answer(response)
+    else:
+        assert native._validate_answer(response)["answer"] == response["answer"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "extra_column",
+        "missing_column",
+        "row_order",
+        "answers",
+        "script",
+        "template",
+        "custom_validation",
+        "different_rows",
+        "contradictory_validation",
+    ],
+)
+def test_incomplete_or_customized_table_is_not_counted(change):
+    data, raw, col = table()
+    if change == "extra_column":
+        raw["AdditionalQuestions"]["9"] = dict(col)
+        raw["NumberOfQuestions"] = 2
+    elif change == "missing_column":
+        raw["NumberOfQuestions"] = 2
+    elif change == "row_order":
+        raw["ChoiceOrder"] = [3, 3]
+    elif change == "answers":
+        col["Answers"]["1"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif change == "script":
+        col["QuestionJS"] = "calculateValue()"
+    elif change == "template":
+        col["QuestionText"] = "{{ respondent.answer }}"
+    elif change == "custom_validation":
+        raw["Validation"] = {"Settings": {"Type": "CustomValidation"}}
+    elif change == "different_rows":
+        col["Choices"] = {"7": {"Display": "extra"}}
+    else:
+        raw["Validation"] = {"Settings": {"ForceResponse": "ON"}}
+        col["Validation"] = {"Settings": {"ForceResponse": "OFF"}}
+    r = import_qsf(data)
+    assert r.survey.question_names == ["consent"]
+    assert not r.side_by_side
+    assert any(d.source_id == "QID2" and d.feature == "SBS" for d in r.diagnostics)
+
+
+def test_archived_matrix_keeps_the_column_crosswalk():
+    data, _, _ = table()
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop()
+    r = import_qsf(data, include_archived_questions=True)
+    assert not r.side_by_side
+    assert r.archived_questions.side_by_side["feedback"]["qid"] == "QID2#4"
+    assert r.archived_questions.survey.questions[0].question_type == "matrix"

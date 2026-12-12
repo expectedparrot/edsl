@@ -402,3 +402,11 @@ every test reads a selected or unselected choice from an earlier, completed
 page in the authored order. If the source page is conditional, the target
 must share its branch guard. Tests reading the current page, movable blocks
 or an uncertain earlier response retain a display-logic review finding.
+
+A side-by-side table with a single static single-answer or dropdown column
+imports as a native matrix. The matrix keeps the parent prompt, column heading,
+row order, answer scale, response requirement and any full row shuffle.
+`report.side_by_side` and `report.archived_questions.side_by_side` map the
+native question name back to the nested column QID, export tag, row and answer
+IDs, labels and recodes. Dropdowns use the native single-choice grid.
+Multi-column tables and customized row or column behavior require review.
