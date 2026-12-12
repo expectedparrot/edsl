@@ -394,3 +394,61 @@ def test_unrecognized_or_duplicate_localized_metrics_require_review(label):
     result = import_qsf(data)
     assert result.humanize_schema is None
     assert "Unrecognized or duplicate timing metric" in result.page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("selector", "direction", "visible", "minimum", "maximum", "start"),
+    [
+        ("I", "Incrementing", True, 0, 0, 300),
+        ("PageTimer", "Incrementing", True, 5, 0, 300),
+        ("D", "Decrementing", True, 2, 10, 10),
+        ("PageTimer", "Decrementing", True, 5, 10, 10),
+        ("D", "Decrementing", False, 85, 90, 12),
+        ("I", "Incrementing", False, 2, 10, 300),
+    ],
+)
+def test_explicit_clock_controls_match_native_display(
+    selector, direction, visible, minimum, maximum, start
+):
+    data, _, raw = source()
+    raw.update(
+        Selector=selector,
+        Configuration={
+            "MinSeconds": minimum,
+            "MaxSeconds": maximum,
+            "ShowTimer": visible,
+            "CountDirection": direction,
+            "Seconds": start,
+        },
+    )
+    (timer,) = import_qsf(data).humanize_schema["survey"]["page_timers"]
+    assert (
+        timer["min_seconds"],
+        timer["auto_advance_seconds"],
+        timer["show_timer"],
+    ) == (minimum, maximum or None, visible)
+    assert timer["source"]["choice_ids"] == {"page_submit": "3", "click_count": "4"}
+
+
+@pytest.mark.parametrize(
+    ("selector", "config"),
+    [
+        ("I", {"CountDirection": "Incrementing"}),
+        ("D", {"ShowTimer": False, "CountDirection": "Incrementing"}),
+        ("I", {"ShowTimer": True, "CountDirection": "Incrementing", "MaxSeconds": 20}),
+        ("D", {"ShowTimer": True, "CountDirection": "Decrementing", "Seconds": 20}),
+        (
+            "D",
+            {
+                "ShowTimer": True,
+                "CountDirection": "Decrementing",
+                "Seconds": 19,
+                "MaxSeconds": 20,
+            },
+        ),
+    ],
+)
+def test_ambiguous_or_independent_legacy_clocks_require_review(selector, config):
+    data, _, raw = source()
+    raw.update(Selector=selector, Configuration=config)
+    assert import_qsf(data).humanize_schema is None
