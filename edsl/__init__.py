@@ -94,6 +94,7 @@ _EXPORT_TO_MODULE = {
     "QuestionYesNo": "questions",
     "QuestionList": "questions",
     "QuestionRank": "questions",
+    "QuestionGroupRank": "questions",
     "QuestionBudget": "questions",
     "QuestionDistribution": "questions",
     "QuestionExtract": "questions",

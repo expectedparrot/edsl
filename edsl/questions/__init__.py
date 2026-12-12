@@ -140,6 +140,7 @@ from .question_budget import QuestionBudget
 from .question_distribution import QuestionDistribution
 from .question_demand import QuestionDemand
 from .question_rank import QuestionRank
+from .question_group_rank import QuestionGroupRank
 from .question_random import QuestionRandom
 from .question_dropdown import QuestionDropdown
 from .question_interview import QuestionInterview
@@ -211,6 +212,7 @@ __all__ = [
     "QuestionBudget",
     "QuestionDemand",
     "QuestionRank",
+    "QuestionGroupRank",
     "QuestionRandom",
     "QuestionDropdown",
     "QuestionInterview",
