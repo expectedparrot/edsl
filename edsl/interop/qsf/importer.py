@@ -1742,6 +1742,7 @@ class _Compiler:
                 or sample_size
                 or shuffles_all_choices(raw)
                 or shuffles_matrix_statements(q, raw)
+                or (q.type == "side_by_side" and any(simple_order(raw.get(key), kind) for kind in ("All", "None")))
             ):
                 continue
             if raw.get(key):
