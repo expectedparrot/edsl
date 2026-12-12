@@ -7,6 +7,16 @@ This example asks two characteristics and assigns a condition in the same survey
 pass. The policy balances total arm counts, age bands, and prior experience using
 Machine expressions. The behavior is serialized; Python only builds the definition.
 
+For simple one-of-N allocation balancing only total counts, use the reusable
+`edsl.sharedstate.balanced_allocator(["A", "B", "C"])` helper. It returns a
+serializable Machine with an `allocate(respondent_id=...)` command that runs
+before its anchored question. It chooses a least-assigned alternative with
+seeded random ties and preserves each respondent's first allocation. Its private
+view's `alternative` uses the current `respondent_id` trait. Counts measure
+reservations at allocation, not exposure or completion. Keep the state identity
+and backend when resuming. The QSF importer uses this helper for explicitly
+configured [balanced one-of-N blocks](/en/latest/surveys#import-a-qualtrics-survey-file).
+
 ## Build and run the complete example
 
 Everything needed for this example is defined on this page. Use an EDSL build
