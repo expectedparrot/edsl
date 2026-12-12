@@ -100,7 +100,6 @@ def test_question_timer_and_disabled_deadline():
         {"min_seconds": True},
         {"min_seconds": float("inf")},
         {"min_seconds": -1},
-        {"auto_advance_seconds": 2, "min_seconds": 3},
         {"end_if_submit_before_seconds": -1},
         {"source": {"export_tag": "TIME"}},
         {"extra": "unknown"},
@@ -148,3 +147,16 @@ def test_background_and_reserved_names_fail():
     )
     with pytest.raises(HumanizeSchemaValidationError, match="overwrite"):
         validate_humanize_schema(survey, schema)
+
+
+def test_automatic_deadline_can_precede_manual_next():
+    config = {
+        "key": "read",
+        "page": {"question": "read"},
+        "min_seconds": 10,
+        "auto_advance_seconds": 6,
+    }
+    schema = {"survey": {"page_timers": [config]}}
+    validate_humanize_schema(reading_survey(), schema)
+    (timer,) = HumanizeSchema.model_validate(schema).survey.page_timers
+    assert (timer.min_seconds, timer.auto_advance_seconds) == (10, 6)
