@@ -404,6 +404,7 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
+    device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
 
     @field_validator("browser_metadata")

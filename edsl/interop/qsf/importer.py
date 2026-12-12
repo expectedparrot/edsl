@@ -258,6 +258,7 @@ class QSFImportResult:
     file_uploads: dict[str, dict] = field(default_factory=dict)
     message_css: dict[str, str] = field(default_factory=dict)
 
+    device_types_field: str | None = None
     browser_metadata: list[dict] = field(default_factory=list)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
@@ -297,6 +298,8 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        if self.device_types_field:
+            schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
         if any(self.response_reminders.values()):
             # All optional items on a source page share one decision to continue.
             covered = {i for start, end in self.survey.question_groups.values() for i in range(start, end + 1)}
@@ -415,6 +418,7 @@ class _Compiler:
     ):
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
+        self.device_types_field = None
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
@@ -729,6 +733,7 @@ class _Compiler:
             page_timers=timers,
             flow_endings=self.flow_endings,
             browser_metadata=metadata,
+            device_types_field=self.device_types_field,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
@@ -1040,6 +1045,30 @@ class _Compiler:
     def condition_test(self, test, *, flow_branch=False):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
+        if flow_branch and test.get("LogicType") == "DeviceType":
+            device = test.get("LeftOperand")
+            operator = test.get("Operator")
+            if (
+                not isinstance(device, str)
+                or device.lower() not in {
+                    "mobile", "android", "blackberry", "ipad", "iphone", "ipod",
+                    "opera", "palm", "windows", "generic",
+                }
+                or operator not in ("Is", "IsNot")
+                or test.keys() - {"Type", "LogicType", "LeftOperand", "Operator", "Description", "Conjunction", "Conjuction"}
+            ):
+                return None
+            if self.device_types_field is None:
+                self.device_types_field = make_name("qsf_device_types", "device", self.scenario_field_names)
+            field = "scenario." + self.device_types_field
+            op = "in" if operator == "Is" else "not in"
+            # Render a fixed Boolean before the rule evaluator compares it.
+            # The caller's scenario values never become part of the expression.
+            known = (
+                f"scenario is defined and {field} is defined and {field} is sequence "
+                f"and {field} is not string and {field} is not mapping"
+            )
+            return f"'{{{{ {known} and \"{device.lower()}\" {op} {field} }}}}' == 'True'"
         if test.get("LogicType") == "EmbeddedField":
             field = test.get("LeftOperand")
             if isinstance(field, str) and field in self.numeric_fields:

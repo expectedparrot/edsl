@@ -58,6 +58,9 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
 <ParamField path="survey" type="dict" required={false}>
   Optional survey-level options (e.g. custom CSS).
   <Expandable title="properties">
+    <ParamField path="survey.device_types_field" type="string" required={false}>
+      Name of the scenario field in which Coopr records the browser's device categories at the start of an attempt. A mobile browser receives `mobile` and one or more of `android`, `blackberry`, `ipad`, `iphone`, `ipod`, `opera`, `palm`, `windows`, or `generic`. Desktop browsers receive an empty list. The classification uses browser-reported information and stays fixed across resumes. Choose a field reserved for this purpose.
+    </ParamField>
     <ParamField path="survey.presentation" type="string" default="question">
       `"question"` requests question-by-question presentation (the default); `"group"` requests one question group per page. Define groups on the survey with `add_question_group()` and include every question you want displayed. See [Grouped surveys](/en/latest/humanize_groups) for setup and branching between pages. Question time limits (`time_limit`) are ignored under `"group"`.
     </ParamField>
