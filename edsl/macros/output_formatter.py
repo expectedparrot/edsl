@@ -142,6 +142,23 @@ ALLOWED_OUTPUT_TYPES = {
 
 # Build disambiguated maps keyed by (owner_class_name, method_name)
 # This avoids collisions for methods that share the same name across classes
+# Methods that touch the filesystem or network. They may be in the method
+# allowlist for legitimate interactive use, but must NOT run during replay of a
+# formatter rebuilt from stored data (a caller-named filename/path would be an
+# arbitrary file write; push would exfiltrate).
+_REPLAY_DISALLOWED_METHODS = frozenset(
+    {
+        "to_csv",
+        "to_json",
+        "to_excel",
+        "to_docx",
+        "to_sqlite",
+        "to_pdf",
+        "save",
+        "push",
+    }
+)
+
 owner_to_methods: dict[str, set[str]] = {}
 return_types_by_owner_method: dict[tuple[str, str], Any] = {}
 for f, name in zip(white_list_methods, white_list_method_names):
@@ -370,6 +387,21 @@ class ObjectFormatter(ABC):
         context = params or {}
 
         for command, args, kwargs in self._stored_commands:
+            # Security: enforce the method allowlist at REPLAY time, not only
+            # when a chain is recorded. A formatter rebuilt from stored JSON
+            # (from_dict) carries attacker-controlled _stored_commands; without
+            # this check `getattr(results, command)` would invoke any method
+            # (e.g. to_csv/to_sqlite/ggplot2) with attacker arguments.
+            if (
+                not isinstance(command, str)
+                or command.startswith("_")
+                or command not in white_list_method_names
+                or command in _REPLAY_DISALLOWED_METHODS
+            ):
+                raise ValueError(
+                    f"Output formatter command {command!r} is not an allowed "
+                    f"operation."
+                )
             resolved_args = _resolve_templates(args, context)
             resolved_kwargs = _resolve_templates(kwargs, context)
             attr = getattr(results, command)

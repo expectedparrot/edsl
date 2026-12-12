@@ -5,6 +5,42 @@ from typing import Any, Type
 from .output_formatter import OutputFormatters
 
 
+def safe_edsl_object_from_spec(value: dict) -> Any:
+    """Reconstruct an embedded EDSL object from a serialized ``__edsl_object__``
+    spec, without the arbitrary-import gadget.
+
+    Security: the old code did ``importlib.import_module(value["__edsl_module__"])``
+    with a module name taken from (untrusted) serialized data, then
+    ``getattr(module, value["__edsl_type__"]).from_dict(...)``. That imported and
+    executed ANY named module (e.g. ``os`` or an attacker-planted module). Here
+    we only import from the trusted ``edsl`` package and only use a real class
+    that exposes ``from_dict``. On any mismatch we return the value unchanged
+    (graceful degradation, as before).
+    """
+    import importlib
+    import inspect
+
+    obj_type = value.get("__edsl_type__")
+    obj_module = value.get("__edsl_module__")
+    obj_data = value.get("data")
+    if (
+        not isinstance(obj_type, str)
+        or not obj_type.isidentifier()
+        or obj_type.startswith("_")
+        or not isinstance(obj_module, str)
+        or (obj_module != "edsl" and not obj_module.startswith("edsl."))
+    ):
+        return value
+    try:
+        module = importlib.import_module(obj_module)
+        obj_class = getattr(module, obj_type, None)
+        if not inspect.isclass(obj_class) or not hasattr(obj_class, "from_dict"):
+            return value
+        return obj_class.from_dict(obj_data)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return value
+
+
 class MacroSerialization:
     @staticmethod
     def to_dict(macro: Any, add_edsl_version: bool = True) -> dict:
@@ -102,20 +138,9 @@ class MacroSerialization:
 
             for key, value in data["fixed_params"].items():
                 if isinstance(value, dict) and value.get("__edsl_object__"):
-                    # Reconstruct EDSL object
-                    obj_type = value["__edsl_type__"]
-                    obj_module = value["__edsl_module__"]
-                    obj_data = value["data"]
-
-                    try:
-                        # Import the module and get the class
-                        module = importlib.import_module(obj_module)
-                        obj_class = getattr(module, obj_type)
-                        # Reconstruct the object
-                        fixed_params[key] = obj_class.from_dict(obj_data)
-                    except (ImportError, AttributeError, TypeError):
-                        # If reconstruction fails, keep the serialized data
-                        fixed_params[key] = value
+                    # Safe reconstruction: only trusted edsl classes, no
+                    # arbitrary-module import (see safe_edsl_object_from_spec).
+                    fixed_params[key] = safe_edsl_object_from_spec(value)
                 else:
                     # Keep primitive types as-is
                     fixed_params[key] = value
