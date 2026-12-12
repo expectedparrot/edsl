@@ -211,6 +211,32 @@ def test_unsupported_question_layout_stays_reviewable(field, value):
     assert report.survey.question_sampling is None
 
 
+@pytest.mark.parametrize("mode,count", [("RandomWithXPerPage", 3), ("RandomWithOnlyX", 2)])
+def test_basic_block_draw_serves_the_authored_count_on_one_page(mode, count, tmp_path):
+    data = instrument([["a", "b", "c"]])
+    settings = {"QuestionsPerPage": 0}
+    if mode == "RandomWithOnlyX":
+        settings["TotalRandSubset"] = str(count)
+    block = data["SurveyElements"][-2]["Payload"][0]
+    block["Options"] = {"RandomizeQuestions": mode, "Randomization": {"Advanced": settings}}
+    block["BlockElements"].insert(1, {"Type": "Page Break"})
+    original = deepcopy(data)
+    report = import_qsf(data)
+    survey = report.as_survey(strict=True)
+    assert data == original
+    path = tmp_path / "basic.ep"
+    survey.save(str(path))
+    survey = Survey.load(str(path))
+    sequences = set()
+    for seed in range(40):
+        plan = survey.draw_question_plan(order_seed=seed, sampling_seed=seed)
+        args = {"order": plan["order"], "unselected": plan["unselected"]}
+        first = survey.next_group(**args)
+        sequences.add(tuple(first["question_names"]))
+        assert survey.next_group(first["group_name"], **args)["is_end"]
+    assert sequences == set(permutations(("a", "b", "c"), count))
+
+
 def test_subset_that_fits_one_page_stays_on_one_page():
     data = instrument([["a", "b", "c"]])
     options = set_options(data, ["a", "b", "c"], 2)

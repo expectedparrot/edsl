@@ -388,18 +388,51 @@ def positioned_page_draw(block, layout, raw_questions):
     return resolved, QuestionDraw(members, len(members), fixed_page_slots=True)
 
 
+def compact_question_layout(block, mode, layout):
+    """Expand the two basic block settings into their advanced slot equivalents."""
+    qids = [e.question_id for e in block.elements if e.kind == "question"]
+    subset = mode == "RandomWithOnlyX"
+    fields = {"QuestionsPerPage", "FixedOrder"}
+    if subset:
+        fields.add("TotalRandSubset")
+    if (
+        not qids
+        or not isinstance(layout, dict)
+        or layout.keys() - fields
+        or layout.get("FixedOrder") not in (None, [], qids)
+        or len(set(qids)) != len(qids)
+    ):
+        raise ValueError("unrecognized basic question-randomization layout")
+    count = len(qids)
+    if subset:
+        value = str(layout.get("TotalRandSubset"))
+        if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= count:
+            raise ValueError("question sample size is outside the pool")
+        count = int(value)
+    pool, slot = ("RandomSubSet", "{~SubSet~}") if subset else ("RandomizeAll", "{~Randomized~}")
+    return {
+        "QuestionsPerPage": layout.get("QuestionsPerPage"),
+        "TotalRandSubset": count if subset else 0,
+        "FixedOrder": [slot] * count,
+        pool: qids,
+    }
+
+
 def question_layout(block, raw_questions=None, *, allow_balanced=False):
     """Return the execution block and any native draw needed for its question order."""
     options = block.raw.get("Options") or {}
     if options.get("RandomizeQuestions") in (None, False, "false", "None"):
         return block, None
-    if options.get("RandomizeQuestions") != "Advanced":
+    mode = options.get("RandomizeQuestions")
+    if mode not in ("Advanced", "RandomWithOnlyX", "RandomWithXPerPage"):
         raise ValueError("question-randomization mode requires review")
     config = options.get("Randomization")
     if not isinstance(config, dict) or set(config) - {"Advanced", "EvenPresentation"}:
         raise ValueError("unrecognized question-randomization configuration")
     evenly = config.get("EvenPresentation", False)
     advanced = config.get("Advanced")
+    if mode != "Advanced":
+        advanced = compact_question_layout(block, mode, advanced)
     fields = {
         "FixedOrder",
         "RandomizeAll",

@@ -66,6 +66,12 @@ each child once. Its order still varies by respondent. Static groups and nested
 full-shuffle randomizers are supported. Each block travels as a unit.
 [Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
+Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
+specified number without replacement (`RandomWithOnlyX`). The importer uses the
+same question pool and page-size rules as the corresponding Advanced layout.
+A page size of zero puts the draw on one page. Unsupported combinations retain
+a question-randomization diagnostic.
+
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
 
