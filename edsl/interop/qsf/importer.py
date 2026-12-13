@@ -78,6 +78,9 @@ from .treatment import (
     initial_literals,
     known_field_writers,
     last_write_template,
+    PipedWrite,
+    source_row,
+    write_domain,
     shuffled_field_writes,
     write_order_template,
     treatment_rows,
@@ -2651,6 +2654,27 @@ class _Compiler:
         self.assignments.append(audit)
         return audit
 
+    def draw_sources(self, node):
+        """Only read completed, unambiguous writes outside this draw."""
+        if not self.literal_writes or not self.plain_draw(node):
+            return None
+        outputs = writer_counts(node)
+        return {
+            key: (name, domain)
+            for key, (name, domain) in self.fields.items()
+            if key not in outputs and domain and self.guaranteed_field_domains.get(key) == domain
+        }
+
+    @staticmethod
+    def record_pipes(audit, rows):
+        inputs = {}
+        for row in rows:
+            for value in row.values():
+                if isinstance(value, PipedWrite):
+                    inputs.update(value.inputs)
+        if inputs:
+            audit["field_inputs"] = inputs
+
     def shuffled_writes(self, node, writes, guard=None, last_field=None):
         # At entry the scenario identifies the last writer. At a later draw,
         # every write is shuffled when the respondent reaches the randomizer.
@@ -2673,7 +2697,11 @@ class _Compiler:
         if guard:
             self.rules.append((order, guard))
         self.field_windows.append((start, len(self.items) - 1))
-        audit = dict(write_order=order, writes=writes, order_draws=draws)
+        audit = dict(
+            write_order=order, writes={k: source_row(v) for k, v in writes.items()},
+            order_draws=draws,
+        )
+        self.record_pipes(audit, writes.values())
         if last_field:
             audit["last_writer_field"] = last_field
             return audit
@@ -2691,9 +2719,10 @@ class _Compiler:
                 )
             )
             fields[field] = name
-            self.fields[field] = name, set(values.values())
+            domain = write_domain(values.values())
+            self.fields[field] = name, domain
             if guard is None:
-                self.guaranteed_field_domains[field] = set(values.values())
+                self.guaranteed_field_domains[field] = domain
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit.update(kind="shuffled_field_writes", flow_id=node.id, fields=fields)
@@ -2724,7 +2753,7 @@ class _Compiler:
             )
             return False
         if not (uncertain or self.scripted):
-            writes = shuffled_field_writes(node, writers)
+            writes = shuffled_field_writes(node, writers, sources=self.draw_sources(node))
             if writes:
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
@@ -2782,6 +2811,7 @@ class _Compiler:
                         writers,
                         target="balanced",
                         allow_sparse=self.literal_writes,
+                        sources=self.draw_sources(node),
                     )
                 except ValueError as exc:
                     self.report(node.id, "Randomizer", str(exc))
@@ -2873,7 +2903,8 @@ class _Compiler:
             if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
             rows = treatment_rows(
-                self.uniform_field_draw(node), writers, allow_sparse=self.literal_writes
+                self.uniform_field_draw(node), writers, allow_sparse=self.literal_writes,
+                sources=self.draw_sources(node),
             )
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
@@ -2967,7 +2998,10 @@ class _Compiler:
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(names)
-        assignment = dict(flow_id=node.id, draw=draw, fields=names, alternatives=rows)
+        assignment = dict(
+            flow_id=node.id, draw=draw, fields=names, alternatives=[source_row(r) for r in rows]
+        )
+        self.record_pipes(assignment, rows)
         if guard:
             assignment["eligibility"] = guard
         self.assignments.append(assignment)
@@ -3080,12 +3114,12 @@ class _Compiler:
         for key in dict.fromkeys(key for row in rows for key in row):
             values = [row.get(key) for row in rows]
             inherited = None in values and self.writers[key] > sum(
-                key in row for row in rows
+                value is not None for value in values
             )
             fallback = (
                 "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
             )
-            domain = {value if value is not None else "" for value in values}
+            domain = write_domain(values)
             if key in self.stratified_fields or key in preserve:
                 # The field question always runs. A skipped draw forwards the
                 # latest value, including a value set by an earlier stratum.
@@ -3097,8 +3131,9 @@ class _Compiler:
     def balanced_fields(self, node, rows, guard, *, preserve=()):
         audit = self.allocate_at_entry(node, guard)
         self.bind_selected_fields(node, rows, guard, audit, preserve=preserve)
+        self.record_pipes(audit, rows)
         audit["alternatives"] = [
-            dict(alternative=str(i), flow_id=child.id, values=row)
+            dict(alternative=str(i), flow_id=child.id, values=source_row(row))
             for i, (child, row) in enumerate(zip(node.children, rows))
         ]
         self.assignments.append(audit)

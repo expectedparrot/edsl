@@ -498,6 +498,20 @@ For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
 and keeps the selected row’s string and nominal values (including `01`) as
 text. An ineligible respondent receives empty fields.
 
+A later draw can read a field set earlier. For example, a row that assigns
+`message` the value `Welcome to ${e://Field/city}` uses the participant’s
+previously assigned city. This works for uniform and balanced pick-one draws
+and full shuffles of field writes. A shuffle uses the last write for each
+field in the drawn order. The report keeps the original strings and records
+the native questions in `field_inputs`. The importer requires an earlier
+assignment with a known domain and checks up to 256 input combinations per
+value. References to fields written by the same draw, unavailable inputs
+and mixed markup remain under review.
+
+In a pick-one draw, a Recipient declaration without a value keeps the incoming
+scenario value when another alternative assigns that field. If no value is
+supplied, that alternative leaves the field blank.
+
 An eligible initial balanced draw produces an attached ScenarioList. When a later
 unconditional root randomizer selects one balanced row of literal embedded
 fields, an explicit `allocation_scope` enables the shared-state allocator at

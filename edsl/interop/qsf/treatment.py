@@ -1,7 +1,10 @@
 """Recognize literal Qualtrics treatment tuples and equality predicates over those fields."""
 
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal
+from itertools import product
+from math import prod
 import operator
 import json
 import re
@@ -262,23 +265,107 @@ def random_integer_fields(node, writers):
     return (draws, literals, recipients) if draws else None
 
 
-def literal_field_row(child, scenario_rows):
+_FIELD_PIPE = re.compile(r"\$\{e://Field/([^{}]+)\}")
+
+
+@dataclass(frozen=True)
+class PipedWrite:
+    """A field value read at draw time, with a bounded domain for later routing."""
+
+    source: str
+    expression: str
+    domain: frozenset[str]
+    inputs: dict[str, str]
+
+
+def piped_write(value, sources):
+    """Build a Jinja expression from quoted text and earlier native answer names."""
+    parts = []
+    inputs = {}
+    start = 0
+    for match in _FIELD_PIPE.finditer(value):
+        key = match[1]
+        if key not in sources:
+            raise ValueError("field pipe needs an earlier resolved assignment")
+        name, _ = sources[key]
+        inputs[key] = name
+        parts.extend(
+            (
+                json.dumps(value[start : match.start()], ensure_ascii=False),
+                name + ".answer",
+            )
+        )
+        start = match.end()
+    if not inputs or re.search(r"[{}<]", _FIELD_PIPE.sub("", value)):
+        raise ValueError("field value contains markup or dynamic text")
+    parts.append(json.dumps(value[start:], ensure_ascii=False))
+    domains = [sources[key][1] for key in inputs]
+    if prod(map(len, domains)) > 256:
+        raise ValueError("field pipe has too many possible input combinations")
+    # Repeated references in one string always read the same answer.
+    expanded = set()
+    for combination in product(*domains):
+        row = dict(zip(inputs, combination))
+        expanded.add(_FIELD_PIPE.sub(lambda m: row[m[1]], value))
+    return PipedWrite(value, "(" + " ~ ".join(parts) + ")", frozenset(expanded), inputs)
+
+
+def write_domain(values):
+    domain = set()
+    for value in values:
+        if isinstance(value, PipedWrite):
+            domain.update(value.domain)
+        else:
+            domain.add(value if value is not None else "")
+    return domain
+
+
+def source_row(row):
+    return {k: v.source if isinstance(v, PipedWrite) else v for k, v in row.items()}
+
+
+def write_expression(value):
+    return (
+        value.expression
+        if isinstance(value, PipedWrite)
+        else json.dumps(value, ensure_ascii=False)
+    )
+
+
+def literal_field_row(child, scenario_rows, *, sources=None, allow_recipient=False):
     if child.type != "embedded_data" or child.children or child.raw.get("BranchLogic"):
         raise ValueError("arm contains additional flow")
     row = {}
+    recipients = set(recipient_inputs(child)) if allow_recipient else set()
     for field in child.raw.get("EmbeddedData") or []:
         if not isinstance(field, dict):
             raise ValueError("unrecognized embedded field")
         name, value = field.get("Field"), field.get("Value")
         if not isinstance(name, str) or not name or name in row:
             raise ValueError("missing or repeated field in arm")
+        if (
+            name in recipients
+            and field.get("Type") == "Recipient"
+            and name.isidentifier()
+            and not name.startswith("_")
+            and name not in {"agent", "scenario", "model", "shared_state"}
+        ):
+            # A declaration without a value keeps the incoming scenario field.
+            row[name] = None
+            continue
         if field.get("Type") not in (None, "Custom") or field.get(
             "VariableType"
         ) not in (None, "String", "Nominal"):
             raise ValueError("field type requires translation")
         if not isinstance(value, str) or not value or value.strip() != value:
             raise ValueError("field value is not a nonempty literal string")
-        if any(token in value for token in ("${", "{{", "{%", "{#", "<", "}}", "$e{")):
+        if sources and "${e://Field/" in value:
+            if not supported_field_metadata(field):
+                raise ValueError("unsupported piped field metadata")
+            value = piped_write(value, sources)
+        elif any(
+            token in value for token in ("${", "{{", "{%", "{#", "<", "}}", "$e{")
+        ):
             raise ValueError("field value contains markup or dynamic text")
         if field.get("DataVisibility") or field.get("AnalyzeText") not in (
             None,
@@ -292,8 +379,12 @@ def literal_field_row(child, scenario_rows):
 
 
 def treatment_rows(
-    node, writers, *, target: Literal["uniform", "balanced", "scenario"] = "uniform",
+    node,
+    writers,
+    *,
+    target: Literal["uniform", "balanced", "scenario"] = "uniform",
     allow_sparse=False,
+    sources=None,
 ):
     """Scenario columns need identifiers. Allocated fields use generated compute names."""
 
@@ -305,27 +396,35 @@ def treatment_rows(
         raise ValueError("even presentation requires allocation across interviews")
     rows = []
     for child in node.children:
-        row = literal_field_row(child, scenario_rows=target == "scenario")
+        row = literal_field_row(
+            child,
+            scenario_rows=target == "scenario",
+            sources=sources,
+            allow_recipient=allow_sparse
+            and target != "scenario"
+            and sources is not None,
+        )
         if not row or (not allow_sparse and rows and row.keys() != rows[0].keys()):
             raise ValueError("arms write different sets of fields")
         rows.append(row)
     if any(row.keys() != rows[0].keys() for row in rows) and any(
         child.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
         or any(
-            not supported_field_metadata(field)
-            for field in child.raw["EmbeddedData"]
+            not supported_field_metadata(field) for field in child.raw["EmbeddedData"]
         )
         for child in node.children
     ):
         raise ValueError("custom sparse field writes require review")
     counts = Counter(field for row in rows for field in row)
+    if any(all(row.get(key) is None for row in rows) for key in counts):
+        raise ValueError("recipient field is never assigned by the draw")
     if any(writers[field] != count for field, count in counts.items()):
         raise ValueError("field is also written elsewhere")
     return rows
 
 
-def shuffled_field_writes(node, writers):
-    """Return the literal writes in each child of a full flow shuffle."""
+def shuffled_field_writes(node, writers, *, sources=None):
+    """Read independent field writes in each child of a full flow shuffle."""
     if (
         node.randomizer.present != len(node.children)
         or len(node.children) < 2
@@ -343,7 +442,7 @@ def shuffled_field_writes(node, writers):
         ):
             return None
         try:
-            row = literal_field_row(child, False)
+            row = literal_field_row(child, False, sources=sources)
         except ValueError:
             return None
         if not row or any(
@@ -379,8 +478,11 @@ def write_order_template(flow_ids, draws, last_field=None):
 
 
 def last_write_template(order, values):
+    mapping = ", ".join(
+        json.dumps(key) + ": " + write_expression(value) for key, value in values.items()
+    )
     return (
-        "{% set values = " + json.dumps(values, ensure_ascii=False) + " %}"
+        "{% set values = {" + mapping + "} %}"
         "{{ values[("
         + order
         + ".answer.split('|') | reverse | select('in', values) | first)] "
@@ -399,7 +501,7 @@ def field_values_expression(values, fallback):
     return (
         "["
         + ", ".join(
-            json.dumps(value, ensure_ascii=False) if value is not None else fallback
+            write_expression(value) if value is not None else fallback
             for value in values
         )
         + "]"
