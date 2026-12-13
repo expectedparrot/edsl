@@ -32,6 +32,32 @@ preview_url
 
 Previewing requires [Expected Parrot access](/en/latest/api_keys). Pass the same `humanize_schema` to `survey.humanize(...)` when you publish. The rating and optional feedback remain answer columns; the accompanying explanation is recorded as `comment.rating_comment`. Use the field reference below for additional settings, or [Custom CSS](/en/latest/custom_css) for colors and spacing.
 
+## Show linked dropdowns for one multiple-choice answer
+
+Use a drill-down when choosing one value narrows the choices in the next menu. Give the question one option per allowed path, joining labels with ` ~ ` (a tilde with a space on each side). The order of `levels` sets the menu order.
+
+```python
+from edsl import QuestionMultipleChoice, Survey
+
+survey = Survey([
+    QuestionMultipleChoice(
+        question_name="town",
+        question_text="Where do you live?",
+        question_options=["East ~ Center", "East ~ Harbor", "West ~ Center"],
+    )
+])
+humanize_schema = {
+    "questions": {
+        "town": {"format": {"type": "drill_down", "levels": ["Region", "Town"]}}
+    }
+}
+preview_url = survey.preview(humanize_schema=humanize_schema)
+```
+
+A respondent who chooses **East** sees **Center** and **Harbor** in the Town menu. Choosing **West** offers only **Center**. The answer is the full path, such as `West ~ Center`. A later question can display it with `{{ town.answer }}`.
+
+When importing a Qualtrics drill-down, EDSL fills in two optional export settings. `format.source.columns` lists the original column names in level order. `format.source.codes` maps each path prefix, such as `East` or `East ~ Center`, to its original answer code. For an optional drill-down, the importer includes partial paths among the allowed answers. A respondent who stops at **East** supplies only the region code, and the town column stays empty.
+
 ## Revise a local settings file
 
 Use the saved survey to validate changes to an existing Humanize schema. For example, to make the final comment optional while keeping the survey's approved styling, login requirement, and other question settings:
@@ -213,6 +239,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Display format. Varies by question type:
 
   - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
+  - **Multiple choice** (`multiple_choice`) also supports `{"type": "drill_down", "levels": ["Region", "Town"]}`. Each level is a menu on the same page. [See the linked dropdown example.](#show-linked-dropdowns-for-one-multiple-choice-answer)
   - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
   - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time). Default is `"table"`. Use `{"type": "table"}` or `{"type": "carousel"}`.
