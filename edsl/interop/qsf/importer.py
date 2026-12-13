@@ -14,14 +14,14 @@ from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from ...coop.completion_redirects import static_https_url
-from ...questions import QuestionCompute, QuestionRandom
+from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
     ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected,
     choice_skip_expression, validate_in_page_conditions,
 )
-from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
+from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
 from .distinct_rounds import compile_distinct_rounds, compile_display_rounds
 from .drill_down import drill_down_question
@@ -46,6 +46,7 @@ from .choices import (
     inactive_choice_order,
     matrix_row_layout,
     simple_choice_draw,
+    selected_choice_source,
     simple_order,
 )
 from .quotas import QuotaPlan
@@ -301,6 +302,7 @@ class QSFArchivedQuestions:
     checkboxes: dict[str, CheckboxChoices]
 
     timed_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
+    carry_forward_blocks: dict[str, QSFImportResult] = field(default_factory=dict)
 
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
@@ -628,6 +630,9 @@ class _Compiler:
             for qid, raw in raw_questions.items():
                 if not self.question_placements[qid]:
                     continue
+                if selected_choice_source(raw):
+                    index_references(raw["DynamicChoices"], qid)
+                    raw = {k: v for k, v in raw.items() if k != "DynamicChoices"}
                 index_references({k: v for k, v in raw.items() if k != "DisplayLogic"})
                 index_references(raw.get("DisplayLogic"), qid, logic=True)
 
@@ -995,6 +1000,41 @@ class _Compiler:
             scenario_list_method=self.scenario_list_method,
         )
 
+    def archived_carry_forward(self, survey_class, source_id, deleted):
+        """Restore a deleted follow-up in isolation with its original source row."""
+        if self.question_placements[source_id] != 1:
+            return None
+        block, source = next(
+            (b, e) for b in self.source.blocks if self.block_placements[b.id]
+            for e in b.elements if e.kind == "question" and e.question_id == source_id
+        )
+        if source_id not in self.questions or set(source.raw) - {"Type", "QuestionID"}:
+            return None
+        if set(deleted.raw) - {"Type", "QuestionID"}:
+            return None
+        elements = [source, BlockElement("page_break", None, {"Type": "Page Break"}), deleted]
+        pair = replace(block, elements=elements, raw={
+            **block.raw, "BlockElements": [e.raw for e in elements]
+        })
+        qids = (source_id, deleted.question_id)
+        standalone = replace(
+            self.source, name=block.name, blocks=[pair],
+            questions=[self.questions[q] for q in qids],
+            flow=FlowNode(id=None, type="root", children=[
+                FlowNode(id=None, type="block", block_id=block.id)
+            ]),
+        )
+        result = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics).build(survey_class)
+        if (
+            result.humanize_schema is None
+            or {r["qid"] for r in result.questions} != set(qids)
+            or any(len(r["edsl_names"]) != 1 for r in result.questions)
+            or any(d.feature in {"Looping", "LoopingOptions", "PipedText", "Media", "DynamicChoices", "RandomizeQuestions"}
+                   for d in result.diagnostics)
+        ):
+            return None
+        return result
+
     def archived_bank(self, survey_class):
         active_questions = set()
         locations = defaultdict(list)
@@ -1089,13 +1129,25 @@ class _Compiler:
                 )
 
         templates = {}
+        carry_forward_blocks = {}
         metadata_templates = {}
         for qid, question in self.questions.items():
             if qid in active_questions:
                 continue
             raw = self.raw[qid]
             kind = raw.get("QuestionType")
-            if kind == "Meta":
+            source = selected_choice_source(raw)
+            if source and qid in discarded and len(locations[qid]) == 1:
+                try:
+                    restored = self.archived_carry_forward(survey_class, source, discarded[qid])
+                except (ValueError, TypeError, QuestionErrors, SurveyError):
+                    restored = None
+                if restored is not None:
+                    carry_forward_blocks[qid] = restored
+            if qid in carry_forward_blocks:
+                self.report(qid, kind, f"Deleted follow-up retained with checkbox {source} in a separate survey")
+                items = []
+            elif kind == "Meta":
                 note = timer_notes.get(
                     qid, "Archived metadata requires a page placement"
                 )
@@ -1151,6 +1203,7 @@ class _Compiler:
             self.rankings,
             self.checkboxes,
             timed_blocks,
+            carry_forward_blocks=carry_forward_blocks,
             scenario_list=self.scenario_list,
             scenario_list_method=self.scenario_list_method,
             side_by_side=self.side_by_side,
@@ -1675,14 +1728,16 @@ class _Compiler:
             earlier = self.earlier_answers.get(question[1])
             if not earlier:
                 return None
-            source, items = earlier
+            _, items = earlier
             raw = self.raw[question[1]]
             if (
                 len(items) != 1 or items[0].question_type != "free_text"
                 or raw.get("QuestionType") != "TE" or raw.get("Selector") == "FORM"
-                or not source.validation or not source.validation.force_response
+                or self.question_placements[question[1]] != 1
             ):
                 return None
+            # Optional blank inputs must not turn into an empty substring
+            # match. Apply the same nonempty check to both operators below.
             needle = items[0].question_name
         elif embedded and embedded[1] in self.fields:
             key = embedded[1]
@@ -4194,6 +4249,28 @@ class _Compiler:
                 and not any(i in self.display_page_breaks for i in range(page_start, len(self.items) + 1))
             ):
                 subset = None
+            carry = None
+            source_id = selected_choice_source(raw)
+            if (
+                source_id and ordered_page and source_id in rows and source_id not in page_answers
+                and source_id in local_visibility and not local_visibility[source_id]
+                and source_id not in eligibility and self.question_placements[source_id] == 1
+            ):
+                previous = rows[source_id][1][0]
+                options = previous.question_options
+                if (
+                    previous.question_type == "checkbox" and isinstance(options, list)
+                    and previous.question_name in self.checkboxes
+                    and all(isinstance(x, str) and "{{" not in x for x in options)
+                    and not getattr(previous, "write_in_options", None)
+                ):
+                    carry = previous.question_name
+                    empty = (
+                        "'{{ " + carry + " is defined and " + carry
+                        + ".answer is sequence and " + carry
+                        + ".answer | length > 0 }}' != 'True'"
+                    )
+                    current_guard = exclude_when(current_guard, empty)
             # Compile references against the full source bank. The respondent
             # sees only the eligible labels, even when a branch uses a hidden ID.
             items = (
@@ -4201,7 +4278,7 @@ class _Compiler:
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
                     q, raw, text_answers=text_answers, flow_id=node.id,
-                    pinned_choices=pins, subset=subset
+                    pinned_choices=pins, subset=subset, carry=carry
                 )
             )
             rendered_items = items
@@ -4623,7 +4700,7 @@ class _Compiler:
         options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
         return type(item)(**{**item.data, "question_options": options})
 
-    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None, subset=None):
+    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -4647,6 +4724,8 @@ class _Compiler:
                 return []
         row_pool = slider_row_pool(q, raw) if q.type == "slider" and not archived else None
         shuffle, sample_size = simple_choice_draw(q, raw)
+        if carry:
+            shuffle = True
         for key in (
             "SkipLogic",
             "QuestionJS",
@@ -4659,6 +4738,8 @@ class _Compiler:
             "Language",
             "ChoiceDisplayLogic",
         ):
+            if key == "DynamicChoices" and carry:
+                continue
             if key == "Randomization" and (
                 subset is not None
                 or shuffle
@@ -4811,7 +4892,12 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            if raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
+            if carry:
+                items = [QuestionCheckBox(
+                    question_name=name, question_text=display(q.raw_text),
+                    question_options="{{ " + carry + ".answer }}",
+                )]
+            elif raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
                 self.scenario_field_names.update(self.names)
                 items = [graphic_message(
                     raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css
@@ -4960,7 +5046,9 @@ class _Compiler:
                     ]
             elif shuffle:
                 self.shuffled_questions.append(item.question_name)
-            if item.question_type in ("checkbox", "checkbox_with_other"):
+            if carry:
+                self.checkboxes[name] = self.checkboxes[carry]
+            elif item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {
                     c.id: label for c, label in zip(q.choices, labels(q.choices))
                 }

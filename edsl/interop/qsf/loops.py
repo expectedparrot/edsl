@@ -14,6 +14,7 @@ from ...surveys.in_page_conditions import MatrixCellSelected
 from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
+from .choices import selected_choice_source
 from .piping import pipe_choices
 from .questions import labels, make_name
 from .randomization import question_layout, uses_source_order
@@ -740,6 +741,14 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                             compiler=compiler,
                         ),
                     }
+                source = selected_choice_source(raw)
+                if source:
+                    if source not in row or row_draw:
+                        return None
+                    raw = {**raw, "DynamicChoices": {
+                        **raw["DynamicChoices"],
+                        "Locator": f"q://{row[source]['QuestionID']}/ChoiceGroup/SelectedChoices",
+                    }}
                 payload = bind_row(
                     qid,
                     raw,

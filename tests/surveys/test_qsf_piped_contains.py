@@ -26,8 +26,9 @@ def source(op="Contains", required=True):
 
 
 @pytest.mark.parametrize("op", ["Contains", "DoesNotContain"])
-def test_saved_branch_compares_the_two_strings(tmp_path, op):
-    report = import_qsf(source(op))
+@pytest.mark.parametrize("required", [True, False])
+def test_saved_branch_compares_the_two_strings(tmp_path, op, required):
+    report = import_qsf(source(op, required))
     assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
     path = tmp_path / "lookup.ep"
     report.survey.git.save(path)
@@ -42,12 +43,11 @@ def test_saved_branch_compares_the_two_strings(tmp_path, op):
         )
 
 
-def test_unresolved_or_optional_needle_remains_in_review():
-    for data in (source(required=False), source()):
-        if data["SurveyElements"][0]["Payload"]["Validation"]["Settings"]["ForceResponse"] == "ON":
-            flow = data["SurveyElements"][-1]["Payload"]["Flow"]
-            flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${q://unknown/ChoiceTextEntryValue}"
-        assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+def test_unresolved_needle_remains_in_review():
+    data = source(required=False)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[2]["BranchLogic"]["0"]["0"]["RightOperand"] = "${q://unknown/ChoiceTextEntryValue}"
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
 
 
 def test_bound_embedded_needle_and_missing_input():

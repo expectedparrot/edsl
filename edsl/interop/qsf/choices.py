@@ -1,6 +1,7 @@
 """Qualtrics choice definitions and response identities."""
 
 from dataclasses import dataclass, replace
+import re
 
 from .randomization import position_list
 
@@ -350,3 +351,40 @@ class CheckboxChoices:
                 raise ValueError(f"Multiple answers for a single source choice {cid}")
             selected.append(cid)
         return {"selected": selected, "write_ins": values}
+
+
+def selected_choice_source(raw):
+    """A checkbox whose only options are a previous checkbox's selected labels."""
+    dynamic = raw.get("DynamicChoices")
+    if (
+        raw.get("QuestionType") != "MC"
+        or raw.get("Selector") not in ("MAVR", "MACOL", "MAHR")
+        or raw.get("SubSelector") not in (None, "TX")
+        or not isinstance(dynamic, dict)
+        or dynamic.keys() - {"DynamicType", "Locator", "Type", "Description"}
+        or dynamic.get("DynamicType") != "ChoiceGroup"
+        or dynamic.get("Type") != "Dynamic"
+        or not isinstance(dynamic.get("Locator"), str)
+        or any(raw.get(k) for k in (
+            "Choices", "ChoiceOrder", "DynamicChoicesData", "DynamicAnswers",
+            "DynamicAnswersData", "ChoiceDisplayLogic", "DefaultChoices", "GradingData",
+            "ChoiceRandomization", "QuestionJS", "SkipLogic", "DisplayLogic",
+            "InPageDisplayLogic", "Language", "ChoiceGroups", "RecodeValues",
+            "ExclusiveAnswer", "Answers",
+        ))
+        or not simple_order(raw.get("Randomization"), "All")
+    ):
+        return None
+    validation = raw.get("Validation") or {}
+    if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
+        return None
+    settings = validation.get("Settings") or {}
+    if (
+        not isinstance(settings, dict)
+        or settings.keys() - {"Type", "ForceResponse", "ForceResponseType"}
+        or settings.get("Type") not in (None, "None")
+        or settings.get("ForceResponse") not in (None, "OFF")
+    ):
+        return None
+    match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/SelectedChoices", dynamic["Locator"])
+    return match[1] if match else None

@@ -232,6 +232,28 @@ A fixed opening prompt can stay first while the other questions on that
 page shuffle independently for each row. Numbering in unsampled
 answer-driven loops still requires review.
 
+### Carry selected choices into a second checkbox
+
+For a `ChoiceGroup/SelectedChoices` locator, the source must be a fixed-label
+checkbox on an earlier page of the same ordered block. The follow-up must be
+an optional checkbox with no additional choices and full choice shuffling.
+EDSL uses `question_options="{{ traits.answer }}"` with the source question's
+actual name. An empty selection skips the follow-up. A loop binds both items
+to the same row. Each checkbox retains the original choice IDs for encoding.
+
+A deleted follow-up has no live placement. Request `include_archived_questions=True`
+and inspect `report.archived_questions.carry_forward_blocks`, keyed by deleted
+QID. Each value is a separate import result with a copy of the original
+source checkbox and its loop settings, then the follow-up on a new page.
+The new page is a restoration choice. The export does not specify the
+deleted item's original position. Ambiguous sources, extra static options
+and additional validation stay under review.
+
+For a branch comparing an embedded string with a piped, single free-text
+answer, `Contains` and `DoesNotContain` require a nonempty answer. Both
+are false for empty or missing answers. This is the importer's convention
+for optional inputs. It preserves leading zeros, punctuation and case.
+
 ### Row images
 
 Supply a raster `FileStore` for each image in `graphics`. An exact source

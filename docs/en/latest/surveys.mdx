@@ -141,6 +141,12 @@ For “Did the participant choose Yes in **any** tasting?”, a later branch che
 
 For a prompt showing several images, supply each image as a raster `FileStore` in the `graphics` argument to `import_qsf`. Key each file by its source URL or Qualtrics library ID. The importer reuses scenario fields for repeated images. A multiple-choice question can also use a distinct image for each option. Keep the attached scenario list with the survey and verify the image shown for each submitted value after a shuffle and refresh.
 
+A follow-up can ask respondents to narrow a list they just selected. For example, ask which traits apply on one page and which matter most on the next. The imported checkbox uses the first answer as its option list. In a loop, each follow-up reads only its own row. With no selections, the respondent skips the follow-up. The importer supports optional checkboxes that shuffle all carried choices and add no extra options.
+
+Deleted follow-ups stay out of the live flow. With `include_archived_questions=True`, look up the deleted question ID in `report.archived_questions.carry_forward_blocks`. Each entry is a separate import result with the source checkbox, a page break and the follow-up. Keep its own scenario list and Humanize settings when previewing it.
+
+When a branch searches a stored string for an earlier optional text answer, the importer treats blank or missing input as no match for either `Contains` or `DoesNotContain`. Matching is case-sensitive and uses substrings. Test a partial match as well as a blank before relying on an exclusion rule.
+
 A static sample of two rows normally uses whole-block sampling. When a later rule reads a specific row, EDSL saves the candidate order, takes the requested number of rows and skips the rest. In that case, the answer named by `selection_question` records the sample.
 
 If the request is “ask about two drinks **from those checked earlier**,” EDSL shuffles the candidates, filters them using the earlier answer, then takes up to two. With one eligible drink the respondent sees one row. With none they go straight past the loop. For this design, read the response named by `selection_question` for the ordered IDs actually selected. The saved candidate order alone cannot tell you which drinks qualified.

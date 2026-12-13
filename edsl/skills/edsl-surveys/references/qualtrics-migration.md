@@ -46,6 +46,12 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Verify carried choices and text lookups
+
+- For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.
+- For a deleted follow-up, inspect `report.archived_questions.carry_forward_blocks[qid]` separately. Keep its own survey, scenarios and Humanize settings together. Check that the live flow still omits the deleted QID.
+- Attach the imported scenario list when testing an embedded-field lookup. Try an exact match, a substring, a different case, a blank and a skipped answer. Both containment tests require nonempty input. Use synthetic examples when recording results.
+
 ## Verify Loop & Merge and completion quotas
 
 - For each `loop_rows` assignment, compare source row IDs and fields with the expanded prompts. Identify a response by `flow_id`, `block_id`, `loop_row` and `qid`. Use `edsl_names` to find its columns. The export tag and screen position can each repeat. Check both branch orders, current-row rules and page timers after resume. Missing or duplicate placement IDs on a reused block need review.
