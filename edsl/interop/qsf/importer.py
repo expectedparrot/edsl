@@ -32,7 +32,7 @@ from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import slider_row_pool, slider_settings
-from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
+from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text
 from .choices import (
     CheckboxChoices,
     choice_slot_order,
@@ -503,7 +503,10 @@ class _Compiler:
         # Choice-based routing compares against the source label. Keep those
         # labels for review until the predicate can use the served value.
         self.choice_logic_targets = set()
-        if any("${q://" in str(raw.get("Choices", "")) for raw in raw_questions.values()):
+        if any(
+            re.search(r"\$\{[qe]://", str(raw.get("Choices", "")))
+            for raw in raw_questions.values()
+        ):
             for value in (parsed.flow.raw, *(b.raw for b in parsed.blocks), *raw_questions.values()):
                 self.choice_logic_targets.update(
                     re.findall(r'(?<!\$\{)q://([^/}"\s]+)/', json.dumps(value))
@@ -3697,6 +3700,21 @@ class _Compiler:
             )
             if expanded or keyed:
                 q = replace(q, choices=pipe_choices(q.choices, text_answers, used_as_keys=keyed))
+            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
+        if (
+            self.fields and "${e://Field/" in content
+            and raw.get("QuestionType") in ("MC", "Matrix")
+            and q.type in ("single_choice", "multi_choice", "matrix_single")
+            and q.id not in self.choice_logic_targets
+            and not any(raw.get(k) for k in (
+                "DefaultChoices", "ChoiceDisplayLogic", "DynamicChoices",
+                "DynamicChoicesData", "ChoiceRandomization", "GradingData",
+                "DynamicAnswers", "DynamicAnswersData", "SkipLogic",
+            ))
+        ):
+            q = replace(q, choices=pipe_field_labels(
+                q.choices, self.fields, self.guaranteed_field_domains
+            ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if self.fields and "${e://Field/" in q.raw_text:
 

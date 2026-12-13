@@ -104,3 +104,51 @@ def pipe_choices(choices, answers, *, used_as_keys):
         ) or any(not distinct_labels(a, b) for a, b in combinations(parts, 2)):
             return choices
     return bound
+
+
+_FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
+
+
+def pipe_field_labels(choices, fields, guaranteed):
+    """Bind earlier literal fields only when the displayed answer keys stay unique."""
+    from itertools import product
+    from math import prod
+
+    texts = [display(c.text) for c in choices]
+    if any(
+        re.search(r"<(?:img|iframe|audio|video|object|embed)\b", str(c.text), re.I)
+        or _FIELD.findall(str(c.text)) != _FIELD.findall(text)
+        or "${" in _FIELD.sub("", text)
+        or "{{" in text
+        for c, text in zip(choices, texts)
+    ):
+        return choices
+    keys = sorted({key for text in texts for key in _FIELD.findall(text)})
+    if not keys:
+        return choices
+    for key in keys:
+        domain = guaranteed.get(key)
+        if (
+            not domain or key not in fields or fields[key][1] != domain
+            or any(not isinstance(v, str) or any(t in v for t in ("{", "}", "<", ">")) for v in domain)
+        ):
+            return choices
+
+    # A choice can consist entirely of a field. Check combinations, including
+    # cross-arm combinations, without expanding an unbounded product.
+    domains = [guaranteed[key] for key in keys]
+    if prod(map(len, domains)) * len(texts) > 4096:
+        return choices
+    for values in product(*domains):
+        row = dict(zip(keys, values))
+        labels = {
+            " ".join(_FIELD.sub(lambda m: row[m[1]], text).split())
+            for text in texts
+        }
+        if "" in labels or len(labels) != len(texts):
+            return choices
+
+    def substitute(match):
+        return "{{ " + fields[match[1]][0] + ".answer | verbatim }}"
+
+    return [replace(c, text=_FIELD.sub(substitute, c.text)) for c in choices]

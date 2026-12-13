@@ -217,3 +217,66 @@ def test_number_entry_spelling_with_typed_model_fallback(tmp_path):
         ({}, ""),
     ]:
         assert survey["feedback"].render({"my_goal": prior}).question_text == f"You wrote «{expected}»."
+
+
+def field_label_source(kind="MC", values=("red", "blue")):
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    data = instrument([["pick"]])
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(
+        QuestionType=kind, Selector="SAVR" if kind == "MC" else "Likert",
+        Choices={"7": {"Display": "${e://Field/color}"}, "2": {"Display": "green"}},
+        ChoiceOrder=["2", "7"],
+    )
+    if kind == "Matrix":
+        raw.update(
+            SubSelector="SingleAnswer",
+            Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
+        )
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.insert(0, randomizer([
+        {"Type": "EmbeddedData", "FlowID": f"FL_choice_{i}",
+         "EmbeddedData": [{"Field": "color", "Value": value, "Type": "Custom"}]}
+        for i, value in enumerate(values)
+    ], SubSet=1))
+    return data
+
+
+@pytest.mark.parametrize("kind", ["MC", "Matrix"])
+def test_embedded_label_uses_the_selected_scenario_after_reload(kind, tmp_path):
+    report = import_qsf(field_label_source(kind))
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    path = tmp_path / "labels.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    name = report.assignments[0]["fields"]["color"]
+    for scenario in report.scenario_list:
+        selected = survey[name].answer_question_directly({"scenario": scenario})
+        item = survey["pick"].render({name: selected})
+        if kind == "Matrix":
+            assert item.question_items == ["green", scenario["color"]]
+            assert item.question_options == ["Low", "High"]
+        else:
+            assert item.question_options == ["green", scenario["color"]]
+
+
+@pytest.mark.parametrize("case", ["collision", "unknown", "late", "default", "media", "logic", "graded"])
+def test_ambiguous_field_labels_are_left_for_review(case):
+    data = field_label_source(values=("red", "green" if case == "collision" else "blue"))
+    raw = data["SurveyElements"][0]["Payload"]
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    if case == "late":
+        flow.reverse()
+    elif case == "unknown":
+        raw["Choices"]["7"]["Display"] = "${e://Field/absent}"
+    elif case == "default":
+        raw["DefaultChoices"] = {"2": {"Selected": True}}
+    elif case == "media":
+        raw["Choices"]["7"]["Display"] += '<img src="example.png"/>'
+    elif case == "logic":
+        raw["DisplayLogic"] = {"ChoiceLocator": "q://QIDpick/SelectableChoice/2"}
+    elif case == "graded":
+        raw["GradingData"] = [{"ChoiceID": "7", "Grades": {"SC_x": 1}}]
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)
