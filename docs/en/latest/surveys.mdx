@@ -137,6 +137,8 @@ The report lists all potential questions. Check the responses on each branch to 
 
 A static sample of two rows uses whole-block sampling. If the request is “ask about two drinks **from those checked earlier**,” EDSL shuffles the candidates, filters them using the earlier answer, then takes up to two. With one eligible drink the respondent sees one row. With none they go straight past the loop. For this design, read the response named by `selection_question` for the ordered IDs actually selected. The saved candidate order alone cannot tell you which drinks qualified.
 
+A row can refer to a previous form entry. Suppose field 1 holds `${q://QID7/ChoiceTextEntryValue/2}` and the participant entered “Sam” in that field. The option `$2 for ${lm://Field/1}` displays as **$2 for Sam**. A second option offering $4 remains distinguishable even if the name is blank. The importer flags labels that could become identical or that control a routing rule. Test a blank entry as well as a filled one.
+
 Numeric source rows sort by number. Named rows keep their authored order before any shuffle. In static draws and sampled answer-driven loops, the displayed position follows the respondent's draw. Check diagnostics for numbering in unsampled answer-driven loops and for references to an unspecified visit. To build a similar survey directly, see [Repeat a sampled block in two rounds](#repeat-a-sampled-block-in-two-rounds).
 
 ### Check when a quota counts

@@ -236,9 +236,41 @@ def test_unresolved_expression_alongside_valid_pipe_keeps_loop_under_review(bad)
     assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
 
 
-def test_answer_in_loop_choice_label_is_still_under_review():
+def test_loop_choice_labels_bind_distinct_answers_after_reload():
     data, _ = prior_choice_loop()
-    data["SurveyElements"][1]["Payload"]["Choices"]["7"]["Display"] = "${lm://Field/1}"
+    choices = data["SurveyElements"][1]["Payload"]["Choices"]
+    choices["7"]["Display"] = "First: ${lm://Field/1}"
+    choices["3"]["Display"] = "Second: ${lm://Field/1}"
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert not any(d.feature in ("Looping", "PipedText") for d in report.diagnostics)
+    for answer in ("Oui", "Non", "{{ literal }}", ""):
+        q = survey["loop_2_consent"].render({"campus": {"answer": answer}})
+        assert q.question_options == [
+            f"{prefix}: A & B at {answer}" for prefix in ("First", "Second")
+        ]
+    assert survey["loop_10_consent"].question_options == ["First: Tea", "Second: Tea"]
+
+
+@pytest.mark.parametrize(
+    "case", ["collision", "empty", "routing", "attribute", "unresolved"]
+)
+def test_unsafe_loop_choice_labels_stay_under_review(case):
+    data, cell = prior_choice_loop()
+    elements = data["SurveyElements"]
+    choices = elements[1]["Payload"]["Choices"]
+    choices["7"]["Display"] = "First: ${lm://Field/1}"
+    if case == "collision":
+        choices["3"]["Display"] = "First: ${lm://Field/1}"
+    elif case == "empty":
+        choices["7"]["Display"] = "${lm://Field/1}"
+        cell["1"] = "${q://QID3/ChoiceGroup/SelectedChoices}"
+    elif case == "routing":
+        elements[0]["Payload"]["DisplayLogic"] = current_row_condition()
+    elif case == "attribute":
+        choices["7"]["Display"] = '<a href="${lm://Field/1}">First</a>'
+    else:
+        choices["7"]["Display"] += "${q://QID999/ChoiceTextEntryValue}"
     assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
 
 

@@ -219,8 +219,12 @@ The prompt that uses `${lm://Field/1}` displays the selected label and the
 rest of that sentence. Each response keeps its source row ID even when
 EDSL shuffles or samples whole rows.
 
-The referenced answer must be available before the loop. Answer-dependent
-choice labels, HTML attributes and unrecognized expressions require review.
+The referenced answer must be available before the loop. A multiple-choice
+option can also use an earlier answer through a row field. For example,
+`$2 for ${lm://Field/1}` and `$4 for ${lm://Field/1}` can name a recipient
+entered in a previous form. The fixed amounts keep the labels distinct even
+when the name is blank. Labels that can collide, labels used in routing,
+HTML attributes and unrecognized expressions require review.
 A translation stored for a disabled language is omitted from expanded rows
 only when the QSF explicitly offers the base language alone. The original
 QSF retains the translation.

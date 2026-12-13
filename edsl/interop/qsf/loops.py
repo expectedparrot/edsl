@@ -14,6 +14,7 @@ from ...surveys.in_page_conditions import MatrixCellSelected
 from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
+from .piping import pipe_choices
 from .questions import labels, make_name
 from .randomization import question_layout, uses_source_order
 from .treatment import exclude_when
@@ -133,19 +134,23 @@ def has_graphic(graphics, text):
     )
 
 
-def bind_text(value, cells, key=None, *, prior_answers=()):
+def bind_text(value, cells, path=(), *, prior_answers=()):
     if isinstance(value, dict):
         return {
-            k: bind_text(v, cells, k, prior_answers=prior_answers)
+            k: bind_text(v, cells, (*path, k), prior_answers=prior_answers)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [bind_text(v, cells, key, prior_answers=prior_answers) for v in value]
+        return [bind_text(v, cells, path, prior_answers=prior_answers) for v in value]
     if not isinstance(value, str):
         return value
+    key = path[-1] if path else None
+    # Only actual option text can use an answer. Other Display properties
+    # include scale anchors and metadata whose keys must remain static.
+    choice_label = len(path) == 3 and path[0] == "Choices" and key == "Display"
     if "${q://" in value:
         if (
-            key not in _TEXT_KEYS - {"Display"}
+            (key not in _TEXT_KEYS or (key == "Display" and not choice_label))
             or re.search(r"<[^>]*\$\{q://", value)
             or "${q://" in _CELL_ANSWER.sub("", value)
             or any(
@@ -168,7 +173,9 @@ def bind_text(value, cells, key=None, *, prior_answers=()):
         raise ValueError("Loop value occurs in a control or HTML attribute")
 
     def check_answer(pipe):
-        if key == "Display" or pipe.groups() not in prior_answers:
+        if (
+            key == "Display" and not choice_label
+        ) or pipe.groups() not in prior_answers:
             raise ValueError("Unresolved answer in loop field")
         return ""
 
@@ -214,6 +221,39 @@ def bind_text(value, cells, key=None, *, prior_answers=()):
     if "${lm://" in remaining:
         raise ValueError("Unrecognized loop expression")
     return result
+
+
+def bind_row(qid, raw, cells, prior_answers, referenced):
+    payload = bind_text(raw, cells, prior_answers=prior_answers)
+    choices = payload.get("Choices")
+    if "${q://" not in str(choices):
+        return payload
+    # Routing tests compare against source labels. A dynamically rendered
+    # label cannot safely serve as a literal in a current-row condition.
+    if (
+        referenced
+        or raw.get("QuestionType") != "MC"
+        or not isinstance(choices, dict)
+        or any(
+            raw.get(k)
+            for k in (
+                "DefaultChoices",
+                "DynamicChoices",
+                "DynamicChoicesData",
+                "ChoiceRandomization",
+            )
+        )
+    ):
+        raise ValueError("Loop choice needs a fixed answer key")
+    # Check all labels together before expanding any rows. Leave the source
+    # locators intact for the ordinary question compiler to bind once.
+    q = QSFParser({})._normalize_question(qid, payload)
+    if q.type not in ("single_choice", "multi_choice") or not q.choices:
+        raise ValueError("Unsupported loop choice type")
+    bound = pipe_choices(q.choices, prior_answers, used_as_keys=True)
+    if any("${q://" in str(c.text) for c in bound):
+        raise ValueError("Loop choices need stable, distinct answer labels")
+    return payload
 
 
 def answer_rows(compiler, spec, table, *, compute=False):
@@ -510,7 +550,13 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                             raw["DisplayLogic"], prior, row_key
                         ),
                     }
-                payload = bind_text(raw, table[row_id], prior_answers=prior_answers)
+                payload = bind_row(
+                    qid,
+                    raw,
+                    table[row_id],
+                    prior_answers,
+                    compiler.loop_references[qid],
+                )
                 prompt = payload.get("QuestionText") or ""
                 if re.search(r"<img\b", prompt, re.I) and (
                     raw.get("QuestionType")
