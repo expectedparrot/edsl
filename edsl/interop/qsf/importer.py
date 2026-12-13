@@ -23,6 +23,7 @@ from ...surveys.in_page_conditions import (
 )
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
+from .distinct_rounds import compile_distinct_rounds
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
@@ -2139,7 +2140,13 @@ class _Compiler:
             if self.literal_writes and self.allocation_scope
             else ({}, {})
         )
-        for index, child in enumerate(children):
+        ordered = iter(enumerate(children))
+        for index, child in ordered:
+            if index + 1 < len(children) and compile_distinct_rounds(
+                self, child, children[index + 1]
+            ):
+                next(ordered)
+                continue
             if self.known_entry_fields and self.visit_default_treatment(child, writers):
                 continue
             if index in subsets:
@@ -3236,7 +3243,7 @@ class _Compiler:
             return False
         return self.uniform_fields(node, draw, rows, guard)
 
-    def shuffle_flow_blocks(self, node, guard, *, sample_size=None):
+    def shuffle_flow_blocks(self, node, guard, *, sample_size=None, visit_round=None):
         allocation = None
         if sample_size and node.randomizer.evenly:
             allocation = self.allocate_at_entry(node, guard, sample_size=sample_size)
@@ -3253,7 +3260,10 @@ class _Compiler:
                     guard, f"'|{index}|' not in ({answer} or '')"
                 )
             before_arm = len(self.occurrences)
-            self.visit(child, child_guard)
+            if visit_round:
+                visit_round(index)
+            else:
+                self.visit(child, child_guard)
             if sample_size and not allocation:
                 # A later predicate cannot assume an answer from an omitted block.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:

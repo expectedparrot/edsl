@@ -301,3 +301,63 @@ def test_large_eligible_pool_uses_standard_execution_limits(size):
     ).state
     assert sum(state["counts"].values()) == size
     assert all(arm in eligible for arm, count in state["counts"].items() if count)
+
+
+def test_distinct_rounds_in_respondent_order_after_serialization():
+    ids = ["red", "blue", "green"]
+    rounds = ["early", "late", "free"]
+    machine = balanced_allocator(
+        ids, rounds=rounds, uniform_rounds=["free"], seed="rounds"
+    )
+    machine = Machine.from_dict(machine.to_dict())
+    runtime = Runtime()
+    state = runtime.initial_state(machine)
+    free_chose_above_minimum = False
+    for index in range(30):
+        rid = str(index)
+        chosen = {}
+        shift = index % len(rounds)
+        for key in rounds[shift:] + rounds[:shift]:
+            inputs = {"respondent_id": rid, "round_id": key}
+            prior = state["counts"][key]
+            lowest = min(
+                n for topic, n in prior.items() if topic not in chosen.values()
+            )
+            state = runtime.execute(machine, state, "allocate", inputs).state
+            selected = state["assignments"][rid][key]
+            assert selected not in chosen.values()
+            chosen[key] = selected
+            if key == "free":
+                free_chose_above_minimum |= prior[selected] > lowest
+            else:
+                assert prior[selected] == lowest
+            assert runtime.render_view(machine, state, current=inputs) == {
+                "alternatives": chosen
+            }
+        for key in rounds:
+            repeated = runtime.execute(
+                machine, state, "allocate", {"respondent_id": rid, "round_id": key}
+            )
+            assert repeated.state == state and repeated.event["status"] == "noop"
+    assert free_chose_above_minimum
+    assert all(sum(row.values()) == 30 for row in state["counts"].values())
+    assert runtime.render_view(
+        machine, state, current={"respondent_id": "unknown"}
+    ) == {"alternatives": {}}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"rounds": []},
+        {"rounds": ["a", "a"]},
+        {"rounds": ["a", "b", "c"]},
+        {"rounds": ["a", "b"], "uniform_rounds": ["other"]},
+        {"rounds": ["a", "b"], "with_eligibility": True},
+        {"rounds": ["a", "b"], "sample_size": 2},
+        {"uniform_rounds": ["a"]},
+    ],
+)
+def test_reject_inconsistent_round_configuration(options):
+    with pytest.raises(ValueError):
+        balanced_allocator(["1", "2"], **options)

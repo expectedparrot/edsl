@@ -13,12 +13,45 @@ def content_dependencies(survey) -> dict[int, set[int]]:
     return {child: set(parents) for child, parents in combined.items()}
 
 
+def _round_allocation(read, write, question, rounds):
+    """Only the native atomic round allocator can share a shuffled binding."""
+    from ...sharedstate import balanced_allocator, current
+
+    rid = write.inputs.get("round_id")
+    machine = read.definition.machines.get(read.target)
+    if (
+        machine is None
+        or not isinstance(rid, str)
+        or not isinstance(machine.constants.get("rounds"), list)
+        or rid not in machine.constants["rounds"]
+        or write.inputs
+        != {"round_id": rid, "respondent_id": current.agent.respondent_id}
+        or write.scope != read.scope
+        or question.question_text
+        != "{{ shared_state." + read.target + ".alternatives[" + repr(rid) + "] }}"
+    ):
+        return False
+    if read.state_id not in rounds:
+        try:
+            expected = balanced_allocator(**machine.constants)
+        except (ValueError, TypeError):
+            return False
+        if expected.to_dict() != machine.to_dict():
+            return False
+        rounds[read.state_id] = (read.target, read.scope, set())
+    target, scope, seen = rounds[read.state_id]
+    if read.target != target or read.scope != scope or rid in seen:
+        return False
+    seen.add(rid)
+    return True
+
+
 def _independent_allocations(survey, reads):
     """Can each allocation travel with its own compute question?
 
     Only a private allocate/read pair whose view is consumed immediately
-    qualifies. Keep phase barriers for ordinary reads, shared bindings,
-    instructions, and any other consumer of a snapshot.
+    qualifies. Distinct rounds share a binding only when each reads its
+    own reservation. Other consumers still require snapshot barriers.
     """
     before = survey._state_before_writes
     if (
@@ -27,7 +60,7 @@ def _independent_allocations(survey, reads):
         or getattr(survey, "_instruction_names_to_instructions", None)
     ):
         return False
-    bindings, targets = set(), set()
+    bindings, targets, rounds = set(), set(), {}
     for question in survey.questions:
         name = question.question_name
         if name not in reads:
@@ -39,10 +72,21 @@ def _independent_allocations(survey, reads):
         read, write = reads[name][0], before[name][0]
         if (
             question.question_type != "compute"
-            or question.question_text != "{{ shared_state." + read.target + ".alternative }}"
             or write.command != "allocate"
             or write.state_id != read.state_id
             or write.target != read.target
+        ):
+            return False
+        if "round_id" in write.inputs:
+            if read.state_id in bindings and read.state_id not in rounds:
+                return False
+            if read.target in targets and read.state_id not in rounds:
+                return False
+            if not _round_allocation(read, write, question, rounds):
+                return False
+        elif (
+            question.question_text
+            != "{{ shared_state." + read.target + ".alternative }}"
             or read.state_id in bindings
             or read.target in targets
         ):

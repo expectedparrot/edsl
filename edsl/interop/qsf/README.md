@@ -652,6 +652,25 @@ In a pick-one draw, a Recipient declaration without a value keeps the incoming
 scenario value when another alternative assigns that field. If no value is
 supplied, that alternative leaves the field blank.
 
+### Drawing each topic once across shuffled rounds
+
+A full shuffle can contain one pick-one draw per topic. Before the shuffle,
+initialize one field per topic. Each round offers the same topics, tests the
+topic's field against its initial value, displays its blocks and sets that
+field to a different value. Each topic must have the same final value across
+rounds. The topic order within each draw can differ. Blocks inside a round
+may shuffle, but they cannot read or change those flags independently.
+
+Use `allocation_scope` and a persistent shared-state backend. The importer
+uses native block order for the rounds and a single allocator with a separate
+counter per round and topic. Balanced draws choose a least-used remaining
+topic. Uniform draws choose among all remaining topics. Reservations happen
+when the draw is reached. Returning to the same round retrieves the existing
+assignment. The import report maps each `distinct_round` assignment to its
+source branches, flag fields and selected questions.
+
+### Balanced embedded data
+
 An eligible initial balanced draw produces an attached ScenarioList. When a later
 unconditional root randomizer selects one balanced row of literal embedded
 fields, an explicit `allocation_scope` enables the shared-state allocator at

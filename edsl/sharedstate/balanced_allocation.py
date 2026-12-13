@@ -8,6 +8,7 @@ from .dsl import (
     StateType,
     arg,
     assign,
+    choose,
     constant,
     current,
     field,
@@ -29,7 +30,13 @@ from .dsl import (
 
 
 def balanced_allocator(
-    alternatives, *, seed=None, sample_size=1, with_eligibility=False
+    alternatives,
+    *,
+    seed=None,
+    sample_size=1,
+    with_eligibility=False,
+    rounds=None,
+    uniform_rounds=(),
 ):
     """Build a serializable least-assigned allocator, with seeded random ties.
 
@@ -45,6 +52,14 @@ def balanced_allocator(
     Set with_eligibility=True to supply eligible alternative IDs on each allocate
     command. Counts are shared across eligible pools. A retry keeps the first
     reservation, even if the eligible list has since changed.
+
+    For one distinct selection per round, pass a list of round IDs. Each
+    allocate command supplies a round_id. Counts are separate per round,
+    while a respondent's earlier selections are excluded across rounds.
+    The private alternatives view maps visited round IDs to selected IDs.
+    Rounds can be visited in any order and retries keep their reservation.
+    IDs listed in uniform_rounds use a seeded uniform draw from the remaining
+    alternatives. Their counts record selections without influencing the draw.
 
     The private read view uses the current ``respondent_id`` context value.
     """
@@ -70,14 +85,44 @@ def balanced_allocator(
     inputs = {"respondent_id": StateType.text()}
     requirements = [require(rid.stripped().length() > 0, code="missing_respondent_id")]
     first_visit = ~assignments.contains(rid)
+    constants = {"alternatives": alternatives, "seed": seed}
+    priority = local("n")
+    if isinstance(uniform_rounds, (str, bytes)) or (uniform_rounds and rounds is None):
+        raise ValueError("uniform_rounds requires a sequence of declared round IDs")
+    if rounds is not None:
+        if isinstance(rounds, (str, bytes)) or sample_size != 1 or with_eligibility:
+            raise ValueError("rounds require single draws with automatic eligibility")
+        rounds = list(rounds)
+        if (
+            not 1 <= len(rounds) <= len(alternatives)
+            or any(not isinstance(r, str) or not r.strip() for r in rounds)
+            or len(set(rounds)) != len(rounds)
+        ):
+            raise ValueError("provide distinct round IDs, at most one per alternative")
+        inputs["round_id"] = StateType.choice(rounds)
+        round_id = arg("round_id")
+        uniform_rounds = list(uniform_rounds)
+        if any(r not in rounds for r in uniform_rounds):
+            raise ValueError("unknown uniform round")
+        constants.update(rounds=rounds, uniform_rounds=uniform_rounds)
+        priority = choose(constant("uniform_rounds").contains(round_id), 0, priority)
+        prior = assignments.get(rid, {})
+        first_visit = ~prior.contains(round_id)
+        counts = counts.get(round_id)
     # Read each counter once and retain one row per configured alternative.
     rows = map_items(
         counts,
         key="arm",
         value="n",
         key_expr=local("arm"),
-        value_expr=record(arm=local("arm"), count=local("n")),
+        value_expr=record(arm=local("arm"), count=priority),
     ).values()
+    if rounds is not None:
+        rows = filter_items(
+            rows,
+            item="row",
+            predicate=~prior.values().contains(local("row").get("arm")),
+        )
     if with_eligibility:
         inputs["eligible"] = StateType.sequence(value_type)
         rows = filter_items(
@@ -114,11 +159,19 @@ def balanced_allocator(
                 "cutoff",
                 cutoff,
                 seeded_order(
-                    tied, seed=constant("seed"), scope="allocation", key=rid
+                    tied,
+                    seed=constant("seed"),
+                    scope=round_id if rounds is not None else "allocation",
+                    key=rid,
                 ).first(),
             ),
         )
-        increment = put("counts", selected, counts.get(selected) + 1)
+        updated = counts.get(selected) + 1
+        increment = (
+            put("counts", selected, updated)
+            if rounds is None
+            else put("counts", round_id, counts.with_item(selected, updated))
+        )
     else:
         lower = arms_matching(n < local("cutoff"))
         # Keep the same seeded tie priority as sorting the full shuffled pool.
@@ -138,18 +191,27 @@ def balanced_allocator(
         )
         value_type = StateType.sequence(value_type)
         increment = assign("counts", reduce("increment_keys", counts, keys=selected))
-    reserve = put("assignments", rid, selected, once=True)
-    if with_eligibility:
-        # A repeated command may have an empty pool. Skip selection altogether.
-        reserve = when(first_visit, reserve)
+    count_type = StateType.map(StateType.text(), StateType.integer(minimum=0))
+    initial_counts = dict.fromkeys(alternatives, 0)
+    if rounds is None:
+        reserve = put("assignments", rid, selected, once=True)
+        if with_eligibility:
+            # A repeated command may have an empty pool. Skip selection altogether.
+            reserve = when(first_visit, reserve)
+        view = {"alternative": assignments.get(current("respondent_id", ""), None)}
+    else:
+        count_type = StateType.map(StateType.text(), count_type)
+        initial_counts = {r: initial_counts.copy() for r in rounds}
+        value_type = StateType.map(StateType.text(), value_type)
+        reserve = when(
+            first_visit, put("assignments", rid, prior.with_item(round_id, selected))
+        )
+        view = {"alternatives": assignments.get(current("respondent_id", ""), {})}
     machine = Machine(
         name="BalancedAllocator",
-        constants={"alternatives": alternatives, "seed": seed},
+        constants=constants,
         fields={
-            "counts": state_field(
-                StateType.map(StateType.text(), StateType.integer(minimum=0)),
-                dict.fromkeys(alternatives, 0),
-            ),
+            "counts": state_field(count_type, initial_counts),
             "assignments": state_field(StateType.map(StateType.text(), value_type), {}),
         },
         commands={
@@ -159,7 +221,7 @@ def balanced_allocator(
                 effects=(*requirements, when(first_visit, increment), reserve),
             )
         },
-        view={"alternative": assignments.get(current("respondent_id", ""), None)},
+        view=view,
     )
     machine.validate()
     return machine
