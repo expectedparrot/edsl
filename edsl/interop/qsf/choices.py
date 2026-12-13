@@ -18,17 +18,6 @@ def flagged(value):
     return str(value).lower() in ("true", "on", "1", "yes")
 
 
-def simple_order(policy, kind):
-    """The QSF editor can retain an explicit no-op or full-order policy."""
-    return (
-        isinstance(policy, dict)
-        and policy.get("Type") == kind
-        and not policy.keys() - {"Type", "Advanced", "TotalRandSubset"}
-        and policy.get("Advanced") is None
-        and policy.get("TotalRandSubset") in (None, "")
-    )
-
-
 def _row_policy(policy):
     """Ignore explicitly disabled presentation switches."""
     if not isinstance(policy, dict):
@@ -39,6 +28,19 @@ def _row_policy(policy):
         if key not in {"ConsistentScaleReversal", "EvenPresentation"}
         or value not in (None, False, "false")
     }
+
+
+def simple_order(policy, kind):
+    """The QSF editor can retain an explicit no-op or full-order policy."""
+    if kind == "None":
+        policy = _row_policy(policy)
+    return (
+        isinstance(policy, dict)
+        and policy.get("Type") == kind
+        and not policy.keys() - {"Type", "Advanced", "TotalRandSubset"}
+        and (policy.get("Advanced") is None or (kind == "None" and policy.get("Advanced") == ""))
+        and policy.get("TotalRandSubset") in (None, "")
+    )
 
 
 def matrix_row_layout(q, raw):

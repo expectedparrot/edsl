@@ -221,3 +221,36 @@ def test_mismatched_slider_position_and_default_are_reported():
     raw["DefaultChoices"] = {"1": {"Value": 75}}
     raw["Configuration"].update(CustomStart=True, SliderStartPositions={"1": 0})
     assert "a" not in import_qsf(data).slider_settings
+
+
+@pytest.mark.parametrize("advanced", [None, ""])
+def test_inactive_order_settings_preserve_authored_slider_row_order(advanced):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Choices={"7": {"Display": "Left"}, "2": {"Display": "Right"}}, ChoiceOrder=[2, 7])
+    policy = {"Type": "None", "Advanced": advanced, "TotalRandSubset": "",
+              "EvenPresentation": False, "ConsistentScaleReversal": "false"}
+    raw.update(Randomization=policy, AnswerRandomization=policy.copy())
+    original = deepcopy(data)
+    report = import_qsf(data)
+    names = next(r["edsl_names"] for r in report.questions if r["qid"] == "QID1")
+    assert len(names) == 2
+    assert "Right" in report.survey[names[0]].question_text
+    assert "Left" in report.survey[names[1]].question_text
+    assert all(n in report.slider_settings for n in names)
+    assert not any(p["kind"] == "slider_row_order" for p in report.assignments)
+    assert not any(d.source_id == "QID1" and d.feature == "Randomization" for d in report.diagnostics)
+    assert data == original
+
+
+@pytest.mark.parametrize("setting", [
+    {"EvenPresentation": True}, {"ConsistentScaleReversal": True},
+    {"Advanced": {"RandomSubSet": ["7"]}}, {"TotalRandSubset": "1"}, {"UnknownSetting": True},
+])
+def test_contradictory_disabled_order_keeps_its_review_finding(setting):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Randomization"] = {"Type": "None", **setting}
+    report = import_qsf(data)
+    assert not report.slider_settings.get("a")
+    assert any(d.source_id == "QID1" and d.feature == "Randomization" for d in report.diagnostics)

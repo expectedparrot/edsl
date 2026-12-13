@@ -110,7 +110,9 @@ def _compiler_payload(raw):
     # Keep the parsed source intact. Conversion checks the effective settings.
     for key in ("Randomization", "AnswerRandomization"):
         policy = raw.get(key)
-        if isinstance(policy, dict) and (
+        if simple_order(policy, "None"):
+            raw = {k: v for k, v in raw.items() if k != key}
+        elif isinstance(policy, dict) and (
             policy.get("EvenPresentation") is False
             or policy.get("EvenPresentation") == "false"
         ):
@@ -119,7 +121,7 @@ def _compiler_payload(raw):
                 key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
             }
     # Some MC exports retain an empty subset box after the draw is disabled.
-    if simple_order(raw.get("Randomization"), "None") or (
+    if (
         raw.get("QuestionType") == "MC" and raw.get("Randomization") == {"TotalRandSubset": ""}
     ):
         raw = {k: v for k, v in raw.items() if k != "Randomization"}
