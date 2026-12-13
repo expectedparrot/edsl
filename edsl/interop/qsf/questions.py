@@ -621,7 +621,7 @@ def convert_item(
             cid = q.choices[i].id
             choice = values[cid]
             checks = []
-            if flagged(choice.get("TextEntryForceResponse")):
+            if flagged(choice.get("TextEntryForceResponse")) and not (q.type == "multi_choice" and len(entry) == 1):
                 checks.append("TextEntryForceResponse")
             rule = choice.get("TextEntryValidation")
             if rule not in (None, "", "None"):
@@ -650,7 +650,10 @@ def convert_item(
             )
             other = opts[entry[0]]
             kwargs["other_option_text"] = other
-            if q.type == "multi_choice" and len(opts) > 1:
+            if q.type == "multi_choice" and len(entry) == 1:
+                text_choice = values[q.choices[entry[0]].id]
+                kwargs["inline_other"] = "required" if flagged(text_choice.get("TextEntryForceResponse")) else "optional"
+            elif q.type == "multi_choice" and len(opts) > 1:
                 if other in kwargs["exclusive_options"]:
                     notes.append(
                         "Exclusive write-in choice requires human-runner review"

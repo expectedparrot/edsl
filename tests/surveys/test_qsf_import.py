@@ -700,7 +700,12 @@ def test_mc_write_in_checks_in_strict_import(selector, settings, checks):
     raw.pop("Randomization")
     raw["Choices"]["8"].update(TextEntry=True, **settings)
     report = import_qsf(data)
-    assert report.survey.questions[0].other_option_text == "Water"
+    question = report.survey.questions[0]
+    assert question.other_option_text == "Water"
+    if selector == "MAVR":
+        required = "TextEntryForceResponse" in checks
+        assert question.inline_other == ("required" if required else "optional")
+        checks = [check for check in checks if check != "TextEntryForceResponse"]
     if checks:
         assert any(
             d.source_id == "QID1"

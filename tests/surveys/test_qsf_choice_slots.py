@@ -37,7 +37,8 @@ def authored(selector="SAVR", write_in=False):
 
 
 @pytest.mark.parametrize(
-    "selector,write_in", [("SAVR", False), ("MAVR", False), ("SAVR", True)]
+    "selector,write_in",
+    [("SAVR", False), ("MAVR", False), ("SAVR", True), ("MAVR", True)],
 )
 def test_native_draw_preserves_source_slots_and_whole_block_shuffle(
     tmp_path, selector, write_in
@@ -147,3 +148,49 @@ def test_advanced_subset_of_plain_choices_uses_native_option_sample_size(
     survey = Survey.from_dict(report.survey.to_dict())
     assert survey["answer"].option_sample_size == expected
     assert any(d.feature == "Randomization" for d in report.diagnostics) == even
+
+
+@pytest.mark.parametrize("mode", ["optional", "required"])
+@pytest.mark.parametrize("use_code", [True, False])
+def test_inline_checkbox_values_roundtrip(tmp_path, mode, use_code):
+    from edsl import QuestionCheckBoxWithOther
+    from pydantic import ValidationError
+
+    raw = authored("MAVR", True)
+    raw["SurveyElements"][0]["Payload"]["Choices"]["4"]["TextEntryForceResponse"] = (
+        mode == "required"
+    )
+    report = import_qsf(raw)
+    path = tmp_path / "survey.ep"
+    report.survey.git.save(path)
+    question = Survey.git.load(path, sync_coop=False)["answer"]
+    assert question.inline_other == mode
+    q = QuestionCheckBoxWithOther(
+        **{**question.data, "use_code": use_code, "exclusive_options": ["Other"]}
+    )
+    model = q.create_response_model()
+    bare = q.question_options.index("Other") if use_code else "Other"
+    ordinary = 0 if use_code else "Blue"
+    typed = "Other: Red"
+    assert model(answer=[typed]).answer == [typed]
+    assert report.checkboxes["answer"].encode([typed]) == {
+        "selected": ["4"],
+        "write_ins": {"4": "Red"},
+    }
+    if mode == "optional":
+        assert model(answer=[bare]).answer == [bare]
+        assert report.checkboxes["answer"].encode(["Other"]) == {
+            "selected": ["4"],
+            "write_ins": {},
+        }
+    else:
+        with pytest.raises(ValidationError):
+            model(answer=[bare])
+    for invalid in (
+        [bare, typed],
+        [typed, "Other: Blue"],
+        [typed, ordinary],
+        ["Other:  "],
+    ):
+        with pytest.raises(ValidationError):
+            model(answer=invalid)

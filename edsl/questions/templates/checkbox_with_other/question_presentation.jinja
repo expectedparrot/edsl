@@ -1,14 +1,14 @@
 {{question_text}}
 {% if use_code %}
     {% for option in question_options %}
-{{ loop.index0 }}: {{option}}
+{{ loop.index0 }}: {{option}}{% if inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% else %}
     {% for option in question_options %}
-{{ option }}
+{{ option }}{% if inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% endif %}
-{{other_option_text}}: [your custom response]
+{% if not inline_other %}{{other_option_text}}: [your custom response]{% endif %}
 
 {% if min_selections != None and max_selections != None and min_selections == max_selections %}
 You must select exactly {{min_selections}} options.

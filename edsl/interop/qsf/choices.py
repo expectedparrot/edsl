@@ -143,8 +143,8 @@ def choice_slot_order(q, raw):
         return q, None
     entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
     if entries and (
-        q.type != "single_choice" or len(entries) != 1
-        or flagged(entries[0].get("TextEntryForceResponse"))
+        len(entries) != 1
+        or (q.type == "single_choice" and flagged(entries[0].get("TextEntryForceResponse")))
         or entries[0].get("TextEntryValidation") not in (None, "", "None")
     ):
         return q, None
