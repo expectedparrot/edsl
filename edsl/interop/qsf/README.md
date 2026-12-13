@@ -662,7 +662,17 @@ recovers the same alternative.
 The assignment report records the selected alternative's source flow ID,
 field values and native compute question names. The native fields preserve text
 such as `01` and can drive subsequent branch conditions and question text.
-The source arms must define the same fields, with no additional writers.
+Several ordered pick-one draws may write the same fields, including draws
+inside branches. For example, an initial draw can give one group a fixed
+condition and leave the condition blank for a second group. A later balanced
+draw can assign the second group to one of two conditions. Only respondents
+who reach that draw consume an allocation. A skipped draw or an alternative
+that omits a field preserves its latest value. Each version has its own
+compute question, so earlier prompts retain their original values.
+
+This mapping requires ordinary literal rows and a known order for all writers
+of the shared field. An opaque service, another unsupported writer or an
+unresolved gate prevents the importer from assuming that a prior value survived.
 Human respondents require a Coopr deployment supporting state steps on
 background pages. [Coopr #4814](https://github.com/expectedparrot/coopr/pull/4814)
 

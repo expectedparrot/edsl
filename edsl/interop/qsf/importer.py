@@ -2027,7 +2027,9 @@ class _Compiler:
         ):
             try:
                 rows = treatment_rows(
-                    self.uniform_field_draw(draw), writers, target="scenario",
+                    self.uniform_field_draw(draw),
+                    self.draw_writers(draw, writers),
+                    target="scenario",
                     allow_sparse=self.literal_writes,
                 )
             except ValueError:
@@ -2418,18 +2420,15 @@ class _Compiler:
         return total == node.randomizer.present
 
     def stratified_draw_fields(self, root):
-        """Find fields whose only writers are complete row draws in ordered branches."""
+        """Identify fields written exclusively by ordered pick-one draws."""
         covered, draws = Counter(), Counter()
-        pending = [(root, False)]
+        pending = [root]
         while pending:
-            node, conditional = pending.pop()
+            node = pending.pop()
             if node.type in ("root", "group", "branch"):
-                pending.extend(
-                    (c, conditional or node.type == "branch") for c in node.children
-                )
+                pending.extend(node.children)
             elif (
-                conditional
-                and node.type == "randomizer"
+                node.type == "randomizer"
                 and node.randomizer.evenly is not None
                 and not node.raw.keys()
                 - {"Flow", "Type", "FlowID", "EvenPresentation", "Count", "SubSet"}
@@ -2443,15 +2442,27 @@ class _Compiler:
             ):
                 counts = writer_counts(node)
                 try:
-                    rows = treatment_rows(node, counts, target="scenario")
+                    treatment_rows(node, counts, target="scenario", allow_sparse=True)
                 except ValueError:
                     continue
                 covered.update(counts)
-                draws.update(rows[0].keys())
+                draws.update(counts.keys())
         return {
             key
             for key, n in draws.items()
             if n > 1 and covered[key] == self.writers[key]
+        }
+
+    def draw_writers(self, node, writers):
+        """Count only this draw's writes for fields versioned across ordered draws."""
+        if not self.stratified_fields or not all(
+            child.type == "embedded_data" for child in node.children
+        ):
+            return writers
+        local = writer_counts(node)
+        return {
+            **writers,
+            **{k: n for k, n in local.items() if k in self.stratified_fields},
         }
 
     def conditional_literal_fields(self, children):
@@ -2850,7 +2861,11 @@ class _Compiler:
             )
             domain = {row.get(field, "") for row in rows}
             self.fields[field] = name, domain
-            if not missing or self.writers[field] == sum(field in row for row in rows):
+            if (
+                not missing
+                or field in self.stratified_fields
+                or self.writers[field] == sum(field in row for row in rows)
+            ):
                 self.guaranteed_field_domains[field] = domain
         self.field_windows.append((start, len(self.items) - 1))
         audit = dict(
@@ -3051,17 +3066,8 @@ class _Compiler:
         policy = node.randomizer
         if empty_flow_draw(node):
             return True
-        if (
-            guard
-            and not uncertain
-            and self.stratified_fields
-            and all(c.type == "embedded_data" for c in node.children)
-        ):
-            local = writer_counts(node)
-            writers = {
-                **writers,
-                **{k: n for k, n in local.items() if k in self.stratified_fields},
-            }
+        if not uncertain:
+            writers = self.draw_writers(node, writers)
         if len(node.children) == 1:
             self.report(
                 node.id,
@@ -3299,7 +3305,7 @@ class _Compiler:
         start = len(self.items)
         names = {}
         for key, values, fallback, domain, inherited in self.field_options(
-            rows, preserve=preserve
+            rows, guard=guard, preserve=preserve
         ):
             name = make_name(key, f"qsf_field_{len(self.fields)+1}", self.names)
             self.items.append(
@@ -3431,22 +3437,27 @@ class _Compiler:
             eligibility=None if guard is None else f"not ({guard})",
         )
 
-    def field_options(self, rows, *, preserve=()):
+    def field_options(self, rows, *, guard, preserve=()):
         for key in dict.fromkeys(key for row in rows for key in row):
             values = [row.get(key) for row in rows]
-            inherited = None in values and self.writers[key] > sum(
-                value is not None for value in values
+            inherited = (
+                key not in self.stratified_fields
+                and None in values
+                and self.writers[key] > sum(value is not None for value in values)
             )
             fallback = (
                 "(scenario[" + repr(key) + "] | default(''))" if inherited else "''"
             )
-            domain = write_domain(values)
             if key in self.stratified_fields or key in preserve:
                 # The field question always runs. A skipped draw forwards the
                 # latest value, including a value set by an earlier stratum.
                 previous, previous_values = self.fields.get(key, (None, {""}))
                 fallback = previous + ".answer" if previous else "''"
-                domain.update(previous_values)
+                domain = write_domain(v for v in values if v is not None)
+                if guard or None in values:
+                    domain.update(previous_values)
+            else:
+                domain = write_domain(values)
             yield key, values, fallback, domain, inherited
 
     def balanced_fields(self, node, rows, guard, *, preserve=()):
@@ -3466,7 +3477,7 @@ class _Compiler:
         indices = [str(i) for i in range(len(rows))]
         start = len(self.items)
         for key, values, fallback, domain, inherited in self.field_options(
-            rows, preserve=preserve
+            rows, guard=guard, preserve=preserve
         ):
             name = make_name(f"qsf_{key}", node.id, self.names)
             value = (
