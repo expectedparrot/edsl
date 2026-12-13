@@ -1659,3 +1659,24 @@ def test_extra_shuffle_slots_require_a_complete_single_pool(case):
     assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2)]
     orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(100)}
     assert len(orders) == 6 and all(sorted(order) == ["a", "b", "c"] for order in orders)
+
+
+@pytest.mark.parametrize("sample", [True, False])
+def test_nps_export_note_preserves_randomization(sample):
+    data = instrument()
+    data["SurveyElements"][0]["Payload"].update(
+        QuestionType="MC",
+        Selector="NPS",
+        Choices=[{"Display": str(n)} for n in range(11)],
+        ChoiceOrder=list(range(11)),
+        ColumnLabels=[{"Display": "Recommend"}],
+    )
+    if sample:
+        set_options(data, ["a1", "a2"], size=1)
+    else:
+        shuffle(data)
+    report = import_qsf(data)
+    survey = report.as_survey(strict=True)
+    assert report.questions[0]["notes"]
+    orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(64)}
+    assert len(orders) == (2 if sample else 6)

@@ -664,6 +664,7 @@ class _Compiler:
         self.submitted_followups = set()
         self.crosswalk = []
         self.diagnostics = []
+        self.item_notes = {}
         self.assignments = []
         self.order_plans = []
         self.order_occurrences = {}
@@ -4263,6 +4264,7 @@ class _Compiler:
                     prior_exit = exclude_when(prior_exit, exit_test)
             self.crosswalk.append(
                 dict(
+                    **({"notes": self.item_notes[qid]} if qid in self.item_notes else {}),
                     flow_id=node.id,
                     block_id=block.id,
                     qid=qid,
@@ -4797,15 +4799,19 @@ class _Compiler:
                 )
         if not items and not notes:
             notes.append("Source item yielded no questions")
-        for note in notes:
-            # Conversion notes describe the rendered item. If conversion produced
-            # nothing, its absence still prevents a faithful block shuffle.
-            self.report(
-                q.id,
-                raw.get("QuestionType") or "Question",
-                note,
-                category="question_content" if items else "import_review",
-            )
+        if items and raw.get("Selector") == "NPS" and notes:
+            # Caption placement and derived export columns need no repair.
+            self.item_notes[q.id] = notes
+        else:
+            for note in notes:
+                # Conversion notes describe the rendered item. If conversion produced
+                # nothing, its absence still prevents a faithful block shuffle.
+                self.report(
+                    q.id,
+                    raw.get("QuestionType") or "Question",
+                    note,
+                    category="question_content" if items else "import_review",
+                )
         for item in items:
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
