@@ -18,7 +18,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
-    ChoiceCondition, ChoiceGroup, ChoiceSelected, MatrixCellSelected,
+    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected,
     choice_skip_expression, validate_in_page_conditions,
 )
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
@@ -3900,9 +3900,13 @@ class _Compiler:
 
         def page_selection(test):
             source = test.get("QuestionID")
+            negative = test.get("Operator") == "NotSelected"
             if (
-                test.get("Operator") != "Selected"
+                test.get("Operator") not in ("Selected", "NotSelected")
                 or source not in page_answers or selected_on_visit(test) is None
+                # A skipped source and an unanswered visible choice have
+                # different meanings. Require a visible, fixed controller.
+                or (negative and (source not in local_visibility or local_visibility[source]))
             ):
                 return None
             question, items = rows[source]
@@ -3918,6 +3922,10 @@ class _Compiler:
             _, option = predicate(
                 {"Condition": "Selected", "ChoiceLocator": test["ChoiceLocator"]}, question, items
             )
+            if negative:
+                return ChoiceNotSelected(
+                    source=item.question_name, option=option, operator="not_selected"
+                )
             return ChoiceSelected(source=item.question_name, option=option)
 
         size = str(self.source.options.raw.get("QuestionsPerPage", ""))

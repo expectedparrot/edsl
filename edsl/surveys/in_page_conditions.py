@@ -14,6 +14,12 @@ class ChoiceSelected(BaseModel):
     option: str
 
 
+class ChoiceNotSelected(ChoiceSelected):
+    """A visible choice source can be unanswered. A hidden one cannot match."""
+
+    operator: Literal["not_selected"]
+
+
 class MatrixCellSelected(ChoiceSelected):
     row: str
 
@@ -40,10 +46,10 @@ class MatrixCellSelected(ChoiceSelected):
 class ChoiceGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator: Literal["all", "any"]
-    terms: list[MatrixCellSelected | ChoiceSelected | ChoiceGroup] = Field(min_length=1)
+    terms: list[MatrixCellSelected | ChoiceSelected | ChoiceNotSelected | ChoiceGroup] = Field(min_length=1)
 
 
-ChoiceCondition = MatrixCellSelected | ChoiceSelected | ChoiceGroup
+ChoiceCondition = MatrixCellSelected | ChoiceSelected | ChoiceNotSelected | ChoiceGroup
 
 
 def choice_tests(condition):
@@ -59,11 +65,14 @@ def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
         value = answers.get(condition.source)
         if isinstance(condition, MatrixCellSelected):
             return isinstance(value, dict) and value.get(condition.row) == condition.option
-        return (
+        selected = (
             condition.option in value
             if isinstance(value, list)
             else value == condition.option
         )
+        if isinstance(condition, ChoiceNotSelected):
+            return condition.source in answers and not selected
+        return selected
     combine = all if condition.operator == "all" else any
     return combine(is_visible(term, answers) for term in condition.terms)
 
@@ -79,8 +88,10 @@ def choice_skip_expression(condition: ChoiceCondition, survey) -> str:
         answer = "{{ " + name + ".answer if " + name + " else 'None' }}"
         label = repr(term.option).replace("{", r"\x7b").replace("}", r"\x7d")
         if survey[name].question_type == "checkbox":
-            return f"{label} in ({answer} or [])"
-        return f"{answer} == {label}"
+            match = f"{label} in ({answer} or [])"
+        else:
+            match = f"{answer} == {label}"
+        return f"not ({match})" if isinstance(term, ChoiceNotSelected) else match
 
     return f"not ({positive(condition)})"
 
@@ -145,6 +156,8 @@ def validate_in_page_conditions(survey, conditions, presentation):
                 raise ValueError(
                     f"{name!r} needs an earlier source on its page: {term.source!r}."
                 )
+            if isinstance(term, ChoiceNotSelected) and term.source in conditions:
+                raise ValueError("Negative choices need a source visible throughout the page.")
             q = survey[term.source]
             if isinstance(term, MatrixCellSelected):
                 valid_source = q.question_type == "matrix" and term.row in q.question_items

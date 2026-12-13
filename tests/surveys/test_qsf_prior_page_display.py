@@ -37,10 +37,27 @@ def test_completed_page_answer_controls_visible_members_of_timed_page(
         )
 
 
+def test_mixed_live_conditions_keep_the_timer_on_the_complete_group():
+    from edsl.surveys.in_page_conditions import group_navigation_survey, is_visible
+
+    data, block, _ = source()
+    block["BlockElements"].pop(1)
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    group = group_navigation_survey(survey, report.in_page_conditions).next_group()
+    assert group["group_name"] == timer["page"]["group"]
+    assert group["question_names"] == ["consent", "feedback", "closing"]
+    for answer in (None, "Oui", "Non"):
+        answers = {"consent": answer}
+        visible = is_visible(report.in_page_conditions["feedback"], answers)
+        assert visible == (answer == "Oui")
+        assert ("feedback" in survey.next_group(None, answers)["question_names"]) == visible
+
+
 @pytest.mark.parametrize(
     "variant",
     [
-        "same_page",
         "unanchored",
         "conflicting",
         "source_skip",
@@ -51,9 +68,7 @@ def test_completed_page_answer_controls_visible_members_of_timed_page(
 def test_reactive_or_unproven_previous_answers_still_require_review(variant):
     data, block, member = source()
     elements = block["BlockElements"]
-    if variant == "same_page":
-        elements.pop(1)
-    elif variant == "unanchored":
+    if variant == "unanchored":
         elements.pop()
     elif variant == "conflicting":
         member["DisplayLogic"] = dict(member["InPageDisplayLogic"], inPage=False)
@@ -343,14 +358,33 @@ def test_local_negative_selection_uses_this_visit_and_checks_the_enclosing_arm()
     assert bypass["question_names"] == ["closing"]
 
 
-def test_negative_display_is_not_a_positive_same_page_predicate():
+@pytest.mark.parametrize("checkbox", [True, False])
+def test_negative_display_updates_with_choice_and_respects_branch(checkbox):
+    from edsl.surveys.in_page_conditions import group_navigation_survey, is_visible
+
     data = local_display_source()
+    if checkbox:
+        data["SurveyElements"][1]["Payload"]["Selector"] = "MAVR"
     logic = data["SurveyElements"][2]["Payload"]["DisplayLogic"]
     logic["0"]["0"]["Operator"] = "NotSelected"
     logic["inPage"] = True
     report = import_qsf(data)
-    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
-    assert not report.in_page_conditions
+    condition = report.in_page_conditions["followup"]
+    assert report.humanize_schema["survey"]["in_page_conditions"]["followup"] == {
+        "source": "choice", "option": "Yes", "operator": "not_selected"
+    }
+    survey = Survey.from_dict(report.survey.to_dict())
+    grouped = group_navigation_survey(survey, report.in_page_conditions)
+    first = grouped.next_group()["group_name"]
+    assert grouped.next_group(first, {"route": "No"})["question_names"] == ["closing"]
+    assert grouped.next_group(first, {"route": "Yes"})["question_names"] == ["choice", "followup"]
+    assert not is_visible(condition, {})
+    for option in (None, "No", "Yes"):
+        value = ([option] if option else []) if checkbox else option
+        answers = {"route": "Yes", "choice": value}
+        assert is_visible(condition, answers) == (option != "Yes")
+        target = survey.next_question("choice", answers).question_name
+        assert target == ("closing" if option == "Yes" else "followup")
 
 
 def test_skip_and_display_read_the_write_in_from_each_repeated_block(tmp_path):
