@@ -167,6 +167,7 @@ class QuestionDistribution(QuestionBase):
         max_value: int | float | str | None = None,
         bucket_size: int | float | None = None,
         tolerance: float = 1e-6,
+        min_support: int = 1,
         include_comment: bool = True,
         question_presentation: Optional[str] = None,
         answering_instructions: Optional[str] = None,
@@ -235,6 +236,12 @@ class QuestionDistribution(QuestionBase):
             config.update(
                 min_value=min_value, max_value=max_value, bucket_size=bucket_size
             )
+        if type(min_support) is not int or not 1 <= min_support <= len(keys):
+            raise QuestionCreationValidationError(
+                "min_support must be an integer between 1 and the number of outcomes."
+            )
+        if min_support > 1:
+            config["min_support"] = min_support
         self._distribution_config = config
         self._distribution_keys = keys
         self._distribution_intervals = intervals
@@ -269,6 +276,11 @@ class QuestionDistribution(QuestionBase):
     @property
     def bucket_size(self):
         return self._distribution_config.get("bucket_size")
+
+    @property
+    def min_support(self):
+        """Minimum number of outcomes with strictly positive probability."""
+        return self._distribution_config.get("min_support", 1)
 
     @property
     def tolerance(self):
@@ -312,6 +324,7 @@ class QuestionDistribution(QuestionBase):
 
     def create_response_model(self):
         keys, tolerance = self.answer_keys, self.tolerance
+        min_support = self.min_support
 
         class DistributionResponse(BaseModel):
             answer: dict[str, float] = Field(
@@ -365,6 +378,8 @@ class QuestionDistribution(QuestionBase):
                         raise ValueError(
                             "Probabilities must be finite numbers in [0,1], not strings or booleans."
                         )
+                if sum(v > 0 for v in values) < min_support:
+                    raise ValueError(f"Assign positive probability to at least {min_support} outcomes.")
                 total = math.fsum(values)
                 if abs(total - 1) > tolerance:
                     raise ValueError(
@@ -400,6 +415,8 @@ class QuestionDistribution(QuestionBase):
             "Use numeric probabilities from 0 to 1, not percentages. "
             f"Probabilities must sum to 1 within a tolerance of {self.tolerance}.",
         ])
+        if self.min_support > 1:
+            lines.append(f"Assign positive probability to at least {self.min_support} outcomes.")
         return "\n".join(lines)
 
     @property
@@ -424,13 +441,21 @@ class QuestionDistribution(QuestionBase):
 
     def _simulate_answer(self, human_readable=False):
         # Exact valid distribution even for tolerance=0; no random rounding.
+        unit = 1 / (1 << (self.min_support - 1).bit_length())
+        answer = dict.fromkeys(self.answer_keys, 0.0)
+        for key in self.answer_keys[:self.min_support]:
+            answer[key] = unit
+        answer[self.answer_keys[0]] += 1 - unit * self.min_support
         return {
-            "answer": {key: float(i == 0) for i, key in enumerate(self.answer_keys)},
+            "answer": answer,
             "comment": "Simulated answer",
         }
 
     def _markdown_answer(self, view):
-        return "Allocate probabilities totaling 1.\n\n" + md.options(self, "·")
+        instruction = "Allocate probabilities totaling 1."
+        if self.min_support > 1:
+            instruction += f" Assign positive probability to at least {self.min_support} outcomes."
+        return instruction + "\n\n" + md.options(self, "·")
 
     @property
     def question_html_content(self):
@@ -447,9 +472,11 @@ class QuestionDistribution(QuestionBase):
             + "<script>(function(s){const f=s.parentElement;"
             'const update=()=>{const inputs=[...f.querySelectorAll("input")];'
             "const total=inputs.reduce((s,i)=>s+Number(i.value),0);"
-            f"const valid=Math.abs(total-1)<={self.tolerance};"
-            'f.querySelector("output").textContent="Total: "+total+(valid?"":" — probabilities must sum to 1.");'
-            'inputs.forEach(i=>i.setCustomValidity(valid?"":"Probabilities must sum to 1."));};'
+            f'const error=Math.abs(total-1)>{self.tolerance}?"Probabilities must sum to 1.":'
+            f'inputs.filter(i=>Number(i.value)>0).length<{self.min_support}?'
+            f'"Assign positive probability to at least {self.min_support} outcomes.":"";'
+            'f.querySelector("output").textContent="Total: "+total+(error?" — "+error:"");'
+            'inputs.forEach(i=>i.setCustomValidity(error));};'
             'f.addEventListener("input",update);update();'
             "})(document.currentScript);</script></fieldset>"
         )

@@ -333,3 +333,26 @@ def test_unusable_responses_explain_themselves(raw, answer, message):
         QuestionDistribution.example()._validate_answer(
             {"answer": answer, "generated_tokens": raw}
         )
+
+
+def test_min_support_survives_serialization_and_rejects_pure_answers():
+    q = make(question_options=["a", "b", "c"], min_support=2, tolerance=0)
+    restored = QuestionBase.from_dict(q.to_dict())
+    assert restored.min_support == 2
+    assert "at least 2 different outcomes" in restored.prompt_preview().text
+    assert "Example of the required format" not in restored.prompt_preview().text
+    assert "at least 2 outcomes" in restored.question_html_content
+    with pytest.raises(QuestionAnswerValidationError):
+        restored._validate_answer({"answer": {"a": 1, "b": 0, "c": 0}})
+    restored._validate_answer({"answer": {"a": 0, "b": 0.01, "c": 0.99}})
+    full = make(question_options=["a", "b", "c"], min_support=3, tolerance=0)
+    full._validate_answer(full._simulate_answer())
+    default = make(question_options=["a", "b"])
+    default._validate_answer({"answer": {"a": 1, "b": 0}})
+    assert "min_support" not in default.to_dict()
+
+
+@pytest.mark.parametrize("minimum", [0, True, 1.5, 3])
+def test_invalid_min_support(minimum):
+    with pytest.raises(QuestionCreationValidationError):
+        make(question_options=["a", "b"], min_support=minimum)
