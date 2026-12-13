@@ -28,7 +28,7 @@ from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
-from .loops import compile_loop, prompt_graphic, row_condition, specific_row
+from .loops import compile_loop, prompt_graphic, row_condition, loop_reference
 from .logic import boolean_expression, constant_display_condition, question_exposure
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
@@ -602,7 +602,7 @@ class _Compiler:
                     for child in value:
                         index_references(child, display_owner, logic)
                 elif isinstance(value, dict):
-                    if logic and (key := specific_row(value)):
+                    if logic and (key := loop_reference(value)):
                         self.loop_specific_sources.add(key[2])
                         return
                     for k, child in value.items():
@@ -4032,7 +4032,14 @@ class _Compiler:
 
         def display_test(test):
             if test.get("QuestionIsInLoop") == "yes":
-                return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()))
+                current = None
+                if row_block is not None:
+                    source = test.get("QuestionID")
+                    answer = next((value for k, value in rows.items()
+                                   if self.loop_aliases[k][0] == source and k not in eligibility), None)
+                    current = (block.id, answer)
+                return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()),
+                                     current=current)
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")
@@ -4724,6 +4731,10 @@ class _Compiler:
                 "${lm://TotalLoops}", count
             )
             text = prompt_graphic(self, text)
+            if re.search(r"<img\b", str(raw.get("Choices")), re.I):
+                q = replace(q, choices=[
+                    replace(c, text=prompt_graphic(self, c.text, option=True)) for c in q.choices
+                ])
             q = replace(q, raw_text=text)
             raw = {**raw, "QuestionText": text}
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])

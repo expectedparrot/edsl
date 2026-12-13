@@ -868,3 +868,149 @@ def test_specific_numeric_row_compares_zero_and_missing_separately():
     for value in (0, 10, 10.01):
         assert rule.evaluate({"loop_2_feedback.answer": value}) == (value > 10)
     assert rule.evaluate({"loop_10_feedback.answer": 0})
+
+
+def any_selection(test, block="BL_1"):
+    test.update(
+        LoopAndMergeLoops=block + ",any",
+        LoopTarget="evaluateAnyInArrayFunction",
+        FunctionName="evaluateAnyInArrayFunction",
+        LeftOperand=test["ChoiceLocator"],
+    )
+
+
+@pytest.mark.parametrize("branch", [False, True])
+@pytest.mark.parametrize("policy", ["None", "All", "Subset"])
+def test_any_iteration_uses_submitted_answers_only(policy, branch):
+    data, test = specific_followup(branch=branch, policy=policy)
+    any_selection(test)
+    report = import_qsf(data)
+    assert not [
+        d
+        for d in report.diagnostics
+        if d.feature in ("Looping", "DisplayLogic", "BranchLogic")
+    ]
+    survey = Survey.from_dict(report.survey.to_dict())
+    (rule,) = [
+        r
+        for r in survey.rule_collection
+        if r.before_rule and r.current_q == survey.question_name_to_index["detail"]
+    ]
+    assert rule.evaluate({})
+    assert rule.evaluate({"loop_2_consent.answer": "Non"})
+    assert not rule.evaluate({"loop_2_consent.answer": "Oui"})
+    assert not rule.evaluate(
+        {"loop_10_consent.answer": "Oui", "loop_2_consent.answer": "Non"}
+    )
+
+
+def test_any_iteration_in_a_fixed_loop_cannot_read_future_rows():
+    data = source("None")
+    logic = current_row_condition()
+    any_selection(logic["0"]["0"])
+    data["SurveyElements"][0]["Payload"]["DisplayLogic"] = logic
+    survey = import_qsf(data).survey
+    for row in ("2", "10"):
+        (rule,) = [
+            r
+            for r in survey.rule_collection
+            if r.before_rule
+            and r.current_q == survey.question_name_to_index[f"loop_{row}_feedback"]
+        ]
+        assert not rule.evaluate(
+            {"loop_2_consent.answer": "Oui", "loop_10_consent.answer": "Non"}
+        )
+        assert rule.evaluate(
+            {"loop_2_consent.answer": "Non", "loop_10_consent.answer": "Oui"}
+        ) == (row == "2")
+
+
+@pytest.mark.parametrize(
+    "case", ["wrong_block", "wrong_target", "negated", "wrong_locator", "mixed"]
+)
+def test_unresolved_any_row_predicates_stay_under_review(case):
+    data, test = specific_followup(branch=True)
+    any_selection(test)
+    if case == "wrong_block":
+        test["LoopAndMergeLoops"] = "BL_unknown,any"
+    elif case == "wrong_target":
+        test["FunctionName"] = "evaluateAllInArrayFunction"
+    elif case == "negated":
+        test["Operator"] = "NotSelected"
+    elif case == "wrong_locator":
+        test["LeftOperand"] = "q://QID2/SelectableChoice/7"
+    else:
+        test["LoopAndMergeLoops"] = "BL_1,2"
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def image_row_fixture():
+    import base64
+    from edsl import FileStore
+
+    data = source("None")
+    elements = data["SurveyElements"]
+    rows = elements[2]["Payload"][0]["Options"]["LoopingOptions"]["Static"]
+    url = "https://library.qualtrics.com/CP/Graphic.php?IM=IM_logo"
+    other = "https://example.org/glass.jpg"
+    for row in rows.values():
+        row.update({"2": url, "3": other})
+    question = elements[1]["Payload"]
+    a = '<img src="${lm://Field/2}" style="width: 100px; height: 125px;">'
+    b = '<img src="${lm://Field/3}">'
+    question["QuestionText"] = (
+        f'Compare {a}{b} then <img style="width: 120px;" src="{url}">'
+    )
+    question["Choices"] = {"7": {"Display": b}, "3": {"Display": a}}
+    return data, {
+        k: FileStore(
+            base64_string=base64.b64encode(k.encode()).decode(),
+            suffix="png",
+            mime_type="image/png",
+            binary=True,
+            extracted_text="",
+        )
+        for k in ("IM_logo", other)
+    }
+
+
+def test_multiple_row_images_reuse_their_file_and_preserve_option_order():
+    import re
+
+    data, images = image_row_fixture()
+    report = import_qsf(data, graphics=images)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert len(report.scenario_list[0]) == 2
+    for key in ("2", "10"):
+        item = survey[f"loop_{key}_consent"]
+        a, b, c = re.findall(r"{{ scenario\.(\w+) }}", item.question_text)
+        assert a == c and a != b
+        assert item.question_options == ["{{ scenario." + k + " }}" for k in (b, a)]
+        assert (
+            report.scenario_list[0][a].base64_string == images["IM_logo"].base64_string
+        )
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "event", "partial", "collision", "attribute", "nonimage"]
+)
+def test_invalid_loop_image_rejects_whole_draw(case):
+    data, images = image_row_fixture()
+    question = data["SurveyElements"][1]["Payload"]
+    if case == "missing":
+        images.pop("IM_logo")
+    elif case == "event":
+        question["QuestionText"] += '<img src="${lm://Field/3}" onerror="bad()">'
+    elif case == "partial":
+        question["Choices"]["3"]["Display"] = "text"
+    elif case == "collision":
+        question["Choices"]["3"] = question["Choices"]["7"]
+    elif case == "attribute":
+        question["Choices"]["3"][
+            "Display"
+        ] = '<img src="${lm://Field/2}" data-extra="x">'
+    else:
+        images["IM_logo"] = "url"
+    result = import_qsf(data, graphics=images)
+    assert any(d.feature == "Looping" for d in result.diagnostics)
+    assert not any(p["kind"] == "loop_rows" for p in result.assignments)

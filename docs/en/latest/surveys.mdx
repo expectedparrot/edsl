@@ -135,7 +135,11 @@ for plan in report.assignments:
 
 The report lists all potential questions. Check the responses on each branch to see which were asked. A follow-up about tea should read the answer for tea on that visit. Check that a skipped branch contributes no submitted answers. Missing or duplicate flow IDs on a reused block require review.
 
-Suppose a later question asks about milk only if the participant saw the milk introduction. The source identifies milk as row 6. The follow-up should appear whether the message came first or second, and disappear if milk was sampled out. EDSL uses the message's `continued` response to check this. A later condition can also check a selected choice or compare an entry from a particular row. The loop must have one placement and finish before the decision. Conditions about **any** or **all** iterations require separate review.
+Suppose a later question asks about milk only if the participant saw the milk introduction. The source identifies milk as row 6. The follow-up should appear whether the message came first or second, and disappear if milk was sampled out. EDSL uses the message's `continued` response to check this. A later condition can also check a selected choice or compare an entry from a particular row. The loop must have one placement and finish before the decision.
+
+For “Did the participant choose Yes in **any** tasting?”, a later branch checks the submitted choices across rows. A skipped row cannot match. Inside a fixed loop this check includes the current response and earlier rows. Try Yes followed by No, then reverse the answers. The first sequence should match twice and the second only on the last row. A condition over **all** iterations still requires review.
+
+For a prompt showing several images, supply each image as a raster `FileStore` in the `graphics` argument to `import_qsf`. Key each file by its source URL or Qualtrics library ID. The importer reuses scenario fields for repeated images. A multiple-choice question can also use a distinct image for each option. Keep the attached scenario list with the survey and verify the image shown for each submitted value after a shuffle and refresh.
 
 A static sample of two rows normally uses whole-block sampling. When a later rule reads a specific row, EDSL saves the candidate order, takes the requested number of rows and skips the rest. In that case, the answer named by `selection_question` records the sample.
 

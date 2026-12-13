@@ -194,9 +194,14 @@ named by `selection_question`. Skip rules keep the remaining rows out of the
 interview. Read that answer to recover the sample.
 
 The block must finish before the decision and have a unique placement.
-The block ID, row ID, question ID and left operand must agree. References
-to a different row during the same loop, ambiguous visits, and aggregate
-`any` or `all` conditions require review.
+The block ID, row ID, question ID and left operand must agree. A positive
+`Selected` test with scope `any` matches when at least one submitted row
+selected the named choice. After a loop this works with shuffled and
+sampled rows. Inside a fixed loop it checks through the current row.
+A copied one-row block can retain a different loop block ID. For that case
+only, the importer uses the earlier local question if its ID has exactly
+one active placement. Conditions over all rows, ambiguous visits and
+within-loop aggregate tests in shuffled blocks require review.
 
 ### Row order and sampling
 
@@ -227,13 +232,18 @@ A fixed opening prompt can stay first while the other questions on that
 page shuffle independently for each row. Numbering in unsampled
 answer-driven loops still requires review.
 
-For a single Qualtrics library image in a prompt, supply a raster
-`FileStore` in the `graphics` mapping keyed by its `IM_…` ID. The importer
-accepts a row containing the image tag or its source URL and binds the
-file to a reusable scenario field. For an external raster URL in a row
-field, supply `graphics={url: file_store}` with the exact URL as the key.
-The importer does not fetch URLs. Unknown markup or missing files leave
-the loop under review. Image dimensions follow the respondent renderer.
+### Row images
+
+Supply a raster `FileStore` for each image in `graphics`. An exact source
+URL takes precedence over a Qualtrics library ID (`IM_…`). External raster
+URLs require exact matches. The importer never fetches them.
+
+Several images in one prompt retain their source order, including repeated
+uses of one file. Supported multiple-choice layouts can use one distinct
+image per option. Each option references its own scenario field, so the
+value and image move together when choices shuffle. Missing files,
+mixed text and image options, and unsupported attributes require review.
+Coopr determines image dimensions and line wrapping.
 
 Static loop rows can insert earlier single-choice answers and text entries
 into prompts. For example, a cell can read

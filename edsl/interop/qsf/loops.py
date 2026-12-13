@@ -20,22 +20,29 @@ from .randomization import question_layout, uses_source_order
 from .treatment import exclude_when
 
 _FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)\}")
-# Only a single passive library raster is supported. A source URL is an
-# identifier for a supplied FileStore. Importing the survey never fetches it.
-_IMAGE = re.compile(
-    r'<img\s+src="https://[A-Za-z0-9.-]+\.qualtrics\.com/(?:CP|ControlPanel)/Graphic\.php'
-    r'\?IM=(IM_[A-Za-z0-9]+)"(?:\s+(?:width|height)="[0-9]+")*'
-    r'(?:\s+style="(?:\s*(?:width|height):\s*[0-9]+px;?\s*)+")?\s*/?>',
-    re.I,
-)
-_IMAGE_FIELD = re.compile(
-    r'<img(?:\s+(?:width|height)="[0-9]+%?")*\s+src="\$\{lm://Field/([1-9][0-9]*)\}"'
-    r'(?:\s+(?:width|height)="[0-9]+%?")*'
-    r'(?:\s+style="(?:\s*(?:width|height):\s*[0-9]+px;?\s*)+")?\s*/?>',
-    re.I,
-)
+# Each source is a lookup key for a supplied FileStore. Ignore passive
+# editor styles only. An unrecognized attribute leaves the entire row for review.
 _EXTERNAL = re.compile(r'https?://[A-Za-z0-9.-]+/[^\s<>"{}]+', re.I)
-_LOCAL_IMAGE = re.compile(r'<img src="(https?://[A-Za-z0-9.-]+/[^\s<>"{}]+)">', re.I)
+_LIBRARY = re.compile(
+    r"https://[A-Za-z0-9.-]+\.qualtrics\.com/(?:CP|ControlPanel)/Graphic\.php"
+    r"\?IM=(IM_[A-Za-z0-9]+)",
+    re.I,
+)
+_DIMENSION = r'(?:width|height)="[0-9]+%?"'
+_STYLE = (
+    r'style="\s*(?:(?:(?:width|height):\s*[0-9]+px;?|cursor: default;|'
+    r"color: rgb\([0-9, ]+\);|font-family: (?:[a-zA-Z0-9 ,-]|&quot;)+;|"
+    r'font-size: [0-9]+px;|background-color: rgb\([0-9, ]+\);)\s*)+"'
+)
+_ATTRS = rf"(?:\s+(?:{_DIMENSION}|{_STYLE}))*"
+
+
+def image_tag(source):
+    return re.compile(rf'<img{_ATTRS}\s+src="{source}"{_ATTRS}\s*/?>', re.I)
+
+
+_IMAGE = image_tag(f"({_EXTERNAL.pattern})")
+_IMAGE_FIELD = image_tag(_FIELD.pattern)
 _PASSIVE = re.compile(
     r'</?(?:b|strong|i|em|u|p|div)>|<br\s*/?>|<div style="text-align: (?:center|justify);">',
     re.I,
@@ -54,13 +61,12 @@ _CELL_ANSWER = re.compile(
 )
 
 
-def specific_row(test):
-    """Validate both QSF locators before resolving a named row in an earlier block."""
+def loop_reference(test):
+    """Validate the QSF scope, operator and both locators before row lookup."""
     if (
         test.get("Type") != "Expression"
         or test.get("LogicType") != "Question"
         or test.get("QuestionIsInLoop") != "yes"
-        or test.get("LoopTarget") != "none"
         or test.get("_HiddenExpression") not in (None, False, "")
         or test.keys()
         - {
@@ -71,6 +77,7 @@ def specific_row(test):
             "QuestionIsInLoop",
             "LoopAndMergeLoops",
             "LoopTarget",
+            "FunctionName",
             "ChoiceLocator",
             "LeftOperand",
             "RightOperand",
@@ -94,7 +101,7 @@ def specific_row(test):
     ):
         return None
     block, row = scope.split(",")
-    if not block or not row or row.lower() in ("all", "any"):
+    if not block or not row or row.lower() == "all":
         return None
     locator = test.get("ChoiceLocator")
     prefix = f"q://{qid}/"
@@ -116,18 +123,62 @@ def specific_row(test):
             return None
     elif not (re.fullmatch(r"SelectableChoice/[^/]+", part) and op == "Selected"):
         return None
+    if row == "any":
+        if (
+            op != "Selected"
+            or test.get("LoopTarget") != "evaluateAnyInArrayFunction"
+            or test.get("FunctionName") != "evaluateAnyInArrayFunction"
+            or test.get("LeftOperand") != locator
+        ):
+            return None
+        return block, row, qid
+    if test.get("LoopTarget") != "none" or "FunctionName" in test:
+        return None
     if test.get("LeftOperand") != f"q://{row}_{qid}/{part}":
         return None
     return block, row, qid
 
 
-def row_condition(compiler, test, preceding):
-    """Read the actual submitted row, including when sampling left it out."""
-    key = specific_row(test)
-    if not key or key[0] not in preceding:
+def row_condition(compiler, test, preceding, *, current=None):
+    """Read one earlier row or any submitted row in a qualified selection test."""
+    key = loop_reference(test)
+    if not key:
         return None
-    answer = compiler.loop_answers.get(key)
-    if not answer:
+    block, row, qid = key
+    if row == "any":
+        if current is not None:
+            # A fixed loop can only have observed answers up to this point.
+            block, answer = current
+            answers = [
+                a
+                for (b, _, q), a in compiler.loop_answers.items()
+                if b == block and q == qid
+            ] + [answer]
+        else:
+            if block not in preceding:
+                return None
+            plan = next(
+                (
+                    p
+                    for p in compiler.assignments
+                    if p.get("kind") == "loop_rows" and p["block_id"] == block
+                ),
+                None,
+            )
+            if not plan:
+                return None
+            answers = [compiler.loop_answers.get((block, k, qid)) for k in plan["rows"]]
+        terms = [row_test(compiler, test, answer) for answer in answers]
+        if not terms or not all(terms):
+            return None
+        return " or ".join(f"({term})" for term in terms)
+    if block not in preceding:
+        return None
+    return row_test(compiler, test, compiler.loop_answers.get(key))
+
+
+def row_test(compiler, test, answer):
+    if not answer or len(answer[1]) != 1:
         return None
     question, (item,) = answer
     op = test["Operator"]
@@ -139,9 +190,13 @@ def row_condition(compiler, test, preceding):
         name = item.question_name
         symbol = "==" if op == "Displayed" else "!="
         return f"{{{{ {name}.answer if {name} else 'None' }}}} {symbol} 'continued'"
-    locator = test["ChoiceLocator"].replace(f"q://{key[2]}/", f"q://{question.id}/", 1)
+    locator = test["ChoiceLocator"].replace(
+        f"q://{test['QuestionID']}/", f"q://{question.id}/", 1
+    )
     local = {
-        k: v for k, v in test.items() if k not in ("LoopTarget", "LoopAndMergeLoops")
+        k: v
+        for k, v in test.items()
+        if k not in ("LoopTarget", "LoopAndMergeLoops", "FunctionName")
     }
     local.update(
         QuestionID=question.id,
@@ -155,13 +210,36 @@ def row_condition(compiler, test, preceding):
     return compiler.entry_condition(local, answer)
 
 
-def bind_display(logic, prior, row_key):
-    """Point each current-row choice test at the expanded source question."""
+def bind_display(logic, prior, row_key, *, block_id, fixed, single, compiler):
+    """Bind current-row tests and validate the scope of any-row selections."""
     logic = deepcopy(logic)
 
     def bind(test):
         source = test.get("QuestionID")
         locator = test.get("ChoiceLocator", "")
+        scope = loop_reference(test)
+        if scope and scope[1] == "any":
+            # Copied one-row blocks can retain the original block ID. Only
+            # the unique local QID can supply the answer in that case.
+            if (
+                not fixed
+                or source not in prior
+                or compiler.question_placements[source] != 1
+                or (
+                    scope[0] != block_id
+                    and not (
+                        single
+                        and scope[0] in compiler.blocks
+                        and (compiler.blocks[scope[0]].raw.get("Options") or {}).get(
+                            "LoopingOptions"
+                        )
+                    )
+                )
+                or locator.split("/")[-1] not in prior[source]
+            ):
+                return None
+            test.pop("Description", None)
+            return "True"
         if (
             source not in prior
             or test.get("LogicType") != "Question"
@@ -199,17 +277,17 @@ def bind_display(logic, prior, row_key):
 
 
 def graphic_reference(graphics, match):
-    reference = match[1]
-    if _EXTERNAL.fullmatch(reference):
-        # URLs are lookup keys only. The caller must supply the raster.
-        key = ("url_" + hashlib.sha256(reference.encode()).hexdigest(), "")
-        return key, graphics.get(reference)
-    key = (reference, "")
-    return key, graphics.get(key, graphics.get(reference))
+    url = match[1]
+    library = _LIBRARY.fullmatch(url)
+    if library and url not in graphics:
+        key = (library[1], "")
+        return key, graphics.get(key, graphics.get(library[1]))
+    key = ("url_" + hashlib.sha256(url.encode()).hexdigest(), "")
+    return key, graphics.get(url)
 
 
-def prompt_graphic(compiler, text):
-    """Bind a previously validated row image to a reusable scenario field."""
+def prompt_graphic(compiler, text, *, option=False):
+    """Bind each raster to its reusable scenario field in authored order."""
 
     def bind(match):
         key, image = graphic_reference(compiler.graphics, match)
@@ -218,21 +296,26 @@ def prompt_graphic(compiler, text):
             key, image, compiler.graphic_fields, compiler.scenario_field_names
         )
         compiler.names.add(field)
-        return "\n\n![]({{ scenario." + field + " }})\n\n"
+        reference = "{{ scenario." + field + " }}"
+        return reference if option else "\n\n![](" + reference + ")\n\n"
 
-    return (_IMAGE if _IMAGE.search(text) else _LOCAL_IMAGE).sub(bind, text)
+    return _IMAGE.sub(bind, text)
 
 
 def has_graphic(graphics, text):
-    match = _IMAGE.search(text) or _LOCAL_IMAGE.search(text)
-    if not match or len(re.findall(r"<img\b", text, re.I)) != 1:
+    matches = list(_IMAGE.finditer(text))
+    if not matches or len(matches) != len(re.findall(r"<img\b", text, re.I)):
         return False
-    _, image = graphic_reference(graphics, match)
-    return (
-        isinstance(image, FileStore)
-        and image.base64_string
-        and image.mime_type in ("image/png", "image/jpeg", "image/gif", "image/webp")
-    )
+    for match in matches:
+        _, image = graphic_reference(graphics, match)
+        if not (
+            isinstance(image, FileStore)
+            and image.base64_string
+            and image.mime_type
+            in ("image/png", "image/jpeg", "image/gif", "image/webp")
+        ):
+            return False
+    return True
 
 
 def bind_text(value, cells, path=(), *, prior_answers=()):
@@ -259,7 +342,7 @@ def bind_text(value, cells, path=(), *, prior_answers=()):
             )
         ):
             raise ValueError("Unsupported prior answer in loop prompt")
-    if key in _TEXT_KEYS - {"Display"} and "<img" in value.lower():
+    if (key in _TEXT_KEYS - {"Display"} or choice_label) and "<img" in value.lower():
 
         def source(match):
             url = cells.get(match[1])
@@ -613,7 +696,7 @@ def prepare_rows(compiler, block, prior_answers, prefix):
             or any(
                 re.search(r"<img\b", str(v), re.I)
                 for k, v in raw.items()
-                if k not in _TEXT_KEYS - {"Display"}
+                if k not in _TEXT_KEYS - {"Display"} and k != "Choices"
             )
         ):
             return None
@@ -648,7 +731,13 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     raw = {
                         **raw,
                         "DisplayLogic": bind_display(
-                            raw["DisplayLogic"], prior, row_key
+                            raw["DisplayLogic"],
+                            prior,
+                            row_key,
+                            block_id=block.id,
+                            fixed=policy == "None" and not row_draw,
+                            single=len(row_ids) == 1,
+                            compiler=compiler,
                         ),
                     }
                 payload = bind_row(
@@ -659,6 +748,30 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     compiler.loop_references[qid]
                     or qid in compiler.loop_specific_sources,
                 )
+                if re.search(r"<img\b", str(raw.get("Choices")), re.I):
+                    choices = payload.get("Choices")
+                    if (
+                        raw.get("QuestionType") != "MC"
+                        or raw.get("Selector")
+                        not in ("SAVR", "SACOL", "SAHR", "MAVR", "MACOL", "MAHR")
+                        or not isinstance(choices, dict)
+                        or compiler.loop_references[qid]
+                        or qid in compiler.loop_specific_sources
+                    ):
+                        return None
+                    keys = set()
+                    for choice in choices.values():
+                        if not isinstance(choice, dict) or set(choice) != {"Display"}:
+                            return None
+                        label = choice.get("Display")
+                        match = (
+                            _IMAGE.fullmatch(label) if isinstance(label, str) else None
+                        )
+                        if not match or not has_graphic(compiler.graphics, label):
+                            return None
+                        keys.add(graphic_reference(compiler.graphics, match)[0])
+                    if len(keys) != len(choices):
+                        return None
                 prompt = payload.get("QuestionText") or ""
                 if re.search(r"<img\b", prompt, re.I) and (
                     raw.get("QuestionType")
