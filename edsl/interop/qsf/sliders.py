@@ -80,9 +80,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             return {}
         unit = Decimal(1).scaleb(-decimals)
         step = (high - low) / grid if grid and config.get("SnapToGrid") else unit
-        # The native numeric question enforces the authored precision. A coarser
-        # snapped grid needs a separate increment constraint for model interviews.
-        if step != unit or (high - low) % step:
+        # A rounded display grid can have irregular increments in the export.
+        if step % unit or (high - low) % step or (step != unit and low % unit):
             return {}
         base = dict(type="slider", min=float(low), max=float(high), step=float(step))
         if raw["Selector"] == "HBAR":
@@ -110,7 +109,7 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             if positions is not None:
                 start = Decimal(str(positions[choice.id]))
                 position = low + (high - low) * start
-                if not 0 <= start <= 1:
+                if not 0 <= start <= 1 or (step != unit and (position - low) % step):
                     return {}
                 fmt["initial_position"] = float(position)
             if choice.id in defaults:
@@ -130,6 +129,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             result[item.question_name] = {"format": fmt, "optional": not required}
         for item in items:
             item.max_decimal_places = decimals
+            if step != unit:
+                item.step = float(step)
             value = result[item.question_name]["format"].get("default_value")
             if value is not None:
                 item.question_presentation = (

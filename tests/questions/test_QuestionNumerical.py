@@ -514,3 +514,41 @@ def test_numerical_simulation_respects_decimal_grid_and_bounds():
             max_value=0.2,
             max_decimal_places=0,
         )._simulate_answer()
+
+
+def test_step_is_anchored_exact_and_persisted(tmp_path):
+    from pydantic import ValidationError
+    from edsl import Survey
+
+    q = QuestionNumerical("rating", "Rate", min_value=-0.15, max_value=0.85, step=0.2)
+    path = tmp_path / "grid.ep"
+    Survey([q]).git.save(path)
+    restored = Survey.git.load(path, sync_coop=False)["rating"]
+    assert restored.step == 0.2
+    model = restored.create_response_model()
+    for answer in ["-0.15", "0.050", "2.5e-1", 0.85]:
+        assert model(answer=answer).answer == float(answer)
+    for answer in [0, "0.25000000000000001", True, "nan", "1e-99999999"]:
+        with pytest.raises(ValidationError):
+            model(answer=answer)
+    assert 'min="-0.15"' in restored.question_html_content
+    assert 'step="0.2"' in restored.question_html_content
+    for step in [False, 0, -1, float("nan"), float("inf"), "5"]:
+        with pytest.raises(QuestionCreationValidationError):
+            QuestionNumerical("rating", "Rate", step=step)
+    assert "step" not in QuestionNumerical("rating", "Rate").to_dict()
+    assert QuestionNumerical("rating", "Rate", step=5, permissive=True).create_response_model()(answer=36).answer == 36
+
+
+def test_step_intersects_precision_and_open_bounds_in_simulations():
+    q = QuestionNumerical("x", "Value", min_value=0.05, max_value=0.75, step=0.15, max_decimal_places=1)
+    for _ in range(15):
+        answer = q._simulate_answer()["answer"]
+        assert answer in [0.2, 0.5]
+        q.create_response_model()(answer=answer)
+    q = QuestionNumerical("x", "Value", max_value=-4, step=5)
+    for _ in range(10):
+        answer = q._simulate_answer()["answer"]
+        assert answer <= -5 and answer % 5 == 0
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionNumerical("x", "Value", min_value=0.05, step=0.1, max_decimal_places=1)._simulate_answer()

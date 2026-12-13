@@ -4,7 +4,7 @@ from typing import Any, Optional, Union
 import re
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
-from math import ceil, floor
+from math import ceil, floor, gcd, isfinite, lcm
 from pydantic import BaseModel, model_validator, ValidationError
 
 from . import markdown_layout as md
@@ -54,11 +54,64 @@ class NumericalResponse(BaseModel):
     generated_tokens: Optional[Any] = None
 
 
+def is_on_numeric_step(value, minimum, step):
+    """Test a raw numerical response against the minimum-anchored decimal grid."""
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return False
+    if not number.is_finite():
+        return False
+    if number and not isinstance(value, int):
+        # Coopr and the native response model store numerical answers as int/float.
+        # Reject values that would underflow or lose significant fractional digits.
+        if number.adjusted() < -324 or not isfinite(float(number)):
+            return False
+        if number != number.to_integral_value() and Decimal(str(float(number))) != number:
+            return False
+    point = Fraction(number) if number else Fraction(0)
+    return (point - Fraction(str(minimum or 0))) % Fraction(str(step)) == 0
+
+
+def _step_sample(minimum, maximum, step, places):
+    """Choose a point on the step grid that also satisfies the decimal limit."""
+    from random import randint
+
+    origin = Fraction(str(minimum or 0))
+    stride = Fraction(str(step))
+    if places is not None:
+        # Intersect the two grids by solving origin + index * stride == 0
+        # modulo the smallest allowed decimal unit, using integer arithmetic.
+        digits = max(0, *(-Decimal(str(v)).as_tuple().exponent for v in (minimum or 0, step)))
+        scale = 10 ** min(places, digits)
+        a, b = origin * scale, stride * scale
+        denominator = lcm(a.denominator, b.denominator)
+        offset, increment = int(a * denominator), int(b * denominator)
+        divisor = gcd(increment, denominator)
+        if offset % divisor:
+            raise QuestionCreationValidationError("No step value meets max_decimal_places")
+        period = denominator // divisor
+        index = (-offset // divisor * pow(increment // divisor, -1, period)) % period
+        origin += index * stride
+        stride *= period
+    first = ceil((Fraction(str(minimum)) - origin) / stride) if minimum is not None else None
+    last = floor((Fraction(str(maximum)) - origin) / stride) if maximum is not None else None
+    if first is None:
+        first = min(0, last) - 100 if last is not None else 0
+    if last is None:
+        last = first + 100
+    if first > last:
+        raise QuestionCreationValidationError("No step value within the numerical bounds")
+    point = origin + randint(first, last) * stride
+    return int(point) if point.denominator == 1 else float(point)
+
+
 def create_numeric_response(
     min_value: Optional[float] = None,
     max_value: Optional[float] = None,
     permissive=False,
     max_decimal_places: Optional[int] = None,
+    step: Optional[float] = None,
 ):
     """Create a constrained numerical response model with range validation.
 
@@ -97,9 +150,9 @@ def create_numeric_response(
 
         @model_validator(mode="before")
         @classmethod
-        def validate_precision(cls, response):
+        def validate_numeric_grid(cls, response):
             if (
-                max_decimal_places is None
+                (max_decimal_places is None and step is None)
                 or not isinstance(response, dict)
                 or "answer" not in response
             ):
@@ -107,17 +160,21 @@ def create_numeric_response(
             try:
                 number = Decimal(str(response["answer"]))
             except InvalidOperation:
+                if step is not None:
+                    raise ValueError("Answer must be a number")
                 return response  # The numerical field handles non-numeric inputs.
             if not number.is_finite():
                 raise ValueError("Answer must be finite")
             _, digits, exponent = number.as_tuple()
             # Check before coercion to float. Zeros beyond the allowed places
             # have no effect on the numeric value (e.g. "2.500" equals 2.5).
-            first_excess = max(0, len(digits) + exponent + max_decimal_places)
-            if any(digits[first_excess:]):
+            first_excess = max(0, len(digits) + exponent + (max_decimal_places or 0))
+            if max_decimal_places is not None and any(digits[first_excess:]):
                 raise ValueError(
                     f"Answer must have at most {max_decimal_places} decimal places"
                 )
+            if step is not None and not is_on_numeric_step(response["answer"], min_value, step):
+                raise ValueError(f"Answer must be in increments of {step} from {min_value or 0}")
             return response
 
         @model_validator(mode="after")
@@ -445,6 +502,7 @@ class QuestionNumerical(QuestionBase):
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
         max_decimal_places: Optional[int] = None,
+        step: Optional[Union[int, float]] = None,
     ):
         """
         Initialize a new numerical question.
@@ -456,10 +514,11 @@ class QuestionNumerical(QuestionBase):
             min_value: Optional minimum value for the answer (inclusive).
             max_value: Optional maximum value for the answer (inclusive).
             max_decimal_places: Maximum fractional digits in the numeric value. Zero requires a whole number.
+            step: Positive increment from min_value, or from zero when no minimum is set.
             include_comment: Whether to allow comments with the answer.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
-            permissive: If True, ignore range and fractional-digit constraints during validation.
+            permissive: If True, ignore range, step and fractional-digit constraints during validation.
 
         Examples:
             >>> q = QuestionNumerical(
@@ -483,6 +542,7 @@ class QuestionNumerical(QuestionBase):
         self.min_value = min_value
         self.max_value = max_value
         self.max_decimal_places = max_decimal_places
+        self.step = step
 
         self.include_comment = include_comment
         self.question_presentation = question_presentation
@@ -504,6 +564,19 @@ class QuestionNumerical(QuestionBase):
                 "max_decimal_places must be a nonnegative integer or None"
             )
 
+    @property
+    def step(self):
+        return getattr(self, "_step", None)
+
+    @step.setter
+    def step(self, value):
+        if value is None:
+            self.__dict__.pop("_step", None)
+        elif type(value) in (float, int) and value > 0 and (type(value) is int or isfinite(value)):
+            self._step = value
+        else:
+            raise QuestionCreationValidationError("step must be a positive finite number")
+
     def create_response_model(self):
         """
         Create a response model with the appropriate constraints.
@@ -521,7 +594,7 @@ class QuestionNumerical(QuestionBase):
             45
         """
         return create_numeric_response(
-            self.min_value, self.max_value, self.permissive, self.max_decimal_places
+            self.min_value, self.max_value, self.permissive, self.max_decimal_places, self.step
         )
 
     def _simulate_answer(self, human_readable: bool = False) -> dict:
@@ -543,6 +616,10 @@ class QuestionNumerical(QuestionBase):
             True
         """
         from random import randint, uniform
+
+        if self.step is not None:
+            value = _step_sample(self.min_value, self.max_value, self.step, self.max_decimal_places)
+            return {"answer": value, "comment": None, "generated_tokens": None}
 
         min_val = self.min_value if self.min_value is not None else 0
         max_val = self.max_value if self.max_value is not None else 100
@@ -586,6 +663,8 @@ class QuestionNumerical(QuestionBase):
         text = "Enter a number" + md.bounds(self.min_value, self.max_value)
         if self.max_decimal_places is not None:
             text += f" with at most {self.max_decimal_places} decimal places"
+        if self.step is not None:
+            text += f" in increments of {self.step} from {self.min_value or 0}"
         return text + "."
 
     @property
@@ -605,12 +684,14 @@ class QuestionNumerical(QuestionBase):
         question_html_content = Template(
             """
         <div>
-        <input type="number" id="{{ question_name }}" name="{{ question_name }}"{% if step %} step="{{ step }}"{% endif %}>
+        <input type="number" id="{{ question_name }}" name="{{ question_name }}"{% if minimum is not none %} min="{{ minimum }}"{% endif %}{% if maximum is not none %} max="{{ maximum }}"{% endif %}{% if step %} step="{{ step }}"{% endif %}>
         </div>
         """
         ).render(
             question_name=self.question_name,
-            step=(
+            minimum=self.min_value if self.step is not None else None,
+            maximum=self.max_value if self.step is not None else None,
+            step=self.step or (
                 None
                 if self.max_decimal_places is None
                 else f"1e-{self.max_decimal_places}"

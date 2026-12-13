@@ -273,3 +273,20 @@ def test_absent_slider_position_map_starts_unanswered_at_the_scale_minimum(selec
     # visible handle and the underlying range can disagree on that row.
     raw["Configuration"]["SliderStartPositions"] = {"4": 0.5}
     assert not set(names).intersection(import_qsf(data).slider_settings)
+
+
+@pytest.mark.parametrize("grid,expected_step", [(4, 0.25), (3, None)])
+def test_snapped_slider_preserves_selectable_values(grid, expected_step):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(CSSliderMin=-0.1, CSSliderMax=0.9, NumDecimals=2,
+                                GridLines=grid, SnapToGrid=True)
+    result = import_qsf(data)
+    row = next(row for row in result.questions if row["qid"] == raw["QuestionID"])
+    name, = row["edsl_names"]
+    if expected_step is None:
+        assert name not in result.slider_settings
+    else:
+        assert result.survey[name].step == expected_step
+        assert result.slider_settings[name]["format"]["step"] == expected_step
+        assert result.survey[name].create_response_model()(answer="0.15").answer == 0.15
