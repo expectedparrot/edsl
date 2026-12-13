@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from edsl.surveys.in_page_conditions import ChoiceCondition, validate_in_page_conditions
 from ..questions import (
     QuestionBase,
     QuestionCompute,
@@ -408,6 +409,7 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
+    in_page_conditions: dict[str, ChoiceCondition] = Field(default_factory=dict)
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -1981,6 +1983,11 @@ def validate_humanize_schema(
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
     settings = validated_schema.survey
+    if settings and settings.in_page_conditions:
+        try:
+            validate_in_page_conditions(survey, settings.in_page_conditions, settings.presentation)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     for policy in (settings.completion_messages, settings.completion_redirects) if settings else ():
         if policy is None:
             continue

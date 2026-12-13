@@ -16,6 +16,9 @@ from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
+from ...surveys.in_page_conditions import (
+    ChoiceCondition, ChoiceGroup, ChoiceSelected, choice_skip_expression, validate_in_page_conditions,
+)
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
 from .drill_down import drill_down_question
@@ -294,6 +297,7 @@ class QSFImportResult:
     message_prompts: dict[str, list] = field(default_factory=dict)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
+    in_page_conditions: dict[str, ChoiceCondition] = field(default_factory=dict)
     response_reminders: dict[str, bool] = field(default_factory=dict)
     optional_budgets: list[str] = field(default_factory=list)
     file_uploads: dict[str, dict] = field(default_factory=dict)
@@ -369,6 +373,11 @@ class QSFImportResult:
                     "presentation": "group",
                     "page_timers": [r["timer"] for r in self.page_timers],
                 }
+            )
+        if self.in_page_conditions:
+            schema.setdefault("survey", {}).update(
+                presentation="group",
+                in_page_conditions={name: test.model_dump() for name, test in self.in_page_conditions.items()},
             )
         captures = [r["capture"] for r in self.browser_metadata if "capture" in r]
         if captures:
@@ -479,6 +488,7 @@ class _Compiler:
         self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None
     ):
         self.completion_messages = validate_completion_library(completion_messages)
+        self.pending_in_page_conditions = []
         self.default_completion_text = None
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
@@ -731,6 +741,17 @@ class _Compiler:
             group = make_name("qsf_scenario_fields", "fields", self.names)
             survey.question_groups[group] = window
         survey = self.install_randomization(survey)
+        in_page_conditions = {}
+        for qid, names, test in self.pending_in_page_conditions:
+            targets = dict.fromkeys(names, test)
+            try:
+                validate_in_page_conditions(survey, targets, "group")
+            except ValueError:
+                self.report(qid, "DisplayLogic", "choice and follow-up require one ordered page")
+                continue
+            for name in names:
+                survey.add_skip_rule(name, choice_skip_expression(test, survey))
+            in_page_conditions.update(targets)
         installed = {p["name"] for p in survey.question_order.get("block_order", [])}
         for plan in list(self.assignments):
             if plan.get("kind") == "loop_rows" and plan.get("order") and plan["order"] not in installed:
@@ -798,6 +819,7 @@ class _Compiler:
             self.crosswalk,
             self.diagnostics,
             rankings=self.rankings,
+            in_page_conditions=in_page_conditions,
             checkboxes=self.checkboxes,
             side_by_side=self.side_by_side,
             assignments=self.assignments,
@@ -3086,6 +3108,25 @@ class _Compiler:
                 answer = preceding_choices.get(source)
             return self.answer_test(test, answer, allow_missing=True)
 
+        ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
+
+        def page_selection(test):
+            source = test.get("QuestionID")
+            if source not in page_answers or selected_on_visit(test) is None:
+                return None
+            question, items = rows[source]
+            item = items[0]
+            if item.question_type not in ("multiple_choice", "checkbox"):
+                return None
+            if not isinstance(item.question_options, list) or any(
+                not isinstance(label, str) or "{{" in label for label in item.question_options
+            ):
+                return None
+            _, option = predicate(
+                {"Condition": "Selected", "ChoiceLocator": test["ChoiceLocator"]}, question, items
+            )
+            return ChoiceSelected(source=item.question_name, option=option)
+
         size = str(self.source.options.raw.get("QuestionsPerPage", ""))
         per_page = int(size) if size.isascii() and size.isdigit() else 0
         for page_number, element in source_page_elements(block, self.raw, per_page):
@@ -3125,6 +3166,7 @@ class _Compiler:
                 and display.get("inPage") in (True, "true", "True")
             ):
                 reactive = display
+            page_test = None
             if reactive:
                 show = None
                 if (
@@ -3135,12 +3177,20 @@ class _Compiler:
                     show = self.prior_page_display(
                         reactive, block.id, page_number, guard
                     )
+                if (show is None and ordered_page and isinstance(reactive, dict)
+                        and reactive.get("inPage") in (True, "true", "True")
+                        and (not display or display == reactive)
+                        and raw.get("QuestionType") not in ("Timing", "Meta")):
+                    page_test = boolean_expression(
+                        {**reactive, "inPage": False}, page_selection,
+                        combine=lambda op, terms: ChoiceGroup(operator="all" if op == "and" else "any", terms=terms),
+                    )
             else:
                 show = boolean_expression(
                     display, lambda test: self.condition_test(test) or selected_on_visit(test)
                 )
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
-            display_unknown = (display or reactive) and not show
+            display_unknown = (display or reactive) and not (show or page_test)
             if display_unknown:
                 self.report(
                     qid, "DisplayLogic", "source display condition requires review"
@@ -3156,6 +3206,11 @@ class _Compiler:
                     q, raw, text_answers=text_answers, flow_id=node.id
                 )
             )
+            if page_test:
+                if items:
+                    self.pending_in_page_conditions.append((qid, [item.question_name for item in items], page_test))
+                else:
+                    self.report(qid, "DisplayLogic", "conditional question could not be imported")
             if items and fixed_display_pages and show and not reactive:
                 # An ordinary follow-up that reads an answer here needs a submit
                 # before it can render. Qualtrics also ends the follow-up's page.
@@ -3226,13 +3281,13 @@ class _Compiler:
                 and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
             ):
                 self.block_choice_answers.setdefault(block.id, {})[qid] = q, items
-            if track_display and items and not (show or display_unknown):
+            if track_display and items and not (show or page_test or display_unknown):
                 displayed_qids.append(qid)
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
                 track_display = False
             if (
                 items
-                and not (uncertain or current_guard or display_unknown)
+                and not (uncertain or current_guard or page_test or display_unknown)
                 and self.referenced[qid] == 1
             ):
                 self.earlier_answers[qid] = q, items

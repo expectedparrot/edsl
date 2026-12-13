@@ -276,3 +276,51 @@ def test_followup_can_read_a_guarded_choice_in_a_preceding_block():
     assert rule.evaluate({"route.answer": "No"})
     assert rule.evaluate({"route.answer": "Yes", "choice.answer": "No"})
     assert not rule.evaluate({"route.answer": "Yes", "choice.answer": "Yes"})
+
+
+def test_same_page_rule_survives_serialization_and_only_defers_its_own_predicate():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from edsl.surveys.in_page_conditions import group_navigation_survey
+
+    data = local_display_source()
+    data["SurveyElements"][2]["Payload"]["DisplayLogic"]["inPage"] = True
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert report.humanize_schema["survey"]["in_page_conditions"] == {
+        "followup": {"source": "choice", "option": "Yes"}
+    }
+    validate_humanize_schema(survey, report.humanize_schema)
+    view = group_navigation_survey(survey, report.in_page_conditions)
+    first = view.next_group()["group_name"]
+    assert view.next_group(first, {"route": "Yes"})["question_names"] == ["choice", "followup"]
+    assert view.next_group(first, {"route": "No"})["question_names"] == ["closing"]
+    assert survey.next_question("choice", {"route": "Yes", "choice": "No"}).question_name == "closing"
+    assert survey.next_question("choice", {"route": "Yes", "choice": "Yes"}).question_name == "followup"
+
+
+def test_compound_checkbox_and_radio_conditions_use_the_same_answers_in_both_modes():
+    from edsl import QuestionCheckBox, QuestionFreeText, QuestionMultipleChoice
+    from edsl.surveys.in_page_conditions import (
+        ChoiceGroup, choice_skip_expression, group_navigation_survey, is_visible,
+        validate_in_page_conditions,
+    )
+
+    survey = Survey([
+        QuestionCheckBox(question_name="colors", question_text="Colors?", question_options=["Red", "Blue"]),
+        QuestionMultipleChoice(question_name="color", question_text="Favorite?", question_options=["Red", "Blue"]),
+        QuestionFreeText(question_name="why", question_text="Why?"),
+    ])
+    survey.add_question_group("colors", "why", "page")
+    for op in ("all", "any"):
+        test = ChoiceGroup(operator=op, terms=[{"source": "colors", "option": "Red"}, {"source": "color", "option": "Blue"}])
+        saved = Survey.from_dict(survey.to_dict())
+        validate_in_page_conditions(saved, {"why": test}, "group")
+        saved.add_skip_rule("why", choice_skip_expression(test, saved))
+        view = group_navigation_survey(saved, {"why": test})
+        assert view.next_group()["question_names"] == ["colors", "color", "why"]
+        for colors in (None, [], ["Blue"], ["Blue", "Red"]):
+            for color in (None, "Red", "Blue"):
+                answers = {"colors": colors, "color": color}
+                expected = (all if op == "all" else any)(["Red" in (colors or []), color == "Blue"])
+                assert is_visible(test, answers) == expected
+                assert ("why" in saved.next_group(None, answers)["question_names"]) == expected
