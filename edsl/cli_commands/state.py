@@ -61,7 +61,13 @@ def register(app: click.Group, results: click.Group) -> None:
     @click.option(
         "--no-browser", is_flag=True, help="Print the URL without opening a tab."
     )
-    def state_explore(path, machine, example, people, port, no_browser):
+    @click.option(
+        "--output",
+        "html",
+        type=click.Path(dir_okay=False),
+        help="Export offline HTML and exit. Includes internal state and responses.",
+    )
+    def state_explore(path, machine, example, people, port, no_browser, html):
         """Explore a trusted local Survey, Jobs, Results or Machine. Stop with Ctrl-C."""
         import sys
         import threading
@@ -91,9 +97,27 @@ def register(app: click.Group, results: click.Group) -> None:
                 if machine
                 else None
             )
+            interviews = read_json_file(people) if people else None
+            if html:
+                from edsl.sharedstate.explorer import Explorer
+                from edsl.sharedstate.standalone import write_replay
+
+                source = (
+                    Explorer.example(example)
+                    if example
+                    else Explorer(obj, people=interviews)
+                )
+                output(
+                    {
+                        "path": write_replay(source, html),
+                        "title": source.title,
+                        "mode": "offline",
+                    }
+                )
+                return
             server = explore(
                 obj,
-                people=read_json_file(people) if people else None,
+                people=interviews,
                 port=port,
                 open_browser=not no_browser,
                 example=example,
@@ -114,6 +138,82 @@ def register(app: click.Group, results: click.Group) -> None:
             pass
         finally:
             server.close()
+
+    @state_group.command("stress-test")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option("--example", help="A bundled survey example.")
+    @click.option(
+        "--people",
+        type=click.Path(exists=True),
+        help="Interview list with traits and answers.",
+    )
+    @click.option(
+        "--simulations", type=click.IntRange(min=1), default=20, show_default=True
+    )
+    @click.option(
+        "--concurrency", type=click.IntRange(min=1), default=2, show_default=True
+    )
+    @click.option(
+        "--seed", type=int, default=0, show_default=True, help="First schedule seed."
+    )
+    @click.option(
+        "--require-no-rejections",
+        is_flag=True,
+        help="Treat every rejected command as a failure.",
+    )
+    @click.option(
+        "--output",
+        "html",
+        type=click.Path(dir_okay=False),
+        help="Offline HTML report with failure replays.",
+    )
+    def state_stress(
+        path,
+        example,
+        people,
+        simulations,
+        concurrency,
+        seed,
+        require_no_rejections,
+        html,
+    ):
+        """Test seeded interleavings of a local survey. Failed checks exit 5."""
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer import Explorer
+        from edsl.sharedstate.stress import stress_test
+
+        if bool(path) == bool(example):
+            error(
+                "USAGE_ERROR",
+                "Supply one Survey or Jobs path or --example.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            source = (
+                Explorer.example(example)
+                if example
+                else load_any_object(path, preview=True)
+            )
+            report = stress_test(
+                source,
+                people=read_json_file(people) if people else None,
+                simulations=simulations,
+                concurrency=concurrency,
+                seed=seed,
+                require_no_rejections=require_no_rejections,
+                output=html,
+            )
+        except Exception as exc:
+            error("STRESS_TEST_ERROR", str(exc), exit_code=EXIT_ERROR)
+        if report["failed"]:
+            error(
+                "INVARIANT_FAILURE",
+                f"{report['failed']} of {simulations} simulations failed.",
+                suggestion="Inspect the report or rerun one failing seed with --simulations 1.",
+                details=[report],
+                exit_code=EXIT_VALIDATION,
+            )
+        output(report)
 
     @state_group.command("validate")
     @click.option(

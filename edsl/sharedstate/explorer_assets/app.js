@@ -63,7 +63,158 @@ function warn(message = "") {
   $("notice").textContent = message;
   $("notice").hidden = !message;
 }
+const recording = $("recording")
+  ? JSON.parse($("recording").textContent)
+  : null;
+let selectedRun = 0;
+function replayData(payload) {
+  if (payload.info) return recording.info;
+  if (info.parallel) {
+    const choices = payload.people.map((p) => p.answers[info.race.question]);
+    const leader = payload.people.findIndex((p) => p.traits.turn === 0);
+    const variant = recording.variants.find(
+      (v) => v.leader === leader && v.choices.every((c, i) => c === choices[i])
+    );
+    if (!variant) throw Error("This combination was not recorded.");
+    return variant.events;
+  }
+  return recording.runs[selectedRun].events;
+}
+function showReport() {
+  const { report, runs } = recording;
+  if (!report) return;
+  const panel = $("report");
+  panel.hidden = false;
+  panel.innerHTML =
+    '<div class="row"><h2>Schedule tests</h2>' +
+    tag(
+      report.passed + " of " + report.simulations + " passed",
+      report.failed ? "warn" : "green"
+    ) +
+    "</div>" +
+    hint(
+      report.respondents +
+        " respondents · Up to " +
+        report.concurrency +
+        " concurrent · Seeds " +
+        report.seed +
+        "–" +
+        (report.seed + report.simulations - 1)
+    ) +
+    '<div class="checks">' +
+    Object.entries(report.checks)
+      .map(([name, c]) =>
+        tag(
+          human(name) +
+            " · " +
+            c.passed +
+            " passed · " +
+            c.failed +
+            " failed" +
+            (c.skipped ? " · " + c.skipped + " skipped" : ""),
+          c.failed ? "warn" : "green"
+        )
+      )
+      .join("") +
+    "</div>" +
+    (Object.keys(report.rejections).length
+      ? hint(
+          "Recorded rejections · " +
+            Object.entries(report.rejections)
+              .map(([name, n]) => human(name) + " × " + n)
+              .join(", ")
+        )
+      : "") +
+    '<div id="cases"></div>';
+  const entries = [];
+  for (const [index, run] of runs.entries()) {
+    for (const [name, failure] of Object.entries(run.violations || {}).sort(
+      (a, b) => a[1].event - b[1].event
+    ))
+      entries.push({
+        index,
+        position: Math.max(0, failure.event - 1),
+        title:
+          "Seed " +
+          run.seed +
+          " · " +
+          human(name) +
+          " · " +
+          (failure.event ? "Event " + failure.event : "Before first event") +
+          " · " +
+          failure.reason,
+      });
+  }
+  if (entries.length) {
+    $("cases").innerHTML =
+      '<label>Inspect failure <select id="failure">' +
+      options(
+        entries.map((c) => c.title),
+        0
+      ) +
+      "</select></label>";
+    $("failure").onchange = () => {
+      const item = entries[$("failure").selectedIndex];
+      selectedRun = item.index;
+      simulate(info.people, [], { clear: true, start: item.position });
+    };
+  } else if (runs.length)
+    $("cases").textContent = "Sample replay · Seed " + runs[0].seed;
+  if (!runs.length)
+    $("cases").textContent =
+      "No events recorded. " + JSON.stringify(report.failures[0]);
+}
+$("export").hidden = !!recording;
+$("export").onclick = () => {
+  if (!path() || busy) return;
+  modal(
+    "Export offline HTML",
+    hint(
+      "The file includes internal state, respondent identifiers, question text and answers. Share only with authorized readers."
+    ) +
+      hint(
+        info.parallel
+          ? "All choices and both submission orders are included."
+          : "The current path is saved for interactive replay. New answers require the live explorer."
+      ) +
+      '<button class="primary" id="save">Download HTML</button>'
+  );
+  $("save").onclick = async () => {
+    $("save").disabled = true;
+    try {
+      const response = await fetch("api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          example: info.example,
+          export: true,
+          people: path().people,
+          events: path().events,
+          position: pos,
+        }),
+      });
+      if (!response.ok)
+        throw Error(
+          "Could not export this path. Check the local server and trace size."
+        );
+      if (!response.headers.get("content-type")?.startsWith("text/html"))
+        throw Error("Restart ep state explore to enable HTML export.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = (info.example || "state-explorer") + ".html";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      $("modal").close();
+    } catch (err) {
+      $("save").disabled = false;
+      $("body").append(err.message);
+    }
+  };
+};
+
 async function api(payload) {
+  if (recording) return replayData(payload);
   const response = await fetch("api", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -88,6 +239,7 @@ function startTiming() {
   if (
     info?.timed &&
     !busy &&
+    !recording &&
     !overview &&
     !document.hidden &&
     !$("modal").open &&
@@ -172,7 +324,14 @@ async function load(example) {
       survey: "Interactive survey",
       replay: "Read-only replay",
     }[info.mode];
-    $("setup").hidden = info.mode !== "survey";
+    if (recording) {
+      $("mode").textContent = info.parallel
+        ? "Offline simulation"
+        : "Offline replay";
+      showReport();
+      if (recording.report) overview = true;
+    }
+    $("setup").hidden = !!recording || info.mode !== "survey";
     $("layout").hidden = info.mode !== "survey";
     $("exchange").hidden = info.mode !== "survey";
     $("visibility").hidden = info.mode === "machine";
@@ -192,6 +351,7 @@ async function load(example) {
     }
     setOverview(overview);
     lock(false);
+    if (recording && !recording.runs.length) return;
     await reset();
   } catch (e) {
     lock(false);
@@ -242,6 +402,11 @@ async function simulate(
     paths[active] = { events, people, commands, pending };
     if (info.mode === "survey") tab = "exchange";
     pos = start ?? (info.mode === "replay" ? 0 : events.length - 1);
+    if (recording && !info.parallel) {
+      pos = start ?? recording.runs[selectedRun].position;
+      expanded = true;
+      path().playingBack = true;
+    }
     if (info.parallel) {
       if (people === info.people) raceControls(events);
       pos =
@@ -444,8 +609,8 @@ function transferRow(direction, title, body, index) {
 function exchange(e) {
   const { events } = path();
   const entries = [];
-  for (let i = pos; i >= 0 && events[i].person === e.person; i--)
-    entries.unshift(i);
+  for (let i = 0; i <= pos; i++)
+    if (events[i].person === e.person) entries.push(i);
   // Group all commands and reads between successive respondent answers.
   const groups = [[]];
   const latestRead = new Map();
@@ -1164,7 +1329,17 @@ function respondentCards(content) {
   }
   const atBoundary =
     playing && events[pos + 1] && events[pos + 1].person !== current().person;
-  const completed = interviews.size - Number(playing ? !atBoundary : waiting);
+  const finished = recording
+    ? new Set(
+        events
+          .slice(0, pos + 1)
+          .filter((x) => x.next === null)
+          .map((x) => x.person)
+      )
+    : null;
+  const completed = finished
+    ? finished.size
+    : interviews.size - Number(playing ? !atBoundary : waiting);
   const ready = next !== null;
   const summary = completed + " of " + people.length + " complete";
   roster.innerHTML =
@@ -1175,7 +1350,9 @@ function respondentCards(content) {
       .map((person, i) => {
         const item = interviews.get(i);
         const open = expanded && current().person === i;
-        const done = item && (i !== next || atBoundary);
+        const done = finished
+          ? finished.has(i)
+          : item && (i !== next || atBoundary);
         const disabled = !item && i !== next;
         const name = respondent(i);
         const role = person.traits?.role;
@@ -1189,6 +1366,8 @@ function respondentCards(content) {
           ? ready && i > next
             ? "Waiting"
             : "Not reached"
+          : recording
+          ? "Inspect"
           : count
           ? "Resume →"
           : "Start →";
@@ -1272,7 +1451,7 @@ function card(e) {
     answered = own(e, "answer");
   $("card").classList.toggle("cards", info.mode === "survey");
   $("detail").hidden = info.mode === "survey" && !expanded;
-  if (info.mode === "machine") machineCard(e);
+  if (info.mode === "machine" && !recording) machineCard(e);
   else {
     let html =
       '<div class="row">' +
@@ -1292,10 +1471,15 @@ function card(e) {
       html +=
         promptText(e) +
         (info.mode === "survey" ? questionSource(e) : "") +
-        input(e) +
-        '<button id="submit" class="primary">' +
-        (answered ? "Try another path" : "Submit answer →") +
-        "</button>";
+        (recording
+          ? (e.options ? fields({ choices: e.options }) : "") +
+            (answered
+              ? transferValue("Recorded answer", e.answer)
+              : hint("No answer recorded."))
+          : input(e) +
+            '<button id="submit" class="primary">' +
+            (answered ? "Try another path" : "Submit answer →") +
+            "</button>");
     else {
       html +=
         "<h3>" +
@@ -1480,7 +1664,7 @@ function timeline() {
   $("position").textContent = caption;
   seek.setAttribute("aria-valuetext", caption);
   const jump = $("jump");
-  jump.hidden = info.mode !== "survey" || !events.at(-1).person;
+  jump.hidden = info.mode !== "survey" || !events.some((x) => x.person > 0);
   if (!jump.hidden) {
     const ids = [...new Set(events.map((x) => x.person))];
     jump.innerHTML = options(
@@ -1511,13 +1695,13 @@ function exchangeStages() {
   const { events } = path();
   const stages = [];
   let first = pos;
-  while (
-    first > 0 &&
-    events[first - 1].person === current().person &&
-    events[first - 1].kind !== "question"
-  )
+  while (first > 0) {
+    const prev = events[first - 1];
+    if (prev.person === current().person && prev.kind === "question") break;
     first--;
+  }
   for (let i = first; i <= pos; i++) {
+    if (events[i].person !== current().person) continue;
     const x = events[i],
       d = info.flow[x.idx].detail;
     const add = (kind, text) =>
@@ -1538,6 +1722,7 @@ function exchangeStages() {
       // Prefer fields referenced by the following survey templates.
       const refs = [];
       for (let j = i + 1; j <= pos; j++) {
+        if (events[j].person !== x.person) continue;
         const after = events[j],
           spec = info.flow[after.idx].detail;
         if (after.kind === "read" && spec.target === d.target) break;
@@ -2183,6 +2368,9 @@ function draw(animate = false) {
         ? "Timing open questions · Script uses sample times"
         : "Timing open questions");
   }
+  if (recording)
+    $("subtitle").textContent =
+      "Recorded events · Drag the slider to inspect a step.";
   if (overview)
     $("subtitle").textContent = "Select a respondent to open their card.";
   if (info.parallel)

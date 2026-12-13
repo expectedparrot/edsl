@@ -60,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             length = int(self.headers["Content-Length"])
-            if not 0 < length <= 2_000_000:
+            if not 0 < length <= 32_000_000:
                 return self.send_error(413)
             data = json.loads(self.rfile.read(length))
             with self.server.lock:
@@ -70,6 +70,22 @@ class Handler(BaseHTTPRequestHandler):
                     if name not in self.server.examples:
                         self.server.examples[name] = Explorer.example(name)
                     source = self.server.examples[name]
+                if data.get("export"):
+                    from copy import copy
+                    from .standalone import offline_html
+
+                    source = copy(source)
+                    if source.parallel:
+                        page = offline_html(source)
+                    else:
+                        source.people = data.get("people")
+                        page = offline_html(
+                            source,
+                            runs=[
+                                {"events": data["events"], "position": data["position"]}
+                            ],
+                        )
+                    return self.respond(page, mime="text/html")
                 if data.get("info"):
                     result = source.info()
                     if self.server.examples:
@@ -105,9 +121,15 @@ class ExplorerServer(ThreadingHTTPServer):
         return f"EDSL explorer at {self.url}"
 
 
-def explore(source, *, people=None, port=0, open_browser=True, example=None):
+def explore(
+    source, *, people=None, port=0, open_browser=True, example=None, output=None
+):
     """Start an in-process explorer. The returned server has .url and .close()."""
     model = Explorer.example(example) if example else Explorer(source, people=people)
+    if output:
+        from .standalone import write_replay
+
+        return write_replay(model, output)
     server = ExplorerServer(model, port, example)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if open_browser:

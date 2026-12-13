@@ -884,6 +884,12 @@ class Jobs(MarkdownPreviewMixin, Base):
                 self, cache=self.run_config.environment.cache
             ).create_interviews()
 
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
     def explore(self, **kwargs):
         """Launch a local shared-state explorer. Return a server with .url and .close()."""
         from edsl.sharedstate.explorer_server import explore

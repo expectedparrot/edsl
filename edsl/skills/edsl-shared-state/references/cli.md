@@ -19,6 +19,17 @@ ep state explore results.ep
 ep state explore --machine machine.json
 ```
 
+Use **Export HTML** to save the current path, or write a standalone page from a scripted run. The parallel demos include every choice and both submission orders. Other exports replay the recorded events. Provide answers in `--people` for unscripted surveys. Files include internal state, identifiers and answers.
+
+```bash
+ep state explore --example parallel_booking --output booking.html
+ep state stress-test --example appointment_booking --simulations 1000 --concurrency 3 --seed 0 --output report.html
+```
+
+Stress tests interleave interview events locally, keeping the supplied participants and their answers or demo policies fixed. Each schedule uses the next integer seed. Reproduce one failure with the same inputs and concurrency, its `--seed` and `--simulations 1`. Rejected writes must preserve state. Add `--require-no-rejections` if a rejection itself should fail. Failed checks return exit code 5 and the report in `error.details[0]`. Open the HTML to inspect failed schedules or a passing sample.
+
+In Python use `survey.explore(people=people, output="survey.html")` or `survey.stress_test(people=people, simulations=100, concurrency=3, seed=0, invariants={"stock_floor": lambda event: event["state"]["stock"] >= 0}, output="report.html")`. Custom predicates receive a copy of each write event and must return a boolean. Jobs supports both methods.
+
 Open trusted local files only. The command opens a loopback URL and serves it until Ctrl-C. Use `--no-browser` to get the URL in `data.url` without opening a tab. In Python call `server = survey.explore(open_browser=False)`, visit `server.url` and call `server.close()` when done. Jobs, Results and Machine also have `.explore()`.
 
 In appointment booking, click **Start** on the first respondent card. Choose a slot and confirm. The completed card closes and turns gray. Open the next card to see which slots remain. Select **Changes** to see the reservation, click the earlier confirmation question on the timeline and release the slot instead. Use **Compare** to see how the paths differ. Follow the arrows above the cards to see answers travel to the machine, the command outcome, and values read back into the survey. **Replay** repeats that exchange without submitting anything. **Data flow** traces command inputs, returned views and references in question templates. Select a transfer heading to visit its timeline event. **Last read** shows what was visible to that participant at the time of the read. **Internal** includes private fields. **Run script** plays the remaining demo answers in a bundled example.

@@ -1498,3 +1498,22 @@ dialog h2 {
     padding-top: 3px;
   }
 }
+#report {
+  padding: 16px 20px;
+  margin-top: 18px;
+}
+#report .checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+#cases {
+  font-size: 13px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+#failure {
+  max-width: 100%;
+  margin-left: 4px;
+}
