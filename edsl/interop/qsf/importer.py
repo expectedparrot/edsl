@@ -191,6 +191,37 @@ def validate_completion_library(library):
     return library
 
 
+def _uses_quota(value):
+    if isinstance(value, dict):
+        return value.get("LogicType") == "Quota" or any(map(_uses_quota, value.values()))
+    if isinstance(value, list):
+        return any(map(_uses_quota, value))
+    return isinstance(value, str) and "qo://" in value
+
+
+def _ending_options(source, options):
+    """Separate recorded exit flags from inactive Qualtrics editor settings."""
+    options = options.copy()
+    for key in ("AnonymizeResponse", "IgnoreResponse", "EmailThankYou",
+                "ResponseSummary", "Screenout", "ResponseFlag"):
+        if options.get(key) == "":
+            del options[key]
+    if options.get("IgnoreResponse") == "No":
+        del options["IgnoreResponse"]
+    if options.get("CountQuotas") == "":
+        del options["CountQuotas"]
+    elif options.get("CountQuotas") in ("Yes", "No") and not any(
+        e.get("Element") in ("QO", "QG", "QT", "Quota", "Quotas")
+        for e in source.metadata["qsf_misc_elements"]
+    ) and not _uses_quota(source.flow.raw):
+        # There are no counters to increment or suppress.
+        del options["CountQuotas"]
+    flag = None
+    if options.get("ResponseFlag") in ("Screened", "QuotaMet"):
+        flag = options.pop("ResponseFlag")
+    return options, flag
+
+
 def completion_text(options, library):
     if options.get("SurveyTermination") != "DisplayMessage":
         return None
@@ -739,7 +770,8 @@ class _Compiler:
             survey.add_stop_rule(name, invalid)
         for ending in self.flow_endings:
             name = ending["question"]
-            survey.add_stop_rule(name, "{{ " + name + ".answer }} == 'end'")
+            value = ending.get("response_flag", "end")
+            survey.add_stop_rule(name, "{{ " + name + ".answer }} == " + repr(value))
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
         shuffled = {
@@ -1772,6 +1804,9 @@ class _Compiler:
 
     def end_survey(self, node, guard, uncertain):
         options = node.raw.get("Options") or {}
+        flag = None
+        if node.raw.get("EndingType") == "Advanced" and isinstance(options, dict):
+            options, flag = _ending_options(self.source, options)
         plain = not options and node.raw.get("EndingType") in (None, "Default")
         # The editor retains text and URL fields when the selected mode changes.
         # An unchecked override inherits the survey setting, including on early exits.
@@ -1781,7 +1816,11 @@ class _Compiler:
         if isinstance(options, dict) and options.keys() <= presentation_keys:
             mode = options.get("SurveyTermination")
             ending_type = node.raw.get("EndingType")
-            if ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
+            if (ending_type == "Advanced" and options == {"Advanced": "true"}
+                    and self.source.options.raw.get("SurveyTermination") in (None, "", "DefaultMessage")):
+                # Either interpretation of the omitted mode yields the default screen.
+                plain = True
+            elif ending_type == "Default" and options.get("Advanced") in (None, "", False, "false"):
                 plain = mode in (None, "", "DefaultMessage", "DisplayMessage", "Redirect")
             elif mode == "DefaultMessage":
                 if ending_type == "Advanced":
@@ -1838,17 +1877,19 @@ class _Compiler:
         # An explicit end mode suppresses any inherited text. A reached message
         # needs a marker even at the natural end so Coopr can pin it on submit.
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
-        if not marker_redirect and not marker_text and self.execution_flow.children and node is selected_single_child(
+        if not flag and not marker_redirect and not marker_text and self.execution_flow.children and node is selected_single_child(
             self.execution_flow.children[-1]
         ):
             return
-        name = make_name("qsf_end_survey", node.id, self.names)
+        name = make_name("qsf_terminate_flag" if flag else "qsf_end_survey", node.id, self.names)
         self.items.append(
-            QuestionCompute(question_name=name, question_text="end", result_type="text")
+            QuestionCompute(question_name=name, question_text=flag or "end", result_type="text")
         )
         if guard:
             self.rules.append((name, guard))
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
+        if flag:
+            ending["response_flag"] = flag
         if marker_text:
             ending["completion_text"] = text
         if marker_redirect:

@@ -163,6 +163,69 @@ def test_deferred_redirect_cannot_mask_response_actions_or_ambiguous_settings(ex
     options = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"]
     options.update(EOSRedirectURL="http://example.org/out")
     options.update(extra)
+    if "CountQuotas" in extra:
+        data["SurveyElements"].append({"Element": "QO", "PrimaryAttribute": "QO_one", "Payload": {}})
     report = import_qsf(data, allocation_scope="study")
     assert all(e["flow_id"] != "FL_out" for e in report.flow_endings)
     assert any(d.feature == "EndSurvey" and d.source_id == "FL_out" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("flag", ["Screened", "QuotaMet"])
+def test_flag_only_on_reached_exit_after_reload(tmp_path, flag):
+    from copy import deepcopy
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data = redirect_survey()
+    options = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"]
+    options.update(ResponseFlag=flag, CountQuotas="No", AnonymizeResponse="",
+                   ResponseSummary="", EmailThankYou="", IgnoreResponse="No")
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="flags")
+    assert data == original
+    assert not any(d.feature == "EndSurvey" for d in report.diagnostics)
+    early, last = report.flow_endings
+    assert early["response_flag"] == flag and "response_flag" not in last
+    path = tmp_path / "flagged.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+    denied, admitted = run(survey, [("excluded", "Man", ""), ("admitted", "Woman", "")])
+    assert denied.answer[early["question"]] == flag
+    assert not denied.answer.get("end") and not denied.answer.get(last["question"])
+    assert not admitted.answer.get(early["question"])
+    assert admitted.answer[last["question"]] == "end"
+
+
+@pytest.mark.parametrize("extra", [
+    {"AnonymizeResponse": "Yes"}, {"IgnoreResponse": "Yes"}, {"EmailThankYou": "Yes"},
+    {"ResponseSummary": "Yes"}, {"CountQuotas": "unknown"}, {"Other": ""},
+])
+def test_flag_cannot_mask_unsupported_actions(extra):
+    data = redirect_survey()
+    options = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"]
+    options.update(ResponseFlag="Screened", **extra)
+    report = import_qsf(data, allocation_scope="flags")
+    assert all(e["flow_id"] != "FL_out" for e in report.flow_endings)
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_out" for d in report.diagnostics)
+
+
+def test_final_flag_is_retained_without_a_redirect():
+    data = redirect_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][-1]["Options"] = {
+        "SurveyTermination": "DefaultMessage", "ResponseFlag": "Screened",
+    }
+    report = import_qsf(data, allocation_scope="flags")
+    last = report.flow_endings[-1]
+    assert last["flow_id"] == "FL_complete"
+    assert report.survey[last["question"]].answer_question_directly({})["answer"] == "Screened"
+
+
+@pytest.mark.parametrize("default", ["DefaultMessage", "Redirect", "DisplayMessage"])
+def test_absent_mode_is_safe_only_with_default_screen(default):
+    data = redirect_survey()
+    data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"] = {"Advanced": "true"}
+    data["SurveyElements"].append({"Element": "SO", "Payload": {
+        "SurveyTermination": default, "EOSRedirectURL": FINISH,
+    }})
+    report = import_qsf(data, allocation_scope="flags")
+    assert any(e["flow_id"] == "FL_out" for e in report.flow_endings) == (default == "DefaultMessage")

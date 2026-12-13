@@ -46,6 +46,17 @@ message where applicable. Missing library entries remain review findings.
 This input accepts literal text and preserves line breaks. Rich HTML and
 piped message templates require separate handling.
 
+### Recorded screening outcomes
+
+For a supported ending with a `Screened` or `QuotaMet` response flag,
+`report.flow_endings` identifies the hidden compute question and its
+`response_flag`. The question records that value only when the exit is
+reached. Use the question name in the report to find it in results. This
+preserves the exit label independently of the deployment redirect.
+A quota label alone does not enforce a quota. The importer keeps quota
+count settings under review when a quota is defined or referenced in flow.
+Discarding or anonymizing responses also requires separate handling.
+
 ## Choice follow-ups
 
 The importer follows [Qualtrics logic precedence](https://www.qualtrics.com/support/survey-platform/survey-module/using-logic/).

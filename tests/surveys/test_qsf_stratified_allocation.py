@@ -797,6 +797,8 @@ def test_unsupported_response_dispositions_stay_in_review(extra):
     data["SurveyElements"][-1]["Payload"]["Flow"].insert(
         1, branch("QIDgender", 2, [end], "FL_screen")
     )
+    if "CountQuotas" in extra:
+        data["SurveyElements"].append({"Element": "QO", "PrimaryAttribute": "QO_one", "Payload": {}})
     report = import_qsf(data, allocation_scope="screening")
     assert not report.flow_endings
     assert any(d.feature == "EndSurvey" for d in report.diagnostics)
