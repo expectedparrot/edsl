@@ -76,8 +76,8 @@ class RenderedPrompt:
     question_presentation: dict[str, Any] | None = None
 
 
-def _run_context(task, interview):
-    context = {"round": task.iteration + 1}
+def _run_context(iteration, interview):
+    context = {"round": iteration + 1}
     if interview and interview.planned_block_order:
         context["block_positions"] = block_positions(interview.planned_block_order)
     return context
@@ -236,7 +236,7 @@ class RenderService:
         # Load stored objects
         scenario_data = self._jobs.get_scenario(job_id, task_def.scenario_id)
         scenario_data = dict(scenario_data or {})
-        scenario_data["run"] = _run_context(task_def, interview_def)
+        scenario_data["run"] = _run_context(task_def.iteration, interview_def)
         agent_data = self._jobs.get_agent(job_id, task_def.agent_id)
         # Restore any offloaded FileStore blobs
         scenario_data = self._restore_scenario_filestores(scenario_data)
@@ -1258,7 +1258,7 @@ class RenderWorker:
             _survey_build_time += _time.time() - _t_survey
 
             shared_version = None
-            render_scenario = scenario | {"run": _run_context(task_def, interview_def)}
+            render_scenario = scenario | {"run": _run_context(task_def.iteration, interview_def)}
             if self._job_service is not None:
                 traits = dict(agent.traits)
                 if agent.name:

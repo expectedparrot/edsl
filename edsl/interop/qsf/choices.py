@@ -265,10 +265,10 @@ def choice_subset(q, raw):
 
 
 def simple_choice_draw(q, raw):
-    """Return (shuffle all, subset size) for a static single-answer MC layout."""
-    policy = raw.get("Randomization")
+    """Return the full shuffle or single-answer subset size for a static MC."""
+    policy = _row_policy(raw.get("Randomization"))
     if (
-        q.type != "single_choice"
+        q.type not in ("single_choice", "multi_choice")
         or not isinstance(policy, dict)
         or set(policy) - {"Type", "Advanced", "TotalRandSubset"}
         or any(
@@ -278,6 +278,8 @@ def simple_choice_draw(q, raw):
         or any(flagged(c.get("TextEntry")) for c in choice_definitions(raw).values())
     ):
         return False, None
+    if q.type == "multi_choice":
+        return simple_order(policy, "All"), None
     advanced = policy.get("Advanced")
     if advanced:
         if (

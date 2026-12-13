@@ -24,6 +24,10 @@ class MatrixCellSelected(ChoiceSelected):
     row: str
 
     def expression(self, *, selected=True, multiple=False):
+        test = self.template_test(selected=selected, multiple=multiple)
+        return "'{{ " + test + " }}' == 'True'"
+
+    def template_test(self, *, selected=True, multiple=False):
         def literal(text):
             return (
                 json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
@@ -41,11 +45,10 @@ class MatrixCellSelected(ChoiceSelected):
             match = f"{cell} is sequence and {cell} is not string and {option} {membership} {cell}"
         else:
             match = f"{cell} {op} {option}"
-        expression = (
+        return (
             f"{name} is defined and {name}.answer is mapping and "
             f"{row} in {name}.answer and {cell} is not none and {match}"
         )
-        return "'{{ " + expression + " }}' == 'True'"
 
 
 class ChoiceGroup(BaseModel):

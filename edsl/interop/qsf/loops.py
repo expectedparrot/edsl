@@ -1,18 +1,21 @@
 """Compile static and answer-driven Loop & Merge rows with stable source IDs."""
 
+import hashlib
+import json
 import re
 from copy import deepcopy
 from dataclasses import replace
 from html import escape, unescape
 from math import isfinite
 
+from ...questions import QuestionCompute
 from ...scenarios import FileStore
 from ...surveys.in_page_conditions import MatrixCellSelected
 from ...surveys.qsf_parser import QSFParser
 from .display_graphics import bind_graphic
 from .logic import boolean_expression
 from .questions import labels, make_name
-from .randomization import uses_source_order
+from .randomization import question_layout, uses_source_order
 from .treatment import exclude_when
 
 _FIELD = re.compile(r"\$\{lm://Field/([1-9][0-9]*)\}")
@@ -24,7 +27,14 @@ _IMAGE = re.compile(
     r'(?:\s+style="(?:\s*(?:width|height):\s*[0-9]+px;?\s*)+")?\s*/?>',
     re.I,
 )
-_IMAGE_FIELD = re.compile(r'(<img\s+src=")\$\{lm://Field/([1-9][0-9]*)\}(")', re.I)
+_IMAGE_FIELD = re.compile(
+    r'<img(?:\s+(?:width|height)="[0-9]+%?")*\s+src="\$\{lm://Field/([1-9][0-9]*)\}"'
+    r'(?:\s+(?:width|height)="[0-9]+%?")*'
+    r'(?:\s+style="(?:\s*(?:width|height):\s*[0-9]+px;?\s*)+")?\s*/?>',
+    re.I,
+)
+_EXTERNAL = re.compile(r'https?://[A-Za-z0-9.-]+/[^\s<>"{}]+', re.I)
+_LOCAL_IMAGE = re.compile(r'<img src="(https?://[A-Za-z0-9.-]+/[^\s<>"{}]+)">', re.I)
 _PASSIVE = re.compile(
     r'</?(?:b|strong|i|em|u|p|div)>|<br\s*/?>|<div style="text-align: (?:center|justify);">',
     re.I,
@@ -86,12 +96,21 @@ def bind_display(logic, prior, row_id):
     return logic
 
 
+def graphic_reference(graphics, match):
+    reference = match[1]
+    if _EXTERNAL.fullmatch(reference):
+        # URLs are lookup keys only. The caller must supply the raster.
+        key = ("url_" + hashlib.sha256(reference.encode()).hexdigest(), "")
+        return key, graphics.get(reference)
+    key = (reference, "")
+    return key, graphics.get(key, graphics.get(reference))
+
+
 def prompt_graphic(compiler, text):
     """Bind a previously validated row image to a reusable scenario field."""
 
     def bind(match):
-        key = (match[1], "")
-        image = compiler.graphics.get(key, compiler.graphics.get(match[1]))
+        key, image = graphic_reference(compiler.graphics, match)
         compiler.scenario_field_names.update(compiler.names)
         field = bind_graphic(
             key, image, compiler.graphic_fields, compiler.scenario_field_names
@@ -99,14 +118,14 @@ def prompt_graphic(compiler, text):
         compiler.names.add(field)
         return "\n\n![]({{ scenario." + field + " }})\n\n"
 
-    return _IMAGE.sub(bind, text)
+    return (_IMAGE if _IMAGE.search(text) else _LOCAL_IMAGE).sub(bind, text)
 
 
 def has_graphic(graphics, text):
-    match = _IMAGE.search(text)
+    match = _IMAGE.search(text) or _LOCAL_IMAGE.search(text)
     if not match or len(re.findall(r"<img\b", text, re.I)) != 1:
         return False
-    image = graphics.get((match[1], ""), graphics.get(match[1]))
+    _, image = graphic_reference(graphics, match)
     return (
         isinstance(image, FileStore)
         and image.base64_string
@@ -137,14 +156,10 @@ def bind_text(value, cells, key=None, *, prior_answers=()):
     if key in _TEXT_KEYS - {"Display"} and "<img" in value.lower():
 
         def source(match):
-            url = cells.get(match[2])
-            if (
-                not isinstance(url, str)
-                or '"' in url
-                or not _IMAGE.fullmatch('<img src="' + url + '">')
-            ):
-                raise ValueError("Loop image requires a Qualtrics library reference")
-            return match[1] + url + match[3]
+            url = cells.get(match[1])
+            if not isinstance(url, str) or not _EXTERNAL.fullmatch(url):
+                raise ValueError("Loop image requires a raster reference")
+            return '<img src="' + url + '">'
 
         value = _IMAGE_FIELD.sub(source, value)
     if "${lm://" not in value:
@@ -201,7 +216,7 @@ def bind_text(value, cells, key=None, *, prior_answers=()):
     return result
 
 
-def answer_rows(compiler, spec, table):
+def answer_rows(compiler, spec, table, *, compute=False):
     """Bind Field/1 and eligibility to the same stable source choice ID."""
     qid = spec.get("QID")
     locator = spec.get("Locator")
@@ -211,7 +226,7 @@ def answer_rows(compiler, spec, table):
         or locator != spec.get("ChoiceGroupLocator")
         or qid not in compiler.earlier_answers
         or compiler.question_placements[qid] != 1
-        or spec.get("Randomization", "None") not in ("None", "All")
+        or spec.get("Randomization", "None") not in ("None", "All", "Subset")
         or any("1" in row for row in table.values())
     ):
         return None
@@ -220,7 +235,6 @@ def answer_rows(compiler, spec, table):
     if len(items) != 1 or any(
         source.get(k)
         for k in (
-            "Randomization",
             "ChoiceRandomization",
             "ChoiceDisplayLogic",
             "DynamicChoices",
@@ -232,6 +246,12 @@ def answer_rows(compiler, spec, table):
     ):
         return None
     item = items[0]
+    if source.get("Randomization") and not (
+        isinstance(source["Randomization"], dict)
+        and item.question_name in compiler.shuffled_questions
+        and source["Randomization"].get("Type") == "All"
+    ):
+        return None
     choices = dict(zip((c.id for c in question.choices), labels(question.choices)))
     if (
         set(choices) != set(table)
@@ -250,7 +270,18 @@ def answer_rows(compiler, spec, table):
         operator = (
             "Selected" if locator == prefix + "SelectedChoices" else "NotSelected"
         )
-        for key in choices:
+        for key, label in choices.items():
+            if compute:
+                name = item.question_name
+                literal = (
+                    json.dumps(label, ensure_ascii=False)
+                    .replace("{", r"\u007b")
+                    .replace("}", r"\u007d")
+                )
+                op = "in" if item.question_type == "checkbox" else "=="
+                match = f"{name} is defined and {name}.answer is not none and {literal} {op} {name}.answer"
+                conditions[key] = match if operator == "Selected" else f"not ({match})"
+                continue
             test = dict(
                 ChoiceLocator=f"q://{qid}/SelectableChoice/{key}", Operator=operator
             )
@@ -269,9 +300,11 @@ def answer_rows(compiler, spec, table):
         ):
             return None
         for key, label in choices.items():
-            conditions[key] = MatrixCellSelected(
+            cell = MatrixCellSelected(
                 source=item.question_name, row=label, option=options[answer]
-            ).expression(multiple=item.question_type == "checkbox_matrix")
+            )
+            test = cell.template_test if compute else cell.expression
+            conditions[key] = test(multiple=item.question_type == "checkbox_matrix")
     else:
         return None
     if not all(conditions.values()):
@@ -285,12 +318,30 @@ def prepare_rows(compiler, block, prior_answers):
     if (
         options.get("Looping") not in ("Static", "Question")
         or not isinstance(spec, dict)
-        or not uses_source_order(block)
         or options.get("BlockRandomization")
         or compiler.block_placements[block.id] != 1
         or compiler.scripted
     ):
         return None
+    row_draw = None
+    if not uses_source_order(block):
+        try:
+            resolved, row_draw = question_layout(block, compiler.raw)
+        except ValueError:
+            return None
+        if not (
+            row_draw
+            and row_draw.single_page
+            and not row_draw.balanced
+            and row_draw.count == len(row_draw.qids)
+            and resolved.elements == block.elements
+            and options.get("RandomizeQuestions") == "Advanced"
+            and all(
+                isinstance(options["Randomization"]["Advanced"].get(k), list)
+                for k in ("FixedOrder", "RandomizeAll")
+            )
+        ):
+            return None
     driven = options["Looping"] == "Question"
     allowed = {"Static", "Randomization", "TotalRandSubset"}
     if driven:
@@ -311,18 +362,34 @@ def prepare_rows(compiler, block, prior_answers):
             return None
     elif size not in (None, ""):
         return None
-    if any(
-        not isinstance(k, str) or not re.fullmatch(r"[1-9][0-9]*", k) for k in table
-    ):
-        return None
     if any(not isinstance(row, dict) for row in table.values()):
         return None
     conditions = {}
     if driven:
-        bound = answer_rows(compiler, spec, table)
+        # Empty placeholder columns carry no row data. Field 1 comes from
+        # the source choices, even if the editor left stale x1...xN slots.
+        if (
+            all(
+                isinstance(k, str)
+                and re.fullmatch(r"x[1-9][0-9]*", k)
+                and all(v == "" for v in row.values())
+                for k, row in table.items()
+            )
+            and isinstance(spec.get("QID"), str)
+            and spec["QID"] in compiler.earlier_answers
+        ):
+            driver = compiler.earlier_answers[spec["QID"]][0]
+            table = {c.id: {} for c in driver.choices}
+        if not table or (policy == "Subset" and int(size) > len(table)):
+            return None
+        bound = answer_rows(compiler, spec, table, compute=policy == "Subset")
         if not bound:
             return None
         table, conditions = bound
+    if any(
+        not isinstance(k, str) or not re.fullmatch(r"[1-9][0-9]*", k) for k in table
+    ):
+        return None
     qids = [e.question_id for e in block.elements if e.kind == "question"]
     if (
         not qids
@@ -388,8 +455,10 @@ def prepare_rows(compiler, block, prior_answers):
             return None
         # The number of eligible rows is response dependent. A static
         # ordinal or the unfiltered draw would misstate it.
-        if driven and re.search(
-            r"\$\{lm://(?:CurrentLoopNumber|TotalLoops)\}", str(raw)
+        if (
+            driven
+            and policy != "Subset"
+            and re.search(r"\$\{lm://(?:CurrentLoopNumber|TotalLoops)\}", str(raw))
         ):
             return None
         payloads[qid] = raw
@@ -436,7 +505,36 @@ def prepare_rows(compiler, block, prior_answers):
             rows[row_id] = row
     except ValueError:
         return None
-    return policy, rows, conditions
+    return policy, rows, conditions, row_draw
+
+
+def select_eligible_rows(compiler, node, order, names, conditions, count, guard):
+    """Restrict one native uniform permutation, then take its first k matches.
+
+    The saved order is independent of the answer. Filtering it gives a uniform
+    draw without replacement for every eligible set, including the empty set.
+    A single computed response records the actual source IDs for every page.
+    """
+    name = make_name("qsf_loop_selection", node.id, compiler.names)
+    entries = []
+    for key, block in names.items():
+        position = f"run.block_positions[{order!r}][{block!r}]" if order else "1"
+        entries.append(f"[{position}, {key!r}] if ({conditions[key]}) else none")
+    template = (
+        "{{ (["
+        + ", ".join(entries)
+        + "] | select | sort | map(attribute=1) | list)[:"
+        + str(count)
+        + "] | tojson }}"
+    )
+    start = len(compiler.items)
+    compiler.items.append(
+        QuestionCompute(question_name=name, question_text=template, result_type="json")
+    )
+    compiler.field_windows.append((start, start))
+    if guard:
+        compiler.rules.append((name, guard))
+    return name
 
 
 def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
@@ -445,7 +543,7 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node))
     if prepared is None:
         return False
-    policy, rows, conditions = prepared
+    policy, rows, conditions, row_draw = prepared
     parser = QSFParser({})
     options = {
         k: v
@@ -466,13 +564,26 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
         if policy == "Subset"
         else len(rows)
     )
+    names_by_id = {
+        key: make_name(f"qsf_loop_row_{key}", node.id, compiler.names) for key in rows
+    }
+    selection = None
+    if conditions and policy == "Subset":
+        selection = select_eligible_rows(
+            compiler, node, order, names_by_id, conditions, count, guard
+        )
+        plan.update(selection_question=selection, sample_size=count)
     for index, (row_id, payloads) in enumerate(rows.items(), 1):
-        row_name = make_name(f"qsf_loop_row_{row_id}", node.id, compiler.names)
+        row_name = names_by_id[row_id]
         ordinal = (
             "{{ run.block_positions[" + repr(order) + "][" + repr(row_name) + "] }}"
             if order
             else str(index)
         )
+        total = str(count)
+        if selection:
+            ordinal = "{{ " + selection + ".answer.index(" + repr(row_id) + ") + 1 }}"
+            total = "{{ " + selection + ".answer | length }}"
         elements = []
         for e in block.elements:
             if e.kind != "question":
@@ -480,7 +591,7 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
                 continue
             raw = payloads[e.question_id]
             virtual = raw["QuestionID"]
-            compiler.loop_positions[virtual] = (ordinal, str(count))
+            compiler.loop_positions[virtual] = (ordinal, total)
             compiler.questions[virtual] = parser._normalize_question(virtual, raw)
             compiler.raw[virtual] = raw
             compiler.question_placements[virtual] = 1
@@ -492,14 +603,33 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             elements.append(
                 replace(e, question_id=virtual, raw={**e.raw, "QuestionID": virtual})
             )
+        row_options = dict(options)
+        if row_draw:
+            # Each row owns an independent native within-page shuffle.
+            randomization = deepcopy(block.raw["Options"]["Randomization"])
+            layout = randomization["Advanced"]
+            for key in ("RandomizeAll", "FixedOrder"):
+                layout[key] = [
+                    payloads[q]["QuestionID"] if q in payloads else q
+                    for q in layout[key]
+                ]
+            row_options.update(
+                RandomizeQuestions="Advanced", Randomization=randomization
+            )
         row_block = replace(
-            block, elements=elements, raw={**block.raw, "Options": options}
+            block, elements=elements, raw={**block.raw, "Options": row_options}
         )
         start = len(compiler.items)
-        skip = (
-            exclude_when(guard, f"not ({conditions[row_id]})") if conditions else guard
-        )
+        skip = guard
+        if selection:
+            test = "{{ " + selection + ".answer if " + selection + " else [] }}"
+            skip = exclude_when(guard, f"{row_id!r} not in {test}")
+        elif conditions:
+            skip = exclude_when(guard, f"not ({conditions[row_id]})")
+        previous = len(compiler.question_plans)
         compiler.block(node, skip, uncertain, arm_guard, row_block=row_block)
+        for draw in compiler.question_plans[previous:]:
+            draw["loop_row"] = row_id
         names = [item.question_name for item in compiler.items[start:]]
         blocks[row_name] = names
         plan["rows"][row_id] = {"block": row_name, "questions": names}
@@ -513,7 +643,11 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
                 source_id=node.id,
                 name=order,
                 blocks=blocks,
-                **({"sample_size": count} if policy == "Subset" else {}),
+                **(
+                    {"sample_size": count}
+                    if policy == "Subset" and not selection
+                    else {}
+                ),
             )
         )
     compiler.assignments.append(plan)

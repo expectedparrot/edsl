@@ -178,13 +178,29 @@ Question-driven loops can use selected or unselected choices from a
 previous single-choice or checkbox question. A Likert matrix can supply
 the rows where a specific answer was selected, including multiple-answer
 matrices. Field 1 is the source label. Native skip rules guard every page
-of each row. Subsampling an answer-dependent pool or numbering only its
-eligible rows still requires review.
+of each row.
+
+For a random subset of answer-driven rows, EDSL saves a uniform permutation
+of all row blocks at the start of the interview. After the earlier answer,
+a hidden `QuestionCompute` keeps eligible IDs in that order and takes up to
+the requested count. For example, if five of ten rows qualify for a sample
+of three, each of the five has the same chance of being shown. If only two
+qualify, both appear. If none qualify, the interview continues past the loop.
+The response named by `selection_question` in the loop assignment contains
+the ordered source IDs. The saved block order contains the candidate order.
+
+Numbering in these subsets uses the actual selection. Reopening the same
+attempt with the same answers preserves both row order and numbering.
+A fixed opening prompt can stay first while the other questions on that
+page shuffle independently for each row. Numbering in unsampled
+answer-driven loops still requires review.
 
 For a single Qualtrics library image in a prompt, supply a raster
 `FileStore` in the `graphics` mapping keyed by its `IM_…` ID. The importer
 accepts a row containing the image tag or its source URL and binds the
-file to a reusable scenario field. Unknown markup or missing files leave
+file to a reusable scenario field. For an external raster URL in a row
+field, supply `graphics={url: file_store}` with the exact URL as the key.
+The importer does not fetch URLs. Unknown markup or missing files leave
 the loop under review. Image dimensions follow the respondent renderer.
 
 Static loop rows can insert earlier single-choice answers and text entries

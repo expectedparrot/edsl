@@ -266,6 +266,20 @@ class DirectAnswerRegistry:
 
                 scenario = scenario | answered_questions
 
+        if (
+            getattr(entry.question, "question_type", None) == "compute"
+            and self._job_service and entry.job_id and entry.interview_id
+        ):
+            # Direct computations bypass prompt rendering but must see the
+            # same saved permutation as the prompts that use their result.
+            from .render import _run_context
+
+            interview = self._job_service._interviews.get_definition(
+                entry.job_id, entry.interview_id
+            )
+            if interview and interview.planned_block_order:
+                scenario = scenario | {"run": _run_context(interview.iteration, interview)}
+
         kwargs = {"scenario": scenario, "agent_traits": agent_traits}
         answer_func = getattr(
             entry.question,
