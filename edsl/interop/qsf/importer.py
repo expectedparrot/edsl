@@ -3545,6 +3545,14 @@ class _Compiler:
                       and not any(c.get("TextEntry") for c in raw["Choices"].values())
                       and isinstance(items[0].question_options, list)):
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
+                    # A required draw of one has exactly one possible answer.
+                    # Reuse its submitted label, never sample the option bank again.
+                    if (
+                        items[0].option_sample_size == 1
+                        and q.validation and q.validation.force_response is True
+                        and q.validation.raw.get("ForceResponseType") in (None, "ON")
+                    ):
+                        fields[qid, "ChoiceGroup/DisplayedChoices", None] = items[0].question_name
                 page_text_answers.update(fields)
                 if fields and self.block_placements[block.id] == 1:
                     self.block_answer_pipes.setdefault(block.id, {}).update(fields)

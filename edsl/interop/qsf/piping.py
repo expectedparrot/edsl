@@ -9,7 +9,7 @@ from .questions import display
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/SelectedChoices|ChoiceNumericEntryValue|TotalSum)(?:/([^/{}]+))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices)|ChoiceNumericEntryValue|TotalSum)(?:/([^/{}]+))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)

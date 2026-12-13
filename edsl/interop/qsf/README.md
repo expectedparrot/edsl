@@ -36,6 +36,15 @@ message where applicable. Missing library entries remain review findings.
 This input accepts literal text and preserves line breaks. Rich HTML and
 piped message templates require separate handling.
 
+## Reusing a randomly assigned choice
+
+For a required single-answer question that displays one randomly sampled
+option, `${q://QID1/ChoiceGroup/DisplayedChoices}` on a later page reuses
+the submitted label. The draw happens once, even when several prompts
+refer to it. Optional questions and draws that show multiple options
+still require review because the answer alone cannot identify all the
+choices the respondent saw.
+
 ## Loop & Merge
 
 Static loop rows can insert earlier single-choice answers and text entries

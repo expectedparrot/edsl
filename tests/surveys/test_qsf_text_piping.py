@@ -280,3 +280,45 @@ def test_ambiguous_field_labels_are_left_for_review(case):
         raw["GradingData"] = [{"ChoiceID": "7", "Grades": {"SC_x": 1}}]
     report = import_qsf(data)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+DISPLAYED = "${q://QID1/ChoiceGroup/DisplayedChoices}"
+
+
+def sampled_choice(force="ON", size=1, force_type="ON"):
+    data = instrument()
+    follow, earlier, blocks, _ = data["SurveyElements"]
+    blocks["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    earlier["Payload"].update(
+        Randomization={"Type": "SubSet", "TotalRandSubset": str(size)},
+        Validation={"Settings": {"ForceResponse": force, "ForceResponseType": force_type}},
+    )
+    follow["Payload"]["QuestionText"] = f"[{DISPLAYED}] [{DISPLAYED}]"
+    return data
+
+
+def test_displayed_choice_reuses_the_only_required_label_after_reload(tmp_path):
+    survey = import_qsf(sampled_choice()).survey
+    survey.git.save(tmp_path / "draw")
+    restored = Survey.git.load(tmp_path / "draw", sync_coop=False)
+    assert restored["consent"].option_sample_size == 1
+    follow = restored["feedback"]
+    for label in restored["consent"].question_options:
+        rendered = follow.render({"consent": {"answer": label}})
+        assert rendered.question_text == f"[{label}] [{label}]"
+    assert follow.render({}).question_text == "[] []"
+
+
+@pytest.mark.parametrize("settings", [
+    {"force": "OFF"}, {"force": "RequestResponse"}, {"force_type": "RequestResponse"},
+    {"size": 2},
+])
+def test_displayed_choices_require_an_unambiguous_answer(settings):
+    report = import_qsf(sampled_choice(**settings))
+    assert DISPLAYED in report.survey["feedback"].question_text
+
+
+def test_displayed_choice_is_not_available_on_the_same_page():
+    data = sampled_choice()
+    data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(1)
+    assert DISPLAYED in import_qsf(data).survey["feedback"].question_text
