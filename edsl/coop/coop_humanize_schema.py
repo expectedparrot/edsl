@@ -527,8 +527,18 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     # Whole seconds since the server created the attempt, including time away.
     elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    @model_validator(mode="after")
+    def distinct_country_field(self):
+        if self.country_code_field and self.country_code_field in (
+            self.device_types_field, self.elapsed_seconds_field
+        ):
+            raise ValueError("Country routing needs its own scenario field")
+        return self
+
     browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
 
     @field_validator("browser_metadata")

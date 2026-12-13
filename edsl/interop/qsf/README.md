@@ -86,6 +86,10 @@ seconds since the attempt opened, including time away. The survey saves
 the value at that branch. A local simulation must supply the scenario
 field named in `report.elapsed_seconds_field` or the survey stops there.
 
+## Country conditions
+
+Survey Flow GeoIP comparisons support `EqualTo` and `NotEqualTo` on two-letter ISO country codes, explicit blank values and the exact country names `United States` and `France`. Other names, placeholder operands and map regions remain in review. The generated skip rules use `report.country_code_field`. Supply this field in a scenario for a synthetic run. For a browser attempt, publish the companion Humanize schema and configure the trusted country provider in Coopr. Unknown country data matches an explicit blank check and cannot satisfy a named-country inequality.
+
 ## Choice follow-ups
 
 The importer follows [Qualtrics logic precedence](https://www.qualtrics.com/support/survey-platform/survey-module/using-logic/).

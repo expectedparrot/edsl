@@ -46,6 +46,10 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Verify country screening
+
+If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Review region maps and untranslated names separately.
+
 ## Verify assignments across draws
 
 - When a literal default precedes a pick-one draw, check the initial and updated names in `assignments`. Try a skipped draw and each eligible arm. Confirm that the skipped path retains the default and consumes no allocation.

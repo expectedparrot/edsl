@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
+from .country import country_condition, country_operand
 from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
@@ -378,6 +379,7 @@ class QSFImportResult:
     message_css: dict[str, str] = field(default_factory=dict)
 
     device_types_field: str | None = None
+    country_code_field: str | None = None
     elapsed_seconds_field: str | None = None
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -440,6 +442,8 @@ class QSFImportResult:
             schema.setdefault("survey", {})["elapsed_seconds_field"] = self.elapsed_seconds_field
         if self.device_types_field:
             schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
+        if self.country_code_field:
+            schema.setdefault("survey", {})["country_code_field"] = self.country_code_field
         if any(self.response_reminders.values()):
             # All optional items on a source page share one decision to continue.
             covered = {i for start, end in self.survey.question_groups.values() for i in range(start, end + 1)}
@@ -577,6 +581,7 @@ class _Compiler:
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
         self.device_types_field = None
+        self.country_code_field = None
         self.elapsed_seconds_field = None
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
@@ -986,6 +991,7 @@ class _Compiler:
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
+            country_code_field=self.country_code_field,
             elapsed_seconds_field=self.elapsed_seconds_field,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
@@ -1394,6 +1400,13 @@ class _Compiler:
             if isinstance(value, bool) or value in ("True", "False"):
                 return str(value)
             return None
+        if flow_branch and test.get("LogicType") == "GeoIP":
+            code = country_operand(test)
+            if code is None:
+                return None
+            if self.country_code_field is None:
+                self.country_code_field = make_name("qsf_country_code", "country", self.scenario_field_names)
+            return country_condition(self.country_code_field, test["Operator"], code)
         if flow_branch and test.get("LogicType") == "DeviceType":
             device = test.get("LeftOperand")
             operator = test.get("Operator")

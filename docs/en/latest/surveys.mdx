@@ -62,6 +62,8 @@ A flow branch can search an embedded text field for an earlier required free-tex
 For a survey-flow branch that tests device type, import the Humanize schema along with the survey. Coopr captures the browser's device categories when the respondent starts the attempt and reuses them if the respondent returns on another device. For a synthetic run, supply the field named by `report.device_types_field` in your scenario. For example, `Scenario({report.device_types_field: ["mobile", "iphone"]})` represents an iPhone and an empty list represents a desktop. Omitting the field leaves device type unknown, so neither an `Is` nor an `IsNot` condition matches.
 
 
+For a country branch, keep the [Humanize country field](/en/latest/humanize_schema) when publishing. To simulate the route in EDSL, use `Scenario({report.country_code_field: "FR"})` for France. Test the matching country, a different country and an empty string. An unknown country satisfies an explicit blank check and neither comparison with a named country.
+
 When the flow visits the same block twice, a question on a later page of that block can display the answer from the current visit. For example, if a respondent enters **Monday** on the first visit and **Friday** on the second, the two follow-ups display **Monday** and **Friday** respectively. Leaving the second answer blank leaves the second follow-up blank.
 
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.

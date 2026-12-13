@@ -87,6 +87,10 @@ ep humanize schema create --survey survey.ep --base-schema pilot.json.gz \
     <ParamField path="survey.completion_redirects" type="object" required={false}>
       Set `default_url` to an absolute HTTPS address for completed browser attempts. To choose a destination by route, use `by_question` to map a compute question's name to a URL. The compute question must return the text `end` on the selected route. A skipped question has no effect. A null destination selects Coopr's usual completion page. Configure at most one reached marker per route. Coopr saves the selected destination when the attempt finishes, so a repeated submission receives the same destination.
     </ParamField>
+    <ParamField path="survey.country_code_field" type="string" required={false}>
+      Reserve a distinct scenario field for the two-letter country code at the start of a browser attempt. Coopr saves this value on the response and reuses it on resume. Enable `APP_TRUST_CF_IPCOUNTRY=1` only behind an ingress that overwrites the [Cloudflare country header](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-ipcountry) and prevents direct access to the origin. A live attempt requires a configured provider. Preview without a provider and unknown countries use an empty string. Use this estimate for survey routing only.
+    </ParamField>
+
     <ParamField path="survey.device_types_field" type="string" required={false}>
       Name of the scenario field in which Coopr records the browser's device categories at the start of an attempt. A mobile browser receives `mobile` and one or more of `android`, `blackberry`, `ipad`, `iphone`, `ipod`, `opera`, `palm`, `windows`, or `generic`. Desktop browsers receive an empty list. The classification uses browser-reported information and stays fixed across resumes. Choose a field reserved for this purpose.
     </ParamField>
