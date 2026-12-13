@@ -336,7 +336,7 @@ def install_block_skips(
     audit,
     raw_questions,
     *,
-    shuffled=False,
+    variable_successor=False,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -347,7 +347,7 @@ def install_block_skips(
         owner = element.question_id
         question, items = rows_by_qid.get(owner, (None, []))
         compiled = []
-        local_exit = shuffled and all(
+        local_exit = variable_successor and all(
             isinstance(rule, dict)
             and rule.get("Condition") == "Selected"
             and rule.get("SkipToDestination") == "ENDOFBLOCK"

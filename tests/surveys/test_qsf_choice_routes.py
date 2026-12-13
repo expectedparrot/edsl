@@ -179,3 +179,37 @@ def test_empty_write_in_requires_the_exact_source_option(choice):
     test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
     test["ChoiceLocator"] = f"q://QIDcolor/ChoiceTextEntryValue/{choice}"
     assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_repeated_exit_before_a_shuffle_resumes_at_the_drawn_block():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([("color", "extra"), ("other",), ("another",), ("end",)])
+    elements = data["SurveyElements"]
+    elements[0] = source()["SurveyElements"][0]
+    elements[-2]["Payload"][0]["BlockElements"][0]["SkipLogic"] = [{
+        "ChoiceLocator": "q://QIDcolor/SelectableChoice/8",
+        "Condition": "Selected", "SkipToDestination": "ENDOFBLOCK",
+    }]
+    root = elements[-1]["Payload"]
+    first, other, another, end = root["Flow"]
+    root["Flow"] = [
+        first, randomizer([other, another]), dict(first, FlowID="FL_again"), end,
+    ]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    starts = set()
+    for seed in range(12):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        starts.add(order[2])
+        for color, second, expected in [
+            ("Red", "Specify: text", "extra_2"),
+            ("Specify: text", "Red", "end"),
+        ]:
+            answers = {"color": color, "color_2": second}
+            first_target = survey.next_question_with_instructions("color", answers, order=order)
+            assert first_target.question_name == (order[2] if color == "Red" else "extra")
+            second_target = survey.next_question_with_instructions("color_2", answers, order=order)
+            assert second_target.question_name == expected
+    assert starts == {"other", "another"}

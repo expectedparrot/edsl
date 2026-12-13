@@ -723,17 +723,15 @@ class _Compiler:
             # Each visit to an ordered block owns distinct native questions.
             # A forward jump inside that visit can resolve both ends locally.
             ambiguous = repeated
-            if (
-                self.block_placements[block.id] > 1
-                and flow_id not in shuffled and uses_source_order(block)
-            ):
+            revisited = self.block_placements[block.id] > 1 and uses_source_order(block)
+            if revisited:
                 ambiguous = {
                     qid for qid in repeated
                     if self.question_placements[qid] != self.block_placements[block.id]
                 }
             install_block_skips(
                 survey, block, rows, end, ambiguous, eligibility, skip_audit, self.raw,
-                shuffled=flow_id in shuffled,
+                variable_successor=flow_id in shuffled or revisited,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 
