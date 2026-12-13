@@ -113,12 +113,20 @@ def agent_keys(data):
             yield from agent_keys(item)
 
 
+def agent_context(agent):
+    """The agent's traits plus its saved name, as the runner exposes them."""
+    traits = dict(agent.traits)
+    if agent.name:
+        traits.setdefault("name", agent.name)
+    return traits
+
+
 def people_for(job):
     # AssignmentPlan installs defaults on its owner. Leave the caller untouched.
     local = copy(job)
     pairs = dict.fromkeys((a, s) for a, s, _ in local.assignment_plan.iter_indices())
     return [
-        dict(traits=dict(local.agents[a].traits), scenario=dict(local.scenarios[s]))
+        dict(traits=agent_context(local.agents[a]), scenario=dict(local.scenarios[s]))
         for a, s in pairs
     ]
 
@@ -579,18 +587,18 @@ class Simulation:
                         "shared_state": view,
                         **{k: {"answer": v} for k, v in answers.items()},
                     }
-                    q = self.render(question, env, seed)
-                    options = getattr(q, "question_options", None)
-                    info = dict(
-                        idx=idx,
-                        text=q.question_text,
-                        options=options,
-                        type=q.question_type,
-                    )
-                    if q.question_type == "compute":
-                        value = q.question_text
+                    info = dict(idx=idx, type=question.question_type)
+                    if question.question_type == "compute":
+                        # A computed value can be empty, which a rendered
+                        # question's text cannot.
+                        rendered = question.render(env, return_dict=True)
+                        info.update(text=rendered["question_text"], options=None)
+                        value = question.answer_question_directly(env)["answer"]
                         kind = "compute"
                     else:
+                        q = self.render(question, env, seed)
+                        options = getattr(q, "question_options", None)
+                        info.update(text=q.question_text, options=options)
                         kind = "question"
                         if name in person.get("answers", {}):
                             value = person["answers"][name]
@@ -648,13 +656,17 @@ class Simulation:
             if random.Random(f"{seed}:{name}").choice([False, True]):
                 q.__dict__["_question_options"] = list(reversed(options))
         elif isinstance(options, list) and (
-            getattr(q, "option_sample_size", None)
+            (sample_size := getattr(q, "option_sample_size", None))
             or name in self.source.survey.questions_to_randomize
         ):
             pins = self.source.survey.options_to_pin.get(name, [])
-            if pins and getattr(q, "option_sample_size", None):
+            if pins and sample_size:
                 raise ValueError("Cannot combine sampling with pinned choices")
-            draw = {"pin_options": pins, "seed": f"{seed}:{name}"}
+            draw = {
+                "pin_options": pins,
+                "seed": f"{seed}:{name}",
+                "sample_size": sample_size,
+            }
             definition = SimpleNamespace(
                 question_option_permutations={},
                 question_option_randomizations={name: draw},

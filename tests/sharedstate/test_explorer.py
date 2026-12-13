@@ -282,3 +282,86 @@ def test_parallel_poll_keeps_both_votes():
         assert events[-1]["view"]["counts"] == {"hike": 1, "sailing": 1}
     source.people[1]["answers"]["activity"] = "hike"
     assert source.simulate()[-1]["view"]["counts"] == {"hike": 2}
+
+
+def allocator(scope):
+    from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator
+
+    states = SharedStateMap(SharedState(allocator=balanced_allocator(["A", "B"])))
+    return states.by(scope).allocator
+
+
+def test_compute_answers_keep_their_result_type():
+    from edsl import QuestionCompute, QuestionFreeText, Survey
+    from edsl.sharedstate import current
+
+    state = allocator("compute")
+    survey = Survey(
+        [
+            state.allocate(respondent_id=current.agent.respondent_id),
+            state.read(),
+            QuestionCompute(question_name="total", question_text="{{ 2 + 3 }}"),
+            QuestionCompute(
+                question_name="code", question_text="{{ '01' }}", result_type="text"
+            ),
+            QuestionCompute(
+                question_name="blank", question_text="{{ '' }}", result_type="text"
+            ),
+            QuestionFreeText(question_name="skipped", question_text="Unreached"),
+            QuestionFreeText(question_name="end", question_text="Done?"),
+        ]
+    )
+    survey = survey.add_rule("blank", "{{ total.answer }} > 4", "end")
+    events = Explorer(
+        survey,
+        people=[{"traits": {"respondent_id": "r1"}, "answers": {"end": "Yes"}}],
+    ).simulate()
+    answers = {e["label"]: e["answer"] for e in events if "answer" in e}
+    assert answers == {"total": 5, "code": "01", "blank": "", "end": "Yes"}
+    assert type(answers["total"]) is int
+
+
+def test_job_people_keep_saved_agent_names():
+    from edsl import Agent, AgentList, QuestionCompute, Survey
+    from edsl.sharedstate import current
+
+    state = allocator("names")
+    survey = Survey(
+        [
+            state.allocate(respondent_id=current.agent.name),
+            state.read(),
+            QuestionCompute(question_name="who", question_text="{{ agent.name }}"),
+        ]
+    )
+    agents = AgentList(
+        [
+            Agent(name="Ana", traits={"age": 30}),
+            Agent(name="Ben", traits={"age": 40}),
+        ]
+    )
+    events = Explorer(survey.by(agents)).simulate()
+    assert [e["answer"] for e in events if e["label"] == "who"] == ["Ana", "Ben"]
+
+
+def test_sampled_options_show_only_the_sample():
+    from edsl import QuestionMultipleChoice, Survey
+    from edsl.sharedstate import current
+
+    state = allocator("sample")
+    pool = list("ABCDE")
+    survey = Survey(
+        [
+            state.allocate(respondent_id=current.agent.respondent_id),
+            state.read(),
+            QuestionMultipleChoice(
+                question_name="pick",
+                question_text="Pick one.",
+                question_options=pool,
+                option_sample_size=2,
+            ),
+        ]
+    )
+    explorer = Explorer(survey, people=[{"traits": {"respondent_id": "r1"}}])
+    shown = explorer.simulate()[-1]["options"]
+    assert len(set(shown)) == 2 and set(shown) <= set(pool)
+    assert explorer.simulate()[-1]["options"] == shown

@@ -14,7 +14,7 @@ ep results sql results.ep --table report report.csv --query "SELECT (SELECT SUM(
 
 SQL JSON previews default to 20 rows. In scripts, use `--all-rows` and check `data.truncated`. For large tables use `--query-file report.sql -o report.csv`. Join waves on stored IDs (`[agent.name]` can be null, `[agent.agent_name]` can be generated).
 
-With `ep results select`, repeat `--column` for aligned fields, or use `--field answer.rating Rating` for a CSV heading. `--limit` restricts returned rows. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
+With `ep results select`, repeat `--column` for aligned fields. `--limit` restricts returned rows. To set a CSV heading, use `ep results export results.ep --field answer.rating Rating -o report.csv`. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
 
 - For grouped or weighted percentages use `ep results rate --help`. `--all-options` includes unused choices. Add `--among-offered` for respondent-specific menus.
 - For recorded display, add `--exposure NAME` to `ep results sql`. Keep unknown `[presented.NAME]` separate from false, regardless of the answer.
