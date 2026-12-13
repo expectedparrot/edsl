@@ -61,3 +61,45 @@ def test_other_row_policies_retain_their_import_finding(policy):
     report = import_qsf(slider_source(policy))
     assert not report.assignments
     assert any(d.feature == "Randomization" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("size", [0, 1])
+@pytest.mark.parametrize("row_shuffle", [True, False])
+def test_multi_row_question_moves_as_a_unit_inside_shuffled_blocks(size, row_shuffle):
+    from tests.surveys.test_qsf_native_randomization import set_options, shuffle
+
+    data = instrument([("intro", "rating", "follow"), ("outside",)])
+    policy = {"Type": "All", "EvenPresentation": False} if row_shuffle else None
+    raw = slider_source(policy)["SurveyElements"][1]["Payload"]
+    if not row_shuffle:
+        raw.pop("Randomization")
+    data["SurveyElements"][1]["Payload"] = raw
+    layout = set_options(data, ["rating", "follow"])["Randomization"]["Advanced"]
+    layout.update(FixedOrder=["QIDintro", "{~Randomized~}", "{~Randomized~}"], QuestionsPerPage=size)
+    shuffle(data)
+    report = import_qsf(data)
+    assert not report.diagnostics
+    native = Survey.from_dict(report.survey.to_dict())
+    rows = report.questions[1]["edsl_names"]
+    assert len(rows) == 3
+    seen = set()
+    permutations = set()
+    for seed in range(40):
+        plan = native.draw_question_plan(order_seed=seed)
+        order = plan["order"]
+        assert order == report.survey.draw_question_plan(order_seed=seed)["order"]
+        assert sorted(order) == sorted(native.question_names)
+        positions = [order.index(r) for r in rows]
+        assert max(positions) - min(positions) == 2
+        assert order.index("intro") < min(positions + [order.index("follow")])
+        assert order.index("outside") in (0, len(order) - 1)
+        seen.add((order[0] == "outside", min(positions) < order.index("follow")))
+        permutations.add(tuple(r for r in order if r in rows))
+        group = native.get_question_group(rows[0])
+        assert all(native.get_question_group(r) == group for r in rows)
+        assert (native.get_question_group("follow") == group) == (size == 0)
+    assert len(seen) == 4
+    if row_shuffle:
+        assert len(permutations) == 6
+    else:
+        assert permutations == {tuple(rows)}

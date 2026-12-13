@@ -293,6 +293,13 @@ the timer was appended after the order was saved. The layout must account
 for every visible item and contain no excluded questions or manual breaks.
 The importer never moves a timer from a page of its own to a different page.
 
+When a source question expands into several EDSL questions, a full shuffle
+can move the rows together. For instance, a multi-row slider or a set of
+text boxes stays together on a shared page or occupies one complete page.
+The importer uses native block order for adjacent units. A separate slider
+row shuffle can still reorder rows inside that unit. Layouts that split a
+unit across pages or draw only some multi-row questions require review.
+
 A single `RandomSubSet` slot may sit between fixed pages. The importer
 divides the authored slots into pages before expanding the candidate bank.
 The draw runs immediately before the page containing that slot, after any
@@ -306,7 +313,7 @@ For one question per page, a narrowly defined `Advanced` layout also maps to nat
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and
 `QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
-and, for a smaller subset, `sample_questions()`. Every source question must
+and, for a smaller subset, `sample_questions()`. For sampling, every source question must
 produce exactly one native question. Source page breaks are replaced by the
 explicit one-question-per-page layout. Each eligible question keeps a singleton
 display group, so Humanize can serve the sampled pages in their drawn order

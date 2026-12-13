@@ -1201,6 +1201,12 @@ class _Compiler:
                                 for b in candidate.question_order["blocks"]
                                 if b["questions"] == members
                                 and b["method"] == "permute"
+                                # An independent row draw reorders the contents
+                                # of the fixed unit that travels with its page.
+                                and not (
+                                    plan["kind"] == "grouped_question_order"
+                                    and b.get("fixed_page_slots")
+                                )
                                 and b["name"] not in owned
                             ),
                             name,
@@ -1218,6 +1224,7 @@ class _Compiler:
                     {
                         "block_order": "Randomizer",
                         "question_order": "RandomizeQuestions",
+                        "grouped_question_order": "RandomizeQuestions",
                         "slider_row_order": "Randomization",
                     }[plan["kind"]],
                     str(exc),
@@ -4118,6 +4125,16 @@ class _Compiler:
                     gate_position, sample_end = windows[draw.sample_page]
                 else:
                     uncertain = "Missing sample page"
+            # A multi-row source question is a single unit of randomization.
+            # Whole units can travel together on one page or as complete pages.
+            grouped = (
+                draw.count == len(draw.qids) and not draw.other_pool
+                and any(len(items) > 1 for _, items in rows.values())
+                and (
+                    not draw.fixed_page_slots
+                    or str(options["Randomization"]["Advanced"].get("QuestionsPerPage")) == "1"
+                )
+            )
             track_draw = known_placement and no_script and (
                 arm_guard is not None or block.id in self.ordered_blocks
             )
@@ -4133,7 +4150,7 @@ class _Compiler:
                 or eligibility
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)
                 or any(
-                    not items or (len(items) != 1 and not (draw.balanced or uniform_one))
+                    not items or (len(items) != 1 and not (draw.balanced or uniform_one or grouped))
                     for qid, (_, items) in rows.items()
                     if not (
                         (draw.single_page or draw.fixed_page_slots or positioned_sample)
@@ -4197,6 +4214,33 @@ class _Compiler:
                     page_questions=names,
                 )
                 self.assignments.append(audit)
+            elif grouped:
+                units = {
+                    qid: [item.question_name for item in items]
+                    for qid, (_, items) in rows.items()
+                }
+                if not draw.single_page and not draw.fixed_page_slots:
+                    # Basic full shuffles with one question per page replace
+                    # manual breaks. Split on source IDs, never native rows.
+                    windows = []
+                    start = block_start
+                    for unit in units.values():
+                        windows.append((start, start + len(unit)))
+                        start += len(unit)
+                self.order_plans.append(dict(
+                    kind="grouped_question_order",
+                    name=make_name("qsf_questions", block.id, self.names),
+                    source_id=block.id, flow_id=node.id,
+                    blocks={
+                        make_name("qsf_unit", qid, self.names): units[qid]
+                        for qid in draw.qids
+                    },
+                    slot_pages=[
+                        [item.question_name for item in self.items[start:end]]
+                        for start, end in windows if start < end
+                    ],
+                ))
+                full_order = True
             else:
                 plan = dict(
                     kind="question_order",
