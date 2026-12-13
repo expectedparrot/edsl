@@ -14,6 +14,28 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Supply completion messages from a Qualtrics library
+
+When a QSF stores only a library reference, put the original plain text in a
+UTF-8 JSON file. Use the exact `EOSMessageLibrary` and `EOSMessage` IDs from
+the QSF. For example, `messages.json` could contain:
+
+```json
+{"GR_example": {"MS_finished": "Thank you for taking part."}}
+```
+
+```sh
+ep surveys import-qsf study.qsf --completion-messages messages.json --output study.ep
+```
+
+In Python, pass the same dictionary to `edsl.interop.qsf.import_qsf` as
+`completion_messages`. Supply the returned `humanize_schema` alongside the
+survey when fielding it in Coopr. After submission, a respondent sees the
+message for the ending they reached, including an inherited survey-wide
+message where applicable. Missing library entries remain review findings.
+This input accepts literal text and preserves line breaks. Rich HTML and
+piped message templates require separate handling.
+
 ## What the OSF corpus shows
 
 Run the audit from the repository root with an EDSL development environment:

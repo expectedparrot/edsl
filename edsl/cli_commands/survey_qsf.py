@@ -68,6 +68,10 @@ def _scenario_attachment(package):
     help="Supply a local Qualtrics library image. Repeat for additional images.",
 )
 @click.option(
+    "--completion-messages", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="UTF-8 JSON mapping each library ID to its message IDs and literal completion texts.",
+)
+@click.option(
     "--strict",
     is_flag=True,
     help="Save the report but refuse a draft with any review findings.",
@@ -81,6 +85,7 @@ def import_qsf_command(
     allocation_scope,
     include_archived_questions,
     graphic_paths,
+    completion_messages,
 ):
     """Convert a local QSF or HTTP(S) QSF URL into a reviewable Survey draft.
 
@@ -152,6 +157,7 @@ def import_qsf_command(
             source,
             encoding=encoding,
             graphics=graphics,
+            completion_messages=json.loads(completion_messages.read_text(encoding="utf-8")) if completion_messages else None,
             allocation_scope=allocation_scope,
             include_archived_questions=include_archived_questions,
         )

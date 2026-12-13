@@ -144,6 +144,31 @@ def _block_placements(source):
     return ids
 
 
+def validate_completion_library(library):
+    if library is None:
+        return {}
+    if not isinstance(library, dict):
+        raise ValueError("Expected a completion library keyed by library ID then message ID.")
+    for lib_id, entries in library.items():
+        if not isinstance(lib_id, str) or not lib_id.strip() or not isinstance(entries, dict):
+            raise ValueError("Each completion library ID must map to a dictionary of messages.")
+        for msg_id, text in entries.items():
+            if not isinstance(msg_id, str) or not msg_id.strip() or not isinstance(text, str) or not text.strip():
+                raise ValueError("Completion message IDs and texts must be nonempty strings.")
+            if re.search(r"</?[A-Za-z][^>]*>|\$\{|\{\{|\{%|\{#", text):
+                raise ValueError(f"Expected literal text for completion message {lib_id}/{msg_id}.")
+    return library
+
+
+def completion_text(options, library):
+    if options.get("SurveyTermination") != "DisplayMessage":
+        return None
+    lib_id, msg_id = options.get("EOSMessageLibrary"), options.get("EOSMessage")
+    if isinstance(lib_id, str) and isinstance(msg_id, str):
+        return library.get(lib_id, {}).get(msg_id)
+    return None
+
+
 def completion_url(options):
     if not isinstance(options, dict) or options.get("SurveyTermination") != "Redirect":
         return None
@@ -280,6 +305,7 @@ class QSFImportResult:
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+    default_completion_text: str | None = None
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
     group_rank_settings: dict[str, dict] = field(default_factory=dict)
@@ -314,6 +340,13 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        messages = {
+            step["question"]: step["completion_text"] for step in self.flow_endings if "completion_text" in step
+        }
+        if self.default_completion_text is not None or messages:
+            schema.setdefault("survey", {})["completion_messages"] = {
+                "default_text": self.default_completion_text, "by_question": messages
+            }
         default_url = completion_url(self.source.options.raw)
         by_question = {
             step["question"]: step["redirect_url"] for step in self.flow_endings if "redirect_url" in step
@@ -395,6 +428,7 @@ def import_qsf(
     include_archived_questions=False,
     attach_random_rows=True,
     graphics=None,
+    completion_messages=None,
 ) -> QSFImportResult:
     """Read a path, URL, FileStore or QSF dict and return a reviewable translation.
 
@@ -408,7 +442,9 @@ def import_qsf(
     Supply library images as a mapping from image ID to raster FileStore. A
     (graphic_id, str(version)) key takes precedence for a versioned image.
     Heat Maps embed their image in the question. Graphic displays reference
-    files in the returned live or archived ScenarioList.
+    files in the returned live or archived ScenarioList. Supply original literal
+    completion text as {library_id: {message_id: text}}. The Humanize companion
+    shows the selected message after submission.
     """
     if allocation_scope is not None and (
         not isinstance(allocation_scope, str) or not allocation_scope.strip()
@@ -429,6 +465,7 @@ def import_qsf(
         allocation_scope=allocation_scope,
         attach_random_rows=attach_random_rows,
         graphics=graphics,
+        completion_messages=completion_messages,
     ).build(survey_class)
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
@@ -439,8 +476,10 @@ def import_qsf(
 
 class _Compiler:
     def __init__(
-        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None
+        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None
     ):
+        self.completion_messages = validate_completion_library(completion_messages)
+        self.default_completion_text = None
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
         self.device_types_field = None
@@ -617,7 +656,9 @@ class _Compiler:
         action = defaults.get("SurveyTermination")
         if action not in (None, "", "DefaultMessage") and not completion_url(defaults):
             if self.inherits_survey_ending(root):
-                self.report(self.source.id, "SurveyCompletion", f"survey-wide {action} requires review")
+                self.default_completion_text = completion_text(defaults, self.completion_messages)
+                if self.default_completion_text is None:
+                    self.report(self.source.id, "SurveyCompletion", f"survey-wide {action} requires review")
         if root.type == "root":
             self.visit_root(root)
         else:
@@ -762,6 +803,7 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             flow_endings=self.flow_endings,
+            default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
             optional_budgets=self.optional_budgets,
@@ -1379,7 +1421,8 @@ class _Compiler:
                 node.id, "EndSurvey", "termination or ending options require review"
             )
             return
-        if message:
+        text = completion_text(options, self.completion_messages) if message else None
+        if message and text is None:
             self.report(
                 node.id,
                 "EndSurvey",
@@ -1389,7 +1432,10 @@ class _Compiler:
         # inherited ending uses the survey setting and needs no override.
         overrides_default = advanced and (message or options.get("SurveyTermination") == "DefaultMessage")
         marker_redirect = redirect is not None or (overrides_default and completion_url(self.source.options.raw))
-        if not marker_redirect and self.execution_flow.children and node is selected_single_child(
+        # An explicit end mode suppresses any inherited text. A reached message
+        # needs a marker even at the natural end so Coopr can pin it on submit.
+        marker_text = text is not None or (advanced and self.default_completion_text is not None)
+        if not marker_redirect and not marker_text and self.execution_flow.children and node is selected_single_child(
             self.execution_flow.children[-1]
         ):
             return
@@ -1400,6 +1446,8 @@ class _Compiler:
         if guard:
             self.rules.append((name, guard))
         ending = {"flow_id": node.id, "question": name, "skip_if": guard}
+        if marker_text:
+            ending["completion_text"] = text
         if marker_redirect:
             ending["redirect_url"] = redirect
         self.flow_endings.append(ending)

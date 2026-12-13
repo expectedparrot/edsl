@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 from .browser_metadata import BrowserMetadataCapture, validate_capture_names
 
 
+from .completion_messages import CompletionMessages
 from .completion_redirects import CompletionRedirects
 
 
@@ -408,6 +409,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
     completion_redirects: Optional[CompletionRedirects] = None
+    completion_messages: Optional[CompletionMessages] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
 
@@ -1978,8 +1980,10 @@ def validate_humanize_schema(
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
     settings = validated_schema.survey
-    if settings and settings.completion_redirects:
-        for marker in settings.completion_redirects.by_question:
+    for policy in (settings.completion_messages, settings.completion_redirects) if settings else ():
+        if policy is None:
+            continue
+        for marker in policy.by_question:
             if not isinstance(questions.get(marker), QuestionCompute):
                 raise HumanizeSchemaValidationError(f"Completion marker {marker!r} must be a compute question.")
     for capture in settings.browser_metadata if settings else ():

@@ -1,0 +1,75 @@
+from copy import deepcopy
+import json
+
+import pytest
+
+from edsl import Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_completion_redirects import FINISH, SCREEN, redirect_survey
+
+MESSAGE_ID = "MS_shared"
+LIBRARY = {
+    "UR_out": {MESSAGE_ID: "Your session ended here.\nYou may close this page."},
+    "GR_study": {MESSAGE_ID: "Study completed. Thank you!"},
+}
+
+
+def source():
+    data = redirect_survey()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    early = flow[1]["Flow"][0]
+    early["Options"].update(SurveyTermination="DisplayMessage", EOSMessageLibrary="UR_out", EOSMessage=MESSAGE_ID)
+    flow.pop()
+    data["SurveyElements"].append({"Element": "SO", "Payload": {
+        "SurveyTermination": "DisplayMessage", "EOSMessageLibrary": "GR_study", "EOSMessage": MESSAGE_ID,
+    }})
+    return data
+
+
+def test_scoped_messages_survive_saved_survey_and_companion(tmp_path):
+    data = source()
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+    (early,) = report.flow_endings
+    assert early["skip_if"] and not any(d.feature in ("EndSurvey", "SurveyCompletion") for d in report.diagnostics)
+    path = tmp_path / "study.ep"
+    report.survey.git.save(path)
+    saved = Survey.git.load(path, sync_coop=False)
+    schema = json.loads(json.dumps(report.humanize_schema))
+    validate_humanize_schema(saved, schema)
+    assert schema["survey"]["completion_messages"] == {
+        "default_text": LIBRARY["GR_study"][MESSAGE_ID],
+        "by_question": {early["question"]: LIBRARY["UR_out"][MESSAGE_ID]},
+    }
+    assert SCREEN not in str(schema)
+    assert original == data
+
+
+@pytest.mark.parametrize("mode", ["DefaultMessage", "Redirect", "DisplayMessage"])
+def test_explicit_end_does_not_leak_global_message(mode):
+    data = source()
+    early = data["SurveyElements"][-2]["Payload"]["Flow"][1]["Flow"][0]
+    early["Options"].update(SurveyTermination=mode, EOSMessageLibrary="other", EOSRedirectURL=FINISH)
+    report = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+    name = report.flow_endings[0]["question"]
+    assert report.humanize_schema["survey"]["completion_messages"]["by_question"] == {name: None}
+    assert any(d.feature == "EndSurvey" for d in report.diagnostics) == (mode == "DisplayMessage")
+
+
+def test_natural_tail_keeps_local_message_and_omits_unreachable_global_text():
+    data = source()
+    flow = data["SurveyElements"][-2]["Payload"]["Flow"]
+    local = flow.pop(1)["Flow"][0]
+    flow.append(local)
+    report = import_qsf(data, allocation_scope="study", completion_messages=LIBRARY)
+    (marker,) = report.flow_endings
+    assert report.humanize_schema["survey"]["completion_messages"] == {
+        "default_text": None, "by_question": {marker["question"]: LIBRARY["UR_out"][MESSAGE_ID]}
+    }
+
+
+@pytest.mark.parametrize("text", ["", "<p>Thanks</p>", "Your code: ${e://Field/code}"])
+def test_invalid_library_inputs_do_not_claim_an_exact_message(text):
+    with pytest.raises(ValueError, match="text"):
+        import_qsf(source(), completion_messages={"UR_out": {MESSAGE_ID: text}})

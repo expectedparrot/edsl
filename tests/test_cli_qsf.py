@@ -3,6 +3,7 @@
 import importlib
 import io
 import json
+from pathlib import Path
 
 from click.testing import CliRunner
 import pytest
@@ -347,3 +348,21 @@ def test_versioned_graphic_in_archived_cli_report(source, tmp_path):
     assert archive["scenario_list_method"] == "single_scenario"
     field = ScenarioList.from_dict(archive["scenario_list"])[0]["qsf_graphic_IM_archive_2"]
     assert base64.b64decode(field.base64_string) == image.read_bytes()
+
+
+def test_supplied_completion_library_is_written_to_humanize_report(source, tmp_path):
+    qsf = json.loads(source.read_text())
+    qsf["SurveyElements"][-1]["Payload"]["Flow"].append({
+        "Type": "EndSurvey", "FlowID": "FL_done", "EndingType": "Advanced",
+        "Options": {"SurveyTermination": "DisplayMessage", "EOSMessageLibrary": "UR_study", "EOSMessage": "MS_end"},
+    })
+    source.write_text(json.dumps(qsf))
+    library = tmp_path / "library.json"
+    library.write_text(json.dumps({"UR_study": {"MS_end": "Submitted.\nThank you."}}))
+    dest = tmp_path / "study.ep"
+    result, envelope = invoke(source, dest, "--completion-messages", str(library))
+    assert result.exit_code == 0, result.output
+    report = json.loads(Path(envelope["data"]["report"]["path"]).read_text())
+    (step,) = report["flow_endings"]
+    messages = report["humanize_schema"]["survey"]["completion_messages"]
+    assert messages["by_question"] == {step["question"]: "Submitted.\nThank you."}
