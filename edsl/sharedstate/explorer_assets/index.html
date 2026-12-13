@@ -75,22 +75,57 @@
             <small id="count"></small>
           </div>
           <div id="flow"></div>
+          <div id="marketGuide" hidden>
+            <h3>One unit per order</h3>
+            <p>
+              Any active trader can act next. A bid meets an ask when the bid is
+              at least as high as the ask. The best price wins, then the
+              earliest order. Trades use the resting order’s price.
+            </p>
+            <p>
+              Cancel before replacing an open order. Finish withdraws it. Each
+              trader gets four actions, including rejected orders.
+            </p>
+            <div id="marketActions">
+              <label for="marketCase">Trading scenario</label
+              ><select id="marketCase"></select
+              ><button id="marketRun">Play from start</button>
+              <button class="primary" id="marketCompare" hidden>
+                Compare settlements
+              </button>
+            </div>
+          </div>
           <div id="pondGuide" hidden>
-            <h3>One pond, two rounds</h3>
-            <p>
-              The same four players return each round. Each unit caught earns
-              two tokens. Requests stay sealed until everyone chooses.
-            </p>
-            <p>
-              If requests exceed the stock, players split the catch in
-              proportion to their requests. The remaining stock grows 50% up to
-              40. An empty pond stays empty.
-            </p>
+            <div id="goodsRules" hidden>
+              <h3>Contribute, then assign points</h3>
+              <p>
+                Each of four players starts every round with 10 tokens. The
+                group doubles the pool and divides it equally.
+              </p>
+              <p>
+                After the contributions are revealed, each player may assign up
+                to 5 points. Each point costs the sender 1 token and the
+                recipient 3. Payoffs can go below zero.
+              </p>
+            </div>
+            <div id="pondRules">
+              <h3>One pond, two rounds</h3>
+              <p>
+                The same four players return each round. Each unit caught earns
+                two tokens. Requests stay sealed until everyone chooses.
+              </p>
+              <p>
+                If requests exceed the stock, players split the catch in
+                proportion to their requests. The remaining stock grows 50% up
+                to 40. An empty pond stays empty.
+              </p>
+            </div>
             <div id="pondActions">
-              <label for="harvestPlan">Scripted requests</label>
+              <label for="harvestPlan">Scripted decisions</label>
               <select id="harvestPlan"></select>
               <button id="pondRun">Play both rounds</button>
-              <button class="primary" id="pondCompare" hidden>
+              <button id="noPoints" hidden>Replay without points</button
+              ><button class="primary" id="pondCompare" hidden>
                 Compare results
               </button>
             </div>

@@ -15,6 +15,8 @@ ep state explore --example crowdfunding
 ep state explore --example survey_statistics
 ep state explore --example information_cascade
 ep state explore --example common_pool_resource
+ep state explore --example public_goods_punishment
+ep state explore --example continuous_double_auction
 ep state explore survey.ep --people people.json
 ep state explore jobs.ep
 ep state explore results.ep
@@ -43,6 +45,10 @@ Select **Bird’s-eye view** and **Run script** to watch the current group of re
 Drag the timeline slider to revisit an event on the selected path. The internal chart uses the machine snapshot at that event. **Visibility** compares the internal fields, the most recent view returned to this respondent in this scope, and the rendered question and choices. A write can change the internal chart before the next read refreshes the survey. Use the rightmost timeline button to return to the latest event.
 
 **Parallel Booking** starts after two respondents have read the same calendar and chosen a slot. Step twice to see the first hold and the second attempt. Reverse **First hold** or change one slot to compare outcomes. The example runs two independent interview cursors against one in-memory machine in a controlled order. It demonstrates stale reads and atomic holds without relying on thread timing.
+
+**Continuous Double Auction** runs the untimed workflow locally. Select a buyer or seller to post a one-unit order, cancel an open order or finish. Each trader has four actions. Run **Resting ask**, then **Resting bid**, and select **Compare settlements** to see the same limits execute at different prices. **Four trades** is an explorer script using the same workflow. The public book hides identities, while the researcher can inspect all trader cards and internal state.
+
+**Public Goods with Punishment** has four returning players. Each round opens contributions first, then lets players assign points after all contributions are revealed. Run **Targeted points**, choose **Replay without points**, then **Compare results**. This replay holds both rounds’ contributions fixed. The separate **No punishment** script uses different contributions.
 
 **Common Pool Resource** runs four players through two rounds of the renewable resource template. Each player sees the same starting stock within a round. The workflow settles all four requests together. Choose **Regrowth** and **Play both rounds**, then try **Depletion** and **Compare results**. **Run script** fills unanswered cards using the selected plan. This local research view lets you inspect individual submissions.
 

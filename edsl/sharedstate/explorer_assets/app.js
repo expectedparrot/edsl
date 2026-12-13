@@ -331,13 +331,26 @@ async function load(example) {
       showReport();
       if (recording.report) overview = true;
     }
-    $("pondGuide").hidden = !isPond();
+    $("marketGuide").hidden = !info.auctionCases;
+    $("marketActions").hidden = !!recording;
+    if (info.auctionCases)
+      $("marketCase").innerHTML = options(
+        info.auctionCases.map((x) => human(x.replaceAll("-", " "))),
+        0
+      );
+    $("pondGuide").hidden = !info.scripts;
+    $("goodsRules").hidden = !isGoods();
+    $("pondRules").hidden = !isPond();
     $("pondActions").hidden = !!recording;
-    if (isPond())
+    if (info.scripts)
       $("harvestPlan").innerHTML = options(
         info.scripts.map(
           (k) =>
             ({
+              "no-punishment": "No punishment",
+              targeted: "Targeted points",
+              "mutual-losses": "Mutual losses",
+              fractional: "Fractional points",
               sustainable: "Sustainable · 2 each",
               regrowth: "Regrowth · 5 each",
               depletion: "Depletion · 20 each",
@@ -345,7 +358,7 @@ async function load(example) {
               "no-extraction": "No harvest",
             }[k])
         ),
-        0
+        info.scripts.indexOf(info.defaultScript)
       );
     $("cascadeGuide").hidden = info.template !== "information-cascade";
     $("cascadeActions").hidden = !!recording;
@@ -360,7 +373,11 @@ async function load(example) {
     $("title").textContent = info.examples ? "" : info.title;
     if (info.examples) {
       $("examples").innerHTML = options(
-        info.examples.map((x) => x.split("_").map(human).join(" ")),
+        info.examples.map((x) =>
+          x === "public_goods_punishment"
+            ? "Public Goods with Punishment"
+            : x.split("_").map(human).join(" ")
+        ),
         info.examples.indexOf(info.example)
       );
     }
@@ -420,6 +437,7 @@ async function simulate(
       last.kind === "question" &&
       !own(last, "answer");
     paths[active] = { events, people, commands, pending };
+    if (info.auctionCases) expanded = true;
     if (info.mode === "survey") tab = "exchange";
     pos = start ?? (info.mode === "replay" ? 0 : events.length - 1);
     if (recording && !info.parallel) {
@@ -499,10 +517,10 @@ function flow(e) {
     if (!button) return;
     const n = Number(button.dataset.index);
     if (!info.flow.length) return walk(n);
-    const j = path().events.findIndex(
-      (x) => x.idx === n && x.person === e.person
-    );
-    if (j >= 0) return walk(j);
+    const j = info.auctionCases
+      ? pos - e.idx + n
+      : path().events.findIndex((x) => x.idx === n && x.person === e.person);
+    if (j >= 0 && j < path().events.length) return walk(j);
     modal(
       human(list[n].label),
       hint("This step has not run for this participant.") + pre(list[n])
@@ -863,6 +881,466 @@ function urnChip(value) {
     "</span>"
   );
 }
+function auctionChart(e) {
+  const s = e.state,
+    prices = s.trades.map((t) => t.price);
+  function book(side, name) {
+    const rows = s.orders
+      .filter((x) => x.status === "open" && x.side === side)
+      .sort(
+        (a, b) =>
+          (side === "buy" ? b.price - a.price : a.price - b.price) ||
+          a.time - b.time
+      );
+    return (
+      '<div class="quotes ' +
+      side +
+      '"><strong>' +
+      name +
+      "</strong>" +
+      (rows
+        .map(
+          (x) =>
+            "<div><span>" +
+            esc(x.id) +
+            "</span><b>" +
+            esc(x.price) +
+            "</b></div>"
+        )
+        .join("") || hint("Empty")) +
+      "</div>"
+    );
+  }
+  const cap = info.machines[e.machine].constants.max_price;
+  const pts = prices.map((p, i) => [
+    prices.length === 1 ? 150 : 26 + (i * 250) / (prices.length - 1),
+    104 - (p * 82) / cap,
+  ]);
+  const plot = prices.length
+    ? '<svg class="tape" viewBox="0 0 300 128" role="img" aria-label="Trade prices ' +
+      esc(prices.join(", ")) +
+      '">' +
+      [22, 63, 104]
+        .map(
+          (y) =>
+            '<path d="M12 ' +
+            y +
+            'H288" stroke="#d5e4e7" stroke-dasharray="3 4"/>'
+        )
+        .join("") +
+      '<polyline points="' +
+      pts.map((p) => p.join(",")).join(" ") +
+      '" fill="none" stroke="#008678" stroke-width="2.5"/>' +
+      pts
+        .map(
+          ([x, y], i) =>
+            '<circle cx="' +
+            x +
+            '" cy="' +
+            y +
+            '" r="4" fill="#008678"/><text x="' +
+            x +
+            '" y="' +
+            (y - 8) +
+            '">' +
+            esc(prices[i]) +
+            '</text><text x="' +
+            x +
+            '" y="122">#' +
+            (i + 1) +
+            "</text>"
+        )
+        .join("") +
+      "</svg>"
+    : hint("A trade prints when a bid meets an ask.");
+  return (
+    '<div class="row"><b>' +
+    (e.complete ? "Market closed" : "Order book") +
+    "</b>" +
+    tag(prices.length + (prices.length === 1 ? " trade" : " trades"), "green") +
+    "</div>" +
+    '<div class="books">' +
+    book("buy", "Bids ↓") +
+    book("sell", "Asks ↑") +
+    "</div>" +
+    label("Execution price · tokens") +
+    plot +
+    s.trades
+      .map(
+        (t, i) =>
+          '<div class="tradeRow"><span>#' +
+          (i + 1) +
+          " · " +
+          esc(t.maker_order) +
+          " + " +
+          esc(t.taker_order) +
+          "</span><b>" +
+          esc(t.price) +
+          "</b></div>"
+      )
+      .join("") +
+    (prices.length ? hint("Resting order shown first.") : "")
+  );
+}
+function auctionQuestion(e) {
+  const v = e.view,
+    name = respondent(e.person);
+  return (
+    "<h3>" +
+    esc(name) +
+    " · " +
+    (path().people[e.person].traits.role === "buyer" ? "Bid" : "Ask") +
+    "</h3>" +
+    metricGrid([
+      ["Cash", v.your_cash],
+      ["Units", v.your_inventory],
+      ["Value / cost", e.private_value],
+      ["Actions left", v.actions_left],
+    ]) +
+    hint(v.your_result) +
+    (v.your_order.length ? transferValue("Open order", v.your_order) : "") +
+    details("Full instructions", "<p>" + esc(e.text) + "</p>")
+  );
+}
+function auctionInput(e) {
+  const a = e.answer || {},
+    max = info.machines[e.machine].constants.max_price;
+  return (
+    '<div class="orderForm"><label>Action<select id="orderAction">' +
+    e.options
+      .map(
+        (x) =>
+          "<option " +
+          (x === a.action ? "selected" : "") +
+          ">" +
+          esc(x) +
+          "</option>"
+      )
+      .join("") +
+    "</select></label>" +
+    '<label>Limit price<input type="number" step="any" min="0" max="' +
+    max +
+    '" id="orderPrice" value="' +
+    esc(a.price ?? 50) +
+    '" required></label></div><p class="muted" id="matchPreview"></p>'
+  );
+}
+function bindOrder(e) {
+  const action = $("orderAction"),
+    price = $("orderPrice");
+  function refresh() {
+    const post = action.value === "Post",
+      buy = path().people[e.person].traits.role === "buyer";
+    price.disabled = !post;
+    $("submit").disabled = post && !price.validity.valid;
+    $("submit").textContent = post
+      ? buy
+        ? "Submit bid"
+        : "Submit ask"
+      : action.value === "Cancel"
+      ? "Cancel open order"
+      : "Finish trading";
+    const quotes = buy ? e.view.asks : e.view.bids;
+    const best = quotes[0],
+      cross =
+        best &&
+        (buy
+          ? price.valueAsNumber >= best.price
+          : price.valueAsNumber <= best.price);
+    $("matchPreview").textContent = !post
+      ? "No price required."
+      : !price.validity.valid
+      ? "Enter a price from 0 to " + price.max + "."
+      : cross
+      ? "Crosses " + best.id + " at " + best.price + " if accepted."
+      : "Would rest on the book if accepted.";
+  }
+  action.onchange = price.oninput = refresh;
+  refresh();
+}
+function auctionHistory() {
+  return path()
+    .events.slice(0, pos + (current().kind === "write" ? 1 : 0))
+    .filter((x) => x.kind === "write")
+    .map((x) => ({
+      trader: x.person,
+      action: x.inputs.action,
+      price: x.inputs.price,
+    }));
+}
+function auctionAct(cmd) {
+  const commands = auctionHistory();
+  commands.push(cmd);
+  return simulate(info.people, commands, {
+    fork:
+      pos < path().events.length - 1 &&
+      (current().kind !== "read" || pos + 2 < path().events.length),
+  });
+}
+function auctionCards(e, html) {
+  const s = e.state;
+  const traders = info.people
+    .map((p, i) => {
+      const name = respondent(i),
+        done = s.done[name];
+      return (
+        '<div class="person ' +
+        (done ? "done" : i === e.person ? "expanded" : "ready") +
+        '"><button class="personTitle" data-person="' +
+        i +
+        '" ' +
+        (done || recording ? "disabled" : "") +
+        '><span class="identity"><strong>' +
+        esc(name) +
+        '</strong><small class="action">' +
+        (done
+          ? "Finished"
+          : s.actions[name] +
+            " of " +
+            info.machines[e.machine].constants.action_limit +
+            " actions") +
+        "</small></span></button></div>"
+      );
+    })
+    .join("");
+  const previous = path()
+    .events.slice(0, pos + 1)
+    .findLast((x) => x.kind === "write");
+  const results = e.complete
+    ? '<h3>Final accounts</h3><table class="urnTable"><thead><tr><th>Trader</th><th>Cash</th><th>Units</th><th>Payoff</th></tr></thead><tbody>' +
+      Object.entries(s.accounts)
+        .map(
+          ([name, a]) =>
+            "<tr><th>" +
+            esc(name) +
+            "</th><td>" +
+            esc(a.cash) +
+            "</td><td>" +
+            esc(a.inventory) +
+            "</td><td>" +
+            esc(e.payoffs[name]) +
+            "</td></tr>"
+        )
+        .join("") +
+      "</tbody></table>" +
+      label("Matched traders") +
+      s.trades
+        .map(
+          (t) =>
+            '<div class="tradeRow"><span>' +
+            esc(t.seller) +
+            " → " +
+            esc(t.buyer) +
+            "</span><b>" +
+            esc(t.price) +
+            "</b></div>"
+        )
+        .join("")
+    : (previous && e.kind === "question"
+        ? hint(
+            "Last action · " +
+              respondent(previous.person) +
+              " · " +
+              previous.reason
+          )
+        : "") + html;
+  $("card").innerHTML =
+    '<div class="head"><h2>Traders</h2><small role="status">' +
+    (e.complete ? "Settled" : recording ? "Replay" : "Choose who acts next") +
+    '</small></div><div class="traders">' +
+    traders +
+    '</div><section class="orderPanel">' +
+    results +
+    "</section>";
+  for (const button of $("card").querySelectorAll(".personTitle:enabled"))
+    button.onclick = () =>
+      auctionAct({ trader: Number(button.dataset.person) });
+}
+
+function isGoods() {
+  return info.template === "public-goods-punishment";
+}
+function goodsChart(e) {
+  const s = e.state,
+    c = info.machines[e.machine].constants;
+  const settled = !!e.feedback,
+    points = Object.keys(s.contributions).length > 0;
+  const gifts = settled ? s.last_contributions : s.contributions;
+  const pot = sumMap(gifts),
+    share = (pot * c.multiplier) / c.roster.length;
+  const total = sumMap(s.cumulative);
+  const heading = settled
+    ? "Round " + (s.round - 1) + " settled"
+    : "Round " +
+      s.round +
+      " · " +
+      s.sealed +
+      " of 4 " +
+      (points ? "allocations" : "contributions") +
+      " sealed";
+  let out = '<div class="row"><b>' + heading + "</b></div>";
+  if (points || settled) {
+    out +=
+      '<div class="poolMath"><span>' +
+      qty(pot) +
+      " pooled</span> → <span>" +
+      qty(pot * c.multiplier) +
+      " shared</span> → <b>" +
+      qty(share) +
+      " each</b></div>";
+    out +=
+      '<table class="urnTable"><thead><tr><th>Player</th><th>Gave</th><th>Kept</th><th>Before points</th></tr></thead><tbody>' +
+      c.roster
+        .map(
+          (k) =>
+            "<tr><th>" +
+            esc(k) +
+            "</th><td>" +
+            qty(gifts[k]) +
+            "</td><td>" +
+            qty(c.endowment - gifts[k]) +
+            "</td><td>" +
+            qty(c.endowment - gifts[k] + share) +
+            "</td></tr>"
+        )
+        .join("") +
+      "</tbody></table>";
+  } else out += hint("All four contributions will be revealed together.");
+  if (settled) {
+    const edges = [];
+    for (const [sender, alloc] of Object.entries(s.last_punishments)) {
+      for (const [target, n] of Object.entries(alloc))
+        if (n > 0)
+          edges.push(
+            '<div class="penaltyEdge"><span>' +
+              esc(sender) +
+              "<b>−" +
+              qty(n * c.point_cost) +
+              "</b></span><small>" +
+              qty(n) +
+              (n === 1 ? " point" : " points") +
+              " →</small><span>" +
+              esc(target) +
+              "<b>−" +
+              qty(n * c.point_damage) +
+              "</b></span></div>"
+          );
+    }
+    out +=
+      label("Sender cost → recipient loss") +
+      (edges.join("") || hint("No points assigned."));
+    out +=
+      '<table class="urnTable"><thead><tr><th>Player</th><th>Round payoff</th><th>Running total</th></tr></thead><tbody>' +
+      c.roster
+        .map(
+          (k) =>
+            "<tr><th>" +
+            esc(k) +
+            "</th><td>" +
+            qty(s.last_payoffs[k]) +
+            "</td><td>" +
+            qty(s.cumulative[k]) +
+            "</td></tr>"
+        )
+        .join("") +
+      "</tbody></table>" +
+      details(
+        "Individual feedback",
+        e.feedback
+          .map(
+            (text, i) =>
+              "<p><b>Player " + (i + 1) + "</b> " + esc(text) + "</p>"
+          )
+          .join("")
+      );
+  }
+  if (s.round > 1)
+    out +=
+      '<div class="poolMath">Group earnings so far <b>' +
+      qty(total) +
+      " tokens</b></div>";
+  return out;
+}
+function goodsInput(e) {
+  const c = info.machines[e.machine].constants;
+  if (e.label === "contribution")
+    return (
+      '<div class="harvest"><label for="value">Tokens to contribute</label><input type="number" step="any" min="0" max="' +
+      c.endowment +
+      '" id="value" value="' +
+      esc(e.answer ?? 0) +
+      '"><input id="catchSlider" type="range" min="0" max="' +
+      c.endowment +
+      '" aria-label="Contribution" value="' +
+      esc(e.answer ?? 0) +
+      '"></div><p id="kept"></p>'
+    );
+  return (
+    '<div id="allocations">' +
+    e.options
+      .map(
+        (k) =>
+          '<label class="allocation"><span>' +
+          esc(k) +
+          " · gave " +
+          qty(e.view.contributions[k]) +
+          '</span><input type="number" step="0.5" min="0" max="' +
+          c.budget +
+          '" aria-label="Points for ' +
+          esc(k) +
+          '" data-target="' +
+          esc(k) +
+          '" value="' +
+          esc(e.answer?.[k] ?? 0) +
+          '"><strong></strong></label>'
+      )
+      .join("") +
+    '<p aria-live="polite" id="pointCost"></p></div>'
+  );
+}
+function pointInputs() {
+  return Array.from($("allocations").querySelectorAll("input"));
+}
+function bindGoods(e) {
+  const c = info.machines[e.machine].constants;
+  if ($("kept")) {
+    const preview = () => {
+      const v = $("value").valueAsNumber;
+      $("submit").disabled = !(v >= 0 && v <= c.endowment);
+      $("kept").textContent = $("submit").disabled
+        ? "Choose 0 to " + c.endowment + " tokens."
+        : "You keep " +
+          qty(c.endowment - v) +
+          " tokens before the shared return.";
+    };
+    for (const id of ["value", "catchSlider"])
+      $(id).addEventListener("input", preview);
+    preview();
+  }
+  if (!$("allocations")) return;
+  const update = () => {
+    let total = 0,
+      valid = true;
+    for (const el of pointInputs()) {
+      const n = el.valueAsNumber;
+      valid = valid && n >= 0 && n <= c.budget;
+      el.nextElementSibling.textContent =
+        n > 0 ? "−" + qty(n * c.point_damage) + " tokens" : "No loss";
+      total += n;
+    }
+    $("submit").disabled = !valid || total > c.budget;
+    $("pointCost").textContent = $("submit").disabled
+      ? "Use nonnegative points, up to " + c.budget + " in total."
+      : "Your cost · " +
+        qty(total * c.point_cost) +
+        " tokens · " +
+        qty(c.budget - total) +
+        " points unused";
+  };
+  $("allocations").oninput = update;
+  update();
+}
+
 function isPond() {
   return info.template === "common-pool-resource";
 }
@@ -1474,8 +1952,12 @@ function inspect(e) {
   visual.classList.toggle("chess", !!chess);
   const cascade = info.template === "information-cascade";
   visual.classList.toggle("cascade", cascade);
-  visual.classList.toggle("fishery", isPond());
-  const chart = isPond()
+  visual.classList.toggle("fishery", !!info.scripts || !!info.auctionCases);
+  const chart = info.auctionCases
+    ? auctionChart(e)
+    : isGoods()
+    ? goodsChart(e)
+    : isPond()
     ? pondChart(e)
     : cascade
     ? cascadeChart(e)
@@ -1486,7 +1968,11 @@ function inspect(e) {
     : "";
   visual.hidden = !chart;
   const content = chart
-    ? (isPond()
+    ? (info.auctionCases
+        ? label("Public market")
+        : isGoods()
+        ? label("Public goods")
+        : isPond()
         ? label("Shared pond")
         : cascade
         ? label(e.complete ? "Results" : "Information cascade")
@@ -1572,6 +2058,8 @@ function questionSource(e) {
   );
 }
 function input(e) {
+  if (info.auctionCases) return auctionInput(e);
+  if (isGoods()) return goodsInput(e);
   if (isPond())
     return (
       '<div class="harvest"><label for="value">Your request</label><input id="value" type="number" min="0" max="20" step="any" value="' +
@@ -1642,8 +2130,18 @@ function input(e) {
   );
 }
 function submit(e) {
+  if (info.auctionCases)
+    return auctionAct({
+      trader: e.person,
+      action: $("orderAction").value,
+      price: $("orderPrice").disabled ? 0 : $("orderPrice").valueAsNumber,
+    });
   let value;
-  if ($("chessMove")) value = $("chessMove").value;
+  if ($("allocations"))
+    value = Object.fromEntries(
+      pointInputs().map((el) => [el.dataset.target, el.valueAsNumber])
+    );
+  else if ($("chessMove")) value = $("chessMove").value;
   else if ($("value"))
     value =
       e.type === "free_text" ? $("value").value : JSON.parse($("value").value);
@@ -1795,7 +2293,7 @@ function respondentCards(content) {
     completed + " of " + people.length + " complete";
   roster.innerHTML =
     '<div class="head"><h2>' +
-    (isPond() ? "4 players · 2 rounds" : "Respondents") +
+    (info.scripts ? "4 players · 2 rounds" : "Respondents") +
     '</h2><small role="status">' +
     esc(summary) +
     '</small></div><div class="roster">' +
@@ -1809,7 +2307,7 @@ function respondentCards(content) {
         const disabled = !item && i !== next;
         const name = respondent(i);
         const role = person.traits?.role;
-        const title = isPond()
+        const title = info.scripts
           ? name + " · Round " + person.round
           : name === "Respondent " + (i + 1)
           ? name
@@ -1898,6 +2396,21 @@ function respondentCards(content) {
   }
 }
 function promptText(e) {
+  if (info.auctionCases) return auctionQuestion(e);
+  if (isGoods())
+    return (
+      "<h3>" +
+      (e.label === "points"
+        ? "Assign up to five points"
+        : "How much will you contribute?") +
+      "</h3>" +
+      hint(
+        e.label === "points"
+          ? "Unused points cost nothing. Each point costs you 1 and deducts 3 from the other player."
+          : "You have 10 tokens. The pool doubles and everyone receives an equal share."
+      ) +
+      details("Full question", "<p>" + esc(e.text) + "</p>")
+    );
   if (isPond())
     return (
       "<h3>How much will you request?</h3>" +
@@ -1973,18 +2486,21 @@ function card(e) {
                 : "End of the participant list."
             );
     }
-    if (info.mode === "survey") respondentCards(html);
+    if (info.auctionCases) auctionCards(e, html);
+    else if (info.mode === "survey") respondentCards(html);
     else $("card").innerHTML = html;
     for (const link of $("card").querySelectorAll(".sourceLink"))
       link.onclick = () => {
         $("exchange").click();
         $("exchange").scrollIntoView({ block: "nearest" });
       };
+    if ($("orderAction")) bindOrder(e);
     if ($("catchSlider")) {
       $("catchSlider").oninput = () =>
         ($("value").value = $("catchSlider").value);
       $("value").oninput = () => ($("catchSlider").value = $("value").value);
     }
+    if (isGoods() && $("submit")) bindGoods(e);
     if ($("submit")) $("submit").onclick = () => attempt(() => submit(e));
     if ($("next")) $("next").onclick = () => walk(pos + 1);
   }
@@ -2059,7 +2575,20 @@ function card(e) {
               "</div>"
           )
           .join("");
-    body += details("Source · " + step.label, pre(step.detail));
+    if (info.template && e.kind === "question")
+      body += details(
+        "Rendered question · " + e.step,
+        pre({
+          question_text: e.text,
+          question_options: e.options,
+          question_type: e.type,
+        })
+      );
+    else
+      body += details(
+        (info.template ? "Example source · " : "Source · ") + step.label,
+        pre(step.detail)
+      );
   }
   if (own(e, "next"))
     body += hint(
@@ -2155,8 +2684,13 @@ function timeline() {
     active
   );
   $("compare").disabled = paths.length < 2;
+  $("marketCompare").hidden =
+    !info.auctionCases ||
+    !current().complete ||
+    !paths.some((p, i) => i !== active && p.events.at(-1).complete);
   $("pondCompare").hidden =
-    !isPond() || !current().complete || paths.length < 2;
+    !info.scripts || !current().complete || paths.length < 2;
+  $("noPoints").hidden = !isGoods() || !current().complete || !!recording;
   $("compareCascade").hidden =
     info.template !== "information-cascade" ||
     !current().complete ||
@@ -2840,7 +3374,14 @@ function draw(animate = false) {
     : info.mode === "machine"
     ? "Isolated command sandbox"
     : "Saved state events · " + (e.execution || "");
-  if (isPond())
+  if (info.auctionCases)
+    $("subtitle").textContent = e.complete
+      ? "Trading complete"
+      : respondent(e.person) +
+        " · " +
+        e.state.trades.length +
+        (e.state.trades.length === 1 ? " trade" : " trades");
+  if (info.scripts)
     $("subtitle").textContent = e.complete
       ? "Both rounds settled"
       : respondent(e.person) + " · Round " + p.round;
@@ -2881,9 +3422,21 @@ function draw(animate = false) {
   startTiming();
 }
 function canRunScript() {
+  if (info.auctionCases) return path().events.length === 2;
   const last = path().events.at(-1);
   return path().pending || (last.kind === "question" && !own(last, "answer"));
 }
+$("noPoints").onclick = () => {
+  const people = structuredClone(info.people);
+  for (const e of path().events) {
+    if (e.kind !== "question") continue;
+    people[e.person].answers =
+      e.label === "points"
+        ? { points: Object.fromEntries(e.options.map((k) => [k, 0])) }
+        : { contribution: e.answer };
+  }
+  simulate(people, [], { auto: true, fork: true, start: 0 });
+};
 $("pondCompare").onclick = () => $("compare").click();
 function harvestPlan(people) {
   const script = info.scripts[$("harvestPlan").selectedIndex];
@@ -2902,13 +3455,26 @@ $("signals").onclick = () =>
     [],
     { auto: true, fork: true, start: 0 }
   );
+$("marketCompare").onclick = () => $("compare").click();
+$("marketRun").onclick = () =>
+  simulate(
+    info.people,
+    [{ script: info.auctionCases[$("marketCase").selectedIndex] }],
+    { auto: true, fork: path().events.length > 2, start: 0 }
+  );
 $("play").onclick = () => {
+  if (info.auctionCases && !recording && !timer && canRunScript())
+    return $("marketRun").click();
   if (timer) return play();
   if (info.scripted && canRunScript())
-    return simulate(isPond() ? harvestPlan(path().people) : path().people, [], {
-      auto: true,
-      start: pos,
-    });
+    return simulate(
+      info.scripts ? harvestPlan(path().people) : path().people,
+      [],
+      {
+        auto: true,
+        start: pos,
+      }
+    );
   play();
 };
 $("layout").onclick = () => {
@@ -2995,31 +3561,98 @@ $("branch").onchange = () => {
   walk(pos);
 };
 $("compare").onclick = () => {
+  const settled = info.auctionCases && current().complete;
+  const lastSettlement = paths.findLastIndex(
+    (p, i) => i !== active && p.events.at(-1).complete
+  );
   modal(
     "Compare paths",
     hint(
-      "Compare the current step with the same participant and step in another path."
+      settled
+        ? "Compare trade prices and final payoffs across completed sessions."
+        : info.auctionCases
+        ? "Compare the same event number in both trading sessions."
+        : "Compare the current step with the same participant and step in another path."
     ) +
       '<select id="other" aria-label="Compare with">' +
       options(
         paths.map((_, i) => (i ? "Path " + (i + 1) : "Original")),
-        active ? active - 1 : 1
+        settled && lastSettlement >= 0
+          ? lastSettlement
+          : active
+          ? active - 1
+          : 1
       ) +
       '</select><div id="comparison"></div>'
   );
   function compare() {
     const e = current(),
       alt = paths[$("other").selectedIndex],
-      other =
-        info.mode === "machine"
-          ? alt.events[pos]
-          : alt.events.find((x) => x.idx === e.idx && x.person === e.person);
+      other = settled
+        ? alt.events.at(-1)
+        : info.mode === "machine" || info.auctionCases
+        ? alt.events[pos]
+        : alt.events.find((x) => x.idx === e.idx && x.person === e.person);
     if (
       info.template === "information-cascade" &&
       e.complete &&
       other?.complete
     ) {
       $("comparison").innerHTML = compareCascade(other.state, e.state);
+      return;
+    }
+    if (settled) {
+      if (!other?.complete) {
+        $("comparison").innerHTML = hint("The selected path is still trading.");
+        return;
+      }
+      const tape = (x) =>
+        x.state.trades.map((t) => t.price).join(" · ") || "No trades";
+      $("comparison").innerHTML =
+        '<table class="urnTable"><thead><tr><th>Outcome</th><th>Selected path</th><th>Current path</th></tr></thead><tbody><tr><th>Trade prices</th><td>' +
+        esc(tape(other)) +
+        "</td><td>" +
+        esc(tape(e)) +
+        "</td></tr>" +
+        Object.keys(e.payoffs)
+          .map(
+            (k) =>
+              "<tr><th>" +
+              esc(k) +
+              " payoff</th><td>" +
+              esc(other.payoffs[k]) +
+              "</td><td>" +
+              esc(e.payoffs[k]) +
+              "</td></tr>"
+          )
+          .join("") +
+        "</tbody></table>";
+      return;
+    }
+    if (isGoods() && e.complete && other?.complete) {
+      const a = other.state.cumulative,
+        b = e.state.cumulative;
+      $("comparison").innerHTML =
+        '<table class="urnTable"><thead><tr><th>Tokens</th><th>Selected path</th><th>Current path</th><th>Change</th></tr></thead><tbody>' +
+        [...Object.keys(b), "Group"]
+          .map((k) => {
+            const x = k === "Group" ? sumMap(a) : a[k],
+              y = k === "Group" ? sumMap(b) : b[k];
+            return (
+              "<tr><th>" +
+              esc(k) +
+              "</th><td>" +
+              qty(x) +
+              "</td><td>" +
+              qty(y) +
+              "</td><td>" +
+              (y > x ? "+" : "") +
+              qty(y - x) +
+              "</td></tr>"
+            );
+          })
+          .join("") +
+        "</tbody></table>";
       return;
     }
     if (isPond() && e.complete && other?.complete) {

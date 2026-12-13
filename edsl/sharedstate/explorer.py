@@ -67,6 +67,8 @@ EXAMPLES = (
     "survey_statistics",
     "information_cascade",
     "common_pool_resource",
+    "public_goods_punishment",
+    "continuous_double_auction",
 ) + (("chess_game",) if CHESS_AVAILABLE else ())
 
 
@@ -141,6 +143,14 @@ class Explorer:
             from .template_explorer import PondExplorer
 
             return PondExplorer()
+        if name == "public_goods_punishment":
+            from .template_explorer import PublicGoodsExplorer
+
+            return PublicGoodsExplorer()
+        if name == "continuous_double_auction":
+            from .auction_explorer import AuctionExplorer
+
+            return AuctionExplorer()
         parallel = PARALLEL.get(name)
         module_name = parallel.module if parallel else name
         module = import_module(f"edsl.examples.shared_state.{module_name}")

@@ -1745,3 +1745,143 @@ dialog h2 {
     animation: emerge 0.6s 0.38s both;
   }
 }
+.poolMath,
+#pointCost,
+#kept {
+  background: #def2e9;
+  color: #10574b;
+  padding: 10px;
+  border-radius: 9px;
+  margin: 10px 0;
+}
+.allocation,
+.penaltyEdge {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 82px 1fr;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.allocation input {
+  width: 100%;
+  border: 1px solid #b2c6cc;
+  border-radius: 8px;
+  padding: 8px;
+}
+.allocation strong,
+.penaltyEdge b {
+  color: #ab4631;
+}
+.allocation strong,
+.penaltyEdge span:last-child {
+  text-align: right;
+}
+.penaltyEdge b {
+  display: block;
+}
+.penaltyEdge small {
+  text-align: center;
+  border-bottom: 2px solid #d68267;
+  padding-bottom: 4px;
+}
+@keyframes sendPoint {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .penaltyEdge small {
+    animation: sendPoint 0.55s ease-out;
+  }
+}
+#marketGuide {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+#marketGuide p {
+  color: var(--muted);
+  margin: 12px 0;
+}
+#marketActions button,
+#marketCase {
+  width: 100%;
+  margin: 6px 0;
+}
+.books,
+.traders,
+.orderForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.traders {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.traders .personTitle {
+  padding: 12px 7px;
+  text-align: center;
+  justify-content: center;
+}
+.traders .identity {
+  display: grid;
+  gap: 4px;
+}
+.traders .action {
+  font-size: 11px;
+  white-space: normal;
+}
+.orderPanel {
+  padding: 16px;
+}
+.orderForm label {
+  display: grid;
+  gap: 6px;
+}
+.orderForm input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.quotes {
+  background: #dff2ec;
+  border-radius: 9px;
+  padding: 10px;
+  color: #115f52;
+}
+.quotes.sell {
+  background: #fce9dc;
+  color: #9e4226;
+}
+.quotes div,
+.tradeRow {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+.tradeRow {
+  border-bottom: 1px solid var(--line);
+}
+.tape {
+  width: 100%;
+  background: white;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+.tape text {
+  font: 600 12px system-ui;
+  fill: #16444c;
+  text-anchor: middle;
+}
+@media (max-width: 1100px) {
+  .traders {
+    grid-template-columns: 1fr 1fr;
+  }
+}

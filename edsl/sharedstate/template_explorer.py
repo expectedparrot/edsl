@@ -17,32 +17,43 @@ class TemplateExplorer(Explorer):
 
         self.experiment, case = load_template(self.template).rehearsal(self.case)
         rows = case["responses"]
-        self.decisions = [r for r in rows if self.question in r["answers"]]
-        self.feedback = []
+        self.decisions = []
+        self.feedback = {}
         for row in rows:
             if "acknowledge" in row["answers"]:
-                self.feedback.append(row)
+                self.feedback.setdefault(len(self.decisions) - 1, []).append(row)
+            else:
+                self.decisions.append(row)
         self.people = self.participants()
-        step = self.experiment.workflow.steps[0]
-        (read,) = step.reads
-        (write,) = step.writes
-        self.binding = read
-        self.machine = self.experiment.states[0].definition.machines[read.target]
+        steps = {s.name: s for s in self.experiment.workflow.steps}
+        self.binding = steps[self.decisions[0]["step"]].writes[0]
+        self.machine = self.experiment.states[0].definition.machines[
+            self.binding.target
+        ]
         self.flow = []
-        for kind, label, op in (
-            ("read", read.target, read),
-            ("question", self.question, step.survey[self.question]),
-            ("write", write.command, write),
-        ):
-            detail = (
-                op.to_dict(add_edsl_version=False)
-                if kind == "question"
-                else step_to_dict(op)
-            )
-            detail.pop("definition", None)
-            self.flow.append(
-                dict(kind=kind, label=label, detail=detail, machine=read.target)
-            )
+        self.phases = {}
+        for row in self.decisions:
+            step = steps[row["step"]]
+            (name,) = step.survey.question_names
+            if name in self.phases:
+                continue
+            for read in step.reads:
+                self._add_operation("read", read.target, read)
+            self.phases[name] = len(self.flow)
+            self._add_operation("question", name, step.survey[name])
+            (write,) = step.writes
+            self._add_operation("write", write.command, write)
+
+    def _add_operation(self, kind, label, op):
+        detail = (
+            op.to_dict(add_edsl_version=False)
+            if kind == "question"
+            else step_to_dict(op)
+        )
+        detail.pop("definition", None)
+        self.flow.append(
+            dict(kind=kind, label=label, detail=detail, machine=self.binding.target)
+        )
 
     def info(self):
         return dict(
@@ -84,7 +95,10 @@ class TemplateExplorer(Explorer):
         for i, (row, person) in enumerate(zip(self.decisions, people)):
             item = self._item(run, row)
             opened = run.store.rendered_item(item["id"])
-            view = opened["shared_state"][target]
+            (q,) = item["questions"]
+            name = q["question_name"]
+            idx = self.phases[name]
+            view = opened["shared_state"].get(target)
             state = self.visible_state(
                 backend.snapshot(self.binding.scope).state[target]
             )
@@ -92,17 +106,17 @@ class TemplateExplorer(Explorer):
                 person=i,
                 machine=target,
                 scope=self.binding.scope,
-                version=opened["state_versions"][target],
+                version=opened["state_versions"].get(target, 0),
                 state=state,
                 view=view,
                 complete=False,
                 step=row["step"],
             )
-            events.append(dict(base, idx=0, kind="read", label=target))
-            (q,) = item["questions"]
+            if view is not None:
+                events.append(dict(base, idx=idx - 1, kind="read", label=target))
             question = dict(
                 base,
-                idx=1,
+                idx=idx,
                 kind="question",
                 label=q["question_name"],
                 text=q["question_text"],
@@ -111,13 +125,13 @@ class TemplateExplorer(Explorer):
             )
             events.append(question)
             answers = person.get("answers", {})
-            if self.question in answers:
-                answer = answers[self.question]
+            if name in answers:
+                answer = answers[name]
             elif auto:
                 answer = self.scripted_answer(person, row, view, i)
             else:
                 return events
-            run.submit(row["participant"], item["id"], {self.question: answer})
+            run.submit(row["participant"], item["id"], {name: answer})
             question["answer"] = answer
             writes = [event for event in backend.history() if event["kind"] == "write"]
             receipt = writes[-1]
@@ -126,7 +140,7 @@ class TemplateExplorer(Explorer):
             events.append(
                 dict(
                     base,
-                    idx=2,
+                    idx=idx + 1,
                     kind="write",
                     label=receipt["command"],
                     inputs=receipt["inputs"],
@@ -138,9 +152,9 @@ class TemplateExplorer(Explorer):
                     complete=closed,
                 )
             )
-            if (i + 1) % self.batch_size == 0:
+            if i in self.feedback:
                 feedback = []
-                for reply in self.feedback[i + 1 - self.batch_size : i + 1]:
+                for reply in self.feedback[i]:
                     form = self._item(run, reply)
                     feedback.append(form["questions"][0]["question_text"])
                     run.submit(reply["participant"], form["id"], reply["answers"])
@@ -173,11 +187,8 @@ class CascadeExplorer(TemplateExplorer):
         )
 
 
-class PondExplorer(TemplateExplorer):
-    title = "Common Pool Resource"
-    template = "common-pool-resource"
-    case = "sustainable"
-    question = "request"
+class RepeatedGameExplorer(TemplateExplorer):
+    """One or more decision phases per round, followed by individual feedback."""
 
     def __init__(self):
         from edsl.workflows.templates import load_template
@@ -190,14 +201,14 @@ class PondExplorer(TemplateExplorer):
                 continue
             _, expanded = template.rehearsal(case["name"])
             self.scripts[case["name"]] = [
-                row["answers"]["request"]
+                row["answers"]
                 for row in expanded["responses"]
-                if "request" in row["answers"]
+                if "acknowledge" not in row["answers"]
             ]
 
     def participants(self):
         ids = list(dict.fromkeys(row["participant"] for row in self.decisions))
-        self.batch_size = len(ids)
+        self.batch_size = min(self.feedback) + 1
         return [
             dict(
                 round=i // self.batch_size + 1,
@@ -209,7 +220,17 @@ class PondExplorer(TemplateExplorer):
         ]
 
     def info(self):
-        return dict(super().info(), scripts=list(self.scripts))
+        return dict(super().info(), scripts=list(self.scripts), defaultScript=self.case)
+
+    def scripted_answer(self, person, row, view, i):
+        (name,) = row["answers"]
+        return self.scripts[person.get("script", self.case)][i][name]
+
+
+class PondExplorer(RepeatedGameExplorer):
+    title = "Common Pool Resource"
+    template = "common-pool-resource"
+    case = "sustainable"
 
     @staticmethod
     def visible_state(state):
@@ -219,5 +240,26 @@ class PondExplorer(TemplateExplorer):
             "sealed": len(state["requests"]),
         }
 
-    def scripted_answer(self, person, row, view, i):
-        return self.scripts[person.get("script", self.case)][i]
+
+class PublicGoodsExplorer(RepeatedGameExplorer):
+    title = "Public Goods with Punishment"
+    template = "public-goods-punishment"
+    case = "targeted"
+
+    def participants(self):
+        people = super().participants()
+        for p, row in zip(people, self.decisions):
+            p["traits"]["role"] = (
+                "Contribute" if "contribution" in row["answers"] else "Assign points"
+            )
+        return people
+
+    def visible_state(self, state):
+        # Simultaneous choices are only released once a phase is settled.
+        public = len(state["contributions"]) == len(self.machine.constants["roster"])
+        return {
+            **state,
+            "contributions": state["contributions"] if public else {},
+            "sealed": len(state["punishments"] if public else state["contributions"]),
+            "punishments": {},
+        }
