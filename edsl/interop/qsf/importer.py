@@ -1170,6 +1170,12 @@ class _Compiler:
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
         operator = test.get("Operator")
+        if flow_branch and operator in ("Displayed", "NotDisplayed"):
+            source = self.prior_choice_pages.get(qid)
+            if source and self.question_placements[qid] == 1:
+                choice = self.static_choice_display(test, source)
+                if choice is not None:
+                    return choice
         if (
             self.referenced[qid] == 1
             and operator in ("Displayed", "NotDisplayed")
@@ -1206,6 +1212,52 @@ class _Compiler:
             if source and test.get("QuestionIDFromLocator", qid) == qid:
                 return self.answer_test(test, source[3], allow_missing=True)
         return self.answer_test(test, previous)
+
+    def static_choice_display(self, test, source):
+        """Reaching a later flow step implies that a prior fixed page was submitted."""
+        qid = test["QuestionID"]
+        locator = test.get("ChoiceLocator")
+        if (
+            not isinstance(locator, str)
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or test.get("QuestionIDFromLocator", qid) != qid
+        ):
+            return None
+        _, _, guard, (question, items) = source
+        raw = self.raw[qid]
+        prefix = f"q://{qid}/SelectableChoice/"
+        if locator.startswith(prefix):
+            choice_id = locator[len(prefix) :]
+            options = raw.get("Choices") or {}
+            if (
+                raw.get("QuestionType") != "MC"
+                or not isinstance(options, dict)
+                or choice_id not in options
+                or not isinstance(options[choice_id], dict)
+                or choice_id not in {str(choice.id) for choice in question.choices}
+                or options[choice_id].keys() - {"Display"}
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{choice_id}"
+                or any(
+                    raw.get(key)
+                    for key in (
+                        "Randomization",
+                        "DynamicChoicesData",
+                        "ChoiceDisplayLogic",
+                        "CarryForwardChoices",
+                    )
+                )
+                or items[0].question_options != labels(question.choices)
+            ):
+                return None
+        elif not (
+            locator == f"q://{qid}/DisplayableQuestion/1"
+            and test.get("LeftOperand", locator)
+            in (locator, f"q://{qid}/QuestionDisplayed")
+        ):
+            return None
+        if not guard:
+            return "True" if test["Operator"] == "Displayed" else "False"
+        return f"not ({guard})" if test["Operator"] == "Displayed" else guard
 
     def piped_contains(self, test):
         """Compare an embedded string with the text produced by an earlier flow item."""
@@ -1488,43 +1540,48 @@ class _Compiler:
         finally:
             self.branch_domains = enclosing
 
-    def common_branch_draw(self, node):
-        """Return the ordered arms when a single translated gate admits all of them."""
-        if node.raw.keys() - {
-            "Type",
-            "FlowID",
-            "Flow",
-            "SubSet",
-            "Count",
-            "EvenPresentation",
-        }:
-            return None
-        if not node.children or any(
-            child.type != "branch"
-            or not child.branch_logic
-            or child.raw.keys()
-            - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
-            for child in node.children
+    def conditional_draw_arms(self, node):
+        """Read each immediate arm's admission condition before entering its body."""
+        if not self.plain_draw(node) or not any(
+            c.type == "branch" for c in node.children
         ):
             return None
-        conditions = {
-            self.branch_condition(child.branch_logic) for child in node.children
-        }
-        if len(conditions) != 1 or None in conditions:
-            return None
-        arms = [
-            replace(
-                child,
-                type="group",
-                branch_logic=None,
-                raw={
-                    **{k: v for k, v in child.raw.items() if k != "BranchLogic"},
-                    "Type": "Group",
-                },
+        arms, conditions = [], []
+        for child in node.children:
+            if child.type != "branch":
+                arms.append(child)
+                conditions.append("True")
+                continue
+            if not child.branch_logic or child.raw.keys() - {
+                "Type",
+                "FlowID",
+                "Description",
+                "Flow",
+                "BranchLogic",
+            }:
+                return None
+            condition = self.branch_condition(child.branch_logic)
+            if not condition:
+                return None
+            conditions.append(condition)
+            arms.append(
+                replace(
+                    child,
+                    type="group",
+                    branch_logic=None,
+                    raw={
+                        **{k: v for k, v in child.raw.items() if k != "BranchLogic"},
+                        "Type": "Group",
+                    },
+                )
             )
-            for child in node.children
-        ]
-        return replace(node, children=arms), conditions.pop()
+        return replace(node, children=arms), conditions
+
+    def common_branch_draw(self, node):
+        result = self.conditional_draw_arms(node)
+        if result and len(set(result[1])) == 1:
+            return result[0], result[1][0]
+        return None
 
     def treatment_group_arms(self, node, writers):
         """Recognize one literal row at the beginning of each ordered block arm."""
@@ -2384,15 +2441,22 @@ class _Compiler:
                 # Qualtrics filters direct branch alternatives before allocation.
                 # With one shared predicate, all arms become eligible together.
                 candidate, eligible = node, guard
-                common = self.common_branch_draw(node)
-                if common is not None:
-                    candidate, condition = common
-                    eligible = exclude_when(guard, f"not ({condition})")
+                conditions = None
+                gated = self.conditional_draw_arms(node)
+                if gated:
+                    candidate, conditions = gated
+                    if len(set(conditions)) == 1:
+                        eligible = exclude_when(guard, f"not ({conditions[0]})")
+                        conditions = None
                 grouped = self.treatment_group_arms(candidate, writers)
                 if grouped:
                     rows, arms = grouped
-                    return self.balanced_randomizer(candidate, arms, eligible, rows)
-                if self.balanced_trailing_fields(candidate, eligible, writers):
+                    return self.balanced_randomizer(
+                        candidate, arms, eligible, rows, conditions
+                    )
+                if self.balanced_trailing_fields(
+                    candidate, eligible, writers, conditions
+                ):
                     return True
                 arms = [
                     block_arm_steps(
@@ -2404,7 +2468,9 @@ class _Compiler:
                     for child in candidate.children
                 ]
                 if all(arms):
-                    return self.balanced_randomizer(candidate, arms, eligible)
+                    return self.balanced_randomizer(
+                        candidate, arms, eligible, conditions=conditions
+                    )
             if not (uncertain or node.raw.get("BranchLogic")) and all(
                 child.type == "embedded_data" for child in node.children
             ):
@@ -2614,8 +2680,39 @@ class _Compiler:
         self.assignments.append(assignment)
         return True
 
+    def eligible_pool(self, node, conditions, guard):
+        """Evaluate arm predicates with ordinary EDSL skip rules at this point in the flow."""
+        if conditions is None:
+            return None, guard
+        start = len(self.items)
+        flags = []
+        for index, condition in enumerate(conditions):
+            name = make_name(f"qsf_eligible_{index}", node.id, self.names)
+            self.items.append(
+                QuestionCompute(question_name=name, question_text="eligible")
+            )
+            if guard:
+                self.rules.append((name, guard))
+            if condition != "True":
+                self.rules.append((name, f"not ({condition})"))
+            flags.append(
+                f"(['{index}'] if {name} and {name}.answer == 'eligible' else [])"
+            )
+        name = make_name("qsf_eligible_arms", node.id, self.names)
+        pool = QuestionCompute(
+            question_name=name,
+            question_text="{{ (" + " + ".join(flags) + ") | tojson }}",
+            result_type="json",
+        )
+        self.items.append(pool)
+        # The grouped Humanize walk executes these hidden pages in order.
+        self.field_windows.extend((i, i) for i in range(start, len(self.items)))
+        if guard:
+            self.rules.append((name, guard))
+        return pool, "{{ " + name + ".answer if " + name + " else [] }} == []"
+
     def allocate_at_entry(
-        self, node, guard, alternatives=None, position=None, *, sample_size=1
+        self, node, guard, alternatives=None, position=None, *, sample_size=1, pool=None
     ):
         from ...sharedstate import (
             SharedState,
@@ -2632,14 +2729,19 @@ class _Compiler:
             SharedState(
                 **{
                     machine_name: balanced_allocator(
-                        alternatives, sample_size=sample_size
+                        alternatives,
+                        sample_size=sample_size,
+                        with_eligibility=pool is not None,
                     )
                 }
             )
         )
         handle = getattr(states.by(self.allocation_scope), machine_name)
         self.state_prefixes[name] = [
-            handle.allocate(respondent_id=current.agent.respondent_id),
+            handle.allocate(
+                respondent_id=current.agent.respondent_id,
+                **({"eligible": pool.answer} if pool is not None else {}),
+            ),
             handle.read(),
         ]
         view = "shared_state." + machine_name + ".alternative"
@@ -2676,6 +2778,7 @@ class _Compiler:
             scope=self.allocation_scope,
             respondent_id_field="respondent_id",
             count_basis="allocation_at_randomizer_entry",
+            **({"eligible_question": pool.question_name} if pool is not None else {}),
             initial_counts="zero",
             eligibility=None if guard is None else f"not ({guard})",
         )
@@ -2770,7 +2873,7 @@ class _Compiler:
                 fields.update(re.findall(r"\$\{e://Field/([^{}]+)\}", value))
         return fields
 
-    def balanced_trailing_fields(self, node, guard, writers):
+    def balanced_trailing_fields(self, node, guard, writers, conditions=None):
         """Reserve an arm at entry and commit its literal writes after its pages."""
         if not self.literal_writes or not self.plain_draw(node):
             return False
@@ -2818,12 +2921,13 @@ class _Compiler:
 
         # The pages may read the incoming value. A skipped or partial write
         # must also forward it to the following block.
+        pool, guard = self.eligible_pool(node, conditions, guard)
         retained = {
             key for key in counts if guard or any(key not in row for row in rows)
         }
         needed = retained | self.arm_field_references(node)
         inputs = [key for key in counts if key in needed and key not in self.fields]
-        audit = self.allocate_at_entry(node, guard)
+        audit = self.allocate_at_entry(node, guard, pool=pool)
         if inputs:
             self.bind_recipient_fields(node, inputs)
         alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
@@ -2837,8 +2941,9 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
-    def balanced_randomizer(self, node, arms, guard=None, rows=None):
-        audit = self.allocate_at_entry(node, guard)
+    def balanced_randomizer(self, node, arms, guard=None, rows=None, conditions=None):
+        pool, guard = self.eligible_pool(node, conditions, guard)
+        audit = self.allocate_at_entry(node, guard, pool=pool)
         if rows:
             self.bind_selected_fields(node, rows, guard, audit)
         audit["alternatives"] = self.selected_blocks(

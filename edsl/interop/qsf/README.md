@@ -442,6 +442,15 @@ confined to Trash or an unused block remains available for review in the archive
 Comments and the editor's empty load, ready, and unload callbacks have no effect
 on field values. The original QSF retains their text.
 
+For a balanced one-of-N flow draw with per-arm branch conditions, the
+importer evaluates the conditions at the draw and passes the eligible arm
+IDs to EDSL's shared-state allocator. Submit `allocation_scope` when
+importing this draw. A respondent with no eligible arms continues without a
+reservation. On a selected route, leading embedded-data assignments take
+effect before the block and trailing assignments take effect after its pages.
+The report identifies the computed eligible list in `eligible_question`
+when eligibility differs by arm. Unsupported predicates remain review findings.
+
 ### Browser metadata
 
 For a Qualtrics Meta Info item, inspect `report.browser_metadata` for the source

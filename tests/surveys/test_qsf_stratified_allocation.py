@@ -858,7 +858,9 @@ def test_balanced_draw_filters_branch_alternatives_before_allocating(
     assert len(seen) == 2
 
 
-def test_different_direct_branch_predicates_keep_balanced_draw_in_review():
+def test_distinct_branch_predicates_generate_eligible_pool_and_skip_empty_draw(
+    tmp_path,
+):
     data = source()
     root = data["SurveyElements"][-1]["Payload"]
     intro, first, *_, end = root["Flow"]
@@ -869,8 +871,27 @@ def test_different_direct_branch_predicates_keep_balanced_draw_in_review():
     ]
     root["Flow"] = [intro, draw, end]
     report = import_qsf(data, allocation_scope="eligible")
-    assert not report.assignments
-    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    (plan,) = report.assignments
+    assert not report.diagnostics
+    saved = tmp_path / "conditional.ep"
+    report.survey.git.save(saved)
+    survey = Survey.git.load(saved, sync_coop=False)
+    results = run(
+        survey, [("w", "Woman", ""), ("m", "Man", ""), ("n", "Nonbinary", "")]
+    )
+    for row in results:
+        selected = {"w": "0", "m": "1", "n": None}[row.agent.traits["respondent_id"]]
+        assert row.answer[plan["eligible_question"]] == (
+            [] if selected is None else [selected]
+        )
+        assert row.answer.get(plan["question"]) == selected
+        assert (row.answer.get("control") == "ok") == (selected == "0")
+        assert (row.answer.get("treatment") == "ok") == (selected == "1")
+        assert row.answer["end"] == "ok"
+    draw["Flow"][0]["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    review = import_qsf(data, allocation_scope="eligible")
+    assert not review.assignments
+    assert any(d.feature == "Randomizer" for d in review.diagnostics)
 
 
 def test_trailing_writes_follow_arm_pages_and_forward_the_incoming_value(tmp_path):
@@ -976,3 +997,73 @@ def test_arm_pages_only_capture_fields_they_read_before_a_full_write():
     (write,) = [a for a in report.assignments if a.get("fields_after_blocks")]
     assert set(write["fields"]) == {"code", "finished"}
     assert report.scenario_list is None
+
+
+@pytest.mark.parametrize("trailing", [False, True])
+def test_filtered_allocation_pairs_pages_and_field_writes(tmp_path, trailing):
+    data, groups = field_and_block_source(False)
+    root = data["SurveyElements"][-1]["Payload"]["Flow"]
+    intro, outer, end = root
+    draw = outer["Flow"][0]
+    gates = []
+    for i, group in enumerate(groups):
+        steps = group["Flow"]
+        if trailing:
+            steps.reverse()
+        gates.append(branch("QIDgender", 1, steps, f"FL_option_{i}"))
+    # The first alternative admits either response, the second only "Woman".
+    also = branch("QIDgender", 2, [], "unused")["BranchLogic"]["0"]
+    gates[0]["BranchLogic"]["1"] = dict(also, Type="ElseIf")
+    draw["Flow"] = gates
+    root[:] = [intro, draw, end]
+    report = import_qsf(data, allocation_scope="study")
+    plan = next(p for p in report.assignments if p.get("eligible_question"))
+    saved = tmp_path / "two-pools.ep"
+    report.survey.git.save(saved)
+    survey = Survey.git.load(saved, sync_coop=False)
+    profiles = [
+        (str(i), "Woman" if i < 4 else "Man" if i == 4 else "Nonbinary", "")
+        for i in range(6)
+    ]
+    rows = run(survey, profiles)
+    observed = set()
+    for row in rows:
+        pool = row.answer[plan["eligible_question"]]
+        expected = {"Woman": ["0", "1"], "Man": ["0"], "Nonbinary": []}[
+            row.answer["gender"]
+        ]
+        assert pool == expected
+        selected = row.answer.get(plan["question"])
+        if pool:
+            assert selected in pool
+            observed.add(selected)
+            assert row.answer[plan["fields"]["code"]] == (
+                "01" if selected == "0" else "02"
+            )
+        else:
+            assert selected is None
+        for i, name in enumerate(("control", "treatment")):
+            assert (row.answer.get(name) == "ok") == (selected == str(i))
+    assert observed == {"0", "1"}
+
+
+def test_choice_display_requires_an_authored_visible_option():
+    data = source()
+    intro, first, *_, end = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draw = first["Flow"][0]
+    shown = branch("QIDgender", 1, [draw["Flow"][0]], "FL_visible")
+    test = shown["BranchLogic"]["0"]["0"]
+    test.update(Operator="Displayed", LeftOperand="q://QIDgender/ChoiceDisplayed/1")
+    selected = branch("QIDgender", 1, [draw["Flow"][1]], "FL_selected")
+    draw["Flow"] = [shown, selected]
+    data["SurveyElements"][-1]["Payload"]["Flow"] = [intro, draw, end]
+    report = import_qsf(data, allocation_scope="study")
+    assert report.assignments[0]["eligible_question"]
+    q = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e.get("PrimaryAttribute") == "QIDgender"
+    )
+    q["Choices"]["1"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

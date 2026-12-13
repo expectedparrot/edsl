@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 from typing import Optional, Any, Literal
 from jinja2.exceptions import SecurityError
 
@@ -103,7 +104,7 @@ class QuestionCompute(QuestionBase):
         question_text: str,
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
-        result_type: Literal["auto", "text"] = "auto",
+        result_type: Literal["auto", "text", "json"] = "auto",
     ):
         """
         Initialize a new compute question.
@@ -116,6 +117,7 @@ class QuestionCompute(QuestionBase):
             question_presentation: Optional presentation template (not used for compute questions).
             result_type: "auto" keeps numeric conversion; "text" preserves the
                          rendered string, including whitespace and empty strings.
+                         "json" decodes the rendered JSON value.
         """
         self.question_name = question_name
         self.question_text = question_text
@@ -129,9 +131,9 @@ class QuestionCompute(QuestionBase):
 
     @result_type.setter
     def result_type(self, value: str) -> None:
-        if value not in ("auto", "text"):
+        if value not in ("auto", "text", "json"):
             raise QuestionCreationValidationError(
-                "result_type must be 'auto' or 'text'."
+                "result_type must be 'auto', 'text', or 'json'."
             )
         self._result_type = value
 
@@ -165,11 +167,7 @@ class QuestionCompute(QuestionBase):
                 "question_text"
             ]
 
-            answer_value = (
-                rendered_text
-                if self.result_type == "text"
-                else self._try_numeric_conversion(rendered_text)
-            )
+            answer_value = self.parse_rendered_answer(rendered_text)
 
             result = {"answer": answer_value, "comment": None, "generated_tokens": None}
 
@@ -185,6 +183,14 @@ class QuestionCompute(QuestionBase):
                 "comment": f"Error during computation: {str(e)}",
                 "generated_tokens": None,
             }
+
+    def parse_rendered_answer(self, text):
+        """Apply the requested result type after templates have been rendered."""
+        if self.result_type == "json":
+            return json.loads(text)
+        if self.result_type == "text":
+            return text
+        return self._try_numeric_conversion(text)
 
     def _try_numeric_conversion(self, text: str):
         """
