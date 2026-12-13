@@ -217,10 +217,28 @@ def test_flow_branch_reads_selection_from_conditionally_visited_page():
             assert page["is_end"]
 
 
+def test_negative_choice_branch_requires_a_visit_before_timing_feedback():
+    data, test = conditional_choice_branches()
+    test["Operator"] = "NotSelected"
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    first = survey.next_group()["group_name"]
+    assert survey.next_group(first, {"route": "Non"})["is_end"]
+    choice = survey.next_group(first, {"route": "Oui"})
+    assert choice["question_names"] == ["consent"]
+    for answer in (None, "Non", "Oui"):
+        page = survey.next_group(choice["group_name"], {"route": "Oui", "consent": answer})
+        if answer == "Oui":
+            assert page["is_end"]
+        else:
+            assert page["question_names"] == ["feedback"]
+            assert page["group_name"] == timer["page"]["group"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        {"Operator": "NotSelected"},
         {"QuestionIDFromLocator": "QIDroute"},
         {"QuestionIsInLoop": "yes"},
         {"ChoiceLocator": "q://QIDroute/SelectableChoice/7"},

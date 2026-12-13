@@ -2246,7 +2246,7 @@ class _Compiler:
             elif not (
                 self.literal_writes
                 and child.type == "embedded_data"
-                and self.bind_numeric_fields(child)
+                and self.bind_computed_fields(child)
             ):
                 self.visit(child, root_writers=writers)
             if not self.scripted:
@@ -2755,7 +2755,40 @@ class _Compiler:
             )
         return True
 
-    def bind_numeric_fields(self, node):
+    def bind_selected_choices(self, node, values):
+        """Copy original single-choice labels, including skipped optional sections."""
+        inputs = {}
+        for key, value in values.items():
+            match = re.fullmatch(r"\$\{q://([^/{}]+)/ChoiceGroup/SelectedChoices\}", value)
+            if not match or self.question_placements[match[1]] != 1:
+                return False
+            locator = (match[1], "ChoiceGroup/SelectedChoices", None)
+            sources = [
+                pipes[locator] for pipes in self.block_answer_pipes.values() if locator in pipes
+            ]
+            if len(sources) != 1:
+                return False
+            inputs[key] = sources[0]
+        start = len(self.items)
+        fields = {}
+        for key, source in inputs.items():
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionCompute(
+                question_name=name,
+                question_text="{{ " + text_answer_expression(source) + " | verbatim }}",
+                result_type="text",
+            ))
+            fields[key] = name
+            self.fields[key] = name, set()
+            self.piped_text_fields.add(key)
+        self.positioned_fields.update(fields)
+        self.field_windows.append((start, len(self.items) - 1))
+        self.assignments.append(dict(
+            kind="selected_choice_write", flow_id=node.id, fields=fields, answer_inputs=inputs
+        ))
+        return True
+
+    def bind_computed_fields(self, node):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
             or not all(isinstance(field, dict) for field in node.raw["EmbeddedData"])
@@ -2765,6 +2798,8 @@ class _Compiler:
         values = numeric_field_values(node, self.writers)
         if not values:
             return False
+        if self.bind_selected_choices(node, values):
+            return True
         kind = "slider_field_write"
         expressions = slider_field_expressions(
             values, self.raw, self.earlier_answers, self.question_placements

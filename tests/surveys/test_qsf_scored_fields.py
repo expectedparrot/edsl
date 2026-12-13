@@ -252,3 +252,24 @@ def test_digit_prefixed_score_and_branch_fields_keep_original_keys():
                 survey.question_names.index(step["condition_question"]), before_rule=True
             )
             assert bool(rule.evaluate({"qsf_2019_points.answer": total})) == expected
+
+
+def test_optional_selected_label_copy_handles_absent_and_skipped_visits():
+    from edsl.invigilators.prompt_constructor import PlaceholderAnswer
+
+    data = optional_scores()
+    data["SurveyElements"][-1]["Payload"]["Flow"].append(dict(
+        Type="EmbeddedData", FlowID="FL_copy",
+        EmbeddedData=[dict(Type="Custom", Field="label",
+                           Value="${q://QIDchoice/ChoiceGroup/SelectedChoices}")],
+    ))
+    report = import_qsf(data)
+    plan = report.assignments[-1]
+    assert plan["kind"] == "selected_choice_write"
+    assert plan["answer_inputs"]["label"] == "choice"
+    survey = Survey.from_dict(report.survey.to_dict())
+    copy = survey[plan["fields"]["label"]]
+    assert copy.answer_question_directly({})["answer"] == ""
+    for value in (None, PlaceholderAnswer(), "No", "001", "{{ untouched }}"):
+        expected = value if isinstance(value, str) else ""
+        assert copy.answer_question_directly({"choice": {"answer": value}})["answer"] == expected
