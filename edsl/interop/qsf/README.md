@@ -71,6 +71,22 @@ refer to it. Optional questions and draws that show multiple options
 still require review because the answer alone cannot identify all the
 choices the respondent saw.
 
+### Text entry follow-ups
+
+Ordinary `NotEmpty` display conditions can read earlier text entries and
+individual form fields. The importer binds a form field by its original
+choice ID, even when the form displays the fields in another order. When
+the source and follow-up share an authored page, the survey submits the
+source before evaluating the follow-up. Live in-page conditions use a
+different mechanism.
+
+A single free-text entry can also skip to a later question or leave a block
+or survey when the value is empty or nonempty. A blank or missing answer is
+empty. Text such as `0` is filled. For later display conditions the importer
+checks prior block exits and the source question's own eligibility, so an
+old answer to a skipped question cannot reveal a follow-up. Ambiguous field
+IDs and unresolved presentation order still require review.
+
 ## Loop & Merge
 
 Static loop rows can insert earlier single-choice answers and text entries

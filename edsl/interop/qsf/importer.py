@@ -60,6 +60,8 @@ from .randomization import (
 from .scoring import score_expression
 from .side_by_side import side_by_side_question
 from .skips import (
+    entry_presence,
+    skip_predicate,
     install_block_skips,
     predicate,
     skip_statements,
@@ -647,6 +649,7 @@ class _Compiler:
         self.branch_choices = {}
         self.preceding_blocks = preceding_flow_blocks(parsed.flow)
         self.block_answer_pipes = {}
+        self.text_entry_guards = {}
         self.block_choice_answers = {}
         self.flow_exposures = {}
         self.referenced = Counter()
@@ -1342,18 +1345,10 @@ class _Compiler:
                     return self.answer_test(test, exposure[1], allow_missing=True)
         return self.answer_test(test, previous)
 
-    def entry_condition(self, test, previous):
-        """Compare one earlier text entry, retaining its imported answer type."""
-        if not previous or len(previous[1]) != 1:
-            return None
-        question, (item,) = previous
-        raw = self.raw[question.id]
-        locator = f"q://{question.id}/ChoiceTextEntryValue"
-        if (
-            raw.get("QuestionType") != "TE"
-            or raw.get("Selector") not in ("SL", "ML", "ESTB")
-            or self.question_placements[question.id] != 1
-            or test.get("QuestionIDFromLocator", question.id) != question.id
+    @staticmethod
+    def valid_entry_locator(test, qid, locator):
+        return not (
+            test.get("QuestionIDFromLocator", qid) != qid
             or test.get("QuestionIsInLoop") not in (None, "no")
             or test.get("ChoiceLocator") != locator
             or test.get("LeftOperand", locator) != locator
@@ -1365,6 +1360,53 @@ class _Compiler:
                 "Operator", "Description", "Conjunction", "Conjuction",
                 "IgnoreCase", "_HiddenExpression",
             }
+        )
+
+    def filled_entry(self, test, submitted, current):
+        """Bind ordinary display logic to the same submitted field used by piping."""
+        qid = test.get("QuestionID")
+        raw = self.raw.get(qid, {})
+        locator = test.get("ChoiceLocator")
+        if (
+            test.get("Type") != "Expression"
+            or test.get("LogicType") != "Question"
+            or test.get("Operator") != "NotEmpty"
+            or test.get("RightOperand") not in (None, "")
+            or raw.get("QuestionType") != "TE"
+            or self.question_placements[qid] != 1
+            or not isinstance(locator, str)
+            or not self.valid_entry_locator(test, qid, locator)
+        ):
+            return None
+        base = f"q://{qid}/ChoiceTextEntryValue"
+        if raw.get("Selector") == "FORM" and locator.startswith(base + "/"):
+            choice = locator[len(base) + 1:]
+        elif raw.get("Selector") in ("SL", "ML", "ESTB") and locator == base:
+            choice = None
+        else:
+            return None
+        key = (qid, "ChoiceTextEntryValue", choice)
+        name = submitted.get(key) or current.get(key)
+        if not isinstance(name, str) or name not in self.text_entry_guards:
+            return None
+        # An earlier page may have become ineligible after a respondent edit.
+        # A retained answer alone must never reveal the follow-up.
+        skip = self.text_entry_guards[name]
+        filled = entry_presence(name, "NotEmpty")
+        return f"not ({skip}) and ({filled})" if skip else filled
+
+    def entry_condition(self, test, previous):
+        """Compare one earlier text entry, retaining its imported answer type."""
+        if not previous or len(previous[1]) != 1:
+            return None
+        question, (item,) = previous
+        raw = self.raw[question.id]
+        locator = f"q://{question.id}/ChoiceTextEntryValue"
+        if (
+            raw.get("QuestionType") != "TE"
+            or raw.get("Selector") not in ("SL", "ML", "ESTB")
+            or self.question_placements[question.id] != 1
+            or not self.valid_entry_locator(test, question.id, locator)
         ):
             return None
         op, value = test.get("Operator"), test.get("RightOperand")
@@ -1377,7 +1419,7 @@ class _Compiler:
             return None
         answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
         if op in ("Empty", "NotEmpty") and value in (None, ""):
-            return answer + (" in [None, '']" if op == "Empty" else " not in [None, '']")
+            return entry_presence(name, op)
         if (
             op not in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
             or not isinstance(value, str)
@@ -3593,6 +3635,10 @@ class _Compiler:
                     return expr
             return self.answer_test(test, answer, allow_missing=True)
 
+        # Track early exits so a stale answer from beyond an exit cannot
+        # make a later block's follow-up visible. Other jumps need a path map.
+        entry_order_known = fixed_within_block
+        prior_exit = None
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
 
         def display_test(test):
@@ -3603,6 +3649,12 @@ class _Compiler:
                 fixed_pages and ordered_page
                 and source in rows and source not in page_answers
             )
+            if ordered_page and test.get("Operator") == "NotEmpty":
+                # For an ordinary same-page follow-up, reads_page_answer below
+                # inserts the submit boundary. Reactive rules use page_selection.
+                filled = self.filled_entry(test, text_answers, page_text_answers)
+                if filled:
+                    return filled
             return self.condition_test(test, prior_entry=prior_entry) or selected_on_visit(test)
 
         def page_selection(test):
@@ -3777,6 +3829,13 @@ class _Compiler:
                         and q.validation.raw.get("ForceResponseType") in (None, "ON")
                     ):
                         fields[qid, "ChoiceGroup/DisplayedChoices", None] = items[0].question_name
+                if entry_order_known and not page_test and raw.get("QuestionType") == "TE":
+                    for name in fields.values():
+                        if isinstance(name, str):
+                            self.text_entry_guards[name] = (
+                                exclude_when(current_guard, prior_exit)
+                                if prior_exit else current_guard
+                            )
                 page_text_answers.update(fields)
                 if fields and self.block_placements[block.id] == 1:
                     self.block_answer_pipes.setdefault(block.id, {}).update(fields)
@@ -3835,6 +3894,19 @@ class _Compiler:
                 self.prior_choice_pages.pop(qid, None)
             if skip_statements(element):
                 source_reachable = False
+                for rule in skip_statements(element):
+                    if (
+                        not entry_order_known or display or reactive or not unique_for_visit
+                        or not isinstance(rule, dict) or rule.get("SkipToDestination") != "ENDOFBLOCK"
+                    ):
+                        entry_order_known = False
+                        break
+                    try:
+                        exit_test, _ = skip_predicate(rule, q, items, raw=raw, allow_missing=True)
+                    except ValueError:
+                        entry_order_known = False
+                        break
+                    prior_exit = exclude_when(prior_exit, exit_test)
             self.crosswalk.append(
                 dict(
                     flow_id=node.id,

@@ -284,6 +284,36 @@ def _selection_count(rule, item, allow_missing):
     return "'{{ " + f"{count} {op} {value}" + " }}' == 'True'"
 
 
+def entry_presence(name, condition):
+    """A missing text entry has the same presence as an empty string."""
+    answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
+    return answer + (" in [None, '']" if condition == "Empty" else " not in [None, '']")
+
+
+def skip_predicate(rule, question, items, *, raw, allow_missing=False):
+    """Translate a post-answer jump without broadening display or branch logic."""
+    if (
+        rule.get("Condition") in ("Empty", "NotEmpty")
+        and raw and raw.get("QuestionType") == "TE"
+        and raw.get("Selector") in ("SL", "ML", "ESTB")
+        and len(items) == 1 and items[0].question_type == "free_text"
+    ):
+        locator = f"q://{question.id}/ChoiceTextEntryValue"
+        if (
+            rule.get("QuestionID", question.id) != question.id
+            or rule.get("ChoiceLocator") != locator
+            or rule.get("Locator", locator) != locator
+            or rule.get("RightOperand") not in (None, "")
+            or rule.keys() - {
+                "QuestionID", "Condition", "ChoiceLocator", "Locator", "RightOperand",
+                "Description", "SkipToDescription", "SkipLogicID", "SkipToDestination",
+            }
+        ):
+            raise ValueError("unsupported text entry skip")
+        return entry_presence(items[0].question_name, rule["Condition"]), None
+    return predicate(rule, question, items, allow_missing=allow_missing, raw=raw)
+
+
 def predicate(rule, question, items, *, allow_missing=False, raw=None):
     """Return a native rule expression and its triggering choice, if applicable."""
     locator = rule.get("ChoiceLocator") or rule.get("Locator") or ""
@@ -409,7 +439,7 @@ def install_block_skips(
             for rule in rules:
                 if not isinstance(rule, dict):
                     raise ValueError("unrecognized skip statement")
-                expression, choice = predicate(
+                expression, choice = skip_predicate(
                     rule,
                     question,
                     items,
