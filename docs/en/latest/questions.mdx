@@ -311,7 +311,7 @@ Choose a specialized type for the behavior you need:
 
 | Type | Purpose and configuration |
 | --- | --- |
-| `multiple_choice_with_other`, `checkbox_with_other` | Allow supplied choices and custom Other responses. Set `question_options` and optionally `other_option_text`; the checkbox type also supports selection bounds. |
+| `multiple_choice_with_other`, `checkbox_with_other` | Allow supplied choices and custom Other responses. Set `question_options` and optionally `other_option_text`; the checkbox type also supports selection bounds. To attach one text field to a checkbox, include its label in `question_options`, set `other_option_text` to that label, and set `inline_other` to `"optional"` or `"required"`. The requirement applies when that checkbox is selected. |
 | `dropdown` | Search a large option set. Supply `question_options`, optionally `question_options_details`, and `top_k` to bound the retrieved choices. |
 | `pydantic` | Validate a structured answer against a Pydantic class supplied as `pydantic_model`. |
 | `markdown`, `url` | Collect Markdown text or a valid absolute URL. URL validation does not establish whether the destination exists or supports a claim. |

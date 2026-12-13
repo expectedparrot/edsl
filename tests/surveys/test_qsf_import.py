@@ -564,7 +564,8 @@ def test_osf_attached_rank_and_checkbox_examples():
         if qid == "QID125":
             assert q.exclusive_options == ["None of the above"]
             assert "social support" in q.other_option_text
-            assert q.other_option_text not in q.question_options
+            assert q.question_options.count(q.other_option_text) == 1
+            assert q.inline_other == "optional"
             mapping = report.checkboxes[name]
             assert mapping.encode(["None of the above"])["selected"] == ["7"]
             assert mapping.encode([q.other_option_text + ": club"]) == {
