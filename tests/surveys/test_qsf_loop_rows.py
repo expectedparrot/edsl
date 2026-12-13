@@ -141,3 +141,68 @@ def test_loop_cell_reads_form_choice_id_across_a_page_submission():
         assert f"people_{choice}.answer" in prompt
         assert report.survey[f"loop_{row}_feedback"].render({f"people_{choice}": {"answer": "Ada"}}).question_text == "Why Ada?"
     assert data == original
+
+
+def prior_choice_loop():
+    from copy import deepcopy
+
+    data = source("All")
+    elements = data["SurveyElements"]
+    choice = deepcopy(elements[1]["Payload"])
+    choice.update(QuestionID="QID3", QuestionText="Campus?", DataExportTag="campus")
+    elements.append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=choice))
+    block = elements[2]["Payload"][0]
+    elements[2]["Payload"].insert(0, {
+        "ID": "BL_first", "Description": "Intake",
+        "BlockElements": [{"Type": "Question", "QuestionID": "QID3"}],
+    })
+    elements[3]["Payload"]["Flow"].insert(
+        0, dict(Type="Block", ID="BL_first", FlowID="FL_first")
+    )
+    cell = block["Options"]["LoopingOptions"]["Static"]["2"]
+    cell["1"] = "A & B at ${q://QID3/ChoiceGroup/SelectedChoices}"
+    return data, cell
+
+
+def test_loop_cell_preserves_text_around_a_prior_answer_after_reload():
+    data, cell = prior_choice_loop()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    question = survey["loop_2_feedback"]
+    for answer in ("Oui", "Non"):
+        rendered = question.render({"campus": {"answer": answer}})
+        assert rendered.question_text == f"Why A & B at {answer}?"
+    assert survey["loop_10_feedback"].question_text == "Why Tea?"
+    assert cell["1"].endswith("${q://QID3/ChoiceGroup/SelectedChoices}")
+
+
+@pytest.mark.parametrize("bad", [
+    "${q://QID1/ChoiceGroup/SelectedChoices}",
+    "${q://QID3/ChoiceGroup/UnselectedChoices}",
+    "${e://Field/campus}",
+    "<img src='x'>",
+    "{{ other.answer }}",
+    "&#36;{q://QID3/ChoiceGroup/SelectedChoices}",
+])
+def test_unresolved_expression_alongside_valid_pipe_keeps_loop_under_review(bad):
+    data, cell = prior_choice_loop()
+    cell["1"] += bad
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def test_answer_in_loop_choice_label_is_still_under_review():
+    data, _ = prior_choice_loop()
+    data["SurveyElements"][1]["Payload"]["Choices"]["7"]["Display"] = "${lm://Field/1}"
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("available", [{"EN": []}, {"EN": [], "FR": []}, {}, None])
+def test_only_inactive_loop_translations_may_reference_a_missing_cell(available):
+    data, _ = prior_choice_loop()
+    data["SurveyEntry"]["SurveyLanguage"] = "EN"
+    elements = data["SurveyElements"]
+    elements[0]["Payload"]["Language"] = {"FR": {"QuestionText": "${lm://Field/9}"}}
+    elements.append({"Element": "SO", "Payload": {"AvailableLanguages": available}})
+    report = import_qsf(data)
+    assert any(d.feature == "Looping" for d in report.diagnostics) == (available != {"EN": []})
+    assert "FR" in elements[0]["Payload"]["Language"]

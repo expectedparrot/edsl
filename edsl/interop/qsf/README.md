@@ -36,6 +36,21 @@ message where applicable. Missing library entries remain review findings.
 This input accepts literal text and preserves line breaks. Rich HTML and
 piped message templates require separate handling.
 
+## Loop & Merge
+
+Static loop rows can insert earlier single-choice answers and text entries
+into prompts. For example, a cell can read
+`${q://QID1/ChoiceGroup/SelectedChoices} should offer more courses`.
+The prompt that uses `${lm://Field/1}` displays the selected label and the
+rest of that sentence. Each response keeps its source row ID even when
+EDSL shuffles or samples whole rows.
+
+The referenced answer must be available before the loop. Answer-dependent
+choice labels, HTML attributes and unrecognized expressions require review.
+A translation stored for a disabled language is omitted from expanded rows
+only when the QSF explicitly offers the base language alone. The original
+QSF retains the translation.
+
 ## What the OSF corpus shows
 
 Run the audit from the repository root with an EDSL development environment:

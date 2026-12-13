@@ -21,7 +21,9 @@ _TEXT_KEYS = {
 }
 
 
-_FORM_ANSWER = re.compile(r"\$\{q://([^/{}]+)/ChoiceTextEntryValue/([^/{}]+)\}")
+_CELL_ANSWER = re.compile(
+    r"\$\{q://([^/{}]+)/(ChoiceGroup/SelectedChoices|ChoiceTextEntryValue)(?:/([^/{}]+))?\}"
+)
 
 
 def bind_display(logic, prior, row_id):
@@ -62,15 +64,20 @@ def bind_display(logic, prior, row_id):
     return logic
 
 
-def bind_text(value, cells, key=None, *, form_answers=()):
+def bind_text(value, cells, key=None, *, prior_answers=()):
     if isinstance(value, dict):
-        return {k: bind_text(v, cells, k, form_answers=form_answers) for k, v in value.items()}
+        return {k: bind_text(v, cells, k, prior_answers=prior_answers) for k, v in value.items()}
     if isinstance(value, list):
-        return [bind_text(v, cells, key, form_answers=form_answers) for v in value]
+        return [bind_text(v, cells, key, prior_answers=prior_answers) for v in value]
     if not isinstance(value, str) or "${lm://" not in value:
         return value
     if key not in _TEXT_KEYS or re.search(r"<[^>]*\$\{lm://", value):
         raise ValueError("Loop value occurs in a control or HTML attribute")
+
+    def check_answer(pipe):
+        if key == "Display" or pipe.groups() not in prior_answers:
+            raise ValueError("Unresolved answer in loop field")
+        return ""
 
     def insert(match):
         cell = cells.get(match[1])
@@ -82,10 +89,10 @@ def bind_text(value, cells, key=None, *, form_answers=()):
             cell = str(cell)
         if not isinstance(cell, str):
             raise ValueError("Missing loop field")
-        source = _FORM_ANSWER.fullmatch(cell)
-        if source and (source[1], "ChoiceTextEntryValue", source[2]) in form_answers and key in _TEXT_KEYS - {"Display"}:
-            return cell
-        if re.search(r"<[!a-zA-Z/]|\$\{|\{[{%#]", unescape(cell)):
+        # Keep the original references until the normal question compiler
+        # binds them. Only text positions may depend on submitted answers.
+        literal = _CELL_ANSWER.sub(check_answer, cell)
+        if re.search(r"<[!a-zA-Z/]|\$\{|\{[{%#]", unescape(literal)):
             raise ValueError("Loop field contains markup or another expression")
         return escape(unescape(cell), quote=True)
 
@@ -95,7 +102,7 @@ def bind_text(value, cells, key=None, *, form_answers=()):
     return result
 
 
-def prepare_rows(compiler, block, form_answers):
+def prepare_rows(compiler, block, prior_answers):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
     if (
@@ -146,6 +153,21 @@ def prepare_rows(compiler, block, form_answers):
     payloads = {}
     for qid in qids:
         raw = compiler.raw.get(qid, {})
+        # Exports can retain translations for disabled languages. Only omit
+        # them from the expanded copy when the source offers the base locale alone.
+        overlays = raw.get("Language")
+        available = compiler.source.options.raw.get("AvailableLanguages")
+        language = compiler.source.language
+        if (
+            isinstance(overlays, dict)
+            and isinstance(language, str)
+            and language
+            and isinstance(available, dict)
+            and set(available) == {language}
+            and all(isinstance(code, str) and code.casefold() != language.casefold()
+                    for code in overlays)
+        ):
+            raw = {k: v for k, v in raw.items() if k != "Language"}
         if (
             raw.get("QuestionType")
             not in ("TE", "MC", "DB", "Timing", "Matrix", "Slider")
@@ -180,7 +202,7 @@ def prepare_rows(compiler, block, form_answers):
                 tag = f"{row_id}_{raw['DataExportTag']}"
                 if raw.get("DisplayLogic"):
                     raw = {**raw, "DisplayLogic": bind_display(raw["DisplayLogic"], prior, row_id)}
-                payload = bind_text(raw, table[row_id], form_answers=form_answers)
+                payload = bind_text(raw, table[row_id], prior_answers=prior_answers)
                 if (raw.get("QuestionType") == "MC" and not raw.get("DisplayLogic")
                         and not raw.get("Randomization") and isinstance(raw.get("Choices"), dict)):
                     prior[qid] = raw["Choices"]
