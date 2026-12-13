@@ -19,6 +19,7 @@ def test_save_draw_and_answer(tmp_path):
     path = tmp_path / "choices.ep"
     report.survey.git.save(path)
     survey = Survey.git.load(path, sync_coop=False)
+    assert survey.to_dict() == report.survey.to_dict()
     orders = set()
     for seed in range(8):
         q = survey["answer"].draw(random_seed=seed, pin_options=survey.options_to_pin["answer"])

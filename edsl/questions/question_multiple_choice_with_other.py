@@ -513,7 +513,10 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
             ):
                 raise ValueError("Write-ins require distinct, unambiguous text options and valid modes")
             self._write_in_options = dict(write_in_options)
-            other_option_text = next(iter(write_in_options))
+            # Package JSON sorts mapping keys. Retain the original primary
+            # label through save/load and draws that reorder the choices.
+            if other_option_text not in write_in_options:
+                other_option_text = next(opt for opt in question_options if opt in write_in_options)
         self.other_option_text = other_option_text
 
         # Add other specific attributes
