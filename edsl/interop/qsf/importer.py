@@ -1223,8 +1223,6 @@ class _Compiler:
             return None
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
-        if flow_branch and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
-            return self.entry_condition(test, previous)
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
             source = self.flow_exposures.get(qid)
@@ -1270,6 +1268,8 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
+        if flow_branch and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
+            return self.entry_condition(test, previous)
         # The source may be inside an earlier conditional block. A positive
         # selection test can only match a choice that was actually submitted.
         if flow_branch and previous is None and operator == "Selected":
