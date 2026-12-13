@@ -65,6 +65,7 @@ EXAMPLES = (
     "activity_poll",
     "crowdfunding",
     "survey_statistics",
+    "information_cascade",
 ) + (("chess_game",) if CHESS_AVAILABLE else ())
 
 
@@ -131,6 +132,10 @@ class Explorer:
     def example(cls, name):
         if name not in EXAMPLES:
             raise ValueError("Unknown example")
+        if name == "information_cascade":
+            from .cascade_explorer import CascadeExplorer
+
+            return CascadeExplorer()
         parallel = PARALLEL.get(name)
         module_name = parallel.module if parallel else name
         module = import_module(f"edsl.examples.shared_state.{module_name}")

@@ -331,7 +331,11 @@ async function load(example) {
       showReport();
       if (recording.report) overview = true;
     }
-    $("setup").hidden = !!recording || info.mode !== "survey";
+    $("cascadeGuide").hidden = info.template !== "information-cascade";
+    $("cascadeActions").hidden = !!recording;
+    $("cascadeLive").hidden = !!recording;
+    $("setup").hidden =
+      !!recording || !!info.template || info.mode !== "survey";
     $("layout").hidden = info.mode !== "survey";
     $("exchange").hidden = info.mode !== "survey";
     $("visibility").hidden = info.mode === "machine";
@@ -833,6 +837,133 @@ function histogram(durations) {
     "</div>"
   );
 }
+function urnChip(value) {
+  if (!value) return '<span class="urnBlank">—</span>';
+  return (
+    '<span class="urnChip ' +
+    (value === "Red" ? "red" : "blue") +
+    '">' +
+    esc(value) +
+    "</span>"
+  );
+}
+function cascadeChart(e) {
+  const s = e.state;
+  const predictions = Object.values(s.decisions);
+  const correct = predictions.filter((x) => x === s.truth).length;
+  const rows = info.people
+    .map((_, i) => {
+      const key = String(i + 1);
+
+      return (
+        '<tr class="' +
+        (!s.closed && i === predictions.length ? "upNext" : "") +
+        '"><th>' +
+        key +
+        "</th>" +
+        (s.closed ? "<td>" + urnChip(s.signals[key]) + "</td>" : "") +
+        "<td>" +
+        urnChip(s.decisions[key]) +
+        "</td>" +
+        (s.closed ? "<td>" + esc(s.payoffs[key]) + "</td>" : "") +
+        "</tr>"
+      );
+    })
+    .join("");
+  const summary = s.closed
+    ? "<strong>Urn " +
+      urnChip(s.truth) +
+      " · " +
+      correct +
+      " of " +
+      info.people.length +
+      " correct</strong>"
+    : "<strong>Public predictions</strong>" +
+      hint("The urn stays hidden until everyone has chosen.");
+  const table =
+    '<table class="urnTable"><thead><tr><th>Player</th>' +
+    (s.closed ? "<th>Signal</th>" : "") +
+    "<th>Prediction</th>" +
+    (s.closed ? "<th>Tokens</th>" : "") +
+    "</tr></thead><tbody>" +
+    rows +
+    "</tbody></table>";
+  if (!s.closed) return summary + table;
+  const changed = Object.keys(s.decisions).filter(
+    (k) => s.signals[k] !== s.decisions[k]
+  );
+  return (
+    summary +
+    table +
+    hint(
+      changed.length
+        ? "Predictions differed from private signals for " +
+            (changed.length === 1 ? "player " : "players ") +
+            changed.join(", ") +
+            "."
+        : "Everyone followed their private signal."
+    ) +
+    details(
+      "Individual feedback",
+      e.feedback
+        .map(
+          (text, i) => "<p><b>Player " + (i + 1) + "</b> " + esc(text) + "</p>"
+        )
+        .join("")
+    )
+  );
+}
+function compareCascade(a, b) {
+  const row = (s, k) =>
+    "<td>" +
+    urnChip(s.decisions[k]) +
+    "</td><td>" +
+    esc(s.payoffs[k]) +
+    "</td>";
+  const total = (s) => Object.values(s.payoffs).reduce((sum, x) => sum + x, 0);
+  return (
+    "<p>Same draws · Urn " +
+    urnChip(b.truth) +
+    "</p>" +
+    '<table class="urnTable"><thead><tr><th>Player</th><th>Signal</th><th colspan="2">Selected path</th><th colspan="2">Current path</th></tr>' +
+    "<tr><th></th><th></th><th>Choice</th><th>Tokens</th><th>Choice</th><th>Tokens</th></tr></thead><tbody>" +
+    Object.keys(b.signals)
+      .map(
+        (k) =>
+          '<tr class="' +
+          (a.decisions[k] !== b.decisions[k] ? "upNext" : "") +
+          '"><th>' +
+          esc(k) +
+          "</th><td>" +
+          urnChip(b.signals[k]) +
+          "</td>" +
+          row(a, k) +
+          row(b, k) +
+          "</tr>"
+      )
+      .join("") +
+    '<tr><th colspan="3">Total tokens</th><th>' +
+    total(a) +
+    "</th><th></th><th>" +
+    total(b) +
+    "</th></tr></tbody></table>" +
+    hint("Highlighted rows show players who changed their predictions.")
+  );
+}
+function cascadeQuestion(e) {
+  const prior = e.view.prior_predictions;
+  return (
+    '<h3>Which urn was selected?</h3><div class="urnPrivate">Your private signal ' +
+    urnChip(e.view.private_signal) +
+    "</div>" +
+    label("Earlier predictions") +
+    (prior.length
+      ? prior.map((p) => urnChip(p.prediction)).join(" ")
+      : hint("You are first.")) +
+    details("Full question", "<p>" + esc(e.text) + "</p>")
+  );
+}
+
 function visualSummary(state = {}, constants = {}) {
   const s = state || {},
     c = constants || {};
@@ -1187,13 +1318,21 @@ function inspect(e) {
     typeof e.state.last_move === "string" &&
     Array.isArray(e.state.moves);
   visual.classList.toggle("chess", !!chess);
-  const chart = chess
+  const cascade = info.template === "information-cascade";
+  visual.classList.toggle("cascade", cascade);
+  const chart = cascade
+    ? cascadeChart(e)
+    : chess
     ? chessBoard(e.state, !!$("chessMove") && !overview)
     : m && e.state
     ? visualSummary(e.state, m.constants)
     : "";
   visual.hidden = !chart;
-  const content = chart ? label(m.name + " · Internal") + chart : "";
+  const content = chart
+    ? (cascade
+        ? label(e.complete ? "Results" : "Information cascade")
+        : label(m.name + " · Internal")) + chart
+    : "";
   if (visual.contentKey !== content) {
     const previous = Array.from(
       visual.querySelectorAll(".track i"),
@@ -1518,7 +1657,8 @@ function respondentCards(content) {
           : "Start →";
         const note =
           done &&
-          info.machines[current().machine]?.name === "ChessGame" &&
+          (info.template === "information-cascade" ||
+            info.machines[current().machine]?.name === "ChessGame") &&
           item?.questions.length
             ? events[item.questions[0]].answer
             : done
@@ -1588,6 +1728,7 @@ function respondentCards(content) {
   }
 }
 function promptText(e) {
+  if (info.template === "information-cascade") return cascadeQuestion(e);
   if (info.machines[e.machine]?.name === "ChessGame" && e.label === "move")
     return "<h3>" + esc(e.text.split(" Position (FEN)")[0]) + "</h3>";
   if (!info.timed) return "<h3>" + esc(e.text) + "</h3>";
@@ -1831,6 +1972,10 @@ function timeline() {
     active
   );
   $("compare").disabled = paths.length < 2;
+  $("compareCascade").hidden =
+    info.template !== "information-cascade" ||
+    !current().complete ||
+    paths.length < 2;
 }
 // Replay only the current exchange. Animation never advances the interview.
 let sequenceTimer;
@@ -2550,6 +2695,13 @@ function canRunScript() {
   const last = path().events.at(-1);
   return path().pending || (last.kind === "question" && !own(last, "answer"));
 }
+$("compareCascade").onclick = () => $("compare").click();
+$("signals").onclick = () =>
+  simulate(
+    info.people.map((p) => ({ ...p, follow_signal: true })),
+    [],
+    { auto: true, fork: true, start: 0 }
+  );
 $("play").onclick = () => {
   if (timer) return play();
   if (info.scripted && canRunScript())
@@ -2648,7 +2800,7 @@ $("compare").onclick = () => {
       '<select id="other" aria-label="Compare with">' +
       options(
         paths.map((_, i) => (i ? "Path " + (i + 1) : "Original")),
-        active ? 0 : 1
+        active ? active - 1 : 1
       ) +
       '</select><div id="comparison"></div>'
   );
@@ -2659,6 +2811,14 @@ $("compare").onclick = () => {
         info.mode === "machine"
           ? alt.events[pos]
           : alt.events.find((x) => x.idx === e.idx && x.person === e.person);
+    if (
+      info.template === "information-cascade" &&
+      e.complete &&
+      other?.complete
+    ) {
+      $("comparison").innerHTML = compareCascade(other.state, e.state);
+      return;
+    }
     $("comparison").innerHTML = other
       ? hint("Selected path → current path") +
         diff(

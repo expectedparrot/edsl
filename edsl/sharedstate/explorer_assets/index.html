@@ -75,6 +75,28 @@
             <small id="count"></small>
           </div>
           <div id="flow"></div>
+          <div id="cascadeGuide" hidden>
+            <h3>One urn, six people</h3>
+            <p>
+              Red and Blue are equally likely. Each private draw matches the
+              hidden urn two times out of three. A correct prediction earns 100
+              tokens.
+            </p>
+            <p id="cascadeLive">
+              Open a card to predict, or use <b>Run script</b> to play the
+              template’s saved decisions.
+            </p>
+            <div id="cascadeActions">
+              <button id="compareCascade" class="primary" hidden>
+                Compare results
+              </button>
+              <button id="signals">Play from private signals</button>
+              <p>
+                Replay from the start with the same draws. Each player chooses
+                their own signal.
+              </p>
+            </div>
+          </div>
         </section>
         <section
           id="connector"

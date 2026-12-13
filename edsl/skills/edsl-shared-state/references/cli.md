@@ -13,6 +13,7 @@ ep state explore --example ultimatum_game
 ep state explore --example activity_poll
 ep state explore --example crowdfunding
 ep state explore --example survey_statistics
+ep state explore --example information_cascade
 ep state explore survey.ep --people people.json
 ep state explore jobs.ep
 ep state explore results.ep
@@ -41,6 +42,8 @@ Select **Bird’s-eye view** and **Run script** to watch the current group of re
 Drag the timeline slider to revisit an event on the selected path. The internal chart uses the machine snapshot at that event. **Visibility** compares the internal fields, the most recent view returned to this respondent in this scope, and the rendered question and choices. A write can change the internal chart before the next read refreshes the survey. Use the rightmost timeline button to return to the latest event.
 
 **Parallel Booking** starts after two respondents have read the same calendar and chosen a slot. Step twice to see the first hold and the second attempt. Reverse **First hold** or change one slot to compare outcomes. The example runs two independent interview cursors against one in-memory machine in a controlled order. It demonstrates stale reads and atomic holds without relying on thread timing.
+
+**Information Cascade** runs the information-cascade workflow template locally with its six-player wrong-cascade rehearsal. Open cards to submit predictions, or choose **Run script** from reset. After the reveal, choose **Play from private signals**, then **Compare results** to see changes in predictions and payoffs under identical draws. Earlier cards and exported histories are available for review by the researcher. Use workflow hosting for isolated participant sessions.
 
 For **Chess Game**, install the optional `chess==1.11.2` package in the same environment as `ep`, then run `ep state explore --example chess_game`. Open one respondent per move. Pick a piece and a highlighted destination or select a coordinate move such as `e2e4`. The 80 cards alternate White and Black. **Run script** from reset demonstrates Scholar’s Mate. The machine rejects stale turns, wrong colors and illegal moves. Automatic draws and checkmate stop the schedule. Draw claims, resignation and clocks are outside this example.
 

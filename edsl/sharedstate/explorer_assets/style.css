@@ -1608,3 +1608,69 @@ dialog h2 {
   margin: 12px 0;
   width: 100%;
 }
+#cascadeGuide {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+#cascadeGuide p {
+  margin: 10px 0;
+  color: var(--muted);
+}
+#cascadeActions button:not(.primary) {
+  width: 100%;
+  color: var(--green);
+  margin-top: 8px;
+}
+#visual.cascade {
+  max-height: none;
+}
+.urnTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: center;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.urnTable th,
+.urnTable td {
+  padding: 6px 1px;
+  border-bottom: 1px solid var(--line);
+}
+.urnTable thead th {
+  color: var(--muted);
+  font-size: 12px;
+}
+.urnTable .upNext {
+  background: #d8efe7;
+}
+.urnChip {
+  display: inline-block;
+  border-radius: 20px;
+  padding: 3px 9px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.urnChip.red {
+  color: #9e2a38;
+  background: #ffe1df;
+}
+.urnChip.blue {
+  color: #1b519c;
+  background: #dceaff;
+}
+.urnBlank {
+  color: var(--muted);
+}
+.urnPrivate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #f3f6f7;
+  padding: 12px;
+  border-radius: 9px;
+  font-weight: 600;
+  margin: 10px 0;
+}
+#visual.cascade details p {
+  margin-top: 9px;
+}
