@@ -1413,3 +1413,96 @@ def test_nontrivial_choice_policy_on_text_still_requires_review(setting):
     data["SurveyElements"][0]["Payload"]["Randomization"] = {"Type": "All", **setting}
     report = import_qsf(data)
     assert {"Randomizer", "Randomization"} <= {d.feature for d in report.diagnostics}
+
+
+def grouped_fields():
+    data = instrument((("intro",), ("left",), ("right",)))
+    root = data["SurveyElements"][-1]["Payload"]
+    for question in data["SurveyElements"][1:3]:
+        question["Payload"]["QuestionText"] += " ${e://Field/phrase}"
+    arms = [
+        {
+            "Type": "Group",
+            "Description": "Condition",
+            "FlowID": f"FL_arm_{i}",
+            "Flow": [
+                {
+                    "Type": "EmbeddedData",
+                    "FlowID": f"FL_fields_{i}",
+                    "EmbeddedData": [
+                        {"Field": "condition", "Value": f"0{i}"},
+                        {"Field": "phrase", "Value": phrase},
+                    ],
+                }
+            ],
+        }
+        for i, phrase in enumerate(("first", "second"))
+    ]
+    intro, *blocks = root["Flow"]
+    draw = randomizer(arms, "FL_fields", SubSet=1)
+    del draw["EvenPresentation"]
+    root["Flow"] = [draw, intro, randomizer(blocks, "FL_order")]
+    return data, root["Flow"], arms
+
+
+def test_grouped_literal_rows_at_entry_preserve_tuples_and_the_next_shuffle():
+    data, _, _ = grouped_fields()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    assert report.scenario_list_method == "randomize"
+    assert [(r["condition"], r["phrase"]) for r in report.scenario_list] == [
+        ("00", "first"),
+        ("01", "second"),
+    ]
+    assert [p["kind"] for p in report.assignments] == ["scenario_list", "block_order"]
+    assert report.source.flow.children[0].children[0].id == "FL_arm_0"
+    for name in ("left", "right"):
+        assert "scenario['phrase']" in report.survey[name].question_text
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_grouped_literal_rows_draw_once_at_the_randomizer(at_entry):
+    data, flow, arms = grouped_fields()
+    # A direct write may be a sibling of a grouped write.
+    arms[1] = arms[1]["Flow"][0]
+    if not at_entry:
+        flow[0], flow[1] = flow[1], flow[0]
+    report = import_qsf(data, attach_random_rows=not at_entry)
+    assert not report.diagnostics
+    assert report.scenario_list is None
+    assignment, order = report.assignments
+    assert order["kind"] == "block_order"
+    survey = report.survey
+    draw = assignment["draw"]
+    assert survey.question_names.index(draw) == (0 if at_entry else 1)
+    for value, expected in [(0.0, ("00", "first")), (0.5, ("01", "second"))]:
+        answers = {draw: {"answer": value}}
+        assert (
+            tuple(
+                survey[assignment["fields"][key]].answer_question_directly(answers)[
+                    "answer"
+                ]
+                for key in ("condition", "phrase")
+            )
+            == expected
+        )
+
+
+@pytest.mark.parametrize("unsupported", ["group", "extra", "field", "writer"])
+def test_grouped_literal_draw_preserves_unresolved_flow(unsupported):
+    data, flow, arms = grouped_fields()
+    write = arms[0]["Flow"][0]
+    if unsupported == "group":
+        arms[0]["BranchLogic"] = {"Type": "BooleanExpression"}
+    elif unsupported == "extra":
+        arms[0]["Flow"].append({"Type": "EndSurvey", "FlowID": "FL_early"})
+    elif unsupported == "field":
+        write["EmbeddedData"][0]["FlowOnly"] = True
+    else:
+        flow.append(dict(write, FlowID="FL_later"))
+    report = import_qsf(data)
+    assert report.scenario_list is None
+    assert any(
+        d.feature == "Randomizer" and d.source_id == "FL_fields"
+        for d in report.diagnostics
+    )

@@ -1837,6 +1837,37 @@ class _Compiler:
             return None
         return rows, arms
 
+    def uniform_field_draw(self, node):
+        """A plain Group around a single write does not change the draw unit."""
+        if (
+            node.randomizer.evenly is not False
+            or node.randomizer.present != 1
+            or not self.literal_writes
+            or not self.plain_draw(node)
+            or not any(arm.type == "group" for arm in node.children)
+        ):
+            return node
+        children = []
+        for arm in node.children:
+            if arm.type == "group":
+                if (
+                    arm.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+                    or len(arm.children) != 1
+                ):
+                    return node
+                arm = arm.children[0]
+            if (
+                arm.type != "embedded_data"
+                or not isinstance(arm.raw.get("EmbeddedData"), list)
+                or not all(isinstance(f, dict) for f in arm.raw["EmbeddedData"])
+                or not self.supports_positioned_literal(arm)
+            ):
+                return node
+            children.append(arm)
+        # Only use this view to read treatment rows. The report and the
+        # fallback flow traversal retain the original groups and IDs.
+        return replace(node, children=children)
+
     def visit_root(self, root):
         # A direct root write replaces incoming values. Guarded arms can leave
         # those values intact, so nested draws still use the full writer count.
@@ -1868,7 +1899,8 @@ class _Compiler:
         ):
             try:
                 rows = treatment_rows(
-                    draw, writers, target="scenario", allow_sparse=self.literal_writes
+                    self.uniform_field_draw(draw), writers, target="scenario",
+                    allow_sparse=self.literal_writes,
                 )
             except ValueError:
                 grouped = self.treatment_group_arms(draw, writers, target="scenario")
@@ -2839,7 +2871,9 @@ class _Compiler:
         try:
             if uncertain:
                 raise ValueError("assignment depends on earlier eligibility")
-            rows = treatment_rows(node, writers, allow_sparse=self.literal_writes)
+            rows = treatment_rows(
+                self.uniform_field_draw(node), writers, allow_sparse=self.literal_writes
+            )
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
             return False

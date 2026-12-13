@@ -487,6 +487,11 @@ fields written again later require separate handling.
 
 An eligible uniform pick-one at entry produces a ScenarioList with method
 `randomize`. Coopr samples a complete row with replacement for each participant.
+Each alternative can be an Embedded Data element or a plain Qualtrics group
+containing only that element. Both forms keep fields from one alternative
+together, including when the following blocks are shuffled. A group containing
+other steps or conditions cannot be treated as a single field assignment.
+
 For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
 and keeps the selected row’s string and nominal values (including `01`) as
 text. An ineligible respondent receives empty fields.
