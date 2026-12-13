@@ -22,7 +22,7 @@ def _round_allocation(read, write, question, rounds):
     if (
         machine is None
         or not isinstance(rid, str)
-        or not isinstance(machine.constants.get("rounds"), list)
+        or not isinstance(machine.constants.get("rounds"), (list, tuple))
         or rid not in machine.constants["rounds"]
         or write.inputs
         != {"round_id": rid, "respondent_id": current.agent.respondent_id}
