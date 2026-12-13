@@ -598,6 +598,7 @@ class _Compiler:
         self.prior_choice_pages = {}
         self.preceding_blocks = preceding_flow_blocks(parsed.flow)
         self.block_answer_pipes = {}
+        self.block_choice_answers = {}
         self.arm_skip_by_qid = {}
         self.referenced = Counter()
 
@@ -3054,6 +3055,37 @@ class _Compiler:
         current_page = 1
         page_answers = set()
         page_text_answers = {}
+
+        preceding_choices = {
+            qid: answer
+            for earlier in self.preceding_blocks.get((block.id, node.id), ())
+            for qid, answer in self.block_choice_answers.get(earlier, {}).items()
+        }
+
+        def selected_on_visit(test):
+            # Each visit to a repeated block has its own native answer names.
+            # A skipped or unanswered choice cannot satisfy a positive selection.
+            source = test.get("QuestionID")
+            if (
+                not fixed_within_block
+                or test.get("Type") != "Expression"
+                or test.get("LogicType") != "Question"
+                or test.get("Operator") != "Selected"
+                or test.get("QuestionIDFromLocator", source) != source
+                or not source
+            ):
+                return None
+            answer = rows.get(source)
+            if answer is not None:
+                if (
+                    self.question_placements[source] != self.block_placements[block.id]
+                    or source in eligibility
+                ):
+                    return None
+            else:
+                answer = preceding_choices.get(source)
+            return self.answer_test(test, answer, allow_missing=True)
+
         size = str(self.source.options.raw.get("QuestionsPerPage", ""))
         per_page = int(size) if size.isascii() and size.isdigit() else 0
         for page_number, element in source_page_elements(block, self.raw, per_page):
@@ -3104,7 +3136,9 @@ class _Compiler:
                         reactive, block.id, page_number, guard
                     )
             else:
-                show = boolean_expression(display, self.condition_test)
+                show = boolean_expression(
+                    display, lambda test: self.condition_test(test) or selected_on_visit(test)
+                )
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             display_unknown = (display or reactive) and not show
             if display_unknown:
@@ -3186,6 +3220,12 @@ class _Compiler:
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            if (
+                fixed_within_block and not display_unknown
+                and self.question_placements[qid] == 1 and len(items) == 1
+                and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
+            ):
+                self.block_choice_answers.setdefault(block.id, {})[qid] = q, items
             if track_display and items and not (show or display_unknown):
                 displayed_qids.append(qid)
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):

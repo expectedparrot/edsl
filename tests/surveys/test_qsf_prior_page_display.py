@@ -215,3 +215,64 @@ def test_ambiguous_conditional_choice_branch_keeps_review_finding(change):
     data, test = conditional_choice_branches()
     test.update(change)
     assert import_qsf(data).page_timers[0]["reason"] == "Untranslated branch predicate"
+
+
+def local_display_source():
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([("route",), ("choice", "followup"), ("closing",)])
+    elements = data["SurveyElements"]
+    for entry in elements[:2]:
+        entry["Payload"].update(
+            QuestionType="MC", Selector="SAVR",
+            Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+            ChoiceOrder=[1, 2],
+        )
+    logic = branch("QIDchoice", 1, [], "unused")["BranchLogic"]
+    elements[2]["Payload"]["DisplayLogic"] = logic
+    flow = elements[-1]["Payload"]["Flow"]
+    entry, block, end = flow
+    flow[:] = [entry, branch("QIDroute", 1, [block], "FL_first"), end]
+    return data
+
+
+def test_followup_uses_the_choice_from_its_own_block_visit():
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    again = dict(flow[1]["Flow"][0], FlowID="FL_again")
+    flow.insert(2, branch("QIDroute", 2, [again], "FL_second"))
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    visits = {}
+    for row in report.questions:
+        visits.setdefault(row["flow_id"], {})[row["qid"]] = row["edsl_names"][0]
+    for flow_id, selection in [("FL_1", "Yes"), ("FL_again", "No")]:
+        this = visits[flow_id]
+        other = visits["FL_again" if flow_id == "FL_1" else "FL_1"]
+        start = survey.next_group()
+        choice = survey.next_group(start["group_name"], {"route": selection})
+        assert choice["question_names"] == [this["QIDchoice"]]
+        for answer in ("Yes", "No", None):
+            answers = {"route": selection, this["QIDchoice"]: answer, other["QIDchoice"]: "Yes"}
+            page = survey.next_group(choice["group_name"], answers)
+            expected = this["QIDfollowup"] if answer == "Yes" else "closing"
+            assert page["question_names"] == [expected]
+
+
+def test_followup_can_read_a_guarded_choice_in_a_preceding_block():
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    blocks = elements[-2]["Payload"]
+    blocks[2]["BlockElements"].insert(0, blocks[1]["BlockElements"].pop())
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    index = survey.question_names.index("followup")
+    rule, = survey.rule_collection.applicable_rules(index, before_rule=True)
+    assert rule.evaluate({"route.answer": "No"})
+    assert rule.evaluate({"route.answer": "Yes", "choice.answer": "No"})
+    assert not rule.evaluate({"route.answer": "Yes", "choice.answer": "Yes"})
