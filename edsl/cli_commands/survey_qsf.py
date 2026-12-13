@@ -219,6 +219,7 @@ def import_qsf_command(
         "humanize_schema": report.humanize_schema,
         "page_timers": report.page_timers,
         "flow_endings": report.flow_endings,
+        "quotas": report.quotas,
         "browser_metadata": report.browser_metadata,
         "questions": report.questions,
         "side_by_side": report.side_by_side,

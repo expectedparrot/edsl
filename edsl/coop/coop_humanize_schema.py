@@ -527,6 +527,8 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    # Whole seconds since the server created the attempt, including time away.
+    elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     browser_metadata: list[BrowserMetadataCapture] = Field(default_factory=list)
 
     @field_validator("browser_metadata")

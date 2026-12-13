@@ -1,0 +1,281 @@
+"""Translate simple ForBranching quotas into ordinary survey state steps."""
+
+from dataclasses import dataclass
+
+from ...questions import QuestionCompute
+from ...sharedstate import SharedState, SharedStateMap, completion_quota, current
+from .logic import boolean_expression
+from .questions import make_name
+from .treatment import initial_literals
+
+
+def _definitions(elements):
+    """Accept independent counters only. A group's multiple-match rule matters."""
+    counters, groups = {}, []
+    for element in elements:
+        kind = element.get("Element")
+        if kind in ("QT", "Quota", "Quotas"):
+            return None
+        if kind not in ("QG", "QO"):
+            continue
+        data = element.get("Payload")
+        if not isinstance(data, dict):
+            return None
+        if kind == "QG":
+            groups.append(data)
+            continue
+        key = data.get("ID")
+        if (
+            not isinstance(key, str)
+            or not key
+            or key in counters
+            or element.get("PrimaryAttribute") != key
+            or data.keys()
+            - {
+                "ID",
+                "Name",
+                "Occurrences",
+                "Count",
+                "Logic",
+                "LogicType",
+                "QuotaAction",
+                "ActionInfo",
+                "QuotaRealm",
+                "QuotaSchedule",
+            }
+            or data.get("LogicType") != "Simple"
+            or data.get("QuotaAction") != "ForBranching"
+            or data.get("QuotaRealm", "Survey") != "Survey"
+            or data.get("QuotaSchedule") is not None
+            or type(data.get("Occurrences")) is not int
+            or data["Occurrences"] < 0
+            or not isinstance(data.get("Logic"), dict)
+        ):
+            return None
+        action = data.get("ActionInfo")
+        if action and action != {
+            "Type": "BooleanExpression",
+            "0": {
+                "Type": "If",
+                "0": {
+                    "ActionType": "ForBranching",
+                    "Type": "Expression",
+                    "LogicType": "QuotaAction",
+                },
+            },
+        }:
+            return None
+        counters[key] = data
+    if groups:
+        group = groups[0]
+        if (
+            len(groups) != 1
+            or group.get("MultipleMatch") != "PlaceInAll"
+            or group.keys()
+            - {"ID", "Name", "Selected", "MultipleMatch", "Public", "Quotas"}
+            or group.get("Public", False) is not False
+            or not isinstance(group.get("Quotas"), list)
+            or not all(isinstance(key, str) for key in group["Quotas"])
+            or len(group["Quotas"]) != len(counters)
+            or set(group["Quotas"]) != set(counters)
+        ):
+            return None
+    return counters
+
+
+def _endings(node):
+    if node.type == "end_survey":
+        yield node
+    for child in node.children:
+        yield from _endings(child)
+
+
+@dataclass
+class QuotaPlan:
+    definitions: dict
+    final: object
+    excluded: set
+    handles: dict
+    audit: dict
+    finished: bool = False
+
+    @classmethod
+    def prepare(cls, compiler):
+        root = compiler.execution_flow
+        if (
+            not compiler.allocation_scope
+            or compiler.scripted
+            or root.type != "root"
+            or not root.children
+        ):
+            return None
+        counters = _definitions(compiler.source.metadata["qsf_misc_elements"])
+        if not counters:
+            return None
+        # This subset has exactly one possible counting exit. Every earlier
+        # ending must explicitly opt out, including screen-outs.
+        last = root.children[-1]
+        final = last if last.type == "end_survey" else None
+        excluded = set()
+        for node in _endings(root):
+            options = node.raw.get("Options") or {}
+            if not isinstance(options, dict):
+                return None
+            if node is final:
+                if options.get("CountQuotas") not in (None, "", "Yes"):
+                    return None
+            elif (
+                options.get("CountQuotas") == "No"
+                and node.raw.get("EndingType") == "Advanced"
+            ):
+                excluded.add(node.id)
+            else:
+                return None
+        handles, audit = {}, {}
+        for key, data in counters.items():
+            name = make_name("qsf_quota", key, compiler.names)
+            states = SharedStateMap(
+                SharedState(**{name: completion_quota(data["Occurrences"])})
+            )
+            handles[key] = getattr(states.by(compiler.allocation_scope), name)
+            audit[key] = dict(
+                quota_id=key,
+                machine=name,
+                limit=data["Occurrences"],
+                initial_count=0,
+                state_id=states.state_id,
+                scope=compiler.allocation_scope,
+                checks=[],
+                excluded_endings=sorted(excluded),
+            )
+        return cls(counters, final, excluded, handles, audit)
+
+    def branch(self, compiler, node, guard):
+        # Freeze one observation per counter at this branch, even when its
+        # predicate occurs twice. A later branch takes a fresh observation.
+        reads = {}
+
+        def translate(test):
+            if test.get("LogicType") != "Quota":
+                return compiler.condition_test(test, flow_branch=True)
+            key, op = test.get("QuotaID"), test.get("Operator")
+            if (
+                test.get("Type") != "Expression"
+                or not isinstance(key, str)
+                or key not in self.handles
+                or op not in ("QuotaMet", "QuotaNotMet")
+                or test.get("QuotaType", "Simple") != "Simple"
+                or test.get("LeftOperand") != f"qo://{key}/{op}"
+                or test.keys()
+                - {
+                    "Type",
+                    "LogicType",
+                    "QuotaID",
+                    "QuotaType",
+                    "Operator",
+                    "LeftOperand",
+                    "QuotaName",
+                    "Description",
+                    "Conjunction",
+                    "Conjuction",
+                }
+            ):
+                return None
+            if key not in reads:
+                reads[key] = make_name("qsf_quota_check", key, compiler.names)
+            value = "met" if op == "QuotaMet" else "open"
+            return "{{ " + reads[key] + ".answer }} == " + repr(value)
+
+        condition = boolean_expression(node.branch_logic, translate)
+        if condition:
+            for key, name in reads.items():
+                self._gate(compiler, key, name, guard, record=False)
+                self.audit[key]["checks"].append(dict(flow_id=node.id, question=name))
+        return condition
+
+    def finish(self, compiler):
+        self.finished = True
+        # Never write if an excluded ending could fall through in the draft.
+        exits = {e["flow_id"] for e in compiler.flow_endings}
+        if self.excluded - exits:
+            compiler.report(
+                compiler.source.id,
+                "Quota",
+                "resolve excluded endings before counting completions",
+            )
+            return
+        children = compiler.execution_flow.children
+        body = children[:-1] if self.final else children
+        literals = (initial_literals(body[-1]) or {}) if body else {}
+
+        def matches(test):
+            if test.get("LogicType") == "EmbeddedField":
+                # A final unguarded literal assignment supersedes earlier
+                # branches, including assignments made only on excluded exits.
+                key = test.get("LeftOperand")
+                if (
+                    test.get("Type") == "Expression"
+                    and isinstance(key, str)
+                    and key in literals
+                    and test.get("Operator") == "EqualTo"
+                    and isinstance(test.get("RightOperand"), str)
+                    and not test.keys()
+                    - {
+                        "Type",
+                        "LogicType",
+                        "LeftOperand",
+                        "Operator",
+                        "RightOperand",
+                        "Description",
+                        "Conjunction",
+                        "Conjuction",
+                    }
+                    and literals[key] == test["RightOperand"]
+                ):
+                    return "True"
+            if test.get("LogicType") in ("Question", "EmbeddedField"):
+                return compiler.condition_test(test, flow_branch=True)
+            return None
+
+        for key, data in self.definitions.items():
+            expr = boolean_expression(data["Logic"], matches)
+            if not expr or not self.audit[key]["checks"]:
+                compiler.report(
+                    key,
+                    "Quota",
+                    "unresolved completion condition or missing quota branch",
+                )
+                continue
+            name = make_name("qsf_quota_record", key, compiler.names)
+            guard = None if expr == "True" else f"not ({expr})"
+            self._gate(compiler, key, name, guard, record=True)
+            self.audit[key].update(question=name, condition=expr)
+
+    def _gate(self, compiler, key, name, guard, *, record):
+        handle = self.handles[key]
+        view = "shared_state." + self.audit[key]["machine"]
+        steps = []
+        if record:
+            steps.append(handle.record(respondent_id=current.agent.respondent_id))
+            text = "'counted' if " + view + ".counted else 'error'"
+            allowed = ["counted"]
+        else:
+            text = "'met' if " + view + ".met else 'open'"
+            allowed = ["met", "open"]
+        compiler.state_prefixes[name] = [*steps, handle.read()]
+        compiler.items.append(
+            QuestionCompute(
+                question_name=name,
+                question_text="{{ ("
+                + text
+                + ") if "
+                + view
+                + " is defined else 'error' }}",
+                result_type="text",
+            )
+        )
+        compiler.allocation_gates.append(
+            (name, "{{ " + name + ".answer }} not in " + repr(allowed))
+        )
+        if guard:
+            compiler.rules.append((name, guard))

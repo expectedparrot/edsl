@@ -53,9 +53,38 @@ For a supported ending with a `Screened` or `QuotaMet` response flag,
 `response_flag`. The question records that value only when the exit is
 reached. Use the question name in the report to find it in results. This
 preserves the exit label independently of the deployment redirect.
-A quota label alone does not enforce a quota. The importer keeps quota
-count settings under review when a quota is defined or referenced in flow.
-Discarding or anonymizing responses also requires separate handling.
+A quota label alone does not enforce a quota. Discarding or anonymizing
+responses requires separate handling.
+
+### Completion quotas
+
+Use `import_qsf(source, allocation_scope="study-2026")` to enable simple
+`ForBranching` quotas. Each counter starts at zero and uses the source
+`Occurrences` threshold. An exported `Count` belongs to the earlier study.
+Save and reuse the imported survey, backend and scope across respondents.
+Provide a stable `agent.respondent_id` for local runs. Coopr supplies one
+and keeps deployments and previews separate.
+
+For example, a branch after an age question can end the survey when the
+respondent selected 18–24 and that segment is full. Each `QuotaMet` or
+`QuotaNotMet` check reads the current counter. A second check near the end
+can screen out respondents if the segment filled while they were answering.
+The source must explicitly exclude earlier exits with `CountQuotas=No`.
+The final path tests the authored question or embedded-field predicate
+before recording one completion per respondent per counter.
+
+This follows [Qualtrics completion counting](https://www.qualtrics.com/support/survey-platform/survey-module/survey-tools/quotas/).
+Concurrent respondents past the last check can both finish. For a hard cap
+at entry, see the EDSL shared-state `survey_quota` example. An abandoned
+reservation in that example still occupies a place.
+
+Inspect `report.quotas` and the import diagnostics. A check without a
+corresponding record question is incomplete. Automatic actions, scheduled
+resets, cross quotas, and groups that choose among multiple matches require
+review. For a simple `Q_TotalDuration < N` screen, Humanize supplies whole
+seconds since the attempt opened, including time away. The survey saves
+the value at that branch. A local simulation must supply the scenario
+field named in `report.elapsed_seconds_field` or the survey stops there.
 
 ## Choice follow-ups
 

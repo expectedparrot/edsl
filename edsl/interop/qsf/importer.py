@@ -48,6 +48,7 @@ from .choices import (
     simple_choice_draw,
     simple_order,
 )
+from .quotas import QuotaPlan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
@@ -199,7 +200,7 @@ def _uses_quota(value):
     return isinstance(value, str) and "qo://" in value
 
 
-def _ending_options(source, options):
+def _ending_options(source, options, *, quotas=False):
     """Separate recorded exit flags from inactive Qualtrics editor settings."""
     options = options.copy()
     for key in ("AnonymizeResponse", "IgnoreResponse", "EmailThankYou",
@@ -208,13 +209,23 @@ def _ending_options(source, options):
             del options[key]
     if options.get("IgnoreResponse") == "No":
         del options["IgnoreResponse"]
+    if (
+        quotas
+        and options.get("ResponseFlag") in ("QuotaMet", "Screened")
+        and "Screenout" not in options
+    ):
+        options.pop("ScreenOutName", None)
     if options.get("CountQuotas") == "":
         del options["CountQuotas"]
-    elif options.get("CountQuotas") in ("Yes", "No") and not any(
-        e.get("Element") in ("QO", "QG", "QT", "Quota", "Quotas")
-        for e in source.metadata["qsf_misc_elements"]
-    ) and not _uses_quota(source.flow.raw):
-        # There are no counters to increment or suppress.
+    elif options.get("CountQuotas") in ("Yes", "No") and (
+        quotas or (
+            not any(
+                e.get("Element") in ("QO", "QG", "QT", "Quota", "Quotas")
+                for e in source.metadata["qsf_misc_elements"]
+            ) and not _uses_quota(source.flow.raw)
+        )
+    ):
+        # The quota plan handled this exit, or there are no counters.
         del options["CountQuotas"]
     flag = None
     if options.get("ResponseFlag") in ("Screened", "QuotaMet"):
@@ -363,11 +374,13 @@ class QSFImportResult:
     message_css: dict[str, str] = field(default_factory=dict)
 
     device_types_field: str | None = None
+    elapsed_seconds_field: str | None = None
     browser_metadata: list[dict] = field(default_factory=list)
 
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+    quotas: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
     group_ranks: dict[str, GroupRankColumns] = field(default_factory=dict)
@@ -419,6 +432,8 @@ class QSFImportResult:
             if default_url:
                 redirects["default_url"] = default_url
             schema.setdefault("survey", {})["completion_redirects"] = redirects
+        if self.elapsed_seconds_field:
+            schema.setdefault("survey", {})["elapsed_seconds_field"] = self.elapsed_seconds_field
         if self.device_types_field:
             schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
         if any(self.response_reminders.values()):
@@ -502,7 +517,8 @@ def import_qsf(
 
     ``allocation_scope`` opts into shared-state balanced one-of-N blocks using
     stable ``agent.respondent_id`` traits. Counts start at zero and advance on
-    allocation, not confirmed presentation or completion. Reuse the saved
+    allocation. The same scope enables simple branching quotas, which count
+    qualifying completions independently of allocation. Reuse the saved
     survey identity and backend when resuming. Set ``include_archived_questions``
     to collect native definitions outside the source flow in a separate bank.
     A uniform entry draw over literal fields becomes a randomly sampled
@@ -557,6 +573,7 @@ class _Compiler:
         self.graphics = {} if graphics is None else graphics
         self.graphic_fields = {}
         self.device_types_field = None
+        self.elapsed_seconds_field = None
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
@@ -729,7 +746,10 @@ class _Compiler:
         root = self.execution_flow
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
+        self.quotas = QuotaPlan.prepare(self) if _uses_quota(root.raw) else None
         for element in self.source.metadata["qsf_misc_elements"]:
+            if self.quotas and element.get("Element") in ("QO", "QG"):
+                continue
             kind = element.get("Element")
             # These records contain catalog or count metadata, not executable steps.
             if (
@@ -756,8 +776,12 @@ class _Compiler:
                     self.report(self.source.id, "SurveyCompletion", f"survey-wide {action} requires review")
         if root.type == "root":
             self.visit_root(root)
+            if self.quotas and self.quotas.final is None:
+                self.quotas.finish(self)
         else:
             self.visit(root)
+        if self.quotas and not self.quotas.finished:
+            self.report(root.id, "Quota", "unresolved final counting exit")
         if not self.items:
             self.report(root.id, "Flow", "flow yielded no EDSL questions")
         sequence = []
@@ -930,9 +954,11 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             flow_endings=self.flow_endings,
+            quotas=list(self.quotas.audit.values()) if self.quotas else [],
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
+            elapsed_seconds_field=self.elapsed_seconds_field,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
             group_rank_settings=self.group_rank_settings,
@@ -1825,7 +1851,7 @@ class _Compiler:
         options = node.raw.get("Options") or {}
         flag = None
         if node.raw.get("EndingType") == "Advanced" and isinstance(options, dict):
-            options, flag = _ending_options(self.source, options)
+            options, flag = _ending_options(self.source, options, quotas=bool(self.quotas))
         plain = not options and node.raw.get("EndingType") in (None, "Default")
         # The editor retains text and URL fields when the selected mode changes.
         # An unchecked override inherits the survey setting, including on early exits.
@@ -1896,6 +1922,8 @@ class _Compiler:
         # An explicit end mode suppresses any inherited text. A reached message
         # needs a marker even at the natural end so Coopr can pin it on submit.
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
+        if self.quotas and node is self.quotas.final:
+            self.quotas.finish(self)
         if not flag and not marker_redirect and not marker_text and self.execution_flow.children and node is selected_single_child(
             self.execution_flow.children[-1]
         ):
@@ -1915,8 +1943,50 @@ class _Compiler:
             ending["redirect_url"] = redirect
         self.flow_endings.append(ending)
 
+    def duration_branch(self, node, guard):
+        """Snapshot the whole-attempt clock once at a duration screen."""
+        def threshold(test):
+            seconds = test.get("RightOperand")
+            if (
+                test.get("Type") == "Expression"
+                and test.get("LogicType") == "EmbeddedField"
+                and test.get("LeftOperand") == "Q_TotalDuration"
+                and test.get("Operator") == "LessThan"
+                and test.get("_HiddenExpression", False) is False
+                and isinstance(seconds, str) and re.fullmatch(r"[0-9]{1,9}", seconds)
+                and not test.keys() - {"Type", "LogicType", "LeftOperand", "Operator",
+                                       "RightOperand", "_HiddenExpression", "Description"}
+            ):
+                return str(int(seconds))
+            return None
+
+        seconds = boolean_expression(node.branch_logic, threshold)
+        if not seconds or not seconds.isdigit():
+            return None
+        if self.elapsed_seconds_field is None:
+            self.elapsed_seconds_field = make_name(
+                "qsf_elapsed_seconds", "duration", self.scenario_field_names
+            )
+        name = make_name("qsf_duration", node.id, self.names)
+        clock = "scenario." + self.elapsed_seconds_field
+        self.items.append(QuestionCompute(
+            question_name=name,
+            question_text="{{ " + clock + " if scenario is defined and "
+            + clock + " is integer and " + clock + " >= 0 else -1 }}",
+        ))
+        if guard:
+            self.rules.append((name, guard))
+        answer = "{{ " + name + ".answer }}"
+        self.allocation_gates.append((name, answer + " < 0"))
+        return answer + " < " + seconds
+
     def visit_branch(self, node, guard, uncertain):
-        expr = self.branch_condition(node.branch_logic)
+        if self.quotas and not uncertain and _uses_quota(node.branch_logic):
+            expr = self.quotas.branch(self, node, guard)
+        else:
+            expr = self.branch_condition(node.branch_logic)
+        if not expr and not uncertain and node.branch_logic:
+            expr = self.duration_branch(node, guard)
         enclosing = self.branch_domains
         outer_branch, outer_answers = self.active_answer_branch, self.branch_answers
         self.active_answer_branch, self.branch_answers = node, {}
