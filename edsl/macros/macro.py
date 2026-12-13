@@ -489,24 +489,11 @@ class Macro(BaseMacro):
         deserialized = {}
         for key, value in serialized_params.items():
             if isinstance(value, dict) and value.get("__edsl_object__"):
-                # Reconstruct EDSL object
-                obj_type = value["__edsl_type__"]
-                obj_module = value["__edsl_module__"]
-                obj_data = value["data"]
+                # Safe reconstruction: only trusted edsl classes, no
+                # arbitrary-module import (see safe_edsl_object_from_spec).
+                from .macro_serialization import safe_edsl_object_from_spec
 
-                try:
-                    # Import the module and get the class
-                    import importlib
-
-                    module = importlib.import_module(obj_module)
-                    obj_class = getattr(module, obj_type)
-
-                    # Reconstruct the object
-                    deserialized[key] = obj_class.from_dict(obj_data)
-                except (ImportError, AttributeError, TypeError):
-                    # If reconstruction fails, keep the serialized data
-                    # This provides graceful degradation
-                    deserialized[key] = value
+                deserialized[key] = safe_edsl_object_from_spec(value)
             else:
                 # Keep primitive types as-is
                 deserialized[key] = value
