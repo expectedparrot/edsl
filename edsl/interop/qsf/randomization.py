@@ -62,21 +62,24 @@ def without_empty_draw_steps(node):
     return replace(node, children=children)
 
 
-def ordered_flow_blocks(root):
-    """Unique block placements that cannot move across one another."""
+def ordered_flow_blocks(root, *, include_repeated=False):
+    """Blocks whose placements cannot move across one another."""
     counts = Counter()
-    fixed = set()
+    movable = set()
     pending = [(root, True)]
     while pending:
         node, ordered = pending.pop()
         node = selected_single_child(node)
         if node.type in ("block", "standard"):
             counts[node.block_id] += 1
-            if ordered:
-                fixed.add(node.block_id)
+            if not ordered:
+                movable.add(node.block_id)
         ordered = ordered and node.type in ("root", "group", "branch")
         pending.extend((child, ordered) for child in node.children)
-    return {block for block in fixed if counts[block] == 1}
+    return {
+        block for block, count in counts.items()
+        if block not in movable and (include_repeated or count == 1)
+    }
 
 
 def preceding_flow_blocks(root):

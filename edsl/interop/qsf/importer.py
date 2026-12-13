@@ -644,6 +644,8 @@ class _Compiler:
         )
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
+        self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
+        self.message_visits = defaultdict(list)
         self.prior_choice_pages = {}
         self.choice_branch = None
         self.branch_choices = {}
@@ -1454,9 +1456,28 @@ class _Compiler:
         guard, (question, items) = source
         raw = self.raw[qid]
         prefix = f"q://{qid}/SelectableChoice/"
-        if len(items) != 1 and locator != f"q://{qid}/DisplayableQuestion/1":
+        if locator.startswith(f"q://{qid}/ChoiceTextEntryValue/"):
+            # FORM expands into separate inputs. All fields in a static form
+            # share the question's visibility, even when the answer is blank.
+            field = locator.rsplit("/", 1)[-1]
+            choices = raw.get("Choices")
+            if (
+                raw.get("QuestionType") != "TE" or raw.get("Selector") != "FORM"
+                or locator != f"q://{qid}/ChoiceTextEntryValue/{field}"
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{field}"
+                or not isinstance(choices, dict) or field not in choices
+                or len(items) != len(choices)
+                or any(item.question_type != "free_text" for item in items)
+                or {str(choice.id) for choice in question.choices} != set(choices)
+                or any(raw.get(key) for key in (
+                    "ChoiceDisplayLogic", "DynamicChoicesData", "Randomization", "CarryForwardChoices"
+                ))
+                or any(not isinstance(c, dict) or c.get("DisplayLogic") for c in choices.values())
+            ):
+                return None
+        elif len(items) != 1 and locator != f"q://{qid}/DisplayableQuestion/1":
             return None
-        if locator == f"q://{qid}/ChoiceTextEntryValue":
+        elif locator == f"q://{qid}/ChoiceTextEntryValue":
             if (
                 raw.get("QuestionType") != "TE"
                 or raw.get("Selector") not in ("SL", "ML", "ESTB")
@@ -3641,6 +3662,8 @@ class _Compiler:
         prior_exit = None
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
 
+        local_messages = {}
+
         def display_test(test):
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
@@ -3649,6 +3672,24 @@ class _Compiler:
                 fixed_pages and ordered_page
                 and source in rows and source not in page_answers
             )
+            if (
+                test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and test.get("Operator") in ("Displayed", "NotDisplayed")
+                and test.get("ChoiceLocator") == f"q://{source}/DisplayableQuestion/1"
+            ):
+                # A follow-up inside a repeated block refers to this visit.
+                if source in local_messages:
+                    return self.static_choice_display(test, local_messages[source])
+                # Outside that block, any earlier presentation counts. Require
+                # complete coverage and fixed order for every source visit.
+                visits = self.message_visits.get(source)
+                if (
+                    visits and len(visits) == self.question_placements[source]
+                    and len(visits) > 1 and block.id in self.fixed_visits
+                    and ordered_page
+                ):
+                    skipped = " and ".join(f"({skip})" for skip, _ in visits)
+                    return self.static_choice_display(test, (skipped, visits[0][1]))
             if ordered_page and test.get("Operator") == "NotEmpty":
                 # For an ordinary same-page follow-up, reads_page_answer below
                 # inserts the submit boundary. Reactive rules use page_selection.
@@ -3859,6 +3900,15 @@ class _Compiler:
                 and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
             ):
                 self.block_choice_answers.setdefault(block.id, {})[qid] = q, items
+            if (
+                ordered_page and unique_for_visit and not (page_test or display_unknown)
+                and raw.get("QuestionType") == "DB" and len(items) == 1
+                and items[0].question_type == "survey_message"
+            ):
+                if show:
+                    local_messages[qid] = (current_guard, (q, items))
+                if current_guard and block.id in self.fixed_visits:
+                    self.message_visits[qid].append((current_guard, (q, items)))
             if items and not (page_test or display_unknown):
                 if source_reachable:
                     exposure_skips[qid] = current_guard

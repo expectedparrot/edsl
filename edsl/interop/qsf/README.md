@@ -43,6 +43,17 @@ did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page
 still requires a supported Humanize predicate.
 
+A display condition can also check whether a descriptive message appeared.
+Within an ordered block, the condition uses the current visit. After a
+repeated block, a message counts as displayed if any of its completed
+visits showed it. This requires a known order and a translated visibility
+rule at every visit. An earlier jump that could bypass the message prevents
+this inference.
+
+For a static form selected by a draw, a field's visibility follows the
+selected form. Leaving the field blank does not change whether it appeared.
+The importer checks the original field ID against the expanded inputs.
+
 When a single-choice or checkbox question has several text boxes, `write_in_options`
 maps each fixed option label to `"optional"` or `"required"`. For example,
 choosing “City” and typing “Lima” yields `"City: Lima"`. An optional text
