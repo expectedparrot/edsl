@@ -1,7 +1,7 @@
 """Recognize literal Qualtrics treatment tuples and equality predicates over those fields."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import product
 from math import prod
@@ -9,6 +9,7 @@ import operator
 import json
 import re
 from typing import Literal
+from urllib.parse import unquote_plus
 
 from .logic import boolean_expression
 
@@ -51,6 +52,51 @@ def supported_field_metadata(field):
         "Description",
         "FlowOnly",
     }
+
+
+EDITOR_FIELD = "Create New Field or Choose From Dropdown..."
+
+
+def unused_editor_fields(source):
+    """Ignore the QSF editor's untouched recipient rows only if never referenced."""
+    def references(value):
+        if isinstance(value, str):
+            return EDITOR_FIELD.casefold() in unquote_plus(value).casefold()
+        if isinstance(value, list):
+            return any(references(item) for item in value)
+        if isinstance(value, dict):
+            if is_editor_field(value):
+                return False
+            return any(references(k) or references(v) for k, v in value.items())
+        return False
+
+    return not references(source)
+
+
+def is_editor_field(field):
+    return (
+        isinstance(field, dict)
+        and field.get("Field") == field.get("Description") == EDITOR_FIELD
+        and field.get("Type") == "Recipient"
+        and field.get("VariableType") == "String"
+        and "Value" not in field
+        and not field.get("DataVisibility")
+        and field.get("AnalyzeText") in (None, False)
+        and supported_field_metadata(field)
+    )
+
+
+def without_editor_fields(node):
+    """Filter execution copies only. Preserve every arm, including empty arms."""
+    if node.type == "embedded_data":
+        fields = node.raw.get("EmbeddedData")
+        if isinstance(fields, list):
+            kept = [field for field in fields if not is_editor_field(field)]
+            if kept and len(kept) < len(fields):
+                return replace(node, raw={**node.raw, "EmbeddedData": kept})
+    if not node.children:
+        return node
+    return replace(node, children=[without_editor_fields(child) for child in node.children])
 
 
 def recipient_inputs(node):

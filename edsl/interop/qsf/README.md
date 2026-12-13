@@ -716,3 +716,12 @@ column's radio, dropdown, checkbox, text or numeric cells. Its crosswalk
 under `report.side_by_side[name]["columns"]` is keyed by source column ID.
 Numeric zero and text such as `"05"` retain their original types. Shared row
 shuffles on multi-column tables and custom scripts or validation require review.
+
+### Blank embedded-data editor rows
+
+Some QSFs include untouched “Create New Field or Choose From Dropdown...”
+rows alongside the treatment values in an allocation. The compiler ignores
+these empty recipient rows when no other part of the file references the
+name. The original source remains in the import report. A declared value,
+custom metadata or a reference to that name keeps the field under review.
+The allocation still uses the original alternatives and balance policy.

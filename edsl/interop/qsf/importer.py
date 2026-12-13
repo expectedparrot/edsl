@@ -67,6 +67,9 @@ from .skips import (
     source_pages,
 )
 from .treatment import (
+    EDITOR_FIELD,
+    unused_editor_fields,
+    without_editor_fields,
     random_integer_fields,
     random_integer_service,
     numeric_field_predicate,
@@ -495,6 +498,10 @@ def import_qsf(
         attach_random_rows=attach_random_rows,
         graphics=graphics,
         completion_messages=completion_messages,
+        ignore_editor_fields=(
+            any(f.name == EDITOR_FIELD for f in parsed.embedded_data)
+            and unused_editor_fields(data)
+        ),
     ).build(survey_class)
     if include_archived_questions:
         result.archived_questions = _Compiler(parsed, raw_questions, graphics=graphics).archived_bank(
@@ -505,7 +512,8 @@ def import_qsf(
 
 class _Compiler:
     def __init__(
-        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None
+        self, parsed, raw_questions, allocation_scope=None, *, attach_random_rows=True, graphics=None, completion_messages=None,
+        ignore_editor_fields=False,
     ):
         self.completion_messages = validate_completion_library(completion_messages)
         self.pending_in_page_conditions = []
@@ -573,6 +581,8 @@ class _Compiler:
         self.execution_flow = without_empty_draw_steps(
             replace(parsed.flow, children=children) if self.service_text else parsed.flow
         )
+        if ignore_editor_fields:
+            self.execution_flow = without_editor_fields(self.execution_flow)
         self.known_entry_fields = known_field_writers(self.execution_flow) and all(
             isinstance(script, str) and _NEXT_BUTTON_DELAY.fullmatch(script)
             for script in scripts
