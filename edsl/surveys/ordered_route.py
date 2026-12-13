@@ -106,12 +106,14 @@ class OrderedRoute:
                 return self.position[name]
         return None
 
-    def _settle(self, position: Optional[int], env) -> Optional[str]:
+    def _settle(self, position: Optional[int], env, *, within=None) -> Optional[str]:
         """The first question at or after ``position`` whose before-rules let it be asked."""
         for _ in range(self._limit):
             if position is None or position >= len(self.order):
                 return None
             name = self.order[position]
+            if within is not None and name not in within:
+                return None
             index = self.written[name]
             target = None
             for rule in self.rules.applicable_rules(index, before_rule=True):
@@ -312,14 +314,15 @@ class RespondentSequence:
                 continue
             page = members[group]
             visible = []
+            page_names = set(page)
+            env = self.route._env(answers)
             question = target
             while question is not None and group_of.get(question) == group:
                 visible.append(question)
                 position = self.route.position[question] + 1
-                question = (
-                    self.route.order[position] if position < len(self.route.order) else None
-                )
-                question = self._settle_from(question, answers)
+                # The current page may still need to compute an assignment
+                # before any condition on the next page can be evaluated.
+                question = self.route._settle(position, env, within=page_names)
             if visible:
                 end = self.slot[page[-1]]
                 items = []

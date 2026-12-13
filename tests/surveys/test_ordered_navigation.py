@@ -296,3 +296,26 @@ def test_the_next_page_after_a_named_page_follows_the_order():
     page = survey.next_group("page_b", context, order=PAGE_ORDER)
     assert page["group_name"] == "page_a"
     assert page["question_names"] == ["a1", "a2"]
+
+
+def test_group_preview_waits_for_current_page_before_testing_later_rules(monkeypatch):
+    survey = Survey([q("gate"), q("hidden"), q("follow"), q("end")])
+    survey.add_question_group("gate", "hidden", "first")
+    survey.add_question_group("follow", "end", "second")
+    survey.add_skip_rule("hidden", "True")
+    survey.add_skip_rule("follow", "{{ gate.answer }} == 'skip'")
+    rule = next(r for r in survey.rule_collection.non_default_rules if r.current_q == 2)
+    evaluate = type(rule).evaluate
+    calls = []
+
+    def track(self, answers, *args, **kwargs):
+        if self.current_q == 2 and self.before_rule:
+            calls.append(answers)
+        return evaluate(self, answers, *args, **kwargs)
+
+    monkeypatch.setattr(type(rule), "evaluate", track)
+    order = survey.question_names
+    assert survey.next_group(order=order)["question_names"] == ["gate"]
+    assert not calls
+    page = survey.next_group("first", {"gate": "skip"}, order=order)
+    assert calls and page["question_names"] == ["end"]
