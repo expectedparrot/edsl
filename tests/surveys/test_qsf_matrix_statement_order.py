@@ -264,3 +264,62 @@ def test_even_presentation_with_all_statements_retains_the_authored_order_mode(m
     assert bool(matrix.randomize_items) == (mode == "All")
     assert matrix.question_options == ["Low", "High"]
     assert raw["Randomization"]["EvenPresentation"] is True
+
+
+def cell_page_source():
+    from tests.surveys.test_qsf_native_randomization import instrument
+
+    data = instrument([["rating", "follow"], ["finish"]])
+    elements = data["SurveyElements"]
+    template = cell_branch_source()["SurveyElements"]
+    elements[0] = template[0]
+    logic = template[-1]["Payload"]["Flow"][1]["BranchLogic"]
+    elements[1]["Payload"]["InPageDisplayLogic"] = dict(logic, inPage=True)
+    return data
+
+
+def test_same_page_matrix_cell_uses_row_label_in_both_runners():
+    from edsl.surveys.in_page_conditions import group_navigation_survey, is_visible
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    report = import_qsf(cell_page_source())
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey["rating"].randomize_items
+    condition = report.in_page_conditions["follow"]
+    assert condition.model_dump() == {
+        "source": "rating", "row": "Bob's {item}", "option": "Low"
+    }
+    grouped = group_navigation_survey(survey, report.in_page_conditions)
+    assert grouped.next_group()["question_names"] == ["rating", "follow"]
+    for answer, expected in [
+        ({"A": "High", "Bob's {item}": "Low"}, True),
+        ({"Bob's {item}": "High", "A": "Low"}, False),
+        ({"A": "Low"}, False),
+        (None, False),
+    ]:
+        answers = {"rating": answer}
+        assert is_visible(condition, answers) is expected
+        assert ("follow" in exposure_route(survey, answers)) is expected
+
+
+def test_invalid_same_page_matrix_cell_stays_in_review():
+    data = cell_page_source()
+    test = data["SurveyElements"][1]["Payload"]["InPageDisplayLogic"]["0"]["0"]
+    test["ChoiceLocator"] = "q://QIDrating/SelectableChoice/99/3"
+    report = import_qsf(data)
+    assert not report.in_page_conditions
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("row", [None, "Missing"])
+def test_matrix_condition_requires_a_real_row(row):
+    from edsl.surveys.in_page_conditions import ChoiceGroup, validate_in_page_conditions
+
+    survey = import_qsf(cell_page_source()).survey
+    term = {"source": "rating", "option": "Low"}
+    if row is not None:
+        term["row"] = row
+    test = ChoiceGroup(operator="any", terms=[term])
+    with pytest.raises(ValueError, match="Unknown choice"):
+        validate_in_page_conditions(survey, {"follow": test}, "group")

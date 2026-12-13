@@ -745,8 +745,15 @@ A test that depends on an answer on the page still requires review.
 A prompt marked for in-page display can use native page-entry routing when
 every test reads a selected or unselected choice from an earlier, completed
 page in the authored order. If the source page is conditional, the target
-must share its branch guard. Tests reading the current page, movable blocks
-or an uncertain earlier response retain a display-logic review finding.
+must share its branch guard. Movable blocks or uncertain earlier responses
+retain a display-logic review finding.
+
+For a live follow-up on the same fixed page, Humanize can test a selected
+choice or a cell in a single-answer Likert matrix. For example,
+`{"source": "rating", "row": "Tea", "option": "High"}` shows the follow-up
+when the respondent rates Tea as High. The importer resolves both source
+IDs to labels so shuffling the rows preserves the test. An unanswered row
+keeps the follow-up hidden. Coopr rechecks visibility on submission.
 
 A side-by-side table with a single static single-answer or dropdown column
 imports as a native matrix. The matrix keeps the parent prompt, column heading,

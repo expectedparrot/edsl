@@ -18,7 +18,8 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
-    ChoiceCondition, ChoiceGroup, ChoiceSelected, choice_skip_expression, validate_in_page_conditions,
+    ChoiceCondition, ChoiceGroup, ChoiceSelected, MatrixCellSelected,
+    choice_skip_expression, validate_in_page_conditions,
 )
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
@@ -1586,7 +1587,7 @@ class _Compiler:
         search = answer(needle)
         return f"('{{{{ {ready} }}}}' == 'True' and {search} != '' and {search} {op} {answer(haystack)})"
 
-    def matrix_cell_test(self, test, question, item):
+    def matrix_cell(self, test, question, item):
         """Resolve source IDs to the label pair in a submitted matrix answer."""
         raw = self.raw[question.id]
         locator = test.get("ChoiceLocator")
@@ -1613,23 +1614,9 @@ class _Compiler:
         ):
             return None
 
-        def literal(text):
-            return (
-                json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
-                .replace("{", r"\u007b").replace("}", r"\u007d")
-            )
-
-        # The respondent can skip a prior matrix or omit an optional row.
-        # Neither is a submitted choice. Render only a boolean into the rule.
-        name = item.question_name
-        row, option = literal(rows[cell[2]]), literal(options[cell[3]])
-        op = "==" if test["Operator"] == "Selected" else "!="
-        expression = (
-            f"{name} is defined and {name}.answer is mapping and "
-            f"{row} in {name}.answer and {name}.answer[{row}] is not none "
-            f"and {name}.answer[{row}] {op} {option}"
+        return MatrixCellSelected(
+            source=item.question_name, row=rows[cell[2]], option=options[cell[3]]
         )
-        return "'{{ " + expression + " }}' == 'True'"
 
     def answer_test(self, test, answer, *, allow_missing=False):
         if (
@@ -1641,7 +1628,8 @@ class _Compiler:
             return None
         question, items = answer
         if len(items) == 1 and items[0].question_type == "matrix":
-            return self.matrix_cell_test(test, question, items[0])
+            cell = self.matrix_cell(test, question, items[0])
+            return cell.expression(selected=test["Operator"] == "Selected") if cell else None
         rule = {
             "Condition": test.get("Operator"),
             "ChoiceLocator": test.get("ChoiceLocator"),
@@ -3818,6 +3806,8 @@ class _Compiler:
                 return None
             question, items = rows[source]
             item = items[0]
+            if item.question_type == "matrix":
+                return self.matrix_cell(test, question, item)
             if item.question_type not in ("multiple_choice", "checkbox"):
                 return None
             if not isinstance(item.question_options, list) or any(

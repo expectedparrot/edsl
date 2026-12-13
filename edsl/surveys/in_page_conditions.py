@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from copy import copy
+import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,13 +14,36 @@ class ChoiceSelected(BaseModel):
     option: str
 
 
+class MatrixCellSelected(ChoiceSelected):
+    row: str
+
+    def expression(self, *, selected=True):
+        def literal(text):
+            return (
+                json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
+                .replace("{", r"\u007b").replace("}", r"\u007d")
+            )
+
+        # The respondent can skip a prior matrix or omit an optional row.
+        # Neither is a submitted choice. Render only a boolean into the rule.
+        name = self.source
+        row, option = literal(self.row), literal(self.option)
+        op = "==" if selected else "!="
+        expression = (
+            f"{name} is defined and {name}.answer is mapping and "
+            f"{row} in {name}.answer and {name}.answer[{row}] is not none "
+            f"and {name}.answer[{row}] {op} {option}"
+        )
+        return "'{{ " + expression + " }}' == 'True'"
+
+
 class ChoiceGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator: Literal["all", "any"]
-    terms: list[ChoiceSelected | ChoiceGroup] = Field(min_length=1)
+    terms: list[MatrixCellSelected | ChoiceSelected | ChoiceGroup] = Field(min_length=1)
 
 
-ChoiceCondition = ChoiceSelected | ChoiceGroup
+ChoiceCondition = MatrixCellSelected | ChoiceSelected | ChoiceGroup
 
 
 def choice_tests(condition):
@@ -33,6 +57,8 @@ def choice_tests(condition):
 def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
     if isinstance(condition, ChoiceSelected):
         value = answers.get(condition.source)
+        if isinstance(condition, MatrixCellSelected):
+            return isinstance(value, dict) and value.get(condition.row) == condition.option
         return (
             condition.option in value
             if isinstance(value, list)
@@ -47,6 +73,8 @@ def choice_skip_expression(condition: ChoiceCondition, survey) -> str:
         if isinstance(term, ChoiceGroup):
             join = " and " if term.operator == "all" else " or "
             return "(" + join.join(positive(child) for child in term.terms) + ")"
+        if isinstance(term, MatrixCellSelected):
+            return term.expression()
         name = term.source
         answer = "{{ " + name + ".answer if " + name + " else 'None' }}"
         label = repr(term.option).replace("{", r"\x7b").replace("}", r"\x7d")
@@ -118,9 +146,13 @@ def validate_in_page_conditions(survey, conditions, presentation):
                     f"{name!r} needs an earlier source on its page: {term.source!r}."
                 )
             q = survey[term.source]
+            if isinstance(term, MatrixCellSelected):
+                valid_source = q.question_type == "matrix" and term.row in q.question_items
+            else:
+                valid_source = q.question_type in ("multiple_choice", "checkbox")
             if (
                 _is_background_question(q)
-                or q.question_type not in ("multiple_choice", "checkbox")
+                or not valid_source
                 or not isinstance(q.question_options, list)
                 or term.option not in q.question_options
             ):
