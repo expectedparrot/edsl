@@ -1774,9 +1774,17 @@ class _Compiler:
                 elif ending_type is None:
                     plain = options.get("Advanced") in (None, "", False, "false")
         advanced = node.raw.get("EndingType") == "Advanced" and isinstance(options, dict)
-        redirect = None
-        if advanced and options.keys() <= presentation_keys and options.get("Advanced") in (None, "true", True):
-            redirect = completion_url(options)
+        # A configured destination and a supported destination are separate
+        # questions. The former is sufficient to identify a plain exit.
+        redirect_mode = (
+            advanced
+            and options.keys() <= presentation_keys
+            and options.get("Advanced") in (None, "true", True)
+            and options.get("SurveyTermination") == "Redirect"
+            and isinstance(options.get("EOSRedirectURL"), str)
+            and bool(options["EOSRedirectURL"].strip())
+        )
+        redirect = completion_url(options) if redirect_mode else None
         message = (
             advanced
             and options.get("SurveyTermination") == "DisplayMessage"
@@ -1785,7 +1793,7 @@ class _Compiler:
         if (
             uncertain
             or node.children
-            or not (plain or message or redirect)
+            or not (plain or message or redirect_mode)
             or node.raw.keys()
             - {"Type", "FlowID", "Description", "Options", "EndingType"}
         ):
@@ -1793,6 +1801,12 @@ class _Compiler:
                 node.id, "EndSurvey", "termination or ending options require review"
             )
             return
+        if redirect_mode and redirect is None:
+            self.report(
+                node.id,
+                "EndSurvey",
+                "Survey ends here. Configure the unsupported redirect destination separately.",
+            )
         text = completion_text(options, self.completion_messages) if message else None
         if message and text is None:
             self.report(
@@ -1802,7 +1816,9 @@ class _Compiler:
             )
         # An explicit default screen overrides a survey-wide redirect. A plain
         # inherited ending uses the survey setting and needs no override.
-        overrides_default = advanced and (message or options.get("SurveyTermination") == "DefaultMessage")
+        overrides_default = advanced and (
+            message or redirect_mode or options.get("SurveyTermination") == "DefaultMessage"
+        )
         marker_redirect = redirect is not None or (overrides_default and completion_url(self.source.options.raw))
         # An explicit end mode suppresses any inherited text. A reached message
         # needs a marker even at the natural end so Coopr can pin it on submit.

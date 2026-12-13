@@ -14,6 +14,16 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+### Keep screening exits separate from deployment URLs
+
+An explicit redirect with an unsupported destination still ends the survey
+when the respondent reaches that step. For example, a URL containing a
+Qualtrics field reference needs deployment-specific configuration. The
+importer reports the destination for review, omits it from Humanize and
+suppresses any default redirect on that path. Only supported static HTTPS
+destinations are installed. An unresolved condition, missing destination
+or action affecting response storage or quotas still requires review.
+
 ### Supply completion messages from a Qualtrics library
 
 When a QSF stores only a library reference, put the original plain text in a

@@ -119,3 +119,50 @@ def test_inherited_custom_survey_setting_keeps_its_own_finding():
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "SurveyCompletion" for d in report.diagnostics)
     assert not any(d.feature == "EndSurvey" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("destination", [
+    "http://example.org/screen", "https://example.org/${e://Field/code}",
+    "javascript:void(0)",
+])
+@pytest.mark.parametrize("inherit", [False, True])
+def test_screening_stop_is_independent_of_destination(destination, inherit):
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data = redirect_survey()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[1]["Flow"][0]["Options"]["EOSRedirectURL"] = destination
+    if inherit:
+        data["SurveyElements"].append({
+            "Element": "SO",
+            "Payload": {"SurveyTermination": "Redirect", "EOSRedirectURL": FINISH},
+        })
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_out" for d in report.diagnostics)
+    early, last = report.flow_endings
+    config = report.humanize_schema["survey"]["completion_redirects"]
+    expected = {last["question"]: FINISH}
+    if inherit:
+        expected[early["question"]] = None
+        assert config["default_url"] == FINISH
+    assert config["by_question"] == expected
+    assert destination not in str(report.humanize_schema)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    denied, admitted = run(survey, [("out", "Man", ""), ("in", "Woman", "")])
+    assert denied.answer[early["question"]] == "end" and not denied.answer.get("end")
+    assert not admitted.answer.get(early["question"]) and admitted.answer["end"] == "ok"
+
+
+@pytest.mark.parametrize("extra", [
+    {"CountQuotas": "No"}, {"DoNotRecord": "true"}, {"ResponseFlag": "ScreenedOut"},
+    {"EOSRedirectURL": ""}, {"Advanced": "false"},
+])
+def test_deferred_redirect_cannot_mask_response_actions_or_ambiguous_settings(extra):
+    data = redirect_survey()
+    options = data["SurveyElements"][-1]["Payload"]["Flow"][1]["Flow"][0]["Options"]
+    options.update(EOSRedirectURL="http://example.org/out")
+    options.update(extra)
+    report = import_qsf(data, allocation_scope="study")
+    assert all(e["flow_id"] != "FL_out" for e in report.flow_endings)
+    assert any(d.feature == "EndSurvey" and d.source_id == "FL_out" for d in report.diagnostics)
