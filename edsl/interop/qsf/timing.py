@@ -372,6 +372,8 @@ def bind_timers(
     survey_options,
     shuffled_pages,
     bound_metadata=(),
+    *,
+    in_page_conditions=(),
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -437,9 +439,17 @@ def bind_timers(
                         item.question_type == "interview" for item in native
                     ):
                         raise ValueError("Timer requires a visible non-interview page")
+                    # A validated live follow-up can appear or disappear after
+                    # the clock starts. Only the remaining items establish whether
+                    # the page is shown. Keep every item in the group binding.
+                    anchors = [
+                        member for member in members
+                        if not all(item.question_name in in_page_conditions
+                                   for item in rows[member.question_id][1])
+                    ]
                     check_page_visibility(
                         raw,
-                        members,
+                        anchors,
                         rows,
                         raw_questions,
                         field_domains,

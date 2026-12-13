@@ -790,6 +790,7 @@ class _Compiler:
                 for page in p.get("slot_pages", [])
             },
             {r["qid"] for r in metadata if "capture" in r},
+            in_page_conditions=in_page_conditions,
         )
         cutoffs = {
             (r["flow_id"], r["qid"])

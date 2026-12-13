@@ -1894,3 +1894,26 @@ def test_permuted_page_slots_can_be_drawn_as_a_whole_block():
             assert following["group_name"] == "second"
             assert following["question_names"] == order[2:]
     assert first_pages == {"first", "last"}
+
+
+def test_imported_timer_and_conditional_followup_share_a_rendered_group():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from tests.surveys.test_qsf_prior_page_display import local_display_source
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    elements[2]["Payload"]["DisplayLogic"]["inPage"] = True
+    _, _, raw = source()
+    elements[-2]["Payload"][1]["BlockElements"].append(
+        {"Type": "Question", "QuestionID": raw["QuestionID"]}
+    )
+    elements.append({"Element": "SQ", "PrimaryAttribute": raw["QuestionID"], "Payload": raw})
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    validate_humanize_schema(survey, report.humanize_schema)
+    settings = report.humanize_schema["survey"]
+    assert settings["in_page_conditions"]["followup"] == {"source": "choice", "option": "Yes"}
+    timer, = settings["page_timers"]
+    assert timer["source"]["qid"] == raw["QuestionID"]
+    start, end = survey.question_groups[timer["page"]["group"]]
+    assert survey.question_names[start:end + 1] == ["choice", "followup"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
 
@@ -406,6 +407,90 @@ class SurveyAssistantSchema(HumanizeSchemaBase):
     question_overrides: Dict[str, AssistantQuestionOverride] = {}
 
 
+class TimingModel(HumanizeSchemaBase):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+TimingMetric = Literal["first_click", "last_click", "page_submit", "click_count"]
+PAGE_TIMING_METRICS = ("first_click", "last_click", "page_submit", "click_count")
+TimingSeconds = Annotated[float, Field(ge=0, strict=True)]
+TimingName = Annotated[str, Field(min_length=1)]
+TimerKey = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=80)]
+
+
+class QuestionPage(TimingModel):
+    question: TimingName
+
+
+class GroupPage(TimingModel):
+    group: TimingName
+
+
+class TimerSource(TimingModel):
+    qid: TimingName
+    placement: TimingName | None = None
+    export_tag: TimingName
+    choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
+
+
+class ElapsedClock(TimingModel):
+    direction: Literal["up"]
+
+
+class CountdownClock(TimingModel):
+    direction: Literal["down"]
+    start_seconds: TimingSeconds
+
+
+class PageTimer(TimingModel):
+    key: TimerKey
+    page: QuestionPage | GroupPage
+    metrics: list[TimingMetric] = Field(
+        default_factory=lambda: list(PAGE_TIMING_METRICS)
+    )
+    min_seconds: TimingSeconds = 0
+    auto_advance_seconds: TimingSeconds | None = None
+    end_if_submit_before_seconds: TimingSeconds | None = None
+    show_timer: bool | ElapsedClock | CountdownClock = False
+    source: TimerSource | None = None
+
+    @model_validator(mode="after")
+    def valid_controls(self):
+        if len(set(self.metrics)) != len(self.metrics):
+            raise ValueError("Each timing metric can be declared once.")
+        if self.auto_advance_seconds == 0:
+            self.auto_advance_seconds = None
+        return self
+
+
+def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
+    """Validate placements and find the timer keys that need a QID-qualified export."""
+    by_source = defaultdict(list)
+    for timer in timers:
+        if timer.source:
+            by_source[(timer.source.export_tag, timer.source.qid)].append(timer)
+    tag_counts = Counter(tag for tag, _ in by_source)
+    qualified_qids = set()
+    qualified = set()
+    for (tag, qid), placements in by_source.items():
+        if len(placements) > 1:
+            ids = {t.source.placement for t in placements}
+            if None in ids or len(ids) != len(placements):
+                raise ValueError("Repeated source QIDs require unique placement IDs.")
+            first = placements[0]
+            if any(
+                set(t.metrics) != set(first.metrics) or t.source.choice_ids != first.source.choice_ids
+                for t in placements[1:]
+            ):
+                raise ValueError("Repeated placements must use the same source metrics and choice IDs.")
+        if tag_counts[tag] > 1:
+            if qid in qualified_qids:
+                raise ValueError("QIDs used for distinct repeated export tags must be unique.")
+            qualified_qids.add(qid)
+            qualified.update(t.key for t in placements)
+    return qualified
+
+
 class SurveyHumanizeSchema(HumanizeSchemaBase):
     """Humanize options for the survey (e.g. custom styling)."""
 
@@ -424,6 +509,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     # Require an Expected Parrot account for browser respondents.
     login_required: bool = False
     presentation: Literal["question", "group"] = "question"
+    page_timers: list[PageTimer] = Field(default_factory=list)
     navigation: Optional[SurveyNavigationConfig] = None
     # How the respondent is shown their position in the survey. Defaults to the
     # bar that shipped before this field existed, so stored configs render
@@ -434,6 +520,16 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     branding: Optional[SurveyBranding] = None
     # None: no assistant.
     assistant: Optional[SurveyAssistantSchema] = None
+
+    @field_validator("page_timers")
+    @classmethod
+    def distinct_timers(cls, timers: list[PageTimer]) -> list[PageTimer]:
+        keys = [timer.key for timer in timers]
+        pages = [tuple(timer.page.model_dump().items()) for timer in timers]
+        if len(keys) != len(set(keys)) or len(pages) != len(set(pages)):
+            raise ValueError("Page timer keys and page bindings must be unique.")
+        timers_with_repeated_tags(timers)
+        return timers
 
 
 class CommentConfig(HumanizeSchemaBase):
@@ -1699,6 +1795,48 @@ def _is_background_question(question: Any) -> bool:
     )
 
 
+def _validate_page_timers(survey: Survey, schema: HumanizeSchema) -> None:
+    settings = schema.survey
+    if not settings or not settings.page_timers:
+        return
+    grouped = settings.presentation == "group"
+    questions = survey.question_names_to_questions()
+    item_names = {item.name for item in survey.recombined_questions_and_instructions()}
+    for timer in settings.page_timers:
+        if isinstance(timer.page, GroupPage):
+            if not grouped or timer.page.group not in survey.question_groups:
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} requires a rendered group page named {timer.page.group!r}."
+                )
+            start, end = survey.question_groups[timer.page.group]
+            members = survey.questions[start : end + 1]
+        else:
+            item = questions.get(timer.page.question)
+            if grouped or not isinstance(item, QuestionBase):
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} requires a rendered question page named {timer.page.question!r}."
+                )
+            members = [item]
+        if all(_is_background_question(q) for q in members):
+            raise HumanizeSchemaValidationError(
+                f"Timer {timer.key!r} requires a page shown to a respondent."
+            )
+        for question in members:
+            config = schema.questions.get(question.question_name)
+            if question.question_type == "interview" or getattr(
+                config, "time_limit", None
+            ):
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} conflicts with an interview or a question time limit."
+                )
+        for metric in [*timer.metrics, "visit"]:
+            field = f"timing_{timer.key}_{metric}"
+            if field in item_names:
+                raise HumanizeSchemaValidationError(
+                    f"Timer {timer.key!r} would overwrite survey item {field!r}."
+                )
+
+
 def _validate_group_presentation(survey: Survey) -> None:
     """Check the survey can actually be presented one question group per page.
 
@@ -2060,3 +2198,4 @@ def validate_humanize_schema(
     # question, so it is checked once at the end with the whole survey in hand.
     if validated_schema.survey and validated_schema.survey.presentation == "group":
         _validate_group_presentation(survey)
+    _validate_page_timers(survey, validated_schema)
