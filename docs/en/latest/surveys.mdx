@@ -64,6 +64,10 @@ For a survey-flow branch that tests device type, import the Humanize schema alon
 
 When the flow visits the same block twice, a question on a later page of that block can display the answer from the current visit. For example, if a respondent enters **Monday** on the first visit and **Friday** on the second, the two follow-ups display **Monday** and **Friday** respectively. Leaving the second answer blank leaves the second follow-up blank.
 
+A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
+
+Check the import report for `PipedText` findings. A choice consisting entirely of a piped answer could become blank, and two different choices could render as the same label. The importer also flags a piped choice used by routing and references whose source page may still be open. Test the receiving question with an answer and with the source skipped.
+
 For an initial evenly presented one-of-N draw of literal embedded-data rows, the report supplies a `ScenarioList`. All fields assigned by one source arm stay in the same row. Literal string and nominal values keep their original spelling, including leading zeros. Supported `${e://Field/name}` references in question text read the attached row. Unresolved fields and piping in choices are reported for review. The CLI writes the serialized attachment and its method into the import report. Attach it before running or publishing the survey:
 
 ```python
