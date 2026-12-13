@@ -75,6 +75,15 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 
 ## Randomization support at import time
 
+Survey flow branches can compare a single earlier text entry to a literal.
+A number-validated entry uses numeric comparisons, so a threshold of 18 includes
+18 only for an inclusive operator. A free-text entry keeps leading zeros and
+supports equality, substring and empty tests. Text matching is case-sensitive
+unless the export sets `IgnoreCase` to 1. An omitted answer is empty and does
+not satisfy an ordered numeric comparison. Form rows, loop locators, ambiguous
+placements, piped operands and numeric comparisons on unvalidated text stay
+under review.
+
 An unconditional literal embedded-field write after a page becomes a background
 compute question at that point. Later pages and branch conditions can read its
 text value, including leading zeros. The assignment report identifies the

@@ -1223,6 +1223,8 @@ class _Compiler:
             return None
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
+        if flow_branch and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
+            return self.entry_condition(test, previous)
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
             source = self.flow_exposures.get(qid)
@@ -1275,6 +1277,63 @@ class _Compiler:
             if source and test.get("QuestionIDFromLocator", qid) == qid:
                 return self.answer_test(test, source[3], allow_missing=True)
         return self.answer_test(test, previous)
+
+    def entry_condition(self, test, previous):
+        """Compare one earlier text entry, retaining its imported answer type."""
+        if not previous or len(previous[1]) != 1:
+            return None
+        question, (item,) = previous
+        raw = self.raw[question.id]
+        locator = f"q://{question.id}/ChoiceTextEntryValue"
+        if (
+            raw.get("QuestionType") != "TE"
+            or raw.get("Selector") not in ("SL", "ML", "ESTB")
+            or self.question_placements[question.id] != 1
+            or test.get("QuestionIDFromLocator", question.id) != question.id
+            or test.get("QuestionIsInLoop") not in (None, "no")
+            or test.get("ChoiceLocator") != locator
+            or test.get("LeftOperand", locator) != locator
+            or test.get("_HiddenExpression") not in (None, False, "")
+            or test.get("IgnoreCase", 0) not in (0, 1)
+            or test.keys() - {
+                "Type", "LogicType", "QuestionID", "QuestionIDFromLocator",
+                "QuestionIsInLoop", "ChoiceLocator", "LeftOperand", "RightOperand",
+                "Operator", "Description", "Conjunction", "Conjuction",
+                "IgnoreCase", "_HiddenExpression",
+            }
+        ):
+            return None
+        op, value = test.get("Operator"), test.get("RightOperand")
+        name = item.question_name
+        if item.question_type == "numerical":
+            return numeric_field_predicate(
+                {"Operator": op, "RightOperand": value}, name, optional=True
+            )
+        if item.question_type != "free_text":
+            return None
+        answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
+        if op in ("Empty", "NotEmpty") and value in (None, ""):
+            return answer + (" in [None, '']" if op == "Empty" else " not in [None, '']")
+        if (
+            op not in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+            or not isinstance(value, str)
+            or not value
+            or "${" in value
+            or "{{" in value or "{%" in value or "{#" in value
+        ):
+            return None
+        # EDSL renders answer strings as Python literals. Apply case conversion
+        # to the parsed string, so escapes and quotes retain their meaning.
+        answer = f"({answer} or '')"
+        if test.get("IgnoreCase"):
+            answer += ".lower()"
+            value = value.lower()
+        literal = repr(value).replace("{", r"\x7b").replace("}", r"\x7d")
+        if op in ("Contains", "DoesNotContain"):
+            symbol = "in" if op == "Contains" else "not in"
+            return f"{literal} {symbol} {answer}"
+        symbol = "==" if op == "EqualTo" else "!="
+        return f"{answer} {symbol} {literal}"
 
     def static_choice_display(self, test, source):
         """Test presentation, including when a visible input was left blank."""

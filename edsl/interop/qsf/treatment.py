@@ -560,7 +560,7 @@ def slider_field_expressions(values, sources, earlier, placements):
     return row
 
 
-def numeric_field_predicate(test, name):
+def numeric_field_predicate(test, name, *, optional=False):
     if test.keys() - {
         "Type",
         "LogicType",
@@ -574,6 +574,12 @@ def numeric_field_predicate(test, name):
     } or test.get("_HiddenExpression") not in (None, "", False):
         return None
     answer = "{{ " + name + ".answer }}"
+    if optional:
+        # A skipped text entry may be absent from the answer dictionary.
+        answer = (
+            f"{{{{ {name}.answer if {name} and "
+            f"({name}.answer or {name}.answer == 0) else 'None' }}}}"
+        )
     value, op = test.get("RightOperand"), test.get("Operator")
     if value in (None, "") and op in ("Empty", "NotEmpty"):
         return answer + (" in [None, '']" if op == "Empty" else " not in [None, '']")
