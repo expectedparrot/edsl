@@ -76,6 +76,8 @@ The initial snapshot contained 4,161 files, 3,599 distinct by content. Of those,
 ## Randomization support at import time
 
 Survey flow branches can compare a single earlier text entry to a literal.
+A display rule can use the same comparison after a page break in an ordered
+block. Same-page text reactions still require review.
 A number-validated entry uses numeric comparisons, so a threshold of 18 includes
 18 only for an inclusive operator. A free-text entry keeps leading zeros and
 supports equality, substring and empty tests. Text matching is case-sensitive

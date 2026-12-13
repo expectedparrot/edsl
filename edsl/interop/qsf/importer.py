@@ -1178,7 +1178,7 @@ class _Compiler:
             logic, lambda test: self.condition_test(test, flow_branch=True)
         )
 
-    def condition_test(self, test, *, flow_branch=False):
+    def condition_test(self, test, *, flow_branch=False, prior_entry=False):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if flow_branch and test.get("LogicType") == "DeviceType":
@@ -1268,7 +1268,7 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
-        if flow_branch and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
+        if (flow_branch or prior_entry) and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
             return self.entry_condition(test, previous)
         # The source may be inside an earlier conditional block. A positive
         # selection test can only match a choice that was actually submitted.
@@ -3354,6 +3354,16 @@ class _Compiler:
 
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
 
+        def display_test(test):
+            # A page break establishes that the answer has been submitted.
+            # Same-page reactions require a separate Humanize condition.
+            source = test.get("QuestionID")
+            prior_entry = (
+                fixed_pages and ordered_page
+                and source in rows and source not in page_answers
+            )
+            return self.condition_test(test, prior_entry=prior_entry) or selected_on_visit(test)
+
         def page_selection(test):
             source = test.get("QuestionID")
             if source not in page_answers or selected_on_visit(test) is None:
@@ -3438,9 +3448,7 @@ class _Compiler:
                         combine=lambda op, terms: ChoiceGroup(operator="all" if op == "and" else "any", terms=terms),
                     )
             else:
-                show = boolean_expression(
-                    display, lambda test: self.condition_test(test) or selected_on_visit(test)
-                )
+                show = boolean_expression(display, display_test)
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
             display_unknown = (display or reactive) and not (show or page_test)
             if display_unknown:

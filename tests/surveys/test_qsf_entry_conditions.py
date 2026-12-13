@@ -94,3 +94,26 @@ def test_unsupported_entry_stays_in_review(operator, value, options):
         d.feature == "BranchLogic"
         for d in import_qsf(source(operator, value, **options)).diagnostics
     )
+
+
+@pytest.mark.parametrize("separate_pages", [True, False])
+def test_entry_display_needs_a_submitted_page(separate_pages):
+    data = instrument([("entry", "matched"), ("everyone",)])
+    elements = data["SurveyElements"]
+    logic = source("EqualTo", "001")["SurveyElements"][-1]["Payload"]["Flow"][1][
+        "BranchLogic"
+    ]
+    elements[1]["Payload"]["DisplayLogic"] = logic
+    if separate_pages:
+        elements[-2]["Payload"][0]["BlockElements"].insert(1, {"Type": "Page Break"})
+    report = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics) == (
+        not separate_pages
+    )
+    if separate_pages:
+        survey = Survey.from_dict(report.survey.to_dict())
+        for answer, name in (("001", "matched"), ("1", "everyone"), (None, "everyone")):
+            assert (
+                survey.next_question("entry", {"entry.answer": answer}).question_name
+                == name
+            )
