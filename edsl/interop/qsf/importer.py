@@ -623,6 +623,7 @@ class _Compiler:
         self.recipient_fields = set()
         self.piped_text_fields = set()
         self.guaranteed_field_domains = {}
+        self.assigned_rows = []
         self.branch_domains = {}
         self.writers = writer_counts(self.execution_flow)
         self.literal_writes = not self.scripted and known_field_writers(self.execution_flow)
@@ -2723,6 +2724,17 @@ class _Compiler:
             dict(kind="recipient_scenario_input", flow_id=node.id, fields=mapping)
         )
 
+    def record_assigned_rows(self, rows, bindings):
+        """Track jointly assigned literal columns by native answer version."""
+        if len(rows) < 2 or len(bindings) < 2:
+            return
+        names = {
+            key: name for key, name in bindings.items()
+            if all(isinstance(row.get(key), str) for row in rows)
+        }
+        if len(names) >= 2:
+            self.assigned_rows.append((names, rows))
+
     def bind_scenario_fields(self, node, rows):
         start = len(self.items)
         keys = dict.fromkeys(field for row in rows for field in row)
@@ -2751,6 +2763,7 @@ class _Compiler:
             method=self.scenario_list_method,
             fields={key: self.fields[key][0] for key in keys},
         )
+        self.record_assigned_rows(rows, audit["fields"])
         self.assignments.append(audit)
         return audit
 
@@ -2825,6 +2838,9 @@ class _Compiler:
                 self.guaranteed_field_domains[field] = domain
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
+        if guard is None:
+            # Columns present in every write share the same final writer.
+            self.record_assigned_rows(list(writes.values()), fields)
         audit.update(kind="shuffled_field_writes", flow_id=node.id, fields=fields)
         if guard:
             audit["eligibility"] = guard
@@ -3098,6 +3114,8 @@ class _Compiler:
             names[key] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(names)
+        if guard is None:
+            self.record_assigned_rows(rows, names)
         assignment = dict(
             flow_id=node.id, draw=draw, fields=names, alternatives=[source_row(r) for r in rows]
         )
@@ -3270,6 +3288,8 @@ class _Compiler:
         self.field_windows.append((start, len(self.items) - 1))
         self.positioned_fields.update(fields)
         audit["fields"] = fields
+        if guard is None:
+            self.record_assigned_rows(rows, fields)
 
     def arm_field_references(self, draw):
         """Embedded fields referenced by the flow, blocks, or questions in this draw."""
@@ -4096,7 +4116,7 @@ class _Compiler:
             ))
         ):
             q = replace(q, choices=pipe_field_labels(
-                q.choices, self.fields, self.guaranteed_field_domains
+                q.choices, self.fields, self.guaranteed_field_domains, self.assigned_rows
             ))
             content = " ".join([q.raw_text] + [str(c.text) for c in q.choices + q.scale])
         if self.fields and "${e://Field/" in q.raw_text:

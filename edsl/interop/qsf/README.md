@@ -419,6 +419,13 @@ test either `Selected` or `NotSelected` after an earlier block that presents
 every question. Reusing the block in another branch reads that visit's own
 answers. A skipped source outside the branch cannot establish a negative test.
 
+Multiple-choice labels and matrix rows can combine fields assigned together.
+For example, two treatments can swap the labels "red" and "blue". The importer
+checks each actual assignment for blank or duplicate labels. It checks all
+combinations across independent draws. A later overwrite breaks the link to
+the original assignment for that field. If a label cannot be verified, the
+source reference stays visible for review.
+
 A Qualtrics sum such as `$e{ ${e://Field/points} + ${gr://SC_a/Score} }`
 can combine integer values assigned by prior steps with additive category
 scores. Every operand must be mapped, including the default value of any

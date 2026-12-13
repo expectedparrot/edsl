@@ -110,7 +110,23 @@ def pipe_choices(choices, answers, *, used_as_keys):
 _FIELD = re.compile(r"\$\{e://Field/([^{}]+)\}")
 
 
-def pipe_field_labels(choices, fields, guaranteed):
+def _label_domains(keys, fields, guaranteed, assigned_rows):
+    """Project each draw onto the referenced columns that are still current."""
+    remaining = set(keys)
+    for names, rows in assigned_rows:
+        columns = sorted(
+            key for key in remaining.intersection(names)
+            if fields[key][0] == names[key]
+        )
+        if len(columns) < 2:
+            continue
+        remaining.difference_update(columns)
+        yield columns, {tuple(row[key] for key in columns) for row in rows}
+    for key in sorted(remaining):
+        yield (key,), [(value,) for value in guaranteed[key]]
+
+
+def pipe_field_labels(choices, fields, guaranteed, assigned_rows=()):
     """Bind earlier literal fields only when the displayed answer keys stay unique."""
     from itertools import product
     from math import prod
@@ -135,13 +151,15 @@ def pipe_field_labels(choices, fields, guaranteed):
         ):
             return choices
 
-    # A choice can consist entirely of a field. Check combinations, including
-    # cross-arm combinations, without expanding an unbounded product.
-    domains = [guaranteed[key] for key in keys]
+    # Combine independent draws, keeping fields assigned together on one row.
+    groups, domains = zip(*_label_domains(keys, fields, guaranteed, assigned_rows))
     if prod(map(len, domains)) * len(texts) > 4096:
         return choices
     for values in product(*domains):
-        row = dict(zip(keys, values))
+        row = {
+            key: value for columns, selected in zip(groups, values)
+            for key, value in zip(columns, selected)
+        }
         labels = {
             " ".join(_FIELD.sub(lambda m: row[m[1]], text).split())
             for text in texts

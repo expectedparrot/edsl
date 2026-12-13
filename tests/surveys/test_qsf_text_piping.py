@@ -322,3 +322,68 @@ def test_displayed_choice_is_not_available_on_the_same_page():
     data = sampled_choice()
     data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop(1)
     assert DISPLAYED in import_qsf(data).survey["feedback"].question_text
+
+
+def swapped_labels(kind="MC", colors=("blue", "red")):
+    data = field_label_source(kind)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Choices"]["2"]["Display"] = "${e://Field/second}"
+    draw = data["SurveyElements"][-1]["Payload"]["Flow"][0]
+    for arm, color in zip(draw["Flow"], colors):
+        arm["EmbeddedData"].append({"Field": "second", "Value": color, "Type": "Custom"})
+    return data, draw
+
+
+@pytest.mark.parametrize("kind", ["MC", "Matrix"])
+@pytest.mark.parametrize("mode", ["scenario", "uniform", "balanced"])
+def test_swapped_field_labels_remain_distinct_in_every_assignment(kind, mode):
+    data, draw = swapped_labels(kind)
+    draw["EvenPresentation"] = mode == "balanced"
+    if mode == "balanced":
+        # At entry the balanced draw is attached as a ScenarioList. Place
+        # it after a question to exercise the shared-state runtime path.
+        from tests.surveys.test_qsf_native_randomization import instrument as native
+
+        intro = native([["intro"]])["SurveyElements"]
+        elements = data["SurveyElements"]
+        elements.insert(0, intro[0])
+        elements[-2]["Payload"].append(dict(intro[1]["Payload"][0], ID="BL_intro"))
+        elements[-1]["Payload"]["Flow"].insert(
+            0, dict(Type="Block", ID="BL_intro", FlowID="FL_intro")
+        )
+    report = import_qsf(data, attach_random_rows=mode == "scenario", allocation_scope="labels")
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    plan = report.assignments[0]
+    for index, expected in enumerate([["blue", "red"], ["red", "blue"]]):
+        if mode == "scenario":
+            context = {"scenario": report.scenario_list[index]}
+        elif mode == "uniform":
+            context = {plan["draw"]: {"answer": 0.25 + index / 2}}
+        else:
+            context = {plan["question"]: {"answer": str(index)}}
+        for name in plan["fields"].values():
+            context[name] = survey[name].answer_question_directly(context)
+        item = survey["pick"].render(context)
+        assert (item.question_options if kind == "MC" else item.question_items) == expected
+
+
+@pytest.mark.parametrize("case", ["same", "blank", "independent", "sparse"])
+def test_real_or_possible_label_collisions_stay_under_review(case):
+    data, draw = swapped_labels()
+    if case == "independent":
+        from copy import deepcopy
+
+        other = deepcopy(draw)
+        other["FlowID"] = "FL_independent"
+        for arm, second in zip(draw["Flow"], other["Flow"]):
+            second["FlowID"] += "_independent"
+            second["EmbeddedData"].pop(0)
+            arm["EmbeddedData"].pop()
+        data["SurveyElements"][-1]["Payload"]["Flow"].insert(1, other)
+    elif case == "sparse":
+        draw["Flow"][1]["EmbeddedData"].pop()
+    else:
+        draw["Flow"][1]["EmbeddedData"][1]["Value"] = "blue" if case == "same" else ""
+    report = import_qsf(data, attach_random_rows=False)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)
