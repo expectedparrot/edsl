@@ -574,3 +574,59 @@ def test_even_one_slot_draw_keeps_independent_counters_across_page_limits():
             for qid, members in plan["alternatives"].items():
                 shown = row.answer[plan["question"]] == qid
                 assert all((row.answer.get(name) == "ok") == shown for name in members)
+
+
+def allocated_labels(*, grouped=False):
+    data = instrument((("before",), ("left",), ("right",), ("after",)))
+    root = data["SurveyElements"][-1]["Payload"]
+    before, left, right, after = root["Flow"]
+    arms = []
+    for index, block in enumerate([left, right]):
+        write = {
+            "Type": "EmbeddedData", "FlowID": f"FL_write{index}",
+            "EmbeddedData": [
+                {"Type": "Custom", "Field": key, "Value": f"arm{index}_{j}"}
+                for j, key in enumerate(("aid-type", "aid type", "1", "aid_type"))
+            ],
+        }
+        arms.append(
+            {"Type": "Group", "FlowID": f"FL_arm{index}", "Flow": [write, block]}
+            if grouped else write
+        )
+    root["Flow"] = [before, randomizer(arms, SubSet=1, EvenPresentation=True), after]
+    data["SurveyElements"][3]["Payload"]["QuestionText"] = (
+        "${e://Field/aid-type} ${e://Field/aid%20type} ${e://Field/1} ${e://Field/aid_type}"
+    )
+    return data
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_allocated_labels_preserve_original_keys_and_distinct_answers(tmp_path, grouped):
+    data = allocated_labels(grouped=grouped)
+    report = import_qsf(data, allocation_scope="field_names")
+    (plan,) = [p for p in report.assignments if p.get("kind") == "balanced_allocation"]
+    fields = plan["fields"]
+    assert set(fields) == {"aid-type", "aid type", "1", "aid_type"}
+    assert len(set(fields.values())) == 4
+    assert all(name.isidentifier() for name in fields.values())
+    path = str(tmp_path / "fields.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    results = run(survey, [str(i) for i in range(4)])
+    assert Counter(row.answer[plan["question"]] for row in results) == {"0": 2, "1": 2}
+    for row in results:
+        arm = row.answer[plan["question"]]
+        values = {name: {"answer": row.answer[name]} for name in fields.values()}
+        text = survey["after"].render(values).question_text
+        assert text == " ".join(f"arm{arm}_{i}" for i in range(4))
+        if grouped:
+            assert (row.answer.get("left") == "ok") == (arm == "0")
+            assert (row.answer.get("right") == "ok") == (arm == "1")
+
+
+def test_unsafe_scenario_keys_still_require_allocation_scope():
+    data = allocated_labels()
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop(0)
+    report = import_qsf(data)
+    assert report.scenario_list is None
+    assert any("allocation_scope" in d.message for d in report.diagnostics)

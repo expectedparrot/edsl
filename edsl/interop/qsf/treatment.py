@@ -5,6 +5,7 @@ from decimal import Decimal
 import operator
 import json
 import re
+from typing import Literal
 
 from .logic import boolean_expression
 
@@ -290,14 +291,21 @@ def literal_field_row(child, scenario_rows):
     return row
 
 
-def treatment_rows(node, writers, *, scenario_rows=False, allow_sparse=False):
+def treatment_rows(
+    node, writers, *, target: Literal["uniform", "balanced", "scenario"] = "uniform",
+    allow_sparse=False,
+):
+    """Scenario columns need identifiers. Allocated fields use generated compute names."""
+
     if node.randomizer.present != 1 or len(node.children) < 2:
         raise ValueError("selection count is not one of two or more alternatives")
-    if not scenario_rows and node.randomizer.evenly is not False:
+    if target == "balanced" and node.randomizer.evenly is not True:
+        raise ValueError("shared allocation requires even presentation")
+    if target == "uniform" and node.randomizer.evenly is not False:
         raise ValueError("even presentation requires allocation across interviews")
     rows = []
     for child in node.children:
-        row = literal_field_row(child, scenario_rows)
+        row = literal_field_row(child, scenario_rows=target == "scenario")
         if not row or (not allow_sparse and rows and row.keys() != rows[0].keys()):
             raise ValueError("arms write different sets of fields")
         rows.append(row)

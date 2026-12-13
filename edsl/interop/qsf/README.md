@@ -304,6 +304,13 @@ including across models, iterations, and resumed jobs. For equal initial counts,
 allocation totals differ by at most one. Concurrent arrival order can change
 individual assignments while preserving that invariant.
 
+When a balanced draw assigns literal embedded fields, the assignment report
+maps each original field name to its generated compute question. For example,
+`plan["fields"]["aid-type"]` and `plan["fields"]["aid type"]` refer to
+distinct questions even if the names normalize to the same identifier.
+Piped prompts and branch tests still use the original names. A field that
+cannot be a Scenario column can use this route with an allocation scope.
+
 For a balanced subset of disjoint embedded-field writes, the importer retains
 the preceding literal defaults and calls `balanced_allocator(sample_size=k)`
 at the draw. Each selected element receives one count. The saved allocation

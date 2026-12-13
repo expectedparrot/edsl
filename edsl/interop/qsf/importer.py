@@ -1797,7 +1797,7 @@ class _Compiler:
             return result[0], result[1][0]
         return None
 
-    def treatment_group_arms(self, node, writers):
+    def treatment_group_arms(self, node, writers, *, target):
         """Recognize one literal row at the beginning of each ordered block arm."""
         if len(node.children) < 2 or node.randomizer.present != 1 or self.scripted:
             return None
@@ -1819,7 +1819,7 @@ class _Compiler:
             arms.append(blocks)
         try:
             rows = treatment_rows(
-                replace(node, children=fields), writers, scenario_rows=True
+                replace(node, children=fields), writers, target=target
             )
         except ValueError:
             return None
@@ -1858,10 +1858,10 @@ class _Compiler:
         ):
             try:
                 rows = treatment_rows(
-                    draw, writers, scenario_rows=True, allow_sparse=self.literal_writes
+                    draw, writers, target="scenario", allow_sparse=self.literal_writes
                 )
             except ValueError:
-                grouped = self.treatment_group_arms(draw, writers)
+                grouped = self.treatment_group_arms(draw, writers, target="scenario")
                 if grouped:
                     rows, arms = grouped
 
@@ -2048,7 +2048,7 @@ class _Compiler:
         if not key or not key.isidentifier():
             return False
         try:
-            rows = treatment_rows(draw, writers, scenario_rows=True)
+            rows = treatment_rows(draw, writers, target="scenario")
         except ValueError:
             return False
         if key not in rows[0] or any(
@@ -2273,7 +2273,7 @@ class _Compiler:
             ):
                 counts = writer_counts(node)
                 try:
-                    rows = treatment_rows(node, counts, scenario_rows=True)
+                    rows = treatment_rows(node, counts, target="scenario")
                 except ValueError:
                     continue
                 covered.update(counts)
@@ -2707,7 +2707,7 @@ class _Compiler:
                     if len(set(conditions)) == 1:
                         eligible = exclude_when(guard, f"not ({conditions[0]})")
                         conditions = None
-                grouped = self.treatment_group_arms(candidate, writers)
+                grouped = self.treatment_group_arms(candidate, writers, target="balanced")
                 if grouped:
                     rows, arms = grouped
                     return self.balanced_randomizer(
@@ -2737,7 +2737,7 @@ class _Compiler:
                     rows = treatment_rows(
                         node,
                         writers,
-                        scenario_rows=True,
+                        target="balanced",
                         allow_sparse=self.literal_writes,
                     )
                 except ValueError as exc:
