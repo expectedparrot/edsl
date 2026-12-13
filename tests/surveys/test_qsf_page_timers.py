@@ -1823,8 +1823,11 @@ def test_optional_choice_skips_only_the_unanswered_followup_timer(explicit_break
 @pytest.mark.parametrize(
     "case", ["in_page", "overlap", "script", "checkbox", "uncovered"]
 )
-def test_uncertain_followup_visits_withhold_timer(case):
+@pytest.mark.parametrize("timed_followup", [True, False])
+def test_uncertain_followup_visits_withhold_timer(case, timed_followup):
     data = timed_choice_source()
+    if not timed_followup:
+        data["SurveyElements"][2]["Payload"][0]["BlockElements"].pop()
     definitions = {
         e["PrimaryAttribute"]: e["Payload"]
         for e in data["SurveyElements"]
@@ -1844,7 +1847,7 @@ def test_uncertain_followup_visits_withhold_timer(case):
         definitions["QID1"]["Choices"]["8"] = {"Display": "Other"}
         definitions["QID1"]["ChoiceOrder"].append("8")
     report = import_qsf(data)
-    assert all("reason" in t for t in report.page_timers)
+    assert report.page_timers and all("reason" in t for t in report.page_timers)
 
 
 def test_untimed_decision_can_lead_to_a_timed_followup():
@@ -2153,3 +2156,26 @@ def test_malformed_timer_export_metadata_still_needs_review(tag):
     raw["DataExportTag"] = tag
     (record,) = import_qsf(data).page_timers
     assert record["reason"] == "Missing timing export tag"
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_timed_choice_ends_before_untimed_exhaustive_prompts(tmp_path, required):
+    data = timed_choice_source()
+    elements = data["SurveyElements"]
+    elements[2]["Payload"][0]["BlockElements"].pop()
+    if not required:
+        elements[1]["Payload"]["Validation"] = {}
+    report = import_qsf(data)
+    timer, = report.humanize_schema["survey"]["page_timers"]
+    assert timer["source"]["qid"] == "QID5"
+    path = tmp_path / "decision.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    first = timer["page"]["group"]
+    assert survey.question_groups[first] == (0, 0)
+    for answer, target in (("Oui", "feedback"), ("Non", "other")):
+        page = survey.next_group(first, {"consent.answer": answer})
+        assert page["question_names"] == [target]
+        assert page["group_name"] != first
+    if not required:
+        assert survey.next_group(first, {"consent.answer": None})["is_end"]

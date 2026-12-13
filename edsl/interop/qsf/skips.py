@@ -50,9 +50,11 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
     One prompt per choice proves the page boundary even when respondents can
     decline to answer. Only a required selection guarantees a second visit.
     """
-    if not previous or len(following) < 3:
+    if not previous or not following:
         return None
-    if raw_questions.get(following[-1].question_id, {}).get("QuestionType") != "Timing":
+    timed = raw_questions.get(following[-1].question_id, {}).get("QuestionType") == "Timing"
+    prompts = following[:-1] if timed else following
+    if len(prompts) < 2:
         return None
     choice = previous[-1]
     if raw_questions.get(choice.question_id, {}).get("QuestionType") == "Timing":
@@ -70,7 +72,7 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
         or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
         or not isinstance(options, dict)
-        or len(options) != len(following) - 1
+        or len(options) != len(prompts)
         or any(
             source.get(k)
             for k in (
@@ -102,7 +104,7 @@ def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
         return None
 
     seen = set()
-    for element in following[:-1]:
+    for element in prompts:
         raw = raw_questions.get(element.question_id, {})
         if raw.get("QuestionType") in (None, "Meta", "Timing") or raw.get(
             "InPageDisplayLogic"
@@ -134,19 +136,20 @@ def source_pages(block, raw_questions):
         page = [element for _, element in pairs]
         number += offset
         covered = False
-        if (
-            ordered
-            and raw_questions.get(page[-1].question_id, {}).get("QuestionType")
-            == "Timing"
-        ):
-            # An ordinary display rule that reads the choice needs a submission.
-            # Mutually exclusive prompts then occupy one respondent-visible stage.
-            start = len(page) - 1
+        if ordered:
+            # An ordinary display rule reads a submitted choice. The timer
+            # can belong to the decision, its follow-ups, or both stages.
+            timed_tail = raw_questions.get(page[-1].question_id, {}).get("QuestionType") == "Timing"
+            start = len(page) - int(timed_tail)
             while start and raw_questions.get(page[start - 1].question_id, {}).get(
                 "DisplayLogic"
             ):
                 start -= 1
-            if start or previous_number == number - 1:
+            timed_decision = (
+                1 < start < len(page)
+                and raw_questions.get(page[start - 1].question_id, {}).get("QuestionType") == "Timing"
+            )
+            if (timed_tail and (start or previous_number == number - 1)) or timed_decision:
                 coverage = timed_followup_coverage(
                     page[:start] if start else previous, page[start:], raw_questions
                 )

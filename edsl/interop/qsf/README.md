@@ -341,9 +341,11 @@ A timer with its own condition must still match the prompts. Browser metadata
 capture still requires a visible prompt on every route. The joint coverage
 check considers up to 4,096 combinations of known field values.
 
-When each option of a single-choice question leads to a different timed
-follow-up, the importer separates the decision and the follow-up even if the
-QSF omits the page break. The two stages keep their own timers. A respondent
+When each option of a single-choice question leads to a different follow-up
+after submission, the decision and follow-up occupy separate pages even if
+the QSF omits the page break. Either stage or both can have a timer.
+A timer placed immediately after the choice measures only the decision.
+Live follow-ups that change on the same page keep the original page timer. A respondent
 who skips an optional choice or dismisses its reminder skips the second stage.
 
 ### Graphic rating bars
