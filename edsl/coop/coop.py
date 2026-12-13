@@ -5937,6 +5937,28 @@ class Coop(CoopFunctionsMixin):
         self._resolve_server_response(response)
         return bool(response.json().get("custom_js_allowed"))
 
+    def get_humanize_email_access(self) -> bool:
+        """
+        Whether your account may send email from human surveys.
+
+        Survey email is available on approved accounts only. This covers
+        invitations, reminders, transcripts, and owner alerts. Access follows
+        the survey's owner, so this answers for the human surveys you create.
+
+        Returns:
+            bool: True if human surveys you own may send email.
+
+        Example:
+            >>> coop.get_humanize_email_access()  # doctest: +SKIP
+            False
+        """
+        response = self._send_server_request(
+            uri="api/v0/human-surveys/email-access",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return bool(response.json().get("email_allowed"))
+
     def patch_human_survey_css(
         self,
         human_survey_uuid: Union[str, UUID],

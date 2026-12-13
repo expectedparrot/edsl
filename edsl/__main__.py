@@ -452,6 +452,7 @@ def humanize(ctx):
                 "respondents", "links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
+                "email-access",
                 "assets", "prolific",
             ],
             "help": "Use 'ep humanize <command> --help' for details. To trace local respondent screens, "

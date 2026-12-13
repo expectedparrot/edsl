@@ -6,6 +6,8 @@ tags: [edsl, reference]
 
 # Invitation readiness and delivery
 
+Survey email is available on approved accounts only. Run `ep humanize email-access` before planning any send.
+
 ```bash
 ep humanize check-contacts jobs.ep --delivery-map delivery.json --unique-email --output issues.csv
 ```

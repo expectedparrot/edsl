@@ -4098,6 +4098,7 @@ class TestHumanizeCli:
             "schema",
             "css",
             "custom-js-access",
+            "email-access",
             "assets",
             "prolific",
         ]
@@ -6046,6 +6047,57 @@ class TestHumanizeCli:
         data = json.loads(result.output)["data"]
         assert data["custom_js_allowed"] is allowed
         assert ("next_step" in data) is not allowed
+
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_humanize_email_access(self, monkeypatch, allowed):
+        import edsl.coop
+
+        class FakeCoop:
+            def get_humanize_email_access(self):
+                return allowed
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", "email-access"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["email_allowed"] is allowed
+        assert ("next_step" in data) is not allowed
+
+    @pytest.mark.parametrize("command", ["custom-js-access", "email-access"])
+    @pytest.mark.parametrize(
+        "detail",
+        [
+            "The API key you provided is invalid.",
+            "`Authorization` header is missing.",
+        ],
+    )
+    def test_humanize_access_checks_fail_on_a_bad_key(
+        self, monkeypatch, command, detail
+    ):
+        from requests import Response
+
+        from edsl.coop.coop import Coop
+
+        def unexpected_prompt(*args, **kwargs):
+            pytest.fail("Access check waited for user input")
+
+        response = Response()
+        response.status_code = 401
+        response.headers["X-EDSL-Version"] = "999.0.0"  # would offer an upgrade
+        response._content = json.dumps({"detail": detail}).encode()
+        monkeypatch.setattr(Coop, "_send_server_request", lambda self, **kw: response)
+        monkeypatch.setattr(Coop, "_display_login_url", unexpected_prompt)
+        monkeypatch.setattr(Coop, "_poll_for_api_key", unexpected_prompt)
+        monkeypatch.setattr("builtins.input", unexpected_prompt)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", command])
+
+        assert result.exit_code == cli_module.EXIT_REMOTE, result.output
+        out = json.loads(result.stdout)
+        assert out["status"] == "error"
+        assert out["error"]["code"] == "HUMANIZE_ERROR"
 
     def _events_coop(self, monkeypatch, fail_after_batches=None):
         """A Coop serving five events by cursor. It inherits the real cursor-following
