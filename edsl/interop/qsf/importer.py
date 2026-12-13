@@ -1657,10 +1657,8 @@ class _Compiler:
                             enclosing.get(name, domain),
                             other_tests_match=True,
                         )
-            if (
-                not (guard or uncertain)
-                and self.conditional_fields
-                and self.visit_literal_branch(node, expr)
+            if self.conditional_fields and self.visit_literal_branch(
+                node, expr if not uncertain else None, guard
             ):
                 return
             if expr:
@@ -1914,6 +1912,18 @@ class _Compiler:
             values = defaults.get(index) or (
                 initial_literals(child, writers) if self.literal_writes else None
             )
+            if not values and self.conditional_fields and child.type == "embedded_data":
+                # A root default may share a declaration with ordinary constants.
+                literals = initial_literals(child)
+                if literals and all(
+                    key in self.conditional_fields or self.writers[key] == 1
+                    for key in literals
+                ):
+                    values = literals
+                elif literals:
+                    # An unbound joint declaration could have supplied the
+                    # default. Never substitute an empty fallback in its place.
+                    self.invalidate_conditional_fields(literals)
             if values and self.supports_positioned_literal(child):
                 self.bind_positioned_literals(child, values)
             elif not (
@@ -2194,14 +2204,21 @@ class _Compiler:
         }
 
     def conditional_literal_fields(self, children):
-        """Fields written exclusively by literal declarations in ordered branches."""
+        """Only bind fields whose every write has a known position and guard."""
         counts = Counter()
+        guarded = set()
+        # A group preserves order. A draw can change which write runs last.
         pending = list(children)
+        for child in children:
+            values = initial_literals(child)
+            if values and self.supports_positioned_literal(child):
+                counts.update(values.keys())
         while pending:
             node = selected_single_child(pending.pop())
             extra = node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
             if node.type == "group" and not extra:
                 pending.extend(node.children)
+                continue
             if node.raw.get("Options") == {"excludeFromProgressBar": ""}:
                 extra.discard("Options")
             if node.type != "branch" or extra - {"BranchLogic"}:
@@ -2209,12 +2226,22 @@ class _Compiler:
             for child in node.children:
                 if child.type == "end_survey":
                     break
+                if child.type in ("branch", "group"):
+                    pending.append(child)
                 values = initial_literals(child)
                 if values and self.supports_positioned_literal(child):
                     counts.update(values.keys())
-        return {field for field, n in counts.items() if n == self.writers[field]}
+                    guarded.update(values)
+        return {key for key in guarded if counts[key] == self.writers[key]}
 
-    def visit_literal_branch(self, branch, condition):
+    def invalidate_conditional_fields(self, keys):
+        for field in self.conditional_fields.intersection(keys):
+            self.conditional_fields.remove(field)
+            self.fields.pop(field, None)
+            self.positioned_fields.pop(field, None)
+            self.guaranteed_field_domains.pop(field, None)
+
+    def visit_literal_branch(self, branch, condition, parent_guard):
         writes = [
             {
                 k: v
@@ -2228,12 +2255,11 @@ class _Compiler:
         if not condition:
             # An untranslated condition may replace earlier values of these fields.
             for values in writes:
-                for field in values:
-                    self.conditional_fields.discard(field)
-                    self.fields.pop(field, None)
-                    self.positioned_fields.pop(field, None)
+                self.invalidate_conditional_fields(values)
             return False
-        skip = f"not ({condition})"
+        # Snapshot both decisions at entry. Even when skipped, the compute
+        # following the marker must run to forward the preceding value.
+        skip = exclude_when(parent_guard, f"not ({condition})")
         marker = make_name("qsf_branch_taken", branch.id, self.names)
         index = len(self.items)
         self.items.append(
@@ -2390,7 +2416,9 @@ class _Compiler:
                 )
             )
             self.fields[field] = name, domain
-            if marker is None and self.writers[field] == 1:
+            # Every conditional write runs its fallback too. The finite
+            # domain includes the empty string until a default is established.
+            if field in self.conditional_fields or self.writers[field] == 1:
                 self.guaranteed_field_domains[field] = domain
             fields[field] = name
         self.positioned_fields.update(fields)

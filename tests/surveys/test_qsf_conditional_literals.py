@@ -180,3 +180,111 @@ def test_uncertain_stratum_prevents_using_an_earlier_value(change):
         d.source_id == "FL_gate" and d.feature == "BranchLogic"
         for d in report.diagnostics
     )
+
+
+def nested_writes():
+    data, flow = conditional_source()
+    intro, outer, inner, gated = flow
+    outer["Flow"].append(inner)
+    flow[:] = [intro, field_node("FL_default", "000"), outer, gated]
+    return data, flow
+
+
+@pytest.mark.parametrize("grouped", [True, False])
+def test_nested_branch_writes_preserve_the_last_reached_value(tmp_path, grouped):
+    data, flow = nested_writes()
+    if grouped:
+        inner = flow[2]["Flow"][-1]
+        flow[2]["Flow"][-1] = {"Type": "Group", "FlowID": "FL_group", "Flow": [inner]}
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert not any(
+        d.feature in ("BranchLogic", "EmbeddedData") for d in report.diagnostics
+    )
+    default, outer, inner = report.assignments
+    assert [a["flow_id"] for a in report.assignments] == [
+        "FL_default",
+        "FL_one",
+        "FL_two",
+    ]
+    path = str(tmp_path / "nested.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    profiles = [
+        ("both", "Woman", "Older"),
+        ("outer", "Woman", "Younger"),
+        ("inner_only", "Man", "Older"),
+        ("neither", "Man", "Younger"),
+    ]
+    for result in run(survey, profiles):
+        answer = result.answer
+        first = answer["gender"] == "Woman"
+        both = first and answer["age"] == "Older"
+        assert answer[default["fields"]["site"]] == "000"
+        assert answer[outer["fields"]["site"]] == ("001" if first else "000")
+        assert answer[inner["fields"]["site"]] == (
+            "002" if both else "001" if first else "000"
+        )
+        assert (answer.get("end") == "ok") == both
+
+
+@pytest.mark.parametrize(
+    "case", ["outer", "inner", "conflict", "dynamic", "unknown_options"]
+)
+def test_unresolved_nested_writes_do_not_leave_a_stale_default(case):
+    data, flow = nested_writes()
+    outer = flow[2]
+    inner = outer["Flow"][-1]
+    write = inner["Flow"][0]
+    if case in ("outer", "inner"):
+        step = outer if case == "outer" else inner
+        step["BranchLogic"]["0"]["0"]["Operator"] = "Unknown"
+    elif case == "dynamic":
+        write["EmbeddedData"][0]["Value"] = "${e://Field/other}"
+    elif case == "unknown_options":
+        outer["Options"] = {"Custom": True}
+    else:
+        write["EmbeddedData"].append(dict(write["EmbeddedData"][0]))
+    flow[-1]["BranchLogic"]["0"]["0"]["RightOperand"] = "000"
+    report = import_qsf(data)
+    assert any(
+        d.feature == "BranchLogic" and d.source_id == "FL_gate"
+        for d in report.diagnostics
+    )
+
+
+def test_joint_declaration_with_unknown_writer_cannot_supply_an_empty_default():
+    data, flow = nested_writes()
+    flow[1]["EmbeddedData"].append({"Field": "other", "Type": "Custom", "Value": "a"})
+    late = field_node("FL_late", "${e://Field/input}")
+    late["EmbeddedData"][0]["Field"] = "other"
+    flow.append(late)
+    report = import_qsf(data)
+    assert any(
+        d.feature == "BranchLogic" and d.source_id == "FL_gate"
+        for d in report.diagnostics
+    )
+
+
+def test_conditional_domain_supplies_only_distinct_labels():
+    data, flow = nested_writes()
+    flow[-1] = flow[-1]["Flow"][0]
+    end = next(
+        e["Payload"]
+        for e in data["SurveyElements"]
+        if e["Element"] == "SQ" and e["Payload"]["DataExportTag"] == "end"
+    )
+    end.update(
+        QuestionType="MC",
+        Selector="SAVR",
+        ChoiceOrder=[1, 2],
+        Choices={"1": {"Display": "${e://Field/site}"}, "2": {"Display": "other"}},
+    )
+    report = import_qsf(data)
+    name = report.assignments[-1]["fields"]["site"]
+    for value in ("000", "001", "002"):
+        item = report.survey["end"].render({name: {"answer": value}})
+        assert item.question_options == [value, "other"]
+    end["Choices"]["2"]["Display"] = "001"
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
