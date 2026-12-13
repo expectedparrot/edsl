@@ -375,10 +375,36 @@ def covers_field_combinations(guards, field_domains):
     return True
 
 
+def _can_skip_empty_page(guards, field_domains):
+    """Only use ordinary, translated guards whose inputs are available on entry."""
+
+    def known(test):
+        # The caller has checked translation and rejected same-page reads.
+        if test.get("LogicType") == "Question":
+            return True
+        if test.get("LogicType") != "EmbeddedField":
+            return False
+        domain = field_domains.get(test.get("LeftOperand"))
+        return bool(domain) and matching_field_values(test, domain) is not None
+
+    # Even an OR needs every input resolved, regardless of its truth value.
+    return bool(guards) and all(
+        boolean_expression(guard, known, lambda op, parts: all(parts)) is True
+        for guard in guards
+    )
+
+
 def check_page_visibility(
-    timer, members, rows, raw_questions, field_domains, choice_covers_page=False
+    timer,
+    members,
+    rows,
+    raw_questions,
+    field_domains,
+    choice_covers_page=False,
+    *,
+    allow_empty_route=False,
 ):
-    """A group timer runs on every visit, so its visibility must match the page."""
+    """Validate capture placement and return whether the group may be skipped."""
     guard = timer.get("DisplayLogic") or None
     visible = [
         e
@@ -409,11 +435,16 @@ def check_page_visibility(
             and None not in member_guards
             and not covers_page_conditions(member_guards, field_domains)
         ):
+            if allow_empty_route and _can_skip_empty_page(member_guards, field_domains):
+                # Coopr starts a timer only when it serves the group. A timer
+                # alone does not create a visit or measurements on an empty route.
+                return True
             raise ValueError("Unconditional timer has no always-visible page member")
     elif any(condition != guard for condition in member_guards):
         raise ValueError(
             "Conditional timer and page members have different display predicates"
         )
+    return False
 
 
 def bind_timers(
@@ -498,13 +529,14 @@ def bind_timers(
                         if not all(item.question_name in in_page_conditions
                                    for item in rows[member.question_id][1])
                     ]
-                    check_page_visibility(
+                    may_skip = check_page_visibility(
                         raw,
                         anchors,
                         rows,
                         raw_questions,
                         field_domains,
                         choice_covers_page,
+                        allow_empty_route=True,
                     )
                     if names not in groups:
                         raise ValueError("Native group does not match the source page")
@@ -516,6 +548,8 @@ def bind_timers(
                             "Timing field collides with an existing survey item"
                         )
                     record["timer"] = bind_timer_to_group(timer, groups[names])
+                    if may_skip:
+                        record["skip_if_empty"] = True
                 except (ValueError, TypeError) as exc:
                     record["reason"] = str(exc)
     if not records:

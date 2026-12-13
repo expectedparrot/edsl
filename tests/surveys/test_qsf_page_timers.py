@@ -202,8 +202,11 @@ def conditional_source():
 
 
 @pytest.mark.parametrize("consent,expected", [("Oui", "feedback"), ("Non", "closing")])
-def test_conditional_timer_follows_reloaded_survey_route(consent, expected):
-    data, _, _, _ = conditional_source()
+@pytest.mark.parametrize("guard_timer", [False, True])
+def test_conditional_timer_follows_reloaded_survey_route(consent, expected, guard_timer):
+    data, _, timer, _ = conditional_source()
+    if not guard_timer:
+        del timer["DisplayLogic"]
     report = import_qsf(data)
     group = report.humanize_schema["survey"]["page_timers"][0]["page"]["group"]
     survey = Survey.from_dict(report.survey.to_dict())
@@ -350,7 +353,6 @@ def test_unconditional_timer_on_a_partly_conditional_page():
     "case,reason",
     [
         ("timer_alone", "different display predicates"),
-        ("no_anchor", "no always-visible"),
         ("same_page", "from the timed page"),
         ("untranslated", "Untranslated question display"),
         ("unknown_join", "Untranslated question display"),
@@ -360,8 +362,6 @@ def test_timer_with_unproven_visibility_stays_in_review(case, reason):
     data, block, timer, feedback = conditional_source()
     if case == "timer_alone":
         del feedback["DisplayLogic"]
-    elif case == "no_anchor":
-        del timer["DisplayLogic"]
     elif case == "same_page":
         block["BlockElements"].pop(1)
     elif case == "untranslated":
@@ -1076,7 +1076,7 @@ def test_assigned_prompts_share_the_source_timer_after_reload():
 
 
 @pytest.mark.parametrize("case", ["uncovered", "conjunction", "different_fields"])
-def test_incomplete_assigned_page_stays_in_review(case):
+def test_incomplete_assigned_page_allows_empty_routes(case):
     data = assigned_page(
         ("left", "right", "uncovered") if case == "uncovered" else ("left", "right")
     )
@@ -1094,7 +1094,7 @@ def test_incomplete_assigned_page_stays_in_review(case):
         else:
             group["0"]["LeftOperand"] = "other"
     report = import_qsf(data)
-    assert "no always-visible" in report.page_timers[0]["reason"]
+    assert report.page_timers[0]["skip_if_empty"] is True
 
 
 def branched_timed_page():
@@ -1152,7 +1152,7 @@ def test_branch_constraints_do_not_reach_a_sibling_placement():
     flow.append(dict(block, FlowID="FL_again"))
     report = import_qsf(data)
     outside = next(r for r in report.page_timers if r["flow_id"] == "FL_again")
-    assert "no always-visible" in outside["reason"]
+    assert outside["skip_if_empty"] is True
 
 
 def test_disjunction_with_another_field_allows_the_excluded_arm_to_enter():
@@ -1168,7 +1168,7 @@ def test_disjunction_with_another_field_allows_the_excluded_arm_to_enter():
         RightOperand="yes",
     )
     report = import_qsf(data)
-    assert "no always-visible" in report.page_timers[0]["reason"]
+    assert report.page_timers[0]["skip_if_empty"] is True
 
 
 def test_grouped_prompt_covers_all_remaining_branch_values():
@@ -1298,7 +1298,7 @@ def test_substring_conditions_that_leave_a_treatment_without_a_prompt():
             Operator="Contains", RightOperand=value
         )
     report = import_qsf(data)
-    assert "no always-visible" in report.page_timers[0]["reason"]
+    assert report.page_timers[0]["skip_if_empty"] is True
 
 
 def test_opposite_embedded_field_tests_share_a_timer_without_exhausting_the_domain():
@@ -1331,7 +1331,13 @@ def test_selected_and_not_selected_must_test_the_same_choice(same_choice):
     block["BlockElements"].insert(-2, {"Type": "Question", "QuestionID": "QID5"})
     report = import_qsf(data)
     if not same_choice:
-        assert "no always-visible" in report.page_timers[0]["reason"]
+        assert report.page_timers[0]["skip_if_empty"] is True
+        survey = Survey.from_dict(report.survey.to_dict())
+        first = survey.next_group()["group_name"]
+        assert survey.next_group(first, {"consent": "Non"})["question_names"] == ["closing"]
+        assert survey.next_group(first, {"consent": "Oui"})["question_names"] == [
+            "feedback", "alternative"
+        ]
         return
     survey = Survey.from_dict(report.survey.to_dict())
     (timer,) = report.humanize_schema["survey"]["page_timers"]
@@ -2020,7 +2026,7 @@ def test_two_assignments_cover_each_visible_page_after_reload(kind):
 
 
 @pytest.mark.parametrize("missing", ["duplicate", "unknown_field", "unsupported_operator"])
-def test_incomplete_factorial_page_stays_under_review(missing):
+def test_incomplete_factorial_page_requires_resolved_inputs(missing):
     data = factorial_page()
     last = data["SurveyElements"][3]["Payload"]["DisplayLogic"]["0"]["1"]
     if missing == "duplicate":
@@ -2030,7 +2036,25 @@ def test_incomplete_factorial_page_stays_under_review(missing):
     else:
         last["Operator"] = "UnknownOperator"
     report = import_qsf(data)
-    assert "timer" not in report.page_timers[0]
+    if missing != "duplicate":
+        assert "timer" not in report.page_timers[0]
+        return
+    assert report.page_timers[0]["skip_if_empty"] is True
+    survey = Survey.from_dict(report.survey.to_dict())
+    first = survey.next_group()["group_name"]
+    assert survey.next_group(first, {"qsf_arm": "right", "qsf_variant": "b"})["is_end"]
+    page = survey.next_group(first, {"qsf_arm": "right", "qsf_variant": "a"})
+    assert page["question_names"] == ["right_a", "right_b"]
+
+
+def test_empty_route_does_not_relax_browser_metadata_coverage():
+    from tests.surveys.test_qsf_browser_metadata import instrument as capture
+
+    data = assigned_page(("left", "right", "other"))
+    data["SurveyElements"][-1]["Payload"] = capture()[2]
+    report = import_qsf(data)
+    assert "browser_metadata" not in report.humanize_schema.get("survey", {})
+    assert "no always-visible" in report.browser_metadata[0]["reason"]
 
 
 def test_joint_coverage_limits_only_referenced_domains():

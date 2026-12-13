@@ -183,11 +183,14 @@ timing measurements. An unresolved placement has a `reason` and the report's
 companion schema is `None`; resolve the source layout or controls before deployment.
 Unplaced timing definitions do not create a page.
 
-For pages with only conditional prompts, the importer checks whether every
-assignment leaves a prompt visible before attaching an unconditional timer or
-browser metadata capture. For example, four prompts can cover the combinations
-of two binary treatment fields. An uncovered combination stays under review.
-The joint check considers up to 4,096 combinations of known field values.
+An unconditional timer on a page of conditional prompts runs only when the
+respondent sees the page. For example, two treatment arms can see different
+prompts while a control arm skips the page with no wait and blank timing fields.
+The import report flags these placements with `skip_if_empty`. This requires
+translated display rules based on earlier answers or known assignments.
+A timer with its own condition must still match the prompts. Browser metadata
+capture still requires a visible prompt on every route. The joint coverage
+check considers up to 4,096 combinations of known field values.
 
 ### Human verification
 
