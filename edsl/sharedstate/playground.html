@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>EDSL state machine explorer</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f7f2;
+        color: #19362d;
+        font:
+          15px/1.5 Inter,
+          system-ui,
+          sans-serif;
+      }
+      header {
+        background: #193f35;
+        color: white;
+        padding: 14px max(4vw, 20px);
+        font-weight: 650;
+      }
+      main {
+        max-width: 1440px;
+        margin: auto;
+        padding: 24px 4vw 50px;
+      }
+      h1 {
+        font:
+          normal clamp(32px, 4vw, 56px)/1.05 Georgia,
+          serif;
+        letter-spacing: -0.04em;
+        margin: 24px 0 9px;
+        overflow-wrap: anywhere;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 0 0 12px;
+      }
+      h3,
+      label,
+      summary {
+        font-size: 14px;
+        font-weight: 620;
+      }
+      h3 {
+        margin: 18px 0 6px;
+      }
+      label {
+        display: block;
+      }
+      input,
+      select,
+      textarea,
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      input,
+      select,
+      textarea {
+        max-width: 100%;
+        padding: 7px;
+        border: 1px solid #acbcb1;
+        border-radius: 5px;
+        background: white;
+      }
+      select {
+        width: 100%;
+      }
+      textarea {
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+        resize: vertical;
+        width: 100%;
+      }
+      button {
+        border: 1px solid #91aa9b;
+        border-radius: 5px;
+        padding: 7px 12px;
+        background: white;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button.primary {
+        background: #205b47;
+        border-color: #205b47;
+        color: white;
+        font-weight: 650;
+      }
+      button:focus-visible,
+      summary:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #c77e31;
+        outline-offset: 2px;
+      }
+      fieldset {
+        border: 0;
+        padding: 0;
+        margin: 0;
+        min-width: 0;
+      }
+      .picker,
+      .actions {
+        display: flex;
+        align-items: end;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .picker label {
+        min-width: min(270px, 100%);
+      }
+      .picker input {
+        width: 100%;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(250px, 0.8fr) minmax(0, 1.35fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .card {
+        background: white;
+        border: 1px solid #cbd7ce;
+        border-radius: 9px;
+        padding: 18px;
+        min-width: 0;
+      }
+      aside .card + .card,
+      .grid + .card {
+        margin-top: 16px;
+      }
+      .card label {
+        margin: 10px 0 4px;
+      }
+      .card input {
+        width: 100%;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow: auto;
+        max-height: 55vh;
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+        background: #f3f5ef;
+        border-radius: 4px;
+        padding: 10px;
+        margin: 5px 0;
+      }
+      .source {
+        white-space: pre;
+      }
+      .type,
+      .hint {
+        color: #52675b;
+        font-size: 13px;
+        font-weight: 400;
+      }
+      #fields {
+        margin-bottom: 12px;
+      }
+      .actions {
+        margin-top: 10px;
+      }
+      .error {
+        color: #962f20;
+        font-weight: 600;
+        white-space: pre-wrap;
+      }
+      .outcome {
+        font-weight: 650;
+      }
+      .trail {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+      }
+      .trail button {
+        font-size: 13px;
+      }
+      .trail [aria-current] {
+        background: #dcece3;
+        border-color: #478266;
+      }
+      .change {
+        display: grid;
+        gap: 8px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      summary {
+        cursor: pointer;
+      }
+      details {
+        margin-top: 12px;
+      }
+      #phase {
+        color: #436659;
+      }
+      #source {
+        max-height: 42vh;
+      }
+      .context {
+        margin: 12px 0;
+      }
+      p {
+        margin: 5px 0 12px;
+      }
+      @media (max-width: 760px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 16px;
+        }
+        .picker {
+          align-items: stretch;
+        }
+        .picker label {
+          min-width: 0;
+          width: 100%;
+        }
+        h1 {
+          margin-top: 18px;
+        }
+        .card {
+          padding: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>EDSL state machine explorer</header>
+    <main>
+      <fieldset id="workspace">
+        <div class="picker">
+          <label>Machine<select id="examples"></select></label
+          ><label
+            >Load a Machine JSON file<input
+              id="file"
+              type="file"
+              accept=".json,application/json"
+          /></label>
+        </div>
+        <p id="error" class="error" role="alert"></p>
+        <h1 id="name">State machine</h1>
+        <p class="hint">
+          Run a command to see what changes. Select an earlier step to try
+          another path.
+        </p>
+        <div id="trail" class="trail" aria-label="State history"></div>
+        <div class="grid">
+          <aside>
+            <div class="card">
+              <h2>Try a command</h2>
+              <label id="case-label" for="preset">Example call</label
+              ><select id="preset"></select>
+              <label for="commands">Command</label
+              ><select id="commands"></select>
+              <div id="fields"></div>
+              <details class="context">
+                <summary>Participant context</summary>
+                <label for="current" class="hint" id="context-help"
+                  >Current values as JSON</label
+                ><textarea id="current" rows="3">{}</textarea
+                ><button id="read" type="button">
+                  Refresh participant view
+                </button>
+              </details>
+              <div class="actions">
+                <button class="primary" id="run" type="button">
+                  Run command</button
+                ><button id="reset" type="button">Start over</button>
+              </div>
+            </div>
+          </aside>
+          <div class="card">
+            <h2>Result</h2>
+            <p id="phase"></p>
+            <p class="outcome" id="outcome" aria-live="polite"></p>
+            <div id="changes"></div>
+            <details id="eventbox">
+              <summary>Command receipt</summary>
+              <pre id="event"></pre>
+            </details>
+            <h3>Participant view</h3>
+            <pre id="view"></pre>
+            <h3>Stored state</h3>
+            <pre id="state"></pre>
+          </div>
+        </div>
+        <div class="card">
+          <h2 id="sourcetitle">Machine definition</h2>
+          <pre id="source" class="source" tabindex="0"></pre>
+        </div>
+      </fieldset>
+    </main>
+    <script>
+      "use strict";
+      const el = (id) => document.getElementById(id);
+      function node(tag, text) {
+        const n = document.createElement(tag);
+        n.textContent = text;
+        return n;
+      }
+      function option(value, label) {
+        return new Option(label, value);
+      }
+      const examples = el("examples"),
+        commands = el("commands"),
+        presets = el("preset"),
+        context = el("current");
+      let definition = {},
+        machine,
+        steps = [],
+        cursor = 0,
+        activeExample = "",
+        uploaded;
+      const closeKey = "close"; // Command options use numeric indexes, including for a command named "close".
+      async function request(fn) {
+        el("error").textContent = "";
+        el("workspace").disabled = true;
+        try {
+          await fn();
+        } catch (error) {
+          el("error").textContent = error.message;
+        } finally {
+          el("workspace").disabled = false;
+        }
+      }
+      async function evaluateMachine(action, data = {}, target = definition) {
+        const response = await fetch("/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...target, action, ...data }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error || response.statusText);
+        return result;
+      }
+      function selectedCommand() {
+        return Object.keys(machine.commands)[Number(commands.value)];
+      }
+      function drawFields(values = {}) {
+        const fields = el("fields");
+        fields.replaceChildren();
+        if (commands.value === closeKey) return;
+        for (const [i, spec] of machine.commands[selectedCommand()].entries()) {
+          const label = node("label", spec.name + " ");
+          label.htmlFor = "input-" + i;
+          label.append(node("span", spec.type));
+          label.lastChild.className = "type";
+          let input;
+          if (spec.choices || spec.kind === "boolean") {
+            input = document.createElement("select");
+            for (const raw of spec.choices || ["true", "false"])
+              input.add(
+                option(
+                  raw,
+                  typeof JSON.parse(raw) === "string" ? JSON.parse(raw) : raw,
+                ),
+              );
+            if (Object.hasOwn(values, spec.name))
+              input.value = values[spec.name];
+          } else if (spec.kind === "text") {
+            input = document.createElement("input");
+            input.value = Object.hasOwn(values, spec.name)
+              ? JSON.parse(values[spec.name])
+              : "";
+          } else {
+            input = document.createElement("textarea");
+            input.rows = 1;
+            input.value =
+              values[spec.name] ??
+              ({
+                integer: "0",
+                number: "0",
+                sequence: "[]",
+                rank: "[]",
+                record: "{}",
+                map: "{}",
+              }[spec.kind] ||
+                "null");
+          }
+          input.id = label.htmlFor;
+          input.dataset.name = spec.name;
+          input.dataset.kind = spec.kind;
+          fields.append(label, input);
+        }
+      }
+      function chooseCase() {
+        const item = machine.cases[Number(presets.value)];
+        if (presets.value === "" || !item) return;
+        const idx = Object.keys(machine.commands).indexOf(item.command);
+        commands.value = item.operation === "close" ? closeKey : String(idx);
+        drawFields(item.inputs);
+        const inferred = machine.context_keys
+          .filter((key) => Object.hasOwn(item.inputs, key))
+          .map((key) => JSON.stringify(key) + ": " + item.inputs[key]);
+        context.value =
+          item.current === "{}" && inferred.length
+            ? "{" + inferred.join(", ") + "}"
+            : item.current;
+      }
+      function render() {
+        const s = steps[cursor];
+        el("state").textContent = s.state;
+        el("view").textContent = s.view;
+        el("phase").textContent = [
+          "Step " + cursor,
+          s.closed ? "Closed" : "Open",
+          s.complete === null
+            ? ""
+            : s.complete
+              ? "Completion condition met"
+              : "Completion condition pending",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        el("outcome").textContent = s.event
+          ? [s.event.command, s.event.status, s.event.reason_code]
+              .filter(Boolean)
+              .join(" · ")
+          : "Initial state";
+        el("eventbox").hidden = !s.event;
+        el("event").textContent = s.receipt || "";
+        const changes = el("changes");
+        changes.replaceChildren();
+        if (s.event && !s.changes.length)
+          changes.append(node("p", "No stored fields changed."));
+        for (const change of s.changes || []) {
+          changes.append(node("h3", change.field));
+          const row = node("div", "");
+          row.className = "change";
+          for (const key of ["before", "after"]) {
+            const col = node("div", "");
+            col.append(
+              node("small", key === "before" ? "Before" : "After"),
+              node("pre", change[key]),
+            );
+            row.append(col);
+          }
+          changes.append(row);
+        }
+        const trail = el("trail");
+        trail.replaceChildren();
+        steps.forEach((step, i) => {
+          const b = node(
+            "button",
+            i === 0 ? "Start" : i + " · " + step.event.command,
+          );
+          b.type = "button";
+          if (i === cursor) b.setAttribute("aria-current", "step");
+          b.onclick = () => {
+            cursor = i;
+            context.value = steps[i].current;
+            el("error").textContent = "";
+            render();
+          };
+          trail.append(b);
+        });
+      }
+      async function start(target) {
+        const result = await evaluateMachine("start", {}, target);
+        definition = target;
+        machine = result.machine;
+        delete result.machine;
+        steps = [{ ...result, current: "{}" }];
+        cursor = 0;
+        context.value = "{}";
+        el("name").textContent = machine.name;
+        el("source").textContent = machine.source;
+        el("sourcetitle").textContent =
+          "Machine definition · " + machine.source_type;
+        el("context-help").textContent =
+          "Current values as JSON" +
+          (machine.context_keys.length
+            ? " · " + machine.context_keys.join(", ")
+            : "");
+        commands.replaceChildren(
+          ...Object.keys(machine.commands).map((c, i) => option(i, c)),
+          option(closeKey, "Close machine"),
+        );
+        presets.replaceChildren(
+          option("", "Custom inputs"),
+          ...machine.cases.map((c, i) =>
+            option(
+              i,
+              i +
+                1 +
+                ". " +
+                (c.command || "close") +
+                " " +
+                Object.values(c.inputs)
+                  .map((v) => v.replace(/^"|"$/g, ""))
+                  .join(" · "),
+            ),
+          ),
+        );
+        presets.hidden = el("case-label").hidden = !machine.cases.length;
+        if (machine.cases.length) {
+          presets.value = "0";
+          chooseCase();
+        } else drawFields();
+        render();
+      }
+      presets.onchange = chooseCase;
+      commands.onchange = () => {
+        presets.value = "";
+        drawFields();
+      };
+      el("fields").oninput = () => {
+        presets.value = "";
+      };
+      el("run").onclick = () =>
+        request(async () => {
+          const s = steps[cursor];
+          const inputs = Object.create(null);
+          for (const input of el("fields").querySelectorAll("[data-name]"))
+            inputs[input.dataset.name] =
+              input.dataset.kind === "text"
+                ? JSON.stringify(input.value)
+                : input.value;
+          const next = await evaluateMachine("step", {
+            state: s.state,
+            closed: s.closed,
+            current: context.value,
+            close: commands.value === closeKey,
+            command: selectedCommand(),
+            inputs,
+          });
+          steps = steps.slice(0, cursor + 1);
+          steps.push({ ...next, current: context.value });
+          cursor++;
+          render();
+        });
+      el("reset").onclick = () => request(() => start(definition));
+      el("read").onclick = () =>
+        request(async () => {
+          const s = steps[cursor];
+          const next = await evaluateMachine("read", {
+            state: s.state,
+            closed: s.closed,
+            current: context.value,
+          });
+          Object.assign(s, next, { current: context.value });
+          render();
+        });
+      examples.onchange = () =>
+        request(async () => {
+          const value = examples.value;
+          try {
+            await start(value === "uploaded" ? uploaded : { example: value });
+            activeExample = value;
+          } catch (e) {
+            examples.value = activeExample;
+            throw e;
+          }
+        });
+      el("file").onchange = () =>
+        request(async () => {
+          const file = el("file").files[0];
+          if (!file) return;
+          try {
+            const target = { definition: await file.text() };
+            await start(target);
+            uploaded = target;
+            examples.querySelector('[value="uploaded"]')?.remove();
+            examples.add(option("uploaded", file.name));
+            examples.value = activeExample = "uploaded";
+          } finally {
+            el("file").value = "";
+          }
+        });
+      request(async () => {
+        const result = await (await fetch("/examples")).json();
+        if (result.supplied) examples.add(option("supplied", result.supplied));
+        for (const name of result.examples)
+          examples.add(option(name, name.replaceAll("_", " ")));
+        activeExample = examples.value;
+        await start({ example: activeExample });
+      });
+    </script>
+  </body>
+</html>

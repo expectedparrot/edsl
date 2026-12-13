@@ -12,4 +12,6 @@ Attach state reads, questions and writes in execution order. Pass a typed answer
 
 Use `ep state init` to author a machine and `ep state evaluate` to test expressions locally.
 
+Use `ep state check --file machine.json --cases transitions.json` for bounded reachability checks or `ep state playground --open` to try individual commands.
+
 [Machine definitions and scopes](references/machines-and-scopes.md) · [Survey execution and provenance](references/survey-execution.md) · [Worked examples](references/examples.md) · [CLI validation and simulation](references/cli.md). For respondent-level branching and recovery see `edsl:edsl-orchestration`.
