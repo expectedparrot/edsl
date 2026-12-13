@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from edsl._data_contracts import canonical_data
 from .dsl import Machine
 from .exceptions import SharedStateAuthoringError
 from .refs import AnswerRef, ContextRef
+from .serialization import encode_definition, decode_definition
 
 
 def canonical_json(value: Any) -> str:
@@ -67,7 +69,9 @@ class SharedState:
         return {
             "type": "shared_state_definition",
             "version": self.definition_version,
-            "machines": {name: machine.to_dict() for name, machine in self.machines.items()},
+            "machines": {
+                name: machine.to_dict() for name, machine in self.machines.items()
+            },
         }
 
     @classmethod
@@ -141,7 +145,15 @@ class StateWrite(StateStep):
 
 @dataclass(frozen=True)
 class StateRead(StateStep):
-    pass
+    view_parameters: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not isinstance(self.view_parameters, Mapping):
+            raise SharedStateAuthoringError("View parameters must be a JSON map")
+        # Literal author data, never answer references or participant overrides.
+        object.__setattr__(
+            self, "view_parameters", json.loads(canonical_data(self.view_parameters))
+        )
 
 
 @dataclass(frozen=True)
@@ -165,7 +177,7 @@ class StateCondition:
             "type": "state_condition",
             "version": 1,
             "state_id": self.state_id,
-            "definition": self.definition.to_dict(),
+            "definition": encode_definition(self.definition),
             "scope": _encode_ref(self.scope),
             "target": self.target,
         }
@@ -176,7 +188,7 @@ class StateCondition:
             raise SharedStateAuthoringError("unsupported state condition format")
         return cls(
             state_id=data["state_id"],
-            definition=SharedState.from_dict(data["definition"]),
+            definition=decode_definition(data["definition"]),
             scope=_decode_ref(data["scope"]),
             target=data["target"],
         )
@@ -247,13 +259,19 @@ class MachineHandle:
             inputs=inputs,
         )
 
-    def read(self, *, step_id: str | None = None) -> StateRead:
+    def read(
+        self,
+        *,
+        step_id: str | None = None,
+        view_parameters: Mapping[str, Any] | None = None,
+    ) -> StateRead:
         return StateRead(
             state_id=self.owner.state_id,
             definition=self.owner.definition,
             scope=self.owner.scope,
             target=self.name,
             step_id=step_id or str(uuid4()),
+            view_parameters={} if view_parameters is None else view_parameters,
         )
 
     def is_complete(self) -> StateCondition:
@@ -306,7 +324,9 @@ class SharedStateMap:
     def __init__(self, definition: SharedState, *, state_id: str | None = None):
         if not isinstance(definition, SharedState):
             raise SharedStateAuthoringError("definition must be a SharedState")
-        if state_id is not None and (not isinstance(state_id, str) or not state_id.strip()):
+        if state_id is not None and (
+            not isinstance(state_id, str) or not state_id.strip()
+        ):
             raise SharedStateAuthoringError("state_id must be a non-empty string")
         self.definition = definition
         self.state_id = state_id or str(uuid4())
@@ -328,9 +348,7 @@ class SharedStateMap:
             raise SharedStateAuthoringError(
                 "unsupported shared state map serialization"
             )
-        return cls(
-            SharedState.from_dict(data["definition"]), state_id=data["state_id"]
-        )
+        return cls(SharedState.from_dict(data["definition"]), state_id=data["state_id"])
 
 
 def _encode_ref(value: Any) -> Any:
@@ -388,7 +406,10 @@ def resolve_read(step: StateRead, context) -> ReadOperation:
         target=step.target,
         step_id=step.step_id,
         execution_id=context.interview_id,
-        runtime_context=_runtime_context(context),
+        runtime_context={
+            **_runtime_context(context),
+            "view_parameters": json.loads(canonical_data(step.view_parameters)),
+        },
     )
 
 
@@ -411,13 +432,15 @@ def step_to_dict(step: StateStep) -> dict[str, Any]:
     result = {
         "kind": "write" if isinstance(step, StateWrite) else "read",
         "state_id": step.state_id,
-        "definition": step.definition.to_dict(),
+        "definition": encode_definition(step.definition),
         "scope": _encode_ref(step.scope),
         "target": step.target,
         "step_id": step.step_id,
     }
     if isinstance(step, StateWrite):
         result |= {"command": step.command, "inputs": _encode_ref(step.inputs)}
+    elif step.view_parameters:
+        result["view_parameters"] = json.loads(canonical_data(step.view_parameters))
     return result
 
 
@@ -436,13 +459,13 @@ def _decode_ref(value: Any) -> Any:
 def step_from_dict(data: Mapping[str, Any]) -> StateStep:
     common = dict(
         state_id=data["state_id"],
-        definition=SharedState.from_dict(data["definition"]),
+        definition=decode_definition(data["definition"]),
         scope=_decode_ref(data["scope"]),
         target=data["target"],
         step_id=data["step_id"],
     )
     if data["kind"] == "read":
-        return StateRead(**common)
+        return StateRead(**common, view_parameters=data.get("view_parameters", {}))
     if data["kind"] == "write":
         return StateWrite(
             **common,

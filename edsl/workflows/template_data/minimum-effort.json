@@ -1,0 +1,854 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "minimum-effort",
+  "description": "Minimum Effort",
+  "family": "Coordination",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "players": {
+      "type": "integer",
+      "default": 4,
+      "minimum": 2,
+      "maximum": 12
+    }
+  },
+  "sources": [
+    "https://www.web.stanford.edu/~alroth/handbook.html"
+  ],
+  "information_policy": "Choices are sealed until the group has finished. Each player sees their own payoff and remembers their own previous decisions and feedback. No peer choices are released.",
+  "limitations": [
+    "Fixed groups and roles; no actual money disbursement."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Minimum Effort",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "effort",
+                          "question_text": "Choose an effort from 1 to 7. Your payoff is twice the group minimum effort minus your effort.",
+                          "question_options": [
+                            1,
+                            2,
+                            3,
+                            4,
+                            5,
+                            6,
+                            7
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "effort"
+                        ],
+                        "survey_question_texts": [
+                          "Choose an effort from 1 to 7. Your payoff is twice the group minimum effort minus your effort."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "effort": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "effort"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['payoffs'][participant.name] }} tokens."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "payoffs": {
+                        "type": "workflow_expression",
+                        "op": "map_submissions",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_submissions",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "multiply",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      2
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "minimum",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "step_outputs",
+                                        "args": [],
+                                        "options": {
+                                          "step_name": "g${g}-r${r}-choose",
+                                          "question_name": "effort"
+                                        }
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "submission_value",
+                                "args": [],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {
+                          "question_name": "effort"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "$for": {
+              "var": "i",
+              "range": [
+                1,
+                {
+                  "$param": "players"
+                }
+              ]
+            },
+            "body": [
+              {
+                "traits": {
+                  "group": "group-${g}",
+                  "role": "player",
+                  "position": {
+                    "$param": "i"
+                  }
+                },
+                "name": "group-${g}-player-${i}",
+                "instruction": "Participate using only the information provided.",
+                "edsl_version": "1.0.8.dev1",
+                "edsl_class_name": "Agent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": "template-rehearsal",
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "uniform",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "effort": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "effort": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "effort": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "effort": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is 3"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 3,
+            "group-1-player-3": 3,
+            "group-1-player-4": 3
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 3,
+            "group-1-player-2": 3,
+            "group-1-player-3": 3,
+            "group-1-player-4": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "dispersed",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "effort": 1
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "effort": 2
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "effort": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-choose",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "effort": 4
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 1"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is -1"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is -2"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "payoffs": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": -1,
+            "group-1-player-4": -2
+          }
+        },
+        "g1-r2-outcome": {
+          "payoffs": {
+            "group-1-player-1": 1,
+            "group-1-player-2": 0,
+            "group-1-player-3": -1,
+            "group-1-player-4": -2
+          }
+        }
+      }
+    }
+  ]
+}

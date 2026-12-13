@@ -135,6 +135,25 @@ def register(app: click.Group) -> None:
 
     orchestration_group.add_command(check_item)
 
+    from .orchestration_live import register_live_commands
+
+    register_live_commands(orchestration_group)
+    from .orchestration_templates import register_template_commands
+
+    register_template_commands(orchestration_group)
+
+    from .orchestration_author import register_author_commands
+
+    register_author_commands(orchestration_group)
+
+    from .orchestration_explain import register_explain_command
+
+    register_explain_command(orchestration_group)
+
+    from .orchestration_context import register_context_command
+
+    register_context_command(orchestration_group)
+
     @orchestration_group.command("start")
     @click.option(
         "--file", "file_path", required=True, help="Workflow experiment JSON file."
@@ -379,6 +398,9 @@ def register(app: click.Group) -> None:
                         "assignee": step.assignee.to_dict(),
                         "completion": step.completion.to_dict(),
                         "has_condition": step.enabled_when is not None,
+                        "participant_history": [
+                            h.to_dict() for h in step.participant_history
+                        ],
                     }
                     for step in experiment.workflow.steps
                 ],
@@ -455,8 +477,10 @@ def register(app: click.Group) -> None:
             warnings = []
             if responses:
                 scripted = {
-                    agent.name for agent in experiment.agents
-                    if experiment.execution_plan.resolve(agent.traits).kind == "scripted"
+                    agent.name
+                    for agent in experiment.agents
+                    if experiment.execution_plan.resolve(agent.traits).kind
+                    == "scripted"
                 }
                 ignored = sorted({row["participant"] for row in responses} & scripted)
                 if ignored:

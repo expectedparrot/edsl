@@ -42,6 +42,10 @@ class WorkflowExperiment:
 
     def validate(self):
         validate_data(self.to_dict(), path="workflow experiment")
+        if "guided_practice" in self.metadata:
+            from .practice import validate_practice
+
+            validate_practice(self)
         maps = {s.state_id: s for s in self.states}
         if len(maps) != len(self.states):
             raise ValueError("experiment state IDs must be unique")
@@ -134,13 +138,27 @@ class WorkflowExperiment:
         ready batch are opened before submitting any of that batch's answers.
         Live LLM work in each ready batch is executed as one EDSL Jobs object,
         preserving each interview's own rendered survey, agent, and model.
+        Replay answers are submitted in supplied order among ready items. LLM
+        batch results are submitted in returned result order, not provider arrival
+        order; use a live host when arrival timing is part of the treatment.
         """
+        if any(
+            ("deadline" in step.metadata or "not_before" in step.metadata)
+            for step in self.workflow.steps
+        ):
+            raise ValueError(
+                "Wall-clock deadlines require LiveWorkflow; batch execution cannot enforce them"
+            )
+        if any("live_observation" in step.metadata for step in self.workflow.steps):
+            raise ValueError(
+                "Live observations require LiveWorkflow; batch execution cannot refresh them"
+            )
         output = Path(output)
         pinned = output / "experiment.json"
         if pinned.exists():
             if not resume:
                 raise FileExistsError("saved experiment exists; use resume=True")
-            if json.loads(pinned.read_text()) != self.to_dict():
+            if WorkflowExperiment.load(pinned).to_dict() != self.to_dict():
                 raise ValueError("saved experiment specification changed")
         elif resume:
             raise FileNotFoundError("no experiment to resume")
@@ -152,6 +170,7 @@ class WorkflowExperiment:
                 if key in replay:
                     raise ValueError(f"duplicate replay response: {key}")
                 replay[key] = row["answers"]
+        replay_order = {key: i for i, key in enumerate(replay or {})}
         self.validate()
         output.mkdir(parents=True, exist_ok=True)
         if not pinned.exists():
@@ -211,8 +230,17 @@ class WorkflowExperiment:
                 for group in groups.values():
                     self._run_llm_batch(group, agents, coordinator, store, output)
                 opened_items = [item for item in opened_items if item not in llm_items]
+            if replay is not None:
+                opened_items.sort(
+                    key=lambda item: replay_order.get(
+                        (item.step_name, item.participant_id), len(replay_order)
+                    )
+                )
             for opened in opened_items:
                 # Scripted work and supplied replay answers need no inference job.
+                # An earlier submission can supersede peers opened in this batch.
+                if store.item(opened.id)["status"] in {"skipped", "superseded"}:
+                    continue
                 attempt = store.start_attempt(opened.id, lease_seconds=600)
                 agent = agents[opened.participant_id]
                 executor = self.execution_plan.resolve(agent.traits)
@@ -261,12 +289,24 @@ class WorkflowExperiment:
     @staticmethod
     def _batch_survey(item):
         """Parameterize text only; differing response schemas get separate jobs."""
+        import re
+
         data = item.survey.to_dict()
         for question in data["questions"]:
             if "question_name" in question:
                 name = question["question_name"]
-                question["question_text"] = (
-                    "{{ workflow_question_texts[" + repr(name) + "] }}"
+                frozen_text = (
+                    "{{ workflow_question_texts[" + repr(name) + "] | verbatim }}"
+                )
+                question["question_text"] = frozen_text
+                # Resolve the per-interview lookup before quoting its value.
+                # Quoting question_text here would quote the lookup itself.
+                question["question_presentation"] = re.sub(
+                    r"{{\s*question_text\s*\|\s*verbatim\s*}}",
+                    lambda match: frozen_text,
+                    question.get(
+                        "question_presentation", "{{ question_text | verbatim }}"
+                    ),
                 )
         data["memory_plan"]["survey_question_texts"] = [
             q["question_text"] for q in data["questions"] if "question_name" in q
@@ -278,6 +318,13 @@ class WorkflowExperiment:
         from datetime import datetime, timezone
         import time
 
+        opened_items = [
+            item
+            for item in opened_items
+            if store.item(item.id)["status"] not in {"skipped", "superseded"}
+        ]
+        if not opened_items:
+            return
         attempts, participants, scenarios = {}, [], []
         by_id = {item.id: item for item in opened_items}
         started = time.monotonic()
@@ -338,7 +385,7 @@ class WorkflowExperiment:
                 cache=False,
                 stop_on_exceptions=False,
             )
-            seen, failures = set(), []
+            seen, failures, superseded_results = set(), [], 0
             for result in results:
                 item_id = result.scenario["workflow_work_item_id"]
                 if item_id not in by_id or item_id in seen:
@@ -353,8 +400,17 @@ class WorkflowExperiment:
                     "participant": item.participant_id,
                     "result": result.to_dict(),
                 }
+                superseded = store.item(item_id)["status"] in {"skipped", "superseded"}
+                if superseded:
+                    record["disposition"] = "superseded"
                 with (output / "model-calls.jsonl").open("a") as handle:
                     handle.write(json.dumps(record, allow_nan=False) + "\n")
+                if superseded:
+                    # Preserve already-generated model evidence, but it is not an
+                    # accepted participant response and must not mutate state.
+                    superseded_results += 1
+                    store.finish_attempt(attempts[item_id]["id"], status="abandoned")
+                    continue
                 try:
                     required = {q.question_name for q in item.survey.questions}
                     if not required.issubset(result.answer) or any(
@@ -380,6 +436,7 @@ class WorkflowExperiment:
                             **batch,
                             "event": "completed",
                             "results": len(results),
+                            "superseded_results": superseded_results,
                             "elapsed_seconds": time.monotonic() - started,
                         }
                     )
@@ -388,7 +445,12 @@ class WorkflowExperiment:
         except Exception as exc:
             # Keep successful submissions; only unfinished interviews retry.
             for item_id, attempt in attempts.items():
-                if store.item(item_id)["status"] not in {"completed", "committing"}:
+                if store.item(item_id)["status"] not in {
+                    "completed",
+                    "committing",
+                    "skipped",
+                    "superseded",
+                }:
                     store.finish_attempt(
                         attempt["id"],
                         status="failed",

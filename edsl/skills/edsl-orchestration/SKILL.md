@@ -8,6 +8,8 @@ tags: [edsl, orchestration, respondent-workflows]
 
 In `edsl.workflows`, define steps and dependencies with `Workflow` and assign `human`, `llm` or `scripted` executors with an `ExecutionPlan`. Bundle the compiled workflow, state maps, participants and plan in a `WorkflowExperiment`.
 
+Start with `ep orchestration templates list` and `templates show NAME`. Use `templates rehearse NAME --output DIRECTORY` for a local rehearsal or `templates build NAME --parameters JSON --output FILE` to save the experiment. See [incremental authoring](references/cli-authoring.md). Use `serve` for local browser delivery. Declare `participant_history` for repeated decisions and audit with `check-item`.
+
 For a handoff, insert `review.answer("note").template` in the next question and set `after=review`. For a branch that may skip, use `.template_or("No revision requested")` and `after_settled=`. Rehearse variable replies with `human()` and local `--responses`. Scripted executors always use embedded answers.
 
 ```bash

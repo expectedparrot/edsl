@@ -56,6 +56,8 @@ probable_junk/
 # exceptions
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
+!edsl/workflows/template_data/*.json
+!edsl/workflows/tutorial_data/*.json
 !.vscode/settings.json
 !tests/serialization/data/*.json
 !performance.yml
@@ -90,3 +92,6 @@ artifacts/workflow_human_runs/
 !docs/assets/randomization/*.png
 !docs/assets/randomization/gallery.html
 !docs/examples/randomization_gallery/template.html
+
+# Local participant credentials, model outputs, and experiment databases.
+/local_runs/

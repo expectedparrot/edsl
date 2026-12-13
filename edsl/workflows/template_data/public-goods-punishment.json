@@ -1,0 +1,4095 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "public-goods-punishment",
+  "description": "Public goods with targeted punishment",
+  "family": "Social dilemmas",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "players": {
+      "type": "integer",
+      "default": 4,
+      "minimum": 2,
+      "maximum": 8
+    },
+    "endowment": {
+      "type": "number",
+      "default": 10,
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "multiplier": {
+      "type": "number",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 8
+    },
+    "budget": {
+      "type": "integer",
+      "default": 5,
+      "minimum": 0,
+      "maximum": 100
+    },
+    "point_cost": {
+      "type": "number",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "point_damage": {
+      "type": "number",
+      "default": 3,
+      "minimum": 0,
+      "maximum": 1000
+    }
+  },
+  "sources": [
+    "https://www.web.stanford.edu/~alroth/handbook.html"
+  ],
+  "information_policy": "Fixed group scopes. Decisions are sealed until the group barrier. Only explicitly rendered feedback crosses the participant boundary; earlier own decisions and feedback are recalled.",
+  "limitations": [
+    "Tokens are accounted for, not disbursed as money. Fixed groups; no rematching.",
+    "Linear monetary sanctions and a separate spending cap; negative earnings are allowed. This is not the percentage-deduction payoff rule of every published punishment study."
+  ],
+  "experiment": {
+    "$let": {
+      "ledger_definition": {
+        "type": "shared_state_definition",
+        "version": 1,
+        "machines": {
+          "ledger": {
+            "version": 1,
+            "name": "Targeted sanctions ledger",
+            "constants": {
+              "roster": [
+                {
+                  "$for": {
+                    "var": "roster_index",
+                    "range": [
+                      1,
+                      {
+                        "$param": "players"
+                      }
+                    ]
+                  },
+                  "body": [
+                    "Player ${roster_index}"
+                  ]
+                }
+              ],
+              "endowment": {
+                "$param": "endowment"
+              },
+              "multiplier": {
+                "$param": "multiplier"
+              },
+              "budget": {
+                "$param": "budget"
+              },
+              "point_cost": {
+                "$param": "point_cost"
+              },
+              "point_damage": {
+                "$param": "point_damage"
+              }
+            },
+            "fields": {
+              "round": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "integer"
+                  ],
+                  "kwargs": {
+                    "minimum": 1,
+                    "maximum": null
+                  }
+                },
+                "initial": 1
+              },
+              "contributions": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": null,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              },
+              "punishments": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "map"
+                      ],
+                      "kwargs": {
+                        "key": {
+                          "op": "type",
+                          "args": [
+                            "text"
+                          ],
+                          "kwargs": {}
+                        },
+                        "value": {
+                          "op": "type",
+                          "args": [
+                            "number"
+                          ],
+                          "kwargs": {
+                            "minimum": null,
+                            "maximum": null
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              },
+              "last_contributions": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": null,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              },
+              "last_punishments": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "map"
+                      ],
+                      "kwargs": {
+                        "key": {
+                          "op": "type",
+                          "args": [
+                            "text"
+                          ],
+                          "kwargs": {}
+                        },
+                        "value": {
+                          "op": "type",
+                          "args": [
+                            "number"
+                          ],
+                          "kwargs": {
+                            "minimum": null,
+                            "maximum": null
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              },
+              "last_payoffs": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": null,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              },
+              "cumulative": {
+                "type": {
+                  "op": "type",
+                  "args": [
+                    "map"
+                  ],
+                  "kwargs": {
+                    "key": {
+                      "op": "type",
+                      "args": [
+                        "text"
+                      ],
+                      "kwargs": {}
+                    },
+                    "value": {
+                      "op": "type",
+                      "args": [
+                        "number"
+                      ],
+                      "kwargs": {
+                        "minimum": null,
+                        "maximum": null
+                      }
+                    }
+                  }
+                },
+                "initial": {}
+              }
+            },
+            "commands": {
+              "contribute": {
+                "inputs": {
+                  "actor": {
+                    "op": "type",
+                    "args": [
+                      "text"
+                    ],
+                    "kwargs": {}
+                  },
+                  "period": {
+                    "op": "type",
+                    "args": [
+                      "integer"
+                    ],
+                    "kwargs": {
+                      "minimum": null,
+                      "maximum": null
+                    }
+                  },
+                  "amount": {
+                    "op": "type",
+                    "args": [
+                      "number"
+                    ],
+                    "kwargs": {
+                      "minimum": 0,
+                      "maximum": null
+                    }
+                  }
+                },
+                "effects": [
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "period"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "round"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_round"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "contains",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "roster"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "unknown_player"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "contains",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "contributions"
+                                }
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "actor"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "already_contributed"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "at_most",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "amount"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "endowment"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "endowment_exceeded"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "contributions",
+                    "args": [
+                      {
+                        "op": "put_value",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "contributions"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "amount"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {}
+                  }
+                ],
+                "require": null,
+                "timing": "after_answer"
+              },
+              "punish": {
+                "inputs": {
+                  "actor": {
+                    "op": "type",
+                    "args": [
+                      "text"
+                    ],
+                    "kwargs": {}
+                  },
+                  "period": {
+                    "op": "type",
+                    "args": [
+                      "integer"
+                    ],
+                    "kwargs": {
+                      "minimum": null,
+                      "maximum": null
+                    }
+                  },
+                  "points": {
+                    "op": "type",
+                    "args": [
+                      "map"
+                    ],
+                    "kwargs": {
+                      "key": {
+                        "op": "type",
+                        "args": [
+                          "text"
+                        ],
+                        "kwargs": {}
+                      },
+                      "value": {
+                        "op": "type",
+                        "args": [
+                          "number"
+                        ],
+                        "kwargs": {
+                          "minimum": 0,
+                          "maximum": null
+                        }
+                      }
+                    }
+                  }
+                },
+                "effects": [
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "period"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "round"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_round"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "contributions"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "contributions_incomplete"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "contains",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "roster"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "unknown_player"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "contains",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "punishments"
+                                }
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "actor"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "already_punished"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "points"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "op": "length",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "roster"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              },
+                              1
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "wrong_targets"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "not",
+                        "args": [
+                          {
+                            "op": "contains",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "points"
+                                }
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "actor"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "self_punishment"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "reduce",
+                            "args": [
+                              "sum",
+                              {
+                                "op": "values",
+                                "args": [
+                                  {
+                                    "op": "map_items",
+                                    "args": [
+                                      {
+                                        "op": "ref",
+                                        "args": [],
+                                        "kwargs": {
+                                          "namespace": "input",
+                                          "name": "points"
+                                        }
+                                      }
+                                    ],
+                                    "kwargs": {
+                                      "key": "target",
+                                      "value": "points",
+                                      "key_expr": {
+                                        "op": "ref",
+                                        "args": [],
+                                        "kwargs": {
+                                          "namespace": "local",
+                                          "name": "target"
+                                        }
+                                      },
+                                      "value_expr": {
+                                        "op": "if",
+                                        "args": [
+                                          {
+                                            "op": "contains",
+                                            "args": [
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "constant",
+                                                  "name": "roster"
+                                                }
+                                              },
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "local",
+                                                  "name": "target"
+                                                }
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          },
+                                          1,
+                                          0
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "op": "length",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "roster"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              },
+                              1
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "unknown_target"
+                    }
+                  },
+                  {
+                    "op": "assert",
+                    "target": "",
+                    "args": [
+                      {
+                        "op": "at_most",
+                        "args": [
+                          {
+                            "op": "reduce",
+                            "args": [
+                              "sum",
+                              {
+                                "op": "values",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "constant",
+                              "name": "budget"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "code": "budget_exceeded"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "punishments",
+                    "args": [
+                      {
+                        "op": "put_value",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "punishments"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "points"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {}
+                  },
+                  {
+                    "op": "set",
+                    "target": "last_contributions",
+                    "args": [
+                      {
+                        "op": "ref",
+                        "args": [],
+                        "kwargs": {
+                          "namespace": "state",
+                          "name": "contributions"
+                        }
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "last_punishments",
+                    "args": [
+                      {
+                        "op": "put_value",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "punishments"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "actor"
+                            }
+                          },
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "points"
+                            }
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "last_payoffs",
+                    "args": [
+                      {
+                        "op": "map_items",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "contributions"
+                            }
+                          }
+                        ],
+                        "kwargs": {
+                          "key": "who",
+                          "value": "amount",
+                          "key_expr": {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "local",
+                              "name": "who"
+                            }
+                          },
+                          "value_expr": {
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "op": "add",
+                                    "args": [
+                                      {
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "op": "ref",
+                                            "args": [],
+                                            "kwargs": {
+                                              "namespace": "constant",
+                                              "name": "endowment"
+                                            }
+                                          },
+                                          {
+                                            "op": "ref",
+                                            "args": [],
+                                            "kwargs": {
+                                              "namespace": "local",
+                                              "name": "amount"
+                                            }
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      },
+                                      {
+                                        "op": "divide",
+                                        "args": [
+                                          {
+                                            "op": "multiply",
+                                            "args": [
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "constant",
+                                                  "name": "multiplier"
+                                                }
+                                              },
+                                              {
+                                                "op": "reduce",
+                                                "args": [
+                                                  "sum",
+                                                  {
+                                                    "op": "values",
+                                                    "args": [
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "state",
+                                                          "name": "contributions"
+                                                        }
+                                                      }
+                                                    ],
+                                                    "kwargs": {}
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          },
+                                          {
+                                            "op": "length",
+                                            "args": [
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "constant",
+                                                  "name": "roster"
+                                                }
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    ],
+                                    "kwargs": {}
+                                  },
+                                  {
+                                    "op": "multiply",
+                                    "args": [
+                                      {
+                                        "op": "ref",
+                                        "args": [],
+                                        "kwargs": {
+                                          "namespace": "constant",
+                                          "name": "point_cost"
+                                        }
+                                      },
+                                      {
+                                        "op": "reduce",
+                                        "args": [
+                                          "sum",
+                                          {
+                                            "op": "values",
+                                            "args": [
+                                              {
+                                                "op": "get",
+                                                "args": [
+                                                  {
+                                                    "op": "put_value",
+                                                    "args": [
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "state",
+                                                          "name": "punishments"
+                                                        }
+                                                      },
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "input",
+                                                          "name": "actor"
+                                                        }
+                                                      },
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "input",
+                                                          "name": "points"
+                                                        }
+                                                      }
+                                                    ],
+                                                    "kwargs": {}
+                                                  },
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "local",
+                                                      "name": "who"
+                                                    }
+                                                  },
+                                                  null
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    ],
+                                    "kwargs": {}
+                                  }
+                                ],
+                                "kwargs": {}
+                              },
+                              {
+                                "op": "multiply",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "constant",
+                                      "name": "point_damage"
+                                    }
+                                  },
+                                  {
+                                    "op": "reduce",
+                                    "args": [
+                                      "sum",
+                                      {
+                                        "op": "map_sequence",
+                                        "args": [
+                                          {
+                                            "op": "values",
+                                            "args": [
+                                              {
+                                                "op": "put_value",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "state",
+                                                      "name": "punishments"
+                                                    }
+                                                  },
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "input",
+                                                      "name": "actor"
+                                                    }
+                                                  },
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "input",
+                                                      "name": "points"
+                                                    }
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        ],
+                                        "kwargs": {
+                                          "item": "vector",
+                                          "value_expr": {
+                                            "op": "get",
+                                            "args": [
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "local",
+                                                  "name": "vector"
+                                                }
+                                              },
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "local",
+                                                  "name": "who"
+                                                }
+                                              },
+                                              0
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "kwargs": {}
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        }
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "cumulative",
+                    "args": [
+                      {
+                        "op": "map_items",
+                        "args": [
+                          {
+                            "op": "map_items",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "state",
+                                  "name": "contributions"
+                                }
+                              }
+                            ],
+                            "kwargs": {
+                              "key": "who",
+                              "value": "amount",
+                              "key_expr": {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "local",
+                                  "name": "who"
+                                }
+                              },
+                              "value_expr": {
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "op": "subtract",
+                                    "args": [
+                                      {
+                                        "op": "add",
+                                        "args": [
+                                          {
+                                            "op": "subtract",
+                                            "args": [
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "constant",
+                                                  "name": "endowment"
+                                                }
+                                              },
+                                              {
+                                                "op": "ref",
+                                                "args": [],
+                                                "kwargs": {
+                                                  "namespace": "local",
+                                                  "name": "amount"
+                                                }
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          },
+                                          {
+                                            "op": "divide",
+                                            "args": [
+                                              {
+                                                "op": "multiply",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "constant",
+                                                      "name": "multiplier"
+                                                    }
+                                                  },
+                                                  {
+                                                    "op": "reduce",
+                                                    "args": [
+                                                      "sum",
+                                                      {
+                                                        "op": "values",
+                                                        "args": [
+                                                          {
+                                                            "op": "ref",
+                                                            "args": [],
+                                                            "kwargs": {
+                                                              "namespace": "state",
+                                                              "name": "contributions"
+                                                            }
+                                                          }
+                                                        ],
+                                                        "kwargs": {}
+                                                      }
+                                                    ],
+                                                    "kwargs": {}
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              },
+                                              {
+                                                "op": "length",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "constant",
+                                                      "name": "roster"
+                                                    }
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      },
+                                      {
+                                        "op": "multiply",
+                                        "args": [
+                                          {
+                                            "op": "ref",
+                                            "args": [],
+                                            "kwargs": {
+                                              "namespace": "constant",
+                                              "name": "point_cost"
+                                            }
+                                          },
+                                          {
+                                            "op": "reduce",
+                                            "args": [
+                                              "sum",
+                                              {
+                                                "op": "values",
+                                                "args": [
+                                                  {
+                                                    "op": "get",
+                                                    "args": [
+                                                      {
+                                                        "op": "put_value",
+                                                        "args": [
+                                                          {
+                                                            "op": "ref",
+                                                            "args": [],
+                                                            "kwargs": {
+                                                              "namespace": "state",
+                                                              "name": "punishments"
+                                                            }
+                                                          },
+                                                          {
+                                                            "op": "ref",
+                                                            "args": [],
+                                                            "kwargs": {
+                                                              "namespace": "input",
+                                                              "name": "actor"
+                                                            }
+                                                          },
+                                                          {
+                                                            "op": "ref",
+                                                            "args": [],
+                                                            "kwargs": {
+                                                              "namespace": "input",
+                                                              "name": "points"
+                                                            }
+                                                          }
+                                                        ],
+                                                        "kwargs": {}
+                                                      },
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "local",
+                                                          "name": "who"
+                                                        }
+                                                      },
+                                                      null
+                                                    ],
+                                                    "kwargs": {}
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {}
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    ],
+                                    "kwargs": {}
+                                  },
+                                  {
+                                    "op": "multiply",
+                                    "args": [
+                                      {
+                                        "op": "ref",
+                                        "args": [],
+                                        "kwargs": {
+                                          "namespace": "constant",
+                                          "name": "point_damage"
+                                        }
+                                      },
+                                      {
+                                        "op": "reduce",
+                                        "args": [
+                                          "sum",
+                                          {
+                                            "op": "map_sequence",
+                                            "args": [
+                                              {
+                                                "op": "values",
+                                                "args": [
+                                                  {
+                                                    "op": "put_value",
+                                                    "args": [
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "state",
+                                                          "name": "punishments"
+                                                        }
+                                                      },
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "input",
+                                                          "name": "actor"
+                                                        }
+                                                      },
+                                                      {
+                                                        "op": "ref",
+                                                        "args": [],
+                                                        "kwargs": {
+                                                          "namespace": "input",
+                                                          "name": "points"
+                                                        }
+                                                      }
+                                                    ],
+                                                    "kwargs": {}
+                                                  }
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            ],
+                                            "kwargs": {
+                                              "item": "vector",
+                                              "value_expr": {
+                                                "op": "get",
+                                                "args": [
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "local",
+                                                      "name": "vector"
+                                                    }
+                                                  },
+                                                  {
+                                                    "op": "ref",
+                                                    "args": [],
+                                                    "kwargs": {
+                                                      "namespace": "local",
+                                                      "name": "who"
+                                                    }
+                                                  },
+                                                  0
+                                                ],
+                                                "kwargs": {}
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "kwargs": {}
+                                      }
+                                    ],
+                                    "kwargs": {}
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            }
+                          }
+                        ],
+                        "kwargs": {
+                          "key": "who",
+                          "value": "amount",
+                          "key_expr": {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "local",
+                              "name": "who"
+                            }
+                          },
+                          "value_expr": {
+                            "op": "add",
+                            "args": [
+                              {
+                                "op": "get",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "cumulative"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "local",
+                                      "name": "who"
+                                    }
+                                  },
+                                  0
+                                ],
+                                "kwargs": {}
+                              },
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "local",
+                                  "name": "amount"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        }
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "contributions",
+                    "args": [
+                      {}
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "punishments",
+                    "args": [
+                      {}
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "target": "round",
+                    "args": [
+                      {
+                        "op": "add",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "state",
+                              "name": "round"
+                            }
+                          },
+                          1
+                        ],
+                        "kwargs": {}
+                      }
+                    ],
+                    "options": {
+                      "when": {
+                        "op": "equals",
+                        "args": [
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "put_value",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "state",
+                                      "name": "punishments"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "actor"
+                                    }
+                                  },
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "points"
+                                    }
+                                  }
+                                ],
+                                "kwargs": {}
+                              }
+                            ],
+                            "kwargs": {}
+                          },
+                          {
+                            "op": "length",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "constant",
+                                  "name": "roster"
+                                }
+                              }
+                            ],
+                            "kwargs": {}
+                          }
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  }
+                ],
+                "require": null,
+                "timing": "after_answer"
+              }
+            },
+            "view": {
+              "round": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "round"
+                }
+              },
+              "contributions": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "contributions"
+                }
+              },
+              "last_contributions": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "last_contributions"
+                }
+              },
+              "last_payoffs": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "last_payoffs"
+                }
+              },
+              "cumulative": {
+                "op": "ref",
+                "args": [],
+                "kwargs": {
+                  "namespace": "state",
+                  "name": "cumulative"
+                }
+              }
+            },
+            "complete_when": null,
+            "close_effects": [],
+            "algorithms": []
+          }
+        }
+      }
+    },
+    "body": {
+      "type": "workflow_experiment",
+      "version": 1,
+      "workflow": {
+        "type": "human_workflow",
+        "version": 4,
+        "name": "Public goods with targeted punishment",
+        "steps": [
+          {
+            "$for": {
+              "var": "g",
+              "range": [
+                1,
+                {
+                  "$param": "groups"
+                }
+              ]
+            },
+            "body": [
+              {
+                "$for": {
+                  "var": "r",
+                  "range": [
+                    1,
+                    {
+                      "$param": "rounds"
+                    }
+                  ]
+                },
+                "body": {
+                  "$let": {
+                    "previous": {
+                      "$eval": {
+                        "op": "subtract",
+                        "args": [
+                          {
+                            "op": "ref",
+                            "args": [],
+                            "kwargs": {
+                              "namespace": "input",
+                              "name": "r"
+                            }
+                          },
+                          1
+                        ],
+                        "kwargs": {}
+                      }
+                    }
+                  },
+                  "body": [
+                    {
+                      "name": "g${g}-r${r}-contribute",
+                      "survey": {
+                        "questions": [
+                          {
+                            "question_name": "contribution",
+                            "question_text": "Round ${r}. You have ${endowment} tokens. Contributions are multiplied by ${multiplier} and shared among ${players} players. After contributions are revealed by player number, each player can assign up to ${budget} punishment points to others. Each point costs its sender ${point_cost} tokens and deducts ${point_damage} from its recipient. Final payoff = tokens kept + public return - punishment costs - sanctions received. Negative payoffs are possible. Choose your contribution.",
+                            "min_value": 0,
+                            "max_value": {
+                              "$param": "endowment"
+                            },
+                            "include_comment": false,
+                            "question_type": "numerical",
+                            "edsl_version": "1.0.8.dev1",
+                            "edsl_class_name": "QuestionBase"
+                          }
+                        ],
+                        "memory_plan": {
+                          "survey_question_names": [
+                            "contribution"
+                          ],
+                          "survey_question_texts": [
+                            "Round ${r}. You have ${endowment} tokens. Contributions are multiplied by ${multiplier} and shared among ${players} players. After contributions are revealed by player number, each player can assign up to ${budget} punishment points to others. Each point costs its sender ${point_cost} tokens and deducts ${point_damage} from its recipient. Final payoff = tokens kept + public return - punishment costs - sanctions received. Negative payoffs are possible. Choose your contribution."
+                          ],
+                          "data": {}
+                        },
+                        "rule_collection": {
+                          "question_name_to_index": {
+                            "contribution": 0
+                          },
+                          "rules": [
+                            {
+                              "current_q": 0,
+                              "expression": "True",
+                              "next_q": 1,
+                              "priority": -1,
+                              "before_rule": false,
+                              "question_name_to_index": {}
+                            }
+                          ],
+                          "num_questions": 1
+                        },
+                        "question_groups": {},
+                        "edsl_version": "1.0.8.dev1",
+                        "edsl_class_name": "Survey"
+                      },
+                      "assignee": {
+                        "traits": {
+                          "group": "group-${g}",
+                          "role": "player"
+                        }
+                      },
+                      "after": {
+                        "$if": {
+                          "$eval": {
+                            "op": "greater_than",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "r"
+                                }
+                              },
+                              1
+                            ],
+                            "kwargs": {}
+                          }
+                        },
+                        "then": [
+                          "g${g}-r${previous}-feedback"
+                        ],
+                        "else": []
+                      },
+                      "output_visibility": [],
+                      "participant_history": {
+                        "$if": {
+                          "$eval": {
+                            "op": "greater_than",
+                            "args": [
+                              {
+                                "op": "ref",
+                                "args": [],
+                                "kwargs": {
+                                  "namespace": "input",
+                                  "name": "r"
+                                }
+                              },
+                              1
+                            ],
+                            "kwargs": {}
+                          }
+                        },
+                        "then": [
+                          {
+                            "source_step": "g${g}-r${previous}-contribute",
+                            "questions": [
+                              "contribution"
+                            ]
+                          },
+                          {
+                            "source_step": "g${g}-r${previous}-feedback",
+                            "questions": [
+                              "acknowledge"
+                            ]
+                          }
+                        ],
+                        "else": []
+                      },
+                      "writes": [
+                        {
+                          "kind": "write",
+                          "state_id": "punishment-ledger",
+                          "definition": {
+                            "$param": "ledger_definition"
+                          },
+                          "scope": "group-${g}",
+                          "target": "ledger",
+                          "step_id": "g${g}-r${r}-contribute",
+                          "command": "contribute",
+                          "inputs": {
+                            "actor": {
+                              "$current": [
+                                "agent",
+                                "slot"
+                              ]
+                            },
+                            "period": {
+                              "$param": "r"
+                            },
+                            "amount": {
+                              "$answer": "contribution"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$for": {
+                        "var": "i",
+                        "range": [
+                          1,
+                          {
+                            "$param": "players"
+                          }
+                        ]
+                      },
+                      "body": [
+                        {
+                          "name": "g${g}-r${r}-punish-${i}",
+                          "survey": {
+                            "questions": [
+                              {
+                                "question_name": "points",
+                                "question_text": "Round ${r}. Contributions: {% for who, amount in shared_state.ledger.contributions.items() %}{{ who }} contributed {{ amount }}; {% endfor %}You are Player ${i}. Allocate up to ${budget} points to other players. Each point costs you ${point_cost} tokens and deducts ${point_damage} tokens from its recipient. Unused points cost nothing. Losses are allowed.",
+                                "question_options": [
+                                  {
+                                    "$for": {
+                                      "var": "j",
+                                      "range": [
+                                        1,
+                                        {
+                                          "$param": "players"
+                                        }
+                                      ]
+                                    },
+                                    "body": {
+                                      "$if": {
+                                        "$eval": {
+                                          "op": "not_equals",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "j"
+                                              }
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "i"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      },
+                                      "then": [
+                                        "Player ${j}"
+                                      ],
+                                      "else": []
+                                    }
+                                  }
+                                ],
+                                "budget_sum": {
+                                  "$param": "budget"
+                                },
+                                "include_comment": false,
+                                "permissive": true,
+                                "question_type": "budget",
+                                "edsl_version": "1.0.8.dev1",
+                                "edsl_class_name": "QuestionBase"
+                              }
+                            ],
+                            "memory_plan": {
+                              "survey_question_names": [
+                                "points"
+                              ],
+                              "survey_question_texts": [
+                                "Round ${r}. Contributions: {% for who, amount in shared_state.ledger.contributions.items() %}{{ who }} contributed {{ amount }}; {% endfor %}You are Player ${i}. Allocate up to ${budget} points to other players. Each point costs you ${point_cost} tokens and deducts ${point_damage} tokens from its recipient. Unused points cost nothing. Losses are allowed."
+                              ],
+                              "data": {}
+                            },
+                            "rule_collection": {
+                              "question_name_to_index": {
+                                "points": 0
+                              },
+                              "rules": [
+                                {
+                                  "current_q": 0,
+                                  "expression": "True",
+                                  "next_q": 1,
+                                  "priority": -1,
+                                  "before_rule": false,
+                                  "question_name_to_index": {}
+                                }
+                              ],
+                              "num_questions": 1
+                            },
+                            "question_groups": {},
+                            "edsl_version": "1.0.8.dev1",
+                            "edsl_class_name": "Survey"
+                          },
+                          "assignee": {
+                            "traits": {
+                              "group": "group-${g}",
+                              "role": "player",
+                              "position": {
+                                "$param": "i"
+                              }
+                            }
+                          },
+                          "after": [
+                            "g${g}-r${r}-contribute"
+                          ],
+                          "output_visibility": [],
+                          "reads": [
+                            {
+                              "kind": "read",
+                              "state_id": "punishment-ledger",
+                              "definition": {
+                                "$param": "ledger_definition"
+                              },
+                              "scope": "group-${g}",
+                              "target": "ledger",
+                              "step_id": "g${g}-r${r}-read"
+                            }
+                          ],
+                          "writes": [
+                            {
+                              "kind": "write",
+                              "state_id": "punishment-ledger",
+                              "definition": {
+                                "$param": "ledger_definition"
+                              },
+                              "scope": "group-${g}",
+                              "target": "ledger",
+                              "step_id": "g${g}-r${r}-punish",
+                              "command": "punish",
+                              "inputs": {
+                                "actor": {
+                                  "$current": [
+                                    "agent",
+                                    "slot"
+                                  ]
+                                },
+                                "period": {
+                                  "$param": "r"
+                                },
+                                "points": {
+                                  "$answer": "points"
+                                }
+                              }
+                            }
+                          ],
+                          "metadata": {
+                            "response_contracts": [
+                              {
+                                "type": "allocation_vector",
+                                "question_name": "points",
+                                "question_text": "Round ${r}. Contributions: {% for who, amount in shared_state.ledger.contributions.items() %}{{ who }} contributed {{ amount }}; {% endfor %}You are Player ${i}. Allocate up to ${budget} points to other players. Each point costs you ${point_cost} tokens and deducts ${point_damage} tokens from its recipient. Unused points cost nothing. Losses are allowed.",
+                                "targets": [
+                                  {
+                                    "$for": {
+                                      "var": "j",
+                                      "range": [
+                                        1,
+                                        {
+                                          "$param": "players"
+                                        }
+                                      ]
+                                    },
+                                    "body": {
+                                      "$if": {
+                                        "$eval": {
+                                          "op": "not_equals",
+                                          "args": [
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "j"
+                                              }
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "i"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      },
+                                      "then": [
+                                        "Player ${j}"
+                                      ],
+                                      "else": []
+                                    }
+                                  }
+                                ],
+                                "budget": {
+                                  "$param": "budget"
+                                },
+                                "exact": false
+                              }
+                            ]
+                          },
+                          "participant_history": {
+                            "$if": {
+                              "$eval": {
+                                "op": "greater_than",
+                                "args": [
+                                  {
+                                    "op": "ref",
+                                    "args": [],
+                                    "kwargs": {
+                                      "namespace": "input",
+                                      "name": "r"
+                                    }
+                                  },
+                                  1
+                                ],
+                                "kwargs": {}
+                              }
+                            },
+                            "then": [
+                              {
+                                "source_step": "g${g}-r${previous}-punish-${i}",
+                                "questions": [
+                                  "points"
+                                ]
+                              },
+                              {
+                                "source_step": "g${g}-r${previous}-feedback",
+                                "questions": [
+                                  "acknowledge"
+                                ]
+                              }
+                            ],
+                            "else": []
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "g${g}-r${r}-feedback",
+                      "survey": {
+                        "questions": [
+                          {
+                            "question_name": "acknowledge",
+                            "question_text": "Round ${r} results. Your payoff is {{ shared_state.ledger.last_payoffs[participant.slot] }} tokens. Your cumulative payoff is {{ shared_state.ledger.cumulative[participant.slot] }} tokens.",
+                            "question_options": [
+                              "Continue"
+                            ],
+                            "include_comment": false,
+                            "question_type": "multiple_choice",
+                            "edsl_version": "1.0.8.dev1",
+                            "edsl_class_name": "QuestionBase"
+                          }
+                        ],
+                        "memory_plan": {
+                          "survey_question_names": [
+                            "acknowledge"
+                          ],
+                          "survey_question_texts": [
+                            "Round ${r} results. Your payoff is {{ shared_state.ledger.last_payoffs[participant.slot] }} tokens. Your cumulative payoff is {{ shared_state.ledger.cumulative[participant.slot] }} tokens."
+                          ],
+                          "data": {}
+                        },
+                        "rule_collection": {
+                          "question_name_to_index": {
+                            "acknowledge": 0
+                          },
+                          "rules": [
+                            {
+                              "current_q": 0,
+                              "expression": "True",
+                              "next_q": 1,
+                              "priority": -1,
+                              "before_rule": false,
+                              "question_name_to_index": {}
+                            }
+                          ],
+                          "num_questions": 1
+                        },
+                        "question_groups": {},
+                        "edsl_version": "1.0.8.dev1",
+                        "edsl_class_name": "Survey"
+                      },
+                      "assignee": {
+                        "traits": {
+                          "group": "group-${g}",
+                          "role": "player"
+                        }
+                      },
+                      "after": [
+                        {
+                          "$for": {
+                            "var": "i",
+                            "range": [
+                              1,
+                              {
+                                "$param": "players"
+                              }
+                            ]
+                          },
+                          "body": [
+                            "g${g}-r${r}-punish-${i}"
+                          ]
+                        }
+                      ],
+                      "output_visibility": [
+                        {
+                          "traits": {
+                            "group": "group-${g}"
+                          }
+                        }
+                      ],
+                      "reads": [
+                        {
+                          "kind": "read",
+                          "state_id": "punishment-ledger",
+                          "definition": {
+                            "$param": "ledger_definition"
+                          },
+                          "scope": "group-${g}",
+                          "target": "ledger",
+                          "step_id": "g${g}-r${r}-read"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "states": [
+        {
+          "type": "shared_state_map",
+          "version": 1,
+          "state_id": "punishment-ledger",
+          "definition": {
+            "$param": "ledger_definition"
+          }
+        }
+      ],
+      "agents": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "i",
+                "range": [
+                  1,
+                  {
+                    "$param": "players"
+                  }
+                ]
+              },
+              "body": [
+                {
+                  "traits": {
+                    "group": "group-${g}",
+                    "role": "player",
+                    "position": {
+                      "$param": "i"
+                    },
+                    "slot": "Player ${i}"
+                  },
+                  "name": "group-${g}-player-${i}",
+                  "instruction": "Participate using only the information provided.",
+                  "edsl_version": "1.0.8.dev1",
+                  "edsl_class_name": "Agent"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "execution_plan": {
+        "type": "workflow_execution_plan",
+        "version": 1,
+        "bindings": [
+          {
+            "selector": {
+              "traits": {}
+            },
+            "executor": {
+              "kind": "human",
+              "options": {}
+            }
+          }
+        ]
+      },
+      "metadata": {
+        "seed": "template-rehearsal",
+        "payoff_unit": "tokens"
+      }
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "no-punishment",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "contribution": 1
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "contribution": 2
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "contribution": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "contribution": 4
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": 0,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-2",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-3",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-4",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 3": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 14"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 13"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 12"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is 11"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "state_id": "punishment-ledger",
+          "scope": "group-1",
+          "machines": {
+            "ledger": {
+              "round": 3,
+              "contributions": {},
+              "punishments": {},
+              "last_contributions": {
+                "Player 1": 1,
+                "Player 2": 2,
+                "Player 3": 3,
+                "Player 4": 4
+              },
+              "last_punishments": {
+                "Player 1": {
+                  "Player 2": 0,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 2": {
+                  "Player 1": 0,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 3": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 4": 0
+                },
+                "Player 4": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 3": 0
+                }
+              },
+              "last_payoffs": {
+                "Player 1": 14,
+                "Player 2": 13,
+                "Player 3": 12,
+                "Player 4": 11
+              },
+              "cumulative": {
+                "Player 1": 28,
+                "Player 2": 26,
+                "Player 3": 24,
+                "Player 4": 22
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "targeted",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "contribution": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "contribution": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "contribution": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "contribution": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": 0,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-2",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "points": {
+                        "Player 1": 2,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-3",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "points": {
+                        "Player 1": 1,
+                        "Player 2": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-4",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 1,
+                        "Player 3": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 16"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 10"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 14"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is 14"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "state_id": "punishment-ledger",
+          "scope": "group-1",
+          "machines": {
+            "ledger": {
+              "round": 3,
+              "contributions": {},
+              "punishments": {},
+              "last_contributions": {
+                "Player 1": 0,
+                "Player 2": 10,
+                "Player 3": 10,
+                "Player 4": 10
+              },
+              "last_punishments": {
+                "Player 1": {
+                  "Player 2": 0,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 2": {
+                  "Player 1": 2,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 3": {
+                  "Player 1": 1,
+                  "Player 2": 0,
+                  "Player 4": 0
+                },
+                "Player 4": {
+                  "Player 1": 0,
+                  "Player 2": 1,
+                  "Player 3": 0
+                }
+              },
+              "last_payoffs": {
+                "Player 1": 16,
+                "Player 2": 10,
+                "Player 3": 14,
+                "Player 4": 14
+              },
+              "cumulative": {
+                "Player 1": 32,
+                "Player 2": 20,
+                "Player 3": 28,
+                "Player 4": 28
+              }
+            }
+          }
+        }
+      ],
+      "reject": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": 3,
+                        "Player 3": 3,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 1": 1,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": -1,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mutual-losses",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "contribution": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "contribution": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "contribution": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "contribution": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": 5,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-2",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "points": {
+                        "Player 1": 5,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-3",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 4": 5
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-4",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 3": 5
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is -10"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is -10"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is -10"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is -10"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "state_id": "punishment-ledger",
+          "scope": "group-1",
+          "machines": {
+            "ledger": {
+              "round": 3,
+              "contributions": {},
+              "punishments": {},
+              "last_contributions": {
+                "Player 1": 0,
+                "Player 2": 0,
+                "Player 3": 0,
+                "Player 4": 0
+              },
+              "last_punishments": {
+                "Player 1": {
+                  "Player 2": 5,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 2": {
+                  "Player 1": 5,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 3": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 4": 5
+                },
+                "Player 4": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 3": 5
+                }
+              },
+              "last_payoffs": {
+                "Player 1": -10,
+                "Player 2": -10,
+                "Player 3": -10,
+                "Player 4": -10
+              },
+              "cumulative": {
+                "Player 1": -20,
+                "Player 2": -20,
+                "Player 3": -20,
+                "Player 4": -20
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fractional",
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "contribution": 1
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "contribution": 2
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "contribution": 3
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-contribute",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "contribution": 4
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-1",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "points": {
+                        "Player 2": 0.5,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-2",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 3": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-3",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 4": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-punish-4",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "points": {
+                        "Player 1": 0,
+                        "Player 2": 0,
+                        "Player 3": 0
+                      }
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-1",
+                    "contains": [
+                      "Your payoff is 13.5"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-2",
+                    "contains": [
+                      "Your payoff is 11.5"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-3",
+                    "contains": [
+                      "Your payoff is 12"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-player-4",
+                    "contains": [
+                      "Your payoff is 11"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_state": [
+        {
+          "state_id": "punishment-ledger",
+          "scope": "group-1",
+          "machines": {
+            "ledger": {
+              "round": 3,
+              "contributions": {},
+              "punishments": {},
+              "last_contributions": {
+                "Player 1": 1,
+                "Player 2": 2,
+                "Player 3": 3,
+                "Player 4": 4
+              },
+              "last_punishments": {
+                "Player 1": {
+                  "Player 2": 0.5,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 2": {
+                  "Player 1": 0,
+                  "Player 3": 0,
+                  "Player 4": 0
+                },
+                "Player 3": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 4": 0
+                },
+                "Player 4": {
+                  "Player 1": 0,
+                  "Player 2": 0,
+                  "Player 3": 0
+                }
+              },
+              "last_payoffs": {
+                "Player 1": 13.5,
+                "Player 2": 11.5,
+                "Player 3": 12,
+                "Player 4": 11
+              },
+              "cumulative": {
+                "Player 1": 27.0,
+                "Player 2": 23.0,
+                "Player 3": 24,
+                "Player 4": 22
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "two-players-zero-budget",
+      "parameters": {
+        "players": 2,
+        "endowment": 20,
+        "multiplier": 1.5,
+        "budget": 0,
+        "rounds": 1
+      },
+      "responses": [
+        {
+          "step": "g1-r1-contribute",
+          "participant": "group-1-player-1",
+          "answers": {
+            "contribution": 0
+          }
+        },
+        {
+          "step": "g1-r1-contribute",
+          "participant": "group-1-player-2",
+          "answers": {
+            "contribution": 20
+          }
+        },
+        {
+          "step": "g1-r1-punish-1",
+          "participant": "group-1-player-1",
+          "answers": {
+            "points": {
+              "Player 2": 0
+            }
+          }
+        },
+        {
+          "step": "g1-r1-punish-2",
+          "participant": "group-1-player-2",
+          "answers": {
+            "points": {
+              "Player 1": 0
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player-1",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player-2",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player-1",
+          "contains": [
+            "Your payoff is 35"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player-2",
+          "contains": [
+            "Your payoff is 15"
+          ]
+        }
+      ],
+      "reject": [
+        {
+          "step": "g1-r1-punish-1",
+          "participant": "group-1-player-1",
+          "answers": {
+            "points": {
+              "Player 2": 1
+            }
+          }
+        }
+      ],
+      "expected_state": [
+        {
+          "state_id": "punishment-ledger",
+          "scope": "group-1",
+          "machines": {
+            "ledger": {
+              "round": 2,
+              "cumulative": {
+                "Player 1": 35,
+                "Player 2": 15
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "constraints": [
+    {
+      "condition": {
+        "$eval": {
+          "op": "less_than",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "multiplier"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "players"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "Multiplier must be less than the number of players."
+    }
+  ]
+}

@@ -107,7 +107,7 @@ restored = HumanWorkflow.from_dict(payload)
 assert restored.to_dict() == payload
 ```
 
-The serialized object includes:
+A workflow without shared-state definitions can use the earlier format:
 
 ```json
 {
@@ -124,6 +124,25 @@ The serialized object includes:
 Surveys, selectors, conditions, completion policies, visibility selectors,
 state reads and writes, derived expressions, and repeat declarations all
 round-trip as data.
+
+Stateful workflows now serialize as version 5. A top-level `state_definitions`
+map stores each distinct native shared-state definition once; reads, writes and
+state conditions use references such as `{"$state_definition":"state_0"}`.
+These are local document references, not remote objects or executable code.
+They avoid repeating a large mechanism in every action of a multi-period task.
+Standalone state reads/writes remain self-contained inline documents.
+
+The loader accepts older inline definitions and validates each distinct definition
+before resolving references. Unknown references and malformed tables fail.
+`workflow.to_dict(inline=True)` emits the earlier inline representation when an
+integration needs it. Within a loaded workflow, equal definitions share one native
+object; treat compiled definitions as immutable, or edit the named serialized
+entry intentionally for every reference. Serialization uses a fresh table on
+each call, so subsequent definition edits are never hidden by a global cache.
+
+Existing saved inline workflows can resume when their normalized definition
+matches the requested workflow. Recovery still verifies the original saved
+fingerprint and does not rewrite the old definition or accept changed rules.
 
 Execution policy such as a `RetryPolicy` is separately serializable but is not
 currently embedded in `HumanWorkflow`. This lets one deployment use a different
