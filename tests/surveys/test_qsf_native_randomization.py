@@ -1506,3 +1506,20 @@ def test_grouped_literal_draw_preserves_unresolved_flow(unsupported):
         d.feature == "Randomizer" and d.source_id == "FL_fields"
         for d in report.diagnostics
     )
+
+
+@pytest.mark.parametrize("one_of_one", [False, True])
+def test_single_grouped_default_is_not_a_random_assignment(one_of_one):
+    data, flow, arms = grouped_fields()
+    if one_of_one:
+        del arms[1:]
+    else:
+        flow[0] = arms[0]
+    report = import_qsf(data)
+    assert not report.diagnostics
+    assert report.scenario_list_method == "single_scenario"
+    assert [dict(row) for row in report.scenario_list] == [
+        {"condition": "00", "phrase": "first"}
+    ]
+    assert [a["kind"] for a in report.assignments] == ["scenario_list", "block_order"]
+    assert "scenario['phrase']" in report.survey["right"].question_text

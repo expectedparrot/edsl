@@ -491,6 +491,8 @@ Each alternative can be an Embedded Data element or a plain Qualtrics group
 containing only that element. Both forms keep fields from one alternative
 together, including when the following blocks are shuffled. A group containing
 other steps or conditions cannot be treated as a single field assignment.
+An unconditional group containing one such write, including a one-of-one draw,
+sets ordinary defaults at its position in the flow.
 
 For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
 and keeps the selected row’s string and nominal values (including `01`) as

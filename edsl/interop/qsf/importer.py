@@ -1837,36 +1837,35 @@ class _Compiler:
             return None
         return rows, arms
 
+    def grouped_field_write(self, node):
+        """A group with one ordinary embedded-data write preserves its position."""
+        if (
+            node.type == "group"
+            and self.literal_writes
+            and not node.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+            and len(node.children) == 1
+        ):
+            child = node.children[0]
+            if (
+                child.type == "embedded_data"
+                and isinstance(child.raw.get("EmbeddedData"), list)
+                and all(isinstance(f, dict) for f in child.raw["EmbeddedData"])
+                and self.supports_positioned_literal(child)
+            ):
+                return child
+        return node
+
     def uniform_field_draw(self, node):
-        """A plain Group around a single write does not change the draw unit."""
+        """Read through plain groups only when validating a uniform pick-one."""
         if (
             node.randomizer.evenly is not False
             or node.randomizer.present != 1
-            or not self.literal_writes
             or not self.plain_draw(node)
             or not any(arm.type == "group" for arm in node.children)
         ):
             return node
-        children = []
-        for arm in node.children:
-            if arm.type == "group":
-                if (
-                    arm.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
-                    or len(arm.children) != 1
-                ):
-                    return node
-                arm = arm.children[0]
-            if (
-                arm.type != "embedded_data"
-                or not isinstance(arm.raw.get("EmbeddedData"), list)
-                or not all(isinstance(f, dict) for f in arm.raw["EmbeddedData"])
-                or not self.supports_positioned_literal(arm)
-            ):
-                return node
-            children.append(arm)
-        # Only use this view to read treatment rows. The report and the
-        # fallback flow traversal retain the original groups and IDs.
-        return replace(node, children=children)
+        # Keep the original groups and IDs for reporting and fallback traversal.
+        return replace(node, children=[self.grouped_field_write(c) for c in node.children])
 
     def visit_root(self, root):
         # A direct root write replaces incoming values. Guarded arms can leave
@@ -1874,7 +1873,9 @@ class _Compiler:
         writers = self.writers.copy()
         prefix = []
         constants = {}
-        root_children = [selected_single_child(child) for child in root.children]
+        root_children = [
+            self.grouped_field_write(selected_single_child(child)) for child in root.children
+        ]
         for child in root_children:
             values = initial_literals(child, writers)
             # An authored script can update embedded data between questions.
