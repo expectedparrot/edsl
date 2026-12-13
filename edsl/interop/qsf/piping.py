@@ -39,6 +39,10 @@ class SliderValues:
         return "{{ (" + total + " if " + ready + " else '') }}"
 
 
+def text_answer_expression(name):
+    return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
+
+
 def pipe_text(text, answers):
     if not isinstance(text, str) or "${q://" not in text:
         return text
@@ -59,10 +63,7 @@ def pipe_text(text, answers):
                 + name + ".answer is number and " + name + ".answer is not boolean))"
                 " else '') | verbatim }}"
             )
-        return (
-            "{{ (" + name + ".answer if " + name + " is defined and " + name
-            + ".answer is string else '') | verbatim }}"
-        )
+        return "{{ " + text_answer_expression(name) + " | verbatim }}"
 
     return _TEXT.sub(substitute, text)
 

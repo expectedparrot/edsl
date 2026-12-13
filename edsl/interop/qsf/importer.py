@@ -33,7 +33,10 @@ from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import numeric_bar, slider_row_pool, slider_settings
-from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text
+from .piping import (
+    SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text,
+    text_answer_expression,
+)
 from .choices import (
     CheckboxChoices,
     choice_slot_order,
@@ -75,6 +78,7 @@ from .treatment import (
     field_predicate,
     field_template,
     field_values_expression,
+    BRANCH_PIPE,
     initial_literals,
     known_field_writers,
     last_write_template,
@@ -617,6 +621,7 @@ class _Compiler:
         self.question_plans = []
         self.fields = {}
         self.recipient_fields = set()
+        self.piped_text_fields = set()
         self.guaranteed_field_domains = {}
         self.branch_domains = {}
         self.writers = writer_counts(self.execution_flow)
@@ -2355,7 +2360,7 @@ class _Compiler:
                     break
                 if child.type in ("branch", "group"):
                     pending.append(child)
-                values = initial_literals(child)
+                values = initial_literals(child, branch=True)
                 if values and self.supports_positioned_literal(child):
                     counts.update(values.keys())
                     guarded.update(values)
@@ -2364,6 +2369,7 @@ class _Compiler:
     def invalidate_conditional_fields(self, keys):
         for field in self.conditional_fields.intersection(keys):
             self.conditional_fields.remove(field)
+            self.piped_text_fields.discard(field)
             self.fields.pop(field, None)
             self.positioned_fields.pop(field, None)
             self.guaranteed_field_domains.pop(field, None)
@@ -2372,7 +2378,7 @@ class _Compiler:
         writes = [
             {
                 k: v
-                for k, v in (initial_literals(child) or {}).items()
+                for k, v in (initial_literals(child, branch=True) or {}).items()
                 if k in self.conditional_fields
             }
             for child in branch.children
@@ -2399,11 +2405,64 @@ class _Compiler:
         self.rules.append((marker, skip))
         self.field_windows.append((index, index))
         for child, values in zip(branch.children, writes):
-            if values:
-                self.bind_positioned_literals(child, values, marker, branch.id)
-            else:
-                self.visit(child, skip)
+            if values and self.conditional_fields.issuperset(values):
+                pipes = self.branch_pipes(child, values)
+                if pipes is not None:
+                    self.bind_positioned_literals(child, values, marker, branch.id, pipes)
+                    continue
+            self.invalidate_conditional_fields(values)
+            self.visit(child, skip)
         return True
+
+    def field_key(self, key):
+        # A literal source spelling takes precedence over a decoded alias.
+        if key in self.writers or key in self.fields:
+            return key
+        try:
+            return unquote(key, errors="strict")
+        except UnicodeDecodeError:
+            return key
+
+    def branch_pipes(self, child, values):
+        """Compile quoted fragments and prior answers, never source expressions."""
+        expressions, fields, answers = {}, {}, {}
+        outputs = writer_counts(child)
+        for field, value in values.items():
+            parts = []
+            start = 0
+            for match in BRANCH_PIPE.finditer(value):
+                parts.append(json.dumps(value[start:match.start()], ensure_ascii=False))
+                qid, key = match.groups()
+                if qid:
+                    previous = self.earlier_answers.get(qid)
+                    if not previous or self.question_placements[qid] != 1:
+                        return None
+                    _, items = previous
+                    if (
+                        self.raw[qid].get("QuestionType") != "TE"
+                        or self.raw[qid].get("Selector") == "FORM"
+                        or len(items) != 1
+                        or items[0].question_type != "free_text"
+                    ):
+                        return None
+                    answers[qid] = items[0].question_name
+                    parts.append(text_answer_expression(answers[qid]))
+                else:
+                    key = self.field_key(key)
+                    if key in outputs or key not in self.fields:
+                        return None
+                    name, domain = self.fields[key]
+                    if key not in self.piped_text_fields and (
+                        not domain or self.guaranteed_field_domains.get(key) != domain
+                    ):
+                        return None
+                    fields[key] = name
+                    parts.append(name + ".answer")
+                start = match.end()
+            if parts:
+                parts.append(json.dumps(value[start:], ensure_ascii=False))
+                expressions[field] = "(" + " ~ ".join(parts) + ")"
+        return expressions, fields, answers
 
     @staticmethod
     def supports_positioned_literal(node):
@@ -2523,18 +2582,26 @@ class _Compiler:
         )
         return True
 
-    def bind_positioned_literals(self, node, values, marker=None, branch_id=None):
+    def bind_positioned_literals(self, node, values, marker=None, branch_id=None, pipes=None):
+        expressions, field_inputs, answer_inputs = pipes or ({}, {}, {})
         start = len(self.items)
         fields = {}
         for field, value in values.items():
             name = make_name(f"qsf_{field}", node.id, self.names)
-            expression = json.dumps(value, ensure_ascii=False)
+            expression = expressions.get(field, json.dumps(value, ensure_ascii=False))
             domain = {value}
             if marker:
                 prior, old_values = self.fields.get(field, (None, {""}))
                 fallback = f"{prior}.answer" if prior else "''"
                 expression += f" if {marker} is defined and {marker}.answer == 'taken' else {fallback}"
                 domain.update(old_values)
+                # Either side can forward respondent text. Keep it literal across
+                # repeated renders and never infer a finite routing domain.
+                if field in expressions or field in self.piped_text_fields:
+                    self.piped_text_fields.add(field)
+                    self.guaranteed_field_domains.pop(field, None)
+                    domain.clear()
+                    expression = f"({expression}) | verbatim"
             self.items.append(
                 QuestionCompute(
                     question_name=name,
@@ -2545,7 +2612,7 @@ class _Compiler:
             self.fields[field] = name, domain
             # Every conditional write runs its fallback too. The finite
             # domain includes the empty string until a default is established.
-            if field in self.conditional_fields or self.writers[field] == 1:
+            if domain and (field in self.conditional_fields or self.writers[field] == 1):
                 self.guaranteed_field_domains[field] = domain
             fields[field] = name
         self.positioned_fields.update(fields)
@@ -2557,6 +2624,12 @@ class _Compiler:
                 branch_flow_id=branch_id,
                 condition_question=marker,
             )
+            if expressions:
+                plan.update(
+                    kind="conditional_piped_write",
+                    field_inputs=field_inputs,
+                    answer_inputs=answer_inputs,
+                )
         self.assignments.append(plan)
         if len(values) != len(node.raw["EmbeddedData"]):
             self.report(
@@ -3982,16 +4055,10 @@ class _Compiler:
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):
-                field = match.group(1)
-                # Qualtrics percent-encodes names in field URLs. Do not
-                # redirect a literal source name to a different declaration.
-                if field not in self.writers and field not in self.fields:
-                    try:
-                        field = unquote(field, errors="strict")
-                    except UnicodeDecodeError:
-                        return match[0]
+                field = self.field_key(match.group(1))
                 if field in self.positioned_fields:
-                    return "{{ " + self.positioned_fields[field] + ".answer }}"
+                    suffix = " | verbatim" if field in self.piped_text_fields else ""
+                    return "{{ " + self.positioned_fields[field] + ".answer" + suffix + " }}"
                 if (
                     self.scenario_list is not None
                     and field in self.fields

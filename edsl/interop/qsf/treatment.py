@@ -78,8 +78,14 @@ def recipient_inputs(node):
             yield field["Field"]
 
 
-def initial_literals(node, writers=None):
-    """Read a root declaration whose only actions are static writes or recipient inputs."""
+# In a branch, the raw field label never becomes a Scenario key or Jinja name.
+BRANCH_PIPE = re.compile(
+    r"\$\{(?:q://(QID\d+)/ChoiceTextEntryValue|e://Field/([^{}]+))\}"
+)
+
+
+def initial_literals(node, writers=None, *, branch=False):
+    """Check declaration syntax. Resolve branch pipes only at the actual write."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
         return None
     fields = node.raw.get("EmbeddedData")
@@ -98,14 +104,17 @@ def initial_literals(node, writers=None):
             or field.get("DataVisibility")
             or field.get("AnalyzeText") not in (None, False)
             or not isinstance(key, str)
-            or not key.isidentifier()
+            or not (
+                key.isidentifier()
+                or (branch and all(part.isidentifier() for part in re.split("[ /]", key)))
+            )
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
             or key in row
             or (writers is not None and writers[key] != 1)
             or not isinstance(value, str)
             or value.strip() != value
-            or any(token in value for token in ("{", "}", "<"))
+            or re.search(r"[{}<]", BRANCH_PIPE.sub("", value) if branch else value)
         ):
             return None
         row[key] = value

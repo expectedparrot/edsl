@@ -288,3 +288,65 @@ def test_conditional_domain_supplies_only_distinct_labels():
         assert item.question_options == [value, "other"]
     end["Choices"]["2"]["Display"] = "001"
     assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def piped_source():
+    data, flow = conditional_source()
+    elements = data["SurveyElements"]
+    text = next(e for e in elements if e.get("PrimaryAttribute") == "QIDcontrol")
+    text["PrimaryAttribute"] = text["Payload"]["QuestionID"] = "QID1"
+    text["Payload"]["DataExportTag"] = "person"
+    blocks = elements[-2]["Payload"]
+    blocks[1]["BlockElements"][0]["QuestionID"] = "QID1"
+    flow.insert(0, dict(flow[0], ID="BL_1", FlowID="FL_text"))
+    flow[2]["Flow"][0]["EmbeddedData"][0].update(Field="a/b", Value="001")
+    flow[3]["Flow"][0]["EmbeddedData"][0].update(
+        Field="letter text",
+        Value='For "${q://QID1/ChoiceTextEntryValue}" ${e://Field/a%2Fb}',
+    )
+    flow[-1] = flow[-1]["Flow"][0]
+    end = next(e for e in elements if e.get("PrimaryAttribute") == "QIDend")
+    end["Payload"]["QuestionText"] = "Message ${e://Field/letter%20text}"
+    return data, flow
+
+
+def test_branch_pipes_quote_answers_and_forward_values(tmp_path):
+    data, flow = piped_source()
+    fallback = field_node("FL_replace", "replacement")
+    fallback["EmbeddedData"][0]["Field"] = "letter text"
+    flow.insert(-1, branch("QIDage", 1, [fallback], "FL_later"))
+    report = import_qsf(data)
+    first, second, third = report.assignments
+    assert second["kind"] == "conditional_piped_write"
+    assert second["field_inputs"] == first["fields"]
+    assert second["answer_inputs"] == {"QID1": "person"}
+    path = str(tmp_path / "branch.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for person in ("{{ 7*7 }}", "001", None):
+        for taken in (True, False):
+            context = {"person": {"answer": person}, first["fields"]["a/b"]: {"answer": "001"}}
+            if taken:
+                context[second["condition_question"]] = {"answer": "taken"}
+            expected = f'For "{person or ""}" 001' if taken else ""
+            for plan in (second, third):
+                name = plan["fields"]["letter text"]
+                context[name] = survey[name].answer_question_directly(context)
+                assert context[name]["answer"] == expected
+            assert survey["end"].render(context).question_text == "Message " + expected
+
+
+@pytest.mark.parametrize("value", [
+    "${q://QID2/ChoiceTextEntryValue}",
+    "${q://QID1/SelectedChoices}",
+    "${e://Field/letter%20text}",
+    "${e://Field/undeclared}",
+    "{{ person.answer }}",
+    "<em>${e://Field/a%2Fb}</em>",
+])
+def test_branch_pipes_reject_unknown_or_unsafe_sources(value):
+    data, flow = piped_source()
+    flow[3]["Flow"][0]["EmbeddedData"][0]["Value"] = value
+    report = import_qsf(data)
+    assert all("letter text" not in p.get("fields", {}) for p in report.assignments)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)

@@ -111,11 +111,22 @@ under review.
 An unconditional literal embedded-field write after a page becomes a background
 compute question at that point. Later pages and branch conditions can read its
 text value, including leading zeros. The assignment report identifies the
-source flow ID and generated question for each field. For fields set only by literal assignments inside branches in an ordered flow,
+source flow ID and generated question for each field.
+
+For assignments inside branches in an ordered flow,
 the importer records whether the branch was taken. A later matching branch
 replaces the prior value. An unmatched branch preserves the prior value, or
 leaves the field empty if it has never been set. The branch report links
 each write to its source condition and the compute question carrying its value.
+A branch can combine plain text with an earlier free-text answer and a
+previously assigned field, as in `Dear ${q://QID1/ChoiceTextEntryValue},
+you chose ${e://Field/plan%20name}`. The report records both inputs under
+`conditional_piped_write`. A later prompt can display this field, including
+literal braces in an answer. The importer keeps comparisons that require a
+known list of possible values under review. References to future questions,
+fields written in the same declaration and authored template code also need
+review.
+
 An unresolved write, active question script or opaque flow action can leave
 later field references under review.
 
