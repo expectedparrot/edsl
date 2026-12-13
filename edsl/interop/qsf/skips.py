@@ -1,11 +1,13 @@
 """Translate post-answer rules attached to a QSF block element."""
 
+import json
 import re
 from collections import defaultdict
 from itertools import groupby
 from operator import itemgetter
 
 from ...surveys.base import EndOfSurvey
+from .choices import choice_definitions, flagged
 from .logic import boolean_expression
 from .randomization import uses_source_order
 
@@ -161,7 +163,51 @@ def source_page_elements(block, raw_questions, questions_per_page=0):
             extra_pages += (len(page) - 1) // questions_per_page
 
 
-def predicate(rule, question, items, *, allow_missing=False):
+def _write_in(question, item, raw):
+    """Check that exactly one source field maps to the native Other choice."""
+    options = item.question_options
+    definitions = choice_definitions(raw or {})
+    entries = [
+        label
+        for choice, label in zip(question.choices, options, strict=True)
+        if flagged(definitions.get(choice.id, {}).get("TextEntry"))
+    ]
+    other = item.other_option_text
+    if entries != [other] or any(
+        "{{" in label
+        or (label != other and re.match(re.escape(other) + r"\s*:", label, re.I))
+        for label in options
+    ):
+        raise ValueError("ambiguous write-in choice identity")
+    return other
+
+
+def _selection_count(rule, item, allow_missing):
+    symbols = {
+        "LessThan": "<",
+        "LessThanOrEqual": "<=",
+        "GreaterThan": ">",
+        "GreaterThanOrEqual": ">=",
+        "EqualTo": "==",
+        "NotEqualTo": "!=",
+    }
+    value = rule.get("RightOperand")
+    op = symbols.get(rule.get("Condition"))
+    if (
+        item.question_type not in ("checkbox", "checkbox_with_other")
+        or not op
+        or not isinstance(value, str)
+        or not re.fullmatch(r"0|[1-9][0-9]*", value)
+    ):
+        raise ValueError("unsupported selection count comparison")
+    name = item.question_name
+    count = f"({name}.answer or []) | length"
+    if allow_missing:
+        count = f"({count} if {name} else 0)"
+    return "'{{ " + f"{count} {op} {value}" + " }}' == 'True'"
+
+
+def predicate(rule, question, items, *, allow_missing=False, raw=None):
     """Return a native rule expression and its triggering choice, if applicable."""
     locator = rule.get("ChoiceLocator") or rule.get("Locator") or ""
     condition = rule.get("Condition")
@@ -174,8 +220,16 @@ def predicate(rule, question, items, *, allow_missing=False):
         "multiple_choice",
         "checkbox",
         "linear_scale",
+        "multiple_choice_with_other",
+        "checkbox_with_other",
     ):
         raise ValueError("predicate requires source answer or presentation state")
+    item = items[0]
+    other = None
+    if item.question_type in ("multiple_choice_with_other", "checkbox_with_other"):
+        other = _write_in(question, item, raw)
+    if locator == f"q://{question.id}/SelectedChoicesCount":
+        return _selection_count(rule, item, allow_missing), None
     match = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)", locator)
     if (
         not match
@@ -200,7 +254,31 @@ def predicate(rule, question, items, *, allow_missing=False):
         # Python literal during Jinja rendering so the enclosing guard can skip it.
         reference += f" if {name} else 'None'"
     answer = "{{ " + reference + " }}"
-    if items[0].question_type == "checkbox":
+    if other is not None and label == other:
+        # The validated answer contains either the bare label or "label: text".
+        # Only this option can produce a value outside the fixed alternatives.
+        fixed = [opt for opt in item.question_options if opt != other]
+        if item.question_type == "multiple_choice_with_other":
+            op = "not in" if condition == "Selected" else "in"
+            ordinary = (
+                repr([None, "", *fixed]).replace("{", r"\x7b").replace("}", r"\x7d")
+            )
+            return f"{answer} {op} {ordinary}", label
+        # Do the list operation in Jinja. Never interpolate respondent text
+        # into the expression. Quote the template for the initial Python AST.
+        options = json.dumps(fixed, ensure_ascii=False)
+        options = (
+            options.replace("'", r"\u0027")
+            .replace("{", r"\u007b")
+            .replace("}", r"\u007d")
+        )
+        values = f"{name}.answer or []"
+        if allow_missing:
+            values = f"({values}) if {name} else []"
+        count = f'({values}) | reject("in", {options}) | list | length'
+        op = ">" if condition == "Selected" else "=="
+        return "'{{ " + f"{count} {op} 0" + " }}' == 'True'", label
+    if item.question_type in ("checkbox", "checkbox_with_other"):
         op = "in" if condition == "Selected" else "not in"
         return f"{literal} {op} ({answer} or [])", label
     op = "==" if condition == "Selected" else "!="
@@ -208,7 +286,14 @@ def predicate(rule, question, items, *, allow_missing=False):
 
 
 def install_block_skips(
-    survey, block, rows_by_qid, end_index, repeated, eligibility_notes, audit
+    survey,
+    block,
+    rows_by_qid,
+    end_index,
+    repeated,
+    eligibility_notes,
+    audit,
+    raw_questions,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -227,7 +312,9 @@ def install_block_skips(
             for rule in rules:
                 if not isinstance(rule, dict):
                     raise ValueError("unrecognized skip statement")
-                expression, choice = predicate(rule, question, items)
+                expression, choice = predicate(
+                    rule, question, items, raw=raw_questions.get(owner)
+                )
                 target = rule.get("SkipToDestination")
                 if target == "ENDOFSURVEY":
                     destination = EndOfSurvey
@@ -252,7 +339,8 @@ def install_block_skips(
             # A single-choice selection can only satisfy one distinct Selected choice.
             exclusive = (
                 len(items) == 1
-                and items[0].question_type in ("multiple_choice", "linear_scale")
+                and items[0].question_type
+                in ("multiple_choice", "multiple_choice_with_other", "linear_scale")
                 and all(r.get("Condition") == "Selected" for r in rules)
                 and len({c for _, c, _ in compiled}) == len(compiled)
             )

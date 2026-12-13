@@ -1,0 +1,123 @@
+"""Choice identity and count routing after the respondent submits an answer."""
+
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_native_randomization import instrument
+from tests.surveys.test_qsf_stratified_allocation import branch
+
+
+def source(selector="SAVR", choice=13, operator="Selected", count=None):
+    data = instrument([("color",), ("follow",), ("closing",)])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(
+        QuestionType="MC",
+        Selector=selector,
+        Choices={
+            "8": {"Display": "Red"},
+            "13": {"Display": "Specify", "TextEntry": "true"},
+            "9": {"Display": "Blue's {shade}"},
+        },
+        ChoiceOrder=[8, 13, 9],
+    )
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = branch("QIDcolor", choice, [flow[1]], "FL_which")
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    test["Operator"] = operator
+    if count is not None:
+        test.update(
+            ChoiceLocator="q://QIDcolor/SelectedChoicesCount", RightOperand=count
+        )
+    return data
+
+
+def check(data, cases):
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = Survey.from_dict(report.survey.to_dict())
+    for value, selected in cases:
+        dest = survey.next_question("color", {"color": value})
+        assert dest.question_name == ("follow" if selected else "closing"), value
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+@pytest.mark.parametrize("choice", [8, 13])
+def test_selectable_choice(selector, operator, choice):
+    typed = "Specify: {{ x }} ' : Red"
+    cases = [
+        ("Red", {8}),
+        ("Specify", {13}),
+        (typed, {13}),
+        ("Blue's {shade}", {9}),
+        (None, set()),
+    ]
+    if selector == "MAVR":
+        cases = [([v] if v else [], ids) for v, ids in cases]
+        cases.append((["Red", typed], {8, 13}))
+    check(
+        source(selector, choice, operator),
+        [(v, (choice in ids) == (operator == "Selected")) for v, ids in cases],
+    )
+
+
+@pytest.mark.parametrize("with_other", [True, False])
+@pytest.mark.parametrize(
+    "operator, expected",
+    [
+        ("EqualTo", [False, True, False]),
+        ("NotEqualTo", [True, False, True]),
+        ("LessThan", [True, False, False]),
+        ("GreaterThan", [False, False, True]),
+        ("LessThanOrEqual", [True, True, False]),
+        ("GreaterThanOrEqual", [False, True, True]),
+    ],
+)
+def test_checkbox_count(operator, expected, with_other):
+    data = source("MAVR", operator=operator, count="1")
+    if not with_other:
+        del data["SurveyElements"][0]["Payload"]["Choices"]["13"]["TextEntry"]
+    other = "Specify: one, two" if with_other else "Specify"
+    check(data, zip([[], ["Red"], ["Red", other]], expected))
+
+
+@pytest.mark.parametrize(
+    "kind", ["ambiguous", "multiple", "missing", "count", "scalar"]
+)
+def test_unsupported_routes_remain_visible(kind):
+    data = source()
+    opts = data["SurveyElements"][0]["Payload"]["Choices"]
+    if kind == "ambiguous":
+        opts["8"]["Display"] = "Specify: Red"
+    elif kind == "multiple":
+        opts["8"]["TextEntry"] = True
+    elif kind == "missing":
+        data = source(choice=999)
+    elif kind == "count":
+        data = source("MAVR", operator="EqualTo", count="1 or True")
+    else:
+        data = source(operator="LessThan", count="1")
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_write_in_block_skip():
+    data = source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = flow[1]["Flow"][0]
+    first = elements[-2]["Payload"][0]["BlockElements"][0]
+    first["SkipLogic"] = [
+        {
+            "ChoiceLocator": "q://QIDcolor/SelectableChoice/13",
+            "Condition": "Selected",
+            "SkipToDestination": "ENDOFSURVEY",
+        }
+    ]
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = Survey.from_dict(report.survey.to_dict())
+    from edsl.surveys.base import EndOfSurvey
+
+    assert survey.next_question("color", {"color": "Specify: Green"}) == EndOfSurvey
+    assert survey.next_question("color", {"color": "Red"}).question_name == "follow"

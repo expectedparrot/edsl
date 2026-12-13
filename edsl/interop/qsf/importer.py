@@ -702,7 +702,7 @@ class _Compiler:
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             install_block_skips(
-                survey, block, rows, end, repeated, eligibility, skip_audit
+                survey, block, rows, end, repeated, eligibility, skip_audit, self.raw
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 
@@ -1335,8 +1335,7 @@ class _Compiler:
         search = answer(needle)
         return f"('{{{{ {ready} }}}}' == 'True' and {search} != '' and {search} {op} {answer(haystack)})"
 
-    @staticmethod
-    def answer_test(test, answer, *, allow_missing=False):
+    def answer_test(self, test, answer, *, allow_missing=False):
         if (
             not answer
             or test.get("QuestionIsInLoop") not in (None, "no")
@@ -1347,9 +1346,12 @@ class _Compiler:
         rule = {
             "Condition": test.get("Operator"),
             "ChoiceLocator": test.get("ChoiceLocator"),
+            "RightOperand": test.get("RightOperand"),
         }
         try:
-            return predicate(rule, *answer, allow_missing=allow_missing)[0]
+            return predicate(
+                rule, *answer, allow_missing=allow_missing, raw=self.raw.get(answer[0].id)
+            )[0]
         except ValueError:
             return None
 
