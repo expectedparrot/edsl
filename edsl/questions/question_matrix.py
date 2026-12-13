@@ -860,6 +860,7 @@ class QuestionMatrix(QuestionBase):
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
         allow_partial: bool = False,
+        cell_labels: Optional[Dict[str, List[str]]] = None,
     ):
         """
         Initialize a matrix question.
@@ -876,6 +877,7 @@ class QuestionMatrix(QuestionBase):
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
             items_to_pin: Row values that should remain in their declared positions
+            cell_labels: Text for each cell, keyed by row with a list in column order.
             allow_partial: Accept any subset of rows, including an empty answer.
         """
         self.question_name = question_name
@@ -890,6 +892,22 @@ class QuestionMatrix(QuestionBase):
         self.question_items = question_items
         self.question_options = question_options
         self.option_labels = option_labels or {}
+        if cell_labels is not None:
+            if (
+                not isinstance(cell_labels, dict)
+                or not isinstance(question_items, list)
+                or not isinstance(question_options, list)
+                or set(cell_labels) != set(question_items)
+                or any(
+                    not isinstance(row, list) or len(row) != len(question_options)
+                    or not all(isinstance(text, str) for text in row)
+                    for row in cell_labels.values()
+                )
+            ):
+                raise QuestionCreationValidationError(
+                    "cell_labels must supply one string per column for every matrix row"
+                )
+            self._cell_labels = cell_labels
 
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
@@ -901,6 +919,11 @@ class QuestionMatrix(QuestionBase):
             self._randomize_items = True
         if items_to_pin:
             self._items_to_pin = items_to_pin
+
+    @property
+    def cell_labels(self) -> Optional[Dict[str, List[str]]]:
+        """Cell text follows the item identity when rows are shuffled."""
+        return getattr(self, "_cell_labels", None)
 
     @property
     def allow_partial(self) -> bool:
@@ -979,6 +1002,9 @@ class QuestionMatrix(QuestionBase):
                 <td>{{ item }}</td>
                 {% for option in question_options %}
                 <td>
+                    {% if cell_labels %}
+                    <span style="white-space:pre-line">{{ cell_labels[item][loop.index0] | e }}</span>
+                    {% endif %}
                     <input type="radio" 
                            name="{{ question_name }}_{{ item }}" 
                            value="{{ option }}"
@@ -995,6 +1021,7 @@ class QuestionMatrix(QuestionBase):
             question_items=self.question_items,
             question_options=self.question_options,
             option_labels=self.option_labels,
+            cell_labels=self.cell_labels,
         )
 
     @classmethod

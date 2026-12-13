@@ -179,7 +179,13 @@ def matrix(question, instruction, marker="○"):
         headers.append("Additional text")
     cells = []
     for row in rows:
-        cells_for_row = [" ".join(text(row).splitlines())] + [marker] * len(choices)
+        response_cells = [marker] * len(choices)
+        if getattr(question, "cell_labels", None):
+            response_cells = [
+                marker + " " + " ".join(value.splitlines()).replace("|", r"\|")
+                for value in question.cell_labels[row]
+            ]
+        cells_for_row = [" ".join(text(row).splitlines())] + response_cells
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")
         cells.append(cells_for_row)

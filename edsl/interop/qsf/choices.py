@@ -83,7 +83,7 @@ def single_response_matrix(q, raw):
         return raw.get("SubSelector") in (None, "SingleAnswer")
     return (
         q.type == "matrix_single"
-        and raw.get("Selector") == "Likert"
+        and raw.get("Selector") in ("Likert", "Profile")
         and raw.get("SubSelector") in ("SingleAnswer", "DL")
     )
 
@@ -146,6 +146,19 @@ def static_row_layout(q, raw, *, allow_write_in=False):
     marker = "{~Randomized~}"
     pinned = [str(slot) for slot in slots if slot != marker]
     pool = [str(cid) for cid in pool]
+    # Removing a row in the editor can leave unused shuffle slots or old
+    # IDs in an all-random layout. Restrict the permutation to the live rows
+    # only when the definitions, authored order and pool agree on every row.
+    if (
+        raw.get("QuestionType") == "Matrix" and not pinned and not hidden
+        and len(slots) > len(ids) and len(slots) >= len(pool)
+        and len(pool) == len(set(pool))
+        and all(cid.isascii() and cid.isdecimal() for cid in pool)
+        and set(ids) == set(choice_definitions(raw)) and set(ids) <= set(pool)
+        and isinstance(raw.get("ChoiceOrder"), list)
+        and ids == list(map(str, raw["ChoiceOrder"]))
+    ):
+        return ids, set()
     if slots.count(marker) != len(pool) or sorted(
         pinned + pool + [str(cid) for cid in hidden]
     ) != sorted(ids):

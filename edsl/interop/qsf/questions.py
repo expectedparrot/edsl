@@ -324,6 +324,30 @@ def bounded_budget_prompt(raw, validation, total, prompt):
     return prompt
 
 
+def profile_cells(q, raw, row_names):
+    """Profile matrices store a separate option label under each row ID."""
+    answers = raw.get("Answers")
+    columns = [c.id for c in q.scale]
+    if not isinstance(answers, dict) or set(answers) != {c.id for c in q.choices}:
+        raise ValueError("Profile answer rows do not match the matrix statements")
+    cells = {}
+    for row, name in zip(q.choices, row_names, strict=True):
+        values = answers[row.id]
+        if not isinstance(values, dict) or set(values) != set(columns):
+            raise ValueError("Profile row does not match the answer columns")
+        texts = []
+        for column in columns:
+            cell = values[column]
+            value = cell.get("Display") if isinstance(cell, dict) else None
+            if not isinstance(value, str) or re.search(
+                r"(?i)<(?:img|script|iframe|video|audio)\b|\$\{|\{[{%#]", value
+            ):
+                raise ValueError("Profile cell requires static text")
+            texts.append(display(value))
+        cells[name] = texts
+    return cells
+
+
 def convert_item(
     q, raw, name, notes, *, option_sample_size=None, archived=False, message_css=None, message_prompts=None
 ):
@@ -558,7 +582,8 @@ def convert_item(
                 "Bipolar endpoints retained in row text; verify scale presentation"
             )
         choices = labels(q.scale)
-        if not prompt and len(opts) == 1:
+        cells = profile_cells(q, raw, opts) if raw.get("Selector") == "Profile" else None
+        if not prompt and len(opts) == 1 and cells is None:
             return [
                 QuestionMultipleChoice(
                     question_name=name, question_text=opts[0], question_options=choices
@@ -597,6 +622,7 @@ def convert_item(
                 question_text=prompt or "Rate each item.",
                 question_items=opts,
                 question_options=choices,
+                cell_labels={row: cells[row] for row in opts} if cells else None,
                 allow_partial=allow_partial,
                 randomize_items=shuffle_rows,
                 items_to_pin=pinned,

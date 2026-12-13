@@ -733,6 +733,17 @@ statement. Bipolar statements keep the pair of endpoints together as their row l
 scale randomization requires review. An explicit `Type = None` with empty
 advanced and subset settings preserves the authored order.
 
+Single-answer Profile matrices carry the source text for each cell in
+`QuestionMatrix.cell_labels`. This dictionary maps each row label to its
+cell text in column order. A column keeps its answer code even when the
+displayed text differs by row. Row shuffles keep labels with the statement.
+Use a Coopr build with matrix cell rendering for these surveys.
+
+An all-random matrix can retain extra slots after statements are removed.
+The importer shuffles the surviving statements only when the choice bank
+and authored order agree and the pool covers each live ID exactly once.
+It never infers positions for missing rows in mixed fixed and shuffled layouts.
+
 Advanced statement order also maps to the native matrix when every row is
 accounted for in the shuffle pool, a fixed slot, or the list of hidden rows. The importer uses
 `items_to_pin` for the fixed statements, including fixed slots that differ

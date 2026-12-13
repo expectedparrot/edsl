@@ -3,6 +3,11 @@
 Rows:
     {% for item in question_items %}
 {{ loop.index0 }}: {{item}}
+        {%- if cell_labels is defined and cell_labels %}
+        {% for text in cell_labels[item] %}
+        Column {{ loop.index0 }}: {{ text }}
+        {% endfor %}
+        {%- endif %}
     {% endfor %}
 
 Columns:
