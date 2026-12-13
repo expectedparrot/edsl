@@ -365,3 +365,55 @@ def test_sampled_options_show_only_the_sample():
     shown = explorer.simulate()[-1]["options"]
     assert len(set(shown)) == 2 and set(shown) <= set(pool)
     assert explorer.simulate()[-1]["options"] == shown
+
+
+@pytest.mark.parametrize(
+    "kind, settings, options, label, code",
+    [
+        ("checkbox", {"use_code": True}, ["A", "B", "C"], ["A", "C"], [0, 2]),
+        ("checkbox", {"use_code": True}, [10, 20, 30], ["20"], [1]),
+        ("multiple_choice", {"use_code": True}, ["A", "B", "C"], "B", 1),
+        ("multiple_choice", {"enumeration": "letters"}, ["x", "y"], "y", "B"),
+    ],
+)
+def test_coded_answers_match_a_real_run(kind, settings, options, label, code):
+    from edsl import QuestionCheckBox, QuestionMultipleChoice, Survey
+    from edsl.sharedstate import current
+
+    question_class = {
+        "checkbox": QuestionCheckBox,
+        "multiple_choice": QuestionMultipleChoice,
+    }[kind]
+    question = question_class(
+        question_name="pick",
+        question_text="Pick.",
+        question_options=options,
+        **settings,
+    )
+    state = allocator("codes")
+    survey = Survey(
+        [
+            state.allocate(respondent_id=current.agent.respondent_id),
+            state.read(),
+            question,
+        ]
+    )
+
+    def answered(value):
+        people = [{"traits": {"respondent_id": "r1"}, "answers": {"pick": value}}]
+        return Explorer(survey, people=people).simulate()[-1]
+
+    reply = code if isinstance(code, str) else json.dumps(code)
+    recorded = (
+        question.by(Model("test", canned_response=reply))
+        .run(disable_remote_inference=True, disable_remote_cache=True, cache=False)
+        .select("answer.pick")
+        .first()
+    )
+    assert recorded == label
+    shown = answered(label)
+    assert shown["answer"] == answered(code)["answer"] == label
+    # The browser marks the saved answer by finding it among these options.
+    assert set(label if kind == "checkbox" else [label]) <= set(shown["options"])
+    with pytest.raises((ValueError, QuestionAnswerValidationError)):
+        answered(["Z"] if kind == "checkbox" else "Z")

@@ -121,6 +121,45 @@ def agent_context(agent):
     return traits
 
 
+def answer_codes(question):
+    """The codes a respondent answers with, in displayed order, or None."""
+    options = getattr(question, "question_options", None)
+    if not isinstance(options, list) or getattr(
+        question, "probabilistic_response", None
+    ):
+        return None
+    if question.question_type == "multiple_choice":
+        return question.enumeration.codes_for(len(options))
+    if question.question_type == "checkbox" and question.use_code:
+        return list(range(len(options)))
+    return None
+
+
+def validated_answer(question, value):
+    """Check an answer and return what Results would record.
+
+    A coded question accepts the labels the browser shows or the codes a model
+    gives, and records labels. A value that is both is read as a label.
+    """
+    codes = answer_codes(question)
+    if codes is None:
+        return question._validate_answer({"answer": value})["answer"]
+    labels = [str(option) for option in question.question_options]
+    multiple = question.question_type == "checkbox"
+    picked = value if multiple else [value]
+    if isinstance(picked, list) and all(str(v) in labels for v in picked):
+        picked = [codes[labels.index(str(v))] for v in picked]
+        value = picked if multiple else picked[0]
+    answer = question._validate_answer({"answer": value})["answer"]
+    try:
+        chosen = [labels[codes.index(c)] for c in (answer if multiple else [answer])]
+    except ValueError:
+        raise ValueError(
+            f"Choose a displayed option for {question.question_name}"
+        ) from None
+    return chosen if multiple else chosen[0]
+
+
 def people_for(job):
     # AssignmentPlan installs defaults on its owner. Leave the caller untouched.
     local = copy(job)
@@ -598,6 +637,9 @@ class Simulation:
                     else:
                         q = self.render(question, env, seed)
                         options = getattr(q, "question_options", None)
+                        if answer_codes(q) is not None:
+                            # Coded answers are recorded as these labels.
+                            options = [str(option) for option in options]
                         info.update(text=q.question_text, options=options)
                         kind = "question"
                         if name in person.get("answers", {}):
@@ -612,16 +654,7 @@ class Simulation:
                             self.emit(kind, name, **info)
                             yield self.events[-1]
                             return
-                        if (
-                            getattr(q, "use_code", False)
-                            and q.question_type == "multiple_choice"
-                        ):
-                            if value not in options:
-                                raise ValueError(
-                                    f"Choose a displayed option for {name}"
-                                )
-                        else:
-                            value = q._validate_answer({"answer": value})["answer"]
+                        value = validated_answer(q, value)
                     self.emit(kind, name, answer=value, **info)
                     answers[name] = value
                     route[f"{name}.answer"] = value
