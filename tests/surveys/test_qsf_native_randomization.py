@@ -1566,3 +1566,69 @@ def test_invalid_or_partial_multi_page_subset_is_not_a_full_permutation(case):
     report = import_qsf(data)
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert not report.survey.question_order["blocks"]
+
+
+def positioned_bank(size=1, *, balanced=False):
+    data = instrument([["intro", "lead", "a", "b", "c", "tail", "end"]])
+    opts = set_options(data, ["c", "a", "b"], 1)["Randomization"]
+    opts["EvenPresentation"] = balanced
+    opts["Advanced"].update(
+        FixedOrder=["QIDintro", "QIDlead", "{~SubSet~}", "QIDtail", "QIDend"],
+        QuestionsPerPage=size,
+    )
+    return data
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 4])
+@pytest.mark.parametrize("balanced", [True, False])
+def test_sample_gate_precedes_its_page_and_preserves_later_pages(size, balanced):
+    data = positioned_bank(size, balanced=balanced)
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="study")
+    assert data == original and not report.diagnostics
+    plan, = report.assignments
+    gate = plan["question" if balanced else "draw"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for index, choice in enumerate("abc"):
+        answers = {gate + ".answer": "QID" + choice if balanced else (index + .5) / 3}
+        pages = []
+        page = survey.next_group(answers=answers)
+        while not page["is_end"]:
+            pages.append(page["question_names"])
+            page = survey.next_group(page["group_name"], answers=answers)
+        visible = ["intro", "lead", choice, "tail", "end"]
+        expected = [visible[i:i + size] for i in range(0, len(visible), size)]
+        expected.insert(2 // size, [gate])
+        assert pages == expected
+
+
+def test_positioned_balance_uses_persistent_allocator(tmp_path):
+    from collections import Counter
+    from tests.surveys.test_qsf_balanced_allocation import run
+
+    data = positioned_bank(2, balanced=True)
+    assert not import_qsf(data).assignments
+    report = import_qsf(data, allocation_scope="study")
+    plan, = report.assignments
+    path = str(tmp_path / "sample.ep")
+    report.survey.save(path)
+    survey = Survey.load(path)
+    results = run(survey, [f"reader-{i}" for i in range(6)])
+    assert Counter(r.answer[plan["question"]] for r in results) == dict.fromkeys(plan["alternatives"], 2)
+    for row in results:
+        chosen = row.answer[plan["question"]]
+        assert all(row.answer[name] == "ok" for name in ("intro", "lead", "tail", "end"))
+        assert [name for name in "abc" if row.answer.get(name)] == plan["alternatives"][chosen]
+
+
+@pytest.mark.parametrize("change", [
+    {"RandomSubSet": ["QIDa", "QIDa", "QIDb"]},
+    {"RandomSubSet": ["QIDa", "QIDb", "QIDunknown"]},
+    {"Undisplayed": ["QIDa"]}, {"TotalRandSubset": 2},
+])
+def test_positioned_bank_requires_exact_slot_and_membership(change):
+    data = positioned_bank()
+    data["SurveyElements"][-2]["Payload"][0]["Options"]["Randomization"]["Advanced"].update(change)
+    report = import_qsf(data)
+    assert not report.assignments
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)

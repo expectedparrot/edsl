@@ -293,6 +293,15 @@ the timer was appended after the order was saved. The layout must account
 for every visible item and contain no excluded questions or manual breaks.
 The importer never moves a timer from a page of its own to a different page.
 
+A single `RandomSubSet` slot may sit between fixed pages. The importer
+divides the authored slots into pages before expanding the candidate bank.
+The draw runs immediately before the page containing that slot, after any
+earlier fixed pages. Uniform draws use a native random question. Even
+presentation uses a shared-state allocator and requires an allocation scope.
+Only the selected candidate is shown. Each source question must appear
+exactly once across the fixed positions and candidate list. Timers cannot
+be candidates. A timer on its own page still requires review.
+
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and

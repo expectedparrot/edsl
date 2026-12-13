@@ -14,6 +14,7 @@ class QuestionDraw:
     balanced: bool = False
     fixed_page_slots: bool = False
     other_pool: list[str] | None = None
+    sample_page: int | None = None
 
 
 def selected_single_child(node):
@@ -388,6 +389,47 @@ def single_page_draw(block, layout, raw_questions):
     return resolved, QuestionDraw(members, count, single_page=True)
 
 
+def positioned_sample(block, layout, raw_questions, *, balanced):
+    """Expand a single sample slot after determining the source page boundaries."""
+    slots = position_list(layout.get("FixedOrder"))
+    size = str(layout.get("QuestionsPerPage"))
+    marker = "{~SubSet~}"
+    if (
+        not isinstance(slots, list)
+        or layout.get("RandomizeAll")
+        or slots.count(marker) != 1
+        or str(layout.get("TotalRandSubset")) != "1"
+        or not size.isascii() or not size.isdecimal()
+        or not 0 < int(size) < len(slots)
+    ):
+        return None
+    # Reuse the single-page bank checks, including exact source coverage,
+    # excluded questions and conditional candidates. Each candidate occupies
+    # the same display slot, regardless of its position in the saved bank.
+    result = single_page_draw(block, {**layout, "QuestionsPerPage": 0}, raw_questions)
+    if not result:
+        return None
+    resolved, draw = result
+    if draw is None or any(
+        raw_questions.get(qid, {}).get("QuestionType") in (None, "Timing", "Meta")
+        for qid in draw.qids
+    ):
+        return None
+    size = int(size)
+    slot = slots.index(marker)
+    sample_page = slot // size
+    elements = list(resolved.elements)
+    # Insert from the end so that earlier indices remain valid.
+    for start in reversed(range(size, len(slots), size)):
+        index = start + (len(draw.qids) - 1 if start > slot else 0)
+        elements.insert(index, BlockElement(
+            kind="page_break", question_id=None, raw={"Type": "Page Break"}
+        ))
+    return replace(resolved, elements=elements), replace(
+        draw, single_page=False, sample_page=sample_page, balanced=balanced
+    )
+
+
 def positioned_page_draw(block, layout, raw_questions):
     """Fill the authored random slots before cutting the layout into pages."""
     if not raw_questions or layout.get("Undisplayed") or layout.get("RandomSubSet"):
@@ -567,6 +609,10 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
         resolved = fixed_block_layout(block, advanced)
         if resolved is not None:
             return resolved, None
+        if mode == "Advanced" and (not balanced or allow_balanced) and advanced.get("RandomSubSet"):
+            positioned = positioned_sample(block, advanced, raw_questions, balanced=balanced)
+            if positioned:
+                return positioned
         # Even presentation balances membership, not slot positions. With
         # every candidate included there is no allocation decision to make.
         if mode == "Advanced" and (

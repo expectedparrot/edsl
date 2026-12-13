@@ -3842,15 +3842,16 @@ class _Compiler:
         # limit a second time could split a shuffle or isolate its timer.
         if (node.id, block.id) in self.layout_blocks:
             per_page = 0
-        one_slot = (
+        positioned_sample = draw is not None and draw.sample_page is not None
+        windows = []
+        one_slot = positioned_sample or (
             draw is not None and draw.single_page and draw.count == 1
             and len(draw.qids) == sum(e.kind == "question" for e in block.elements)
         )
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
-                if page_start < len(self.items):
-                    self.pages.append((block, page_start, len(self.items)))
+                windows.append((page_start, len(self.items)))
                 page_start = len(self.items)
                 current_page = page_number
                 page_answers.clear()
@@ -4099,9 +4100,24 @@ class _Compiler:
                     edsl_names=[item.question_name for item in items],
                 )
             )
+        windows.append((page_start, len(self.items)))
         full_order = draw is None
         if draw is not None:
             uniform_one = one_slot and not draw.balanced
+            gate_inserted = False
+            gate_position = block_start
+            sample_end = len(self.items)
+            if positioned_sample:
+                # The gate runs at entry to its own page, after preceding
+                # fixed pages. Store the original windows before inserting it.
+                slot_pages = [
+                    [item.question_name for item in self.items[start:end]]
+                    for start, end in windows
+                ]
+                if draw.sample_page < len(windows):
+                    gate_position, sample_end = windows[draw.sample_page]
+                else:
+                    uncertain = "Missing sample page"
             track_draw = known_placement and no_script and (
                 arm_guard is not None or block.id in self.ordered_blocks
             )
@@ -4111,7 +4127,7 @@ class _Compiler:
                 # item. Native order validation checks that its dependencies
                 # precede every possible permutation of these questions.
                 or (
-                    not (draw.single_page or draw.fixed_page_slots)
+                    not (draw.single_page or draw.fixed_page_slots or positioned_sample)
                     and self.order_unresolved_since(findings_start)
                 )
                 or eligibility
@@ -4120,7 +4136,7 @@ class _Compiler:
                     not items or (len(items) != 1 and not (draw.balanced or uniform_one))
                     for qid, (_, items) in rows.items()
                     if not (
-                        (draw.single_page or draw.fixed_page_slots)
+                        (draw.single_page or draw.fixed_page_slots or positioned_sample)
                         and self.raw[qid].get("QuestionType") == "Timing"
                     )
                 )
@@ -4135,7 +4151,8 @@ class _Compiler:
                 # Each block draws independently when reached. The native survey
                 # sampler is survey-wide, so keep this selection at its source page.
                 name = make_name("qsf_draw", node.id, self.names)
-                self.items.insert(block_start, QuestionRandom(question_name=name))
+                self.items.insert(gate_position, QuestionRandom(question_name=name))
+                gate_inserted = True
                 if guard:
                     self.rules.append((name, guard))
                 answer = "{{ " + name + ".answer if " + name + " else -1 }}"
@@ -4153,11 +4170,11 @@ class _Compiler:
                     kind="uniform_page_sample", flow_id=node.id, source_id=block.id,
                     draw=name, alternatives=alternatives,
                 ))
-                page_start += 1
             elif draw.balanced:
-                names = [q.question_name for q in self.items[block_start:]]
+                gate_inserted = True
+                names = [q.question_name for q in self.items[gate_position:sample_end]]
                 audit = self.allocate_at_entry(
-                    node, guard, draw.qids, position=block_start
+                    node, guard, draw.qids, position=gate_position
                 )
                 alternatives = {}
                 for qid in draw.qids:
@@ -4180,7 +4197,6 @@ class _Compiler:
                     page_questions=names,
                 )
                 self.assignments.append(audit)
-                page_start += 1
             else:
                 plan = dict(
                     kind="question_order",
@@ -4212,8 +4228,17 @@ class _Compiler:
                 self.question_plans.append(plan)
                 full_order = draw.count == len(draw.qids)
 
-        if page_start < len(self.items):
-            self.pages.append((block, page_start, len(self.items)))
+            if gate_inserted:
+                if positioned_sample:
+                    self.assignments[-1]["slot_pages"] = slot_pages
+                # Give the background draw its own group. Shift every
+                # subsequent page, including the bank, by one question.
+                windows = [
+                    (start + 1, end + 1) if start >= gate_position else (start, end)
+                    for start, end in windows
+                ]
+
+        self.pages.extend((block, start, end) for start, end in windows if start < end)
         if row_block is None:
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
