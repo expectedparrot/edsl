@@ -140,6 +140,12 @@ BRANCH_PIPE = re.compile(
 )
 
 
+def _computed_key(key):
+    # Computed fields keep the original key in the crosswalk. The name
+    # used in expressions has a qsf_ prefix, so years can lead the key.
+    return key.isidentifier() or re.fullmatch(r"[0-9]\w*", key) is not None
+
+
 def initial_literals(node, writers=None, *, branch=False):
     """Check declaration syntax. Resolve branch pipes only at the actual write."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
@@ -167,7 +173,7 @@ def initial_literals(node, writers=None, *, branch=False):
             or field.get("AnalyzeText") not in (None, False)
             or not isinstance(key, str)
             or not (
-                key.isidentifier()
+                (_computed_key(key) if branch else key.isidentifier())
                 or (branch and all(part.isidentifier() for part in re.split("[ /]", key)))
             )
             or key.startswith("_")
@@ -709,7 +715,7 @@ def numeric_field_values(node, writers):
         key, value = field.get("Field"), field.get("Value")
         if (
             not isinstance(key, str)
-            or not key.isidentifier()
+            or not _computed_key(key)
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
             or writers[key] != 1

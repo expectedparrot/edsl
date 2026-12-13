@@ -228,3 +228,27 @@ def test_add_conditional_points_only_after_exhaustive_integer_thresholds(upper, 
     ))
     report = import_qsf(data)
     assert any("total" in p.get("fields", {}) for p in report.assignments) == compiled
+
+
+def test_digit_prefixed_score_and_branch_fields_keep_original_keys():
+    data = score_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[1]["EmbeddedData"][0]["Field"] = "2019_points"
+    for step, flag in zip(flow[2:4], ("1", "0")):
+        step["BranchLogic"]["0"]["0"]["LeftOperand"] = "2019_points"
+        step["Flow"] = [dict(
+            Type="EmbeddedData", FlowID="FL_flag" + flag,
+            EmbeddedData=[dict(Type="Custom", Field="2019_flag", Value=flag)],
+        )]
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    score, high, low = report.assignments
+    assert score["fields"]["2019_points"] == "qsf_2019_points"
+    assert high["fields"]["2019_flag"] != low["fields"]["2019_flag"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for total in (0, 1):
+        for step, expected in [(low, bool(total)), (high, not total)]:
+            (rule,) = survey.rule_collection.applicable_rules(
+                survey.question_names.index(step["condition_question"]), before_rule=True
+            )
+            assert bool(rule.evaluate({"qsf_2019_points.answer": total})) == expected
