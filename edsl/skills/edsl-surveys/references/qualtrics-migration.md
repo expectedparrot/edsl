@@ -45,3 +45,9 @@ The shared-state allocator reserves each selected element once per respondent.
 A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
+
+## Verify Loop & Merge and completion quotas
+
+- For each `loop_rows` assignment, compare source row IDs and fields with the expanded prompts. Identify a response by `flow_id`, `block_id`, `loop_row` and `qid`. Use `edsl_names` to find its columns. The export tag and screen position can each repeat. Check both branch orders, current-row rules and page timers after resume. Missing or duplicate placement IDs on a reused block need review.
+- For a sample drawn from earlier selections, inspect the answer named by `selection_question`. It holds the ordered IDs that qualified and were sampled. Test zero, fewer than requested and more than requested. For static draws compare the selected blocks directly. See [Repeated survey blocks and eligibility](repeated-blocks.md).
+- For a completion quota, opt into `allocation_scope` and inspect `report.quotas`. Verify the branch checks and the final recording step, including which early exits are excluded. Reuse the saved survey and storage with stable respondent IDs. The count starts at zero. Concurrent participants can pass the last check together. Use an atomic admission quota when a hard cap at entry is required.

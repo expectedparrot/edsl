@@ -116,6 +116,33 @@ blocking answers can enter a different ledger. See the importer's [counting and 
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
 
 
+### Check imported loop rows
+
+Suppose two branches show the same Qualtrics Loop & Merge tasting block in different parts of a survey. In both branches the row for tea has ID `M2` and the source question has export tag `M2_tried`. Each placement needs its own answer, draw and page timer. Use the flow ID to distinguish the placements. Keep the row ID even if tea comes last on screen.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf("tastings.qsf")
+for item in report.questions:
+    if "loop_row" in item:
+        key = (item["flow_id"], item["block_id"], item["loop_row"], item["qid"])
+        print(key, item["edsl_names"])
+for plan in report.assignments:
+    if plan["kind"] == "loop_rows":
+        print(plan["flow_id"], list(plan["rows"]), plan.get("selection_question"))
+```
+
+The report lists all potential questions. Check the responses on each branch to see which were asked. A follow-up about tea should read the answer for tea on that visit. Check that a skipped branch contributes no submitted answers. Missing or duplicate flow IDs on a reused block require review.
+
+A static sample of two rows uses whole-block sampling. If the request is “ask about two drinks **from those checked earlier**,” EDSL shuffles the candidates, filters them using the earlier answer, then takes up to two. With one eligible drink the respondent sees one row. With none they go straight past the loop. For this design, read the response named by `selection_question` for the ordered IDs actually selected. The saved candidate order alone cannot tell you which drinks qualified.
+
+Numeric source rows sort by number. Named rows keep their authored order before any shuffle. In static draws and sampled answer-driven loops, the displayed position follows the respondent's draw. Check diagnostics for numbering in unsampled answer-driven loops and for references to an unspecified visit. To build a similar survey directly, see [Repeat a sampled block in two rounds](#repeat-a-sampled-block-in-two-rounds).
+
+### Check when a quota counts
+
+For a supported Qualtrics completion quota, supply `allocation_scope` on import and inspect `report.quotas` and the diagnostics. Reuse the saved survey, scope and storage across respondents. The counter starts at zero. An early branch checks the count, and an eligible completion increments it once per respondent. Two people can pass the last check before either finishes. If a study must reserve a place before the main questions, use [admission quotas](/en/latest/shared-state/survey-quotas). An abandoned reservation still occupies a place.
+
 ## Assemble questions
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.
@@ -508,6 +535,46 @@ survey.randomize_block_order("pages", {
 ```
 
 Each order is drawn independently, and `randomization.planned_block_order` records both: `{"sections": ["C", "A", "B"], "pages": ["green", "blue", "red"]}`. Block names must be unique across orders. A block that holds another order can't also shuffle its own questions, but a block inside it can, for example `survey.randomize_question_order("red", ["red1", "red2"])`. Use `clear_block_order("pages")` to remove one order, or `clear_block_order()` to remove all of them.
+
+## Repeat a sampled block in two rounds
+
+> Run two tastings with the same participant. In each round independently pick two distinct drinks from tea, coffee and juice in random order. Ask whether the participant tried each drink. If yes, ask why before moving on. A drink can recur in round two. Keep both answers.
+
+Use one survey so both rounds belong to the same interview. Give each round a separate draw. Within each round, move the two questions for a drink together. Include the round and drink in the question names so a later answer cannot overwrite an earlier one.
+
+```python
+from edsl import QuestionFreeText, QuestionMultipleChoice, Survey
+
+questions, rounds = [], {}
+for visit in ("first", "second"):
+    blocks = rounds[visit] = {}
+    for drink in ("tea", "coffee", "juice"):
+        row = f"{visit}_{drink}"
+        tried, reason = f"{row}_tried", f"{row}_reason"
+        questions.append(QuestionMultipleChoice(
+            question_name=tried,
+            question_text=f"In the {visit} tasting, did you try {drink}?",
+            question_options=["Yes", "No"],
+        ))
+        questions.append(QuestionFreeText(
+            question_name=reason,
+            question_text=f"Why did you try {drink} in the {visit} tasting?",
+        ))
+        blocks[row] = [tried, reason]
+
+survey = Survey(questions)
+for visit, blocks in rounds.items():
+    for tried, reason in blocks.values():
+        survey.add_skip_rule(reason, "{{ " + tried + ".answer }} == 'No'")
+    survey.randomize_block_order(visit, blocks, sample_size=2)
+
+plan = survey.draw_question_plan(sampling_seed=7, order_seed=11)
+print(plan["order"])
+```
+
+The plan contains four pairs before skip rules run. To test the routing, answer **Yes** for every drink in round one and **No** in round two. Expect four questions followed by two. Reverse those answers and expect two followed by four. At least one drink must recur because each round takes two of three. Check that the follow-up for that drink appears only in its **Yes** round. Reuse the saved plan when resuming the same interview.
+
+If eligibility depends on a previous answer, sampling first and skipping ineligible drinks can leave too few rows. See [how Loop & Merge selects eligible rows](#check-imported-loop-rows) for the order of operations.
 
 ## Rules in randomized surveys
 

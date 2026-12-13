@@ -279,6 +279,22 @@ def test_qualtrics_import_search_surfaces_both_source_workflows():
     assert "ChoiceOrder" in json.loads(ref.output)["data"]["files"][0]["content"]
 
 
+def test_repeated_block_guidance_is_discoverable_without_a_qsf():
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["search", "repeated blocks", "--snippets"])
+    assert result.exit_code == 0, result.output
+    hits = json.loads(result.output)["data"]["results"]
+    assert "edsl-surveys" in [hit["name"] for hit in hits]
+    ref = runner.invoke(
+        skills_command,
+        ["show", "edsl-surveys", "--reference", "references/repeated-blocks.md"],
+    )
+    assert ref.exit_code == 0, ref.output
+    content = json.loads(ref.output)["data"]["files"][0]["content"]
+    assert "randomize_block_order" in content
+    assert "next_question_with_instructions" in content
+
+
 def test_search_matches_parent_heading_and_text_in_one_section(tmp_path, monkeypatch):
     from edsl.skills import cli
 
