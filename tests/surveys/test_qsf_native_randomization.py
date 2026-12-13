@@ -57,6 +57,21 @@ def randomizer(children, name="FL_order", **settings):
     }
 
 
+def test_missing_shuffle_member_preserves_survey_exit():
+    from tests.surveys.test_qsf_import import instrument as consent_form
+
+    data = consent_form()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.append({"Type": "Block", "ID": "missing", "FlowID": "FL_missing"})
+    shuffle(data)
+    report = import_qsf(data)
+    assert report.diagnostics
+    session = report.survey.start_session()
+    session.answer("consent", "Non")
+    session.forward()
+    assert session.current_name is None
+
+
 def shuffle(data):
     root = data["SurveyElements"][-1]["Payload"]
     root["Flow"] = [randomizer(root["Flow"])]

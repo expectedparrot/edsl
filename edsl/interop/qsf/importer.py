@@ -1137,6 +1137,8 @@ class _Compiler:
     def unresolved_order(self, locations):
         for _, _, _, rows, eligibility, _ in locations:
             for qid in rows:
+                if self.raw.get(qid, {}).get("QuestionType") != "Timing":
+                    continue
                 eligibility.setdefault(
                     qid, "Timed page belongs to an unresolved block order"
                 )
@@ -3068,6 +3070,8 @@ class _Compiler:
             )
             fields[field] = name
             domain = write_domain(values.values())
+            if guard:
+                domain.add("")
             self.fields[field] = name, domain
             if guard is None:
                 self.guaranteed_field_domains[field] = domain
@@ -3585,6 +3589,9 @@ class _Compiler:
                     domain.update(previous_values)
             else:
                 domain = write_domain(values)
+                if guard:
+                    # A skipped assignment with no prior value yields blank text.
+                    domain.add("")
             yield key, values, fallback, domain, inherited
 
     def balanced_fields(self, node, rows, guard, *, preserve=()):
