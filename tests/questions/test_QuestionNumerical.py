@@ -552,3 +552,10 @@ def test_step_intersects_precision_and_open_bounds_in_simulations():
         assert answer <= -5 and answer % 5 == 0
     with pytest.raises(QuestionCreationValidationError):
         QuestionNumerical("x", "Value", min_value=0.05, step=0.1, max_decimal_places=1)._simulate_answer()
+
+
+def test_simulated_fine_steps_survive_float_conversion(monkeypatch):
+    monkeypatch.setattr("random.randint", lambda first, last: last)
+    q = QuestionNumerical("x", "Value", min_value=0, max_value=1, step=0.3333333333333333)
+    answer = q._simulate_answer()["answer"]
+    assert q.create_response_model()(answer=answer).answer == answer

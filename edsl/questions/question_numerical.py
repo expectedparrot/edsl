@@ -102,8 +102,18 @@ def _step_sample(minimum, maximum, step, places):
         last = first + 100
     if first > last:
         raise QuestionCreationValidationError("No step value within the numerical bounds")
-    point = origin + randint(first, last) * stride
-    return int(point) if point.denominator == 1 else float(point)
+    # A rational grid point can round off-grid when stored as a float. Try the
+    # bounds as well, including the authored minimum when it meets precision.
+    for index in (randint(first, last), first, last):
+        point = origin + index * stride
+        if point.denominator == 1:
+            return int(point)
+        value = float(point)
+        if isfinite(value) and Fraction(str(value)) == point:
+            return value
+    if places != 0:
+        return _step_sample(minimum, maximum, step, 0)
+    raise QuestionCreationValidationError("No representable step value within the bounds")
 
 
 def create_numeric_response(

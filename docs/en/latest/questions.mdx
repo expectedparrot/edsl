@@ -157,6 +157,13 @@ the flag alongside the saved selection limits.
 
 A numerical question can constrain both the range and the number of fractional digits. For example, `QuestionNumerical(question_name="price", question_text="Price in dollars?", min_value=0, max_decimal_places=2)` accepts `0.29` and rejects `0.291`. Set `max_decimal_places=0` for whole numbers. Native results store numeric values, so trailing zeros have no effect on the answer.
 
+Use `step` to restrict answers to equally spaced values. For example,
+`QuestionNumerical("rating", "Rate the proposal", min_value=0, max_value=100, step=5)`
+accepts 35 and rejects 36. Steps start at the minimum when one is supplied and at
+zero otherwise. Fractional steps work with a nonzero minimum: a scale starting at
+0.05 with a step of 0.1 accepts 0.15 and 0.25. If you also set
+`max_decimal_places`, answers must meet both constraints.
+
 Use `checkbox_matrix` when respondents may select multiple options independently in each row:
 
 ```python
