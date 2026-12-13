@@ -613,7 +613,7 @@ class _Compiler:
         self.preceding_blocks = preceding_flow_blocks(parsed.flow)
         self.block_answer_pipes = {}
         self.block_choice_answers = {}
-        self.arm_skip_by_qid = {}
+        self.flow_exposures = {}
         self.referenced = Counter()
 
     def prior_answer_pipes(self, node):
@@ -1217,9 +1217,12 @@ class _Compiler:
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
         operator = test.get("Operator")
-        if flow_branch and operator in ("Displayed", "NotDisplayed"):
-            source = self.prior_choice_pages.get(qid)
-            if source and self.question_placements[qid] == 1:
+        if operator in ("Displayed", "NotDisplayed"):
+            source = self.flow_exposures.get(qid)
+            if (
+                source and (flow_branch or source[0] is not None)
+                and self.question_placements[qid] == self.referenced[qid] == 1
+            ):
                 choice = self.static_choice_display(test, source)
                 if choice is not None:
                     return choice
@@ -1232,9 +1235,6 @@ class _Compiler:
             and test.get("LeftOperand", test["ChoiceLocator"])
             in (test["ChoiceLocator"], f"q://{qid}/QuestionDisplayed")
         ):
-            if qid in self.arm_skip_by_qid:
-                skipped = self.arm_skip_by_qid[qid]
-                return f"not ({skipped})" if operator == "Displayed" else skipped
             # An advanced SurveyMessage records continued even without an answer control.
             if (
                 previous
@@ -1261,7 +1261,7 @@ class _Compiler:
         return self.answer_test(test, previous)
 
     def static_choice_display(self, test, source):
-        """Reaching a later flow step implies that a prior fixed page was submitted."""
+        """Test presentation, including when a visible input was left blank."""
         qid = test["QuestionID"]
         locator = test.get("ChoiceLocator")
         if (
@@ -1270,14 +1270,42 @@ class _Compiler:
             or test.get("QuestionIDFromLocator", qid) != qid
         ):
             return None
-        _, _, guard, (question, items) = source
+        guard, (question, items) = source
         raw = self.raw[qid]
         prefix = f"q://{qid}/SelectableChoice/"
-        if locator.startswith(prefix):
+        if len(items) != 1 and locator != f"q://{qid}/DisplayableQuestion/1":
+            return None
+        if locator == f"q://{qid}/ChoiceTextEntryValue":
+            if (
+                raw.get("QuestionType") != "TE"
+                or raw.get("Selector") not in ("SL", "ML", "ESTB")
+                or raw.get("Choices")
+                or items[0].question_type != "free_text"
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed"
+            ):
+                return None
+        elif locator.startswith(f"q://{qid}/ChoiceNumericEntryValue/"):
+            row = locator.rsplit("/", 1)[-1]
+            choices = raw.get("Choices")
+            if (
+                raw.get("QuestionType") != "Slider"
+                or items[0].question_type != "numerical"
+                or not isinstance(choices, dict)
+                or list(choices) != [row]
+                or not isinstance(choices[row], dict)
+                or choices[row].keys() - {"Display"}
+                or raw.get("Randomization")
+                or raw.get("ChoiceDisplayLogic")
+                or raw.get("DynamicChoicesData")
+                or test.get("LeftOperand") != f"q://{qid}/ChoiceDisplayed/{row}"
+            ):
+                return None
+        elif locator.startswith(prefix):
             choice_id = locator[len(prefix) :]
             options = raw.get("Choices") or {}
             if (
                 raw.get("QuestionType") != "MC"
+                or items[0].question_type not in ("multiple_choice", "checkbox", "linear_scale")
                 or not isinstance(options, dict)
                 or choice_id not in options
                 or not isinstance(options[choice_id], dict)
@@ -1352,6 +1380,51 @@ class _Compiler:
         search = answer(needle)
         return f"('{{{{ {ready} }}}}' == 'True' and {search} != '' and {search} {op} {answer(haystack)})"
 
+    def matrix_cell_test(self, test, question, item):
+        """Resolve source IDs to the label pair in a submitted matrix answer."""
+        raw = self.raw[question.id]
+        locator = test.get("ChoiceLocator")
+        cell = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)/([^/]+)", locator) if isinstance(locator, str) else None
+        if (
+            not cell or cell[1] != question.id
+            or test.get("QuestionIDFromLocator", question.id) != question.id
+            or test.get("Operator") not in ("Selected", "NotSelected")
+            or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+            or any(raw.get(key) for key in (
+                "ChoiceDisplayLogic", "DynamicChoices", "DynamicAnswers",
+                "DynamicChoicesData", "DynamicAnswersData", "QuestionJS",
+            ))
+        ):
+            return None
+        rows = dict(zip((c.id for c in question.choices), labels(question.choices)))
+        options = dict(zip((c.id for c in question.scale), labels(question.scale)))
+        if (
+            cell[2] not in rows or cell[3] not in options
+            or len(rows) != len(question.choices) or len(options) != len(question.scale)
+            or sorted(rows.values()) != sorted(item.question_items)
+            or list(options.values()) != item.question_options
+        ):
+            return None
+
+        def literal(text):
+            return (
+                json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
+                .replace("{", r"\u007b").replace("}", r"\u007d")
+            )
+
+        # The respondent can skip a prior matrix or omit an optional row.
+        # Neither is a submitted choice. Render only a boolean into the rule.
+        name = item.question_name
+        row, option = literal(rows[cell[2]]), literal(options[cell[3]])
+        op = "==" if test["Operator"] == "Selected" else "!="
+        expression = (
+            f"{name} is defined and {name}.answer is mapping and "
+            f"{row} in {name}.answer and {name}.answer[{row}] is not none "
+            f"and {name}.answer[{row}] {op} {option}"
+        )
+        return "'{{ " + expression + " }}' == 'True'"
+
     def answer_test(self, test, answer, *, allow_missing=False):
         if (
             not answer
@@ -1360,6 +1433,9 @@ class _Compiler:
             != test.get("ChoiceLocator")
         ):
             return None
+        question, items = answer
+        if len(items) == 1 and items[0].question_type == "matrix":
+            return self.matrix_cell_test(test, question, items[0])
         rule = {
             "Condition": test.get("Operator"),
             "ChoiceLocator": test.get("ChoiceLocator"),
@@ -2612,7 +2688,7 @@ class _Compiler:
                     child,
                     exclude_when(guard, skip),
                     uncertain,
-                    arm_guard=skip if guard is None else None,
+                    arm_guard=skip,
                 )
             return True
         try:
@@ -2997,8 +3073,14 @@ class _Compiler:
             rules_start = len(self.rules)
             first_occurrence = len(self.occurrences)
             skip = "{{ " + name + ".answer }} != " + repr(alternative)
+            # The allocation is absent if its parent branch was skipped.
+            # A later exposure test must then be false for every alternative.
+            exposure_skip = (
+                "{{ " + name + ".answer if " + name + " else 'None' }} != " + repr(alternative)
+                if guard else skip
+            )
             for step in steps:
-                self.visit(step, skip, arm_guard=skip if guard is None else None)
+                self.visit(step, skip, arm_guard=exposure_skip)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:
@@ -3064,26 +3146,24 @@ class _Compiler:
         findings_start = len(self.diagnostics)
         page_start = len(self.items)
         rows, eligibility = {}, {}
-        # A respondent reaching a later branch has seen unconditional items in
-        # their selected arm up to the first jump. A sampled or scripted block
-        # cannot establish exposure from its assignment alone.
-        displayed_qids = []
-        plain_placement = (
-            not uncertain
-            and draw is None
-            and not any(
-                value
-                for key, value in node.raw.items()
-                if key not in {"Type", "ID", "FlowID"}
-            )
+        # Publish exposure evidence only after leaving the source block.
+        # An optional blank answer gives no evidence either way.
+        exposure_skips = {}
+        known_placement = not uncertain and not any(
+            value for key, value in node.raw.items() if key not in {"Type", "ID", "FlowID"}
         )
-        # Ordinary display logic establishes a submit boundary inside this block.
-        # A script in another block cannot change the authored ordering here.
-        fixed_display_pages = plain_placement and not any(
+        plain_placement = known_placement and draw is None
+        no_script = not any(
             self.raw.get(element.question_id, {}).get("QuestionJS")
             for element in block.elements
         )
-        track_display = arm_guard is not None and fixed_display_pages
+        fixed_display_pages = plain_placement and no_script
+        # A permutation retains every item. For a subset use the actual
+        # per-question draw below, never just the enclosing arm.
+        track_arm = (
+            arm_guard is not None and known_placement and no_script
+            and (draw is None or draw.count == len(draw.qids))
+        )
         fixed_within_block = plain_placement and not self.scripted
         fixed_pages = fixed_within_block and block.id in self.ordered_blocks
         source_reachable = fixed_pages
@@ -3106,7 +3186,7 @@ class _Compiler:
                 not fixed_within_block
                 or test.get("Type") != "Expression"
                 or test.get("LogicType") != "Question"
-                or test.get("Operator") != "Selected"
+                or test.get("Operator") not in ("Selected", "NotSelected")
                 or test.get("QuestionIDFromLocator", source) != source
                 or not source
             ):
@@ -3120,6 +3200,10 @@ class _Compiler:
                     return None
             else:
                 answer = preceding_choices.get(source)
+            if test["Operator"] == "NotSelected" and (
+                not answer or len(answer[1]) != 1 or answer[1][0].question_type != "matrix"
+            ):
+                return None
             return self.answer_test(test, answer, allow_missing=True)
 
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
@@ -3163,7 +3247,7 @@ class _Compiler:
                 page_text_answers.clear()
             if element.kind != "question":
                 source_reachable = False
-                track_display = False
+                track_arm = False
                 self.report(
                     block.id,
                     element.raw.get("Type") or "BlockElement",
@@ -3173,7 +3257,7 @@ class _Compiler:
             self.referenced[qid] += 1
             if qid not in self.questions:
                 source_reachable = False
-                track_display = False
+                track_arm = False
                 self.report(
                     block.id, "Question", f"missing question definition {qid!r}"
                 )
@@ -3303,10 +3387,15 @@ class _Compiler:
                 and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
             ):
                 self.block_choice_answers.setdefault(block.id, {})[qid] = q, items
-            if track_display and items and not (show or page_test or display_unknown):
-                displayed_qids.append(qid)
+            if items and not (page_test or display_unknown):
+                if source_reachable:
+                    exposure_skips[qid] = current_guard
+                elif track_arm:
+                    exposure_skips[qid] = (
+                        exclude_when(arm_guard, f"not ({show})") if show else arm_guard
+                    )
             if element.raw.get("SkipLogic") or raw.get("SkipLogic"):
-                track_display = False
+                track_arm = False
             if (
                 items
                 and not (uncertain or current_guard or page_test or display_unknown)
@@ -3344,6 +3433,9 @@ class _Compiler:
             )
         if draw is not None:
             uniform_one = one_slot and not draw.balanced
+            track_draw = known_placement and no_script and (
+                arm_guard is not None or block.id in self.ordered_blocks
+            )
             if (
                 uncertain
                 # A translated enclosing guard is already attached to each
@@ -3384,6 +3476,8 @@ class _Compiler:
                     members = [item.question_name for item in rows[qid][1]]
                     skip = f"not ({index/size!r} <= {answer} and {answer} < {(index+1)/size!r})"
                     self.rules.extend((member, skip) for member in members)
+                    if track_draw:
+                        exposure_skips[qid] = skip
                     self.earlier_answers.pop(qid, None)
                     alternatives[qid] = members
                 self.assignments.append(dict(
@@ -3399,8 +3493,14 @@ class _Compiler:
                 alternatives = {}
                 for qid in draw.qids:
                     members = [item.question_name for item in rows[qid][1]]
-                    skip = "{{ " + audit["question"] + ".answer }} != " + repr(qid)
+                    gate = audit["question"]
+                    skip = "{{ " + gate + ".answer }} != " + repr(qid)
                     self.rules.extend((name, skip) for name in members)
+                    if track_draw:
+                        exposure_skips[qid] = (
+                            "{{ " + gate + ".answer if " + gate + " else 'None' }} != " + repr(qid)
+                            if guard else skip
+                        )
                     self.earlier_answers.pop(qid, None)
                     alternatives[qid] = members
                 audit.update(
@@ -3439,7 +3539,10 @@ class _Compiler:
 
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
-        self.arm_skip_by_qid.update(dict.fromkeys(displayed_qids, arm_guard))
+        if row_block is None:
+            self.flow_exposures.update(
+                (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
+            )
         # Snapshot the values available at this placement. A later assignment
         # or another placement of the same block can have a different domain.
         domains = {

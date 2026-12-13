@@ -200,3 +200,53 @@ def test_bipolar_scale_reversal_still_requires_review():
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.survey.questions[0].randomize_items
+
+
+def cell_branch_source():
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["rating"], ["yes"], ["no"], ["finish"]])
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(
+        QuestionType="Matrix", Selector="Likert", SubSelector="SingleAnswer",
+        ChoiceOrder=["8", "2"],
+        Choices={"2": {"Display": "A"}, "8": {"Display": "Bob's {item}"}},
+        AnswerOrder=["5", "3"],
+        Answers={"3": {"Display": "Low"}, "5": {"Display": "High"}},
+        Validation={"Settings": {"ForceResponse": "OFF", "Type": "None"}},
+        Randomization={"Type": "All"},
+    )
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    for i, operator in enumerate(("Selected", "NotSelected"), 1):
+        flow[i] = branch("QIDrating", "8/3", [flow[i]], "FL_" + operator)
+        flow[i]["BranchLogic"]["0"]["0"]["Operator"] = operator
+    return data
+
+
+def test_matrix_cell_branch_uses_source_ids_after_shuffle_and_reload(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import exposure_route
+
+    result = import_qsf(cell_branch_source())
+    assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+    path = str(tmp_path / "cells.ep")
+    result.survey.save(path)
+    survey = Survey.load(path)
+    assert survey["rating"].randomize_items
+    for answers, middle in [
+        ({"rating": {"A": "High", "Bob's {item}": "Low"}}, ["yes"]),
+        ({"rating": {"Bob's {item}": "High", "A": "Low"}}, ["no"]),
+        ({"rating": {"A": "Low"}}, []),
+        ({"rating": None}, []),
+        ({}, []),
+    ]:
+        assert exposure_route(survey, answers) == ["rating", *middle, "finish"]
+
+
+@pytest.mark.parametrize("locator", ["8/1", "3/5", "8", "8/3/1"])
+def test_unknown_matrix_cell_requires_review(locator):
+    data = cell_branch_source()
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    test["ChoiceLocator"] = "q://QIDrating/SelectableChoice/" + locator
+    report = import_qsf(data)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

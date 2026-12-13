@@ -626,7 +626,6 @@ def test_display_of_allocated_message_routes_without_a_source_answer(tmp_path, e
         "choice",
         "script",
         "sample",
-        "guarded_draw",
     ],
 )
 def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
@@ -652,14 +651,6 @@ def test_assignment_alone_cannot_prove_ambiguous_exposure(variant):
         set_options(data, ["before", "marker"], 1)
     elif variant == "choice":
         test["ChoiceLocator"] = "q://QIDmarker/DisplayableChoice/1"
-    else:
-        # The inner balanced assignment can be absent when its parent chose the other arm.
-        flow[0] = randomizer(
-            [flow[0], deepcopy(flow[0]["Flow"][1])],
-            "FL_outer",
-            SubSet=1,
-            EvenPresentation=True,
-        )
     result = import_qsf(data, allocation_scope="display")
     assert any(
         d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
@@ -1067,3 +1058,93 @@ def test_choice_display_requires_an_authored_visible_option():
     q["Choices"]["1"]["DisplayLogic"] = {"Type": "BooleanExpression"}
     report = import_qsf(data, allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def exposure_route(survey, answers, **order):
+    group, route = None, []
+    while True:
+        page = survey.next_group(group, answers, **order)
+        if page["is_end"]:
+            return route
+        group = page["group_name"]
+        route.extend(page["question_names"])
+        assert len(route) <= len(survey.question_names)
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_skipped_inner_draw_does_not_imply_exposure(even):
+    data = display_source(even)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0] = randomizer(
+        [flow[0], deepcopy(flow[0]["Flow"][1])],
+        "FL_outer",
+        SubSet=1,
+        EvenPresentation=True,
+    )
+    result = import_qsf(data, allocation_scope="display")
+    assert not any(d.feature == "BranchLogic" for d in result.diagnostics)
+    plans = {p["flow_id"]: p for p in result.assignments}
+    outer = plans["FL_outer"]["question"]
+    inner = plans["FL_order"]["question" if even else "draw"]
+    survey = Survey.from_dict(result.survey.to_dict())
+    for answers, visible in [
+        ({outer: "1"}, False),
+        ({outer: "0", inner: "0" if even else 0.0}, True),
+        ({outer: "0", inner: "1" if even else 0.5}, False),
+    ]:
+        route = exposure_route(survey, answers)
+        assert ("marker" in route) == visible
+        assert ("shown" in route) == visible
+        assert ("hidden" in route) != visible
+
+
+@pytest.mark.parametrize("even", [False, True])
+@pytest.mark.parametrize("control", ["text", "slider", "choice", "shuffled_choice"])
+def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control):
+    data = display_source(even)
+    marker = data["SurveyElements"][1]["Payload"]
+    if control == "text":
+        marker.update(QuestionType="TE", Selector="ESTB")
+        locator, operand = "ChoiceTextEntryValue", "ChoiceDisplayed"
+    elif control == "slider":
+        marker.update(
+            QuestionType="Slider", Selector="HSLIDER",
+            Choices={"9": {"Display": "rating"}}, ChoiceOrder=["9"],
+            Configuration={"CSSliderMin": 0, "CSSliderMax": 100, "NumDecimals": 1},
+        )
+        locator, operand = "ChoiceNumericEntryValue/9", "ChoiceDisplayed/9"
+    else:
+        marker.update(
+            QuestionType="MC", Selector="SAVR",
+            Choices={"9": {"Display": "Yes"}, "7": {"Display": "No"}},
+            ChoiceOrder=["9", "7"],
+        )
+        locator, operand = "SelectableChoice/9", "ChoiceDisplayed/9"
+        if control == "shuffled_choice":
+            from tests.surveys.test_qsf_native_randomization import set_options
+
+            set_options(data, ["before", "marker"])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    for node in flow[1:]:
+        node["BranchLogic"]["0"]["0"].update(
+            ChoiceLocator="q://QIDmarker/" + locator,
+            LeftOperand="q://QIDmarker/" + operand,
+        )
+    result = import_qsf(data, allocation_scope="display")
+    assert not any(d.feature in ("BranchLogic", "RandomizeQuestions") for d in result.diagnostics)
+    path = str(tmp_path / "control.ep")
+    result.survey.save(path)
+    survey = Survey.load(path)
+    plan = next(p for p in result.assignments if p["flow_id"] == "FL_order")
+    draw = plan["question" if even else "draw"]
+    for selected, value in enumerate(("0", "1") if even else (0.0, 0.5)):
+        for seed in range(4):
+            order = survey.draw_question_plan(order_seed=seed)["order"]
+            route = exposure_route(survey, {draw: value}, order=order)
+            assert ("marker" in route) == (selected == 0)
+            assert ("shown" in route) == (selected == 0)
+            assert ("hidden" in route) == (selected == 1)
+    flow[1]["BranchLogic"]["0"]["0"]["LeftOperand"] += "/unknown"
+    result = import_qsf(data, allocation_scope="display")
+    assert any(d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
+               for d in result.diagnostics)

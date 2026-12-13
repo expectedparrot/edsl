@@ -267,13 +267,18 @@ keeps its own ledger. A full shuffle behind a translated branch preserves its
 page order for respondents who enter. Draws with different eligibility conditions
 require review when the eligible count can exceed the requested subset size.
 
-A later Qualtrics branch can ask whether the respondent saw a question in a
-treatment block. For an unconditional one-of-N block draw, the importer uses
-the original assignment to evaluate `Displayed` and `NotDisplayed` on a
-uniquely placed, unconditionally visible item. This also works for messages and
-unanswered questions. A prior skip within the block, question sampling, or a
-script can make actual exposure depend on more than the assignment. Those
-cases retain a review finding.
+A later branch or display condition can test whether the respondent saw a
+question, a fixed choice, a text entry or a single slider row. The importer
+uses the source placement, translated conditions and recorded draw to evaluate
+`Displayed` and `NotDisplayed`. A blank answer can still come from a visible
+question. If a parent branch skipped a nested allocation, none of that draw's
+alternatives were displayed. An earlier jump, a script, a repeated question
+or a dynamic choice list can make exposure uncertain and require review.
+
+For a single-answer Likert matrix, `SelectableChoice/rowID/answerID` addresses
+the source IDs even when the statements are shuffled. The rule tests the row
+and option labels stored in the answer. A missing row satisfies neither a
+positive nor a negative cell test.
 
 A flow branch may also test whether a particular choice was selected on an
 earlier conditional page. The source must have a known position and a mapped
