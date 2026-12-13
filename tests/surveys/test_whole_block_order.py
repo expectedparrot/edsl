@@ -367,3 +367,18 @@ def test_sampling_subgroups_cannot_move_a_question_between_pages():
     with pytest.raises(SurveyError, match="split display group"):
         survey.randomize_block_order("sample", BLOCKS, sample_size=2)
     assert not survey.question_order["blocks"]
+
+
+def test_separate_row_pages_keep_boundaries_across_independent_orders():
+    survey = questionnaire()
+    survey.add_question_group("a1", "a2", "first_page")
+    survey.add_question_group("c1", "c3", "last_page")
+    survey.randomize_block_order("first", {"A": ["a1", "a2"], "B": ["b"]})
+    survey.randomize_block_order("last", {"C": ["c1"], "D": ["c2", "c3"]})
+    restored = Survey.from_dict(survey.to_dict())
+    assert restored.question_order == survey.question_order
+    # A fixed row may contain an entire page, but cannot take just the
+    # end of that page along with a question from another one.
+    with pytest.raises(SurveyError, match="intersects display group"):
+        restored.randomize_block_order("first", {"A": ["a1"], "B": ["a2", "b"]})
+    assert restored.question_order == survey.question_order

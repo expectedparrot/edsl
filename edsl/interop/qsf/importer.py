@@ -1258,16 +1258,17 @@ class _Compiler:
                             candidate.sample_questions(names, plan["sample_size"])
                 else:
                     blocks = {}
+                    order = candidate.question_order
                     owned = {
                         b
-                        for o in candidate.question_order.get("block_order", [])
+                        for o in order.get("block_order", [])
                         for b in o["blocks"]
                     }
                     for name, members in plan["blocks"].items():
                         existing = next(
                             (
                                 b["name"]
-                                for b in candidate.question_order["blocks"]
+                                for b in order["blocks"]
                                 if b["questions"] == members
                                 and b["method"] == "permute"
                                 # An independent row draw reorders the contents

@@ -2275,7 +2275,16 @@ class Survey(Base):
 
         sequence = self._recombined_questions_and_instructions()
         sequence_names = [getattr(item, "question_name", None) for item in sequence]
-        all_names = [name for name in sequence_names if name is not None]
+        # Large loops have a block and often a page per row. Index them once
+        # per validation, while keeping instruction slots in sequence positions.
+        position = {name: i for i, name in enumerate(sequence_names) if name is not None}
+        question_names = self.question_names
+        groups = {}
+        groups_by_question = {}
+        for group_name, (start, end) in self.question_groups.items():
+            groups[group_name] = set(question_names[start : end + 1])
+            for question in groups[group_name]:
+                groups_by_question.setdefault(question, []).append(group_name)
         blocks_seen: set[str] = set()
         within_page = {}
         page_slot_blocks = []
@@ -2307,13 +2316,13 @@ class Survey(Base):
                 )
             if len(set(members)) != len(members):
                 raise SurveyError(f"Question-order block {name!r} repeats a question name.")
-            missing = set(members) - set(all_names)
+            missing = {q for q in members if q not in position}
             if missing:
                 raise SurveyError(
                     f"Question-order block {name!r} names unknown questions: "
                     f"{sorted(missing)}."
                 )
-            positions = [sequence_names.index(q) for q in members]
+            positions = [position[q] for q in members]
             if "fixed_page_slots" in block:
                 if (
                     block["fixed_page_slots"] is not True
@@ -2337,15 +2346,18 @@ class Survey(Base):
                     "declared survey order."
                 )
 
-            for group_name, (start, end) in self.question_groups.items():
-                grouped = set(self.question_names[start : end + 1])
-                intersection = grouped.intersection(members)
-                if block["method"] == "fixed" and grouped.issubset(members):
+            member_set = set(members)
+            touched = dict.fromkeys(
+                group for q in members for group in groups_by_question.get(q, ())
+            )
+            for group_name in touched:
+                grouped = groups[group_name]
+                if block["method"] == "fixed" and grouped <= member_set:
                     continue
-                if set(members) < grouped:
+                if member_set < grouped:
                     within_page.setdefault(name, set()).add(group_name)
                     continue
-                if len(grouped) > 1 and intersection and grouped != set(members):
+                if len(grouped) > 1 and grouped != member_set:
                     raise SurveyError(
                         f"Question-order block {name!r} intersects display group "
                         f"{group_name!r}; the group must contain exactly the block members."
@@ -2525,11 +2537,16 @@ class Survey(Base):
             for name in policy["blocks"]
         }
         blocks = plan["blocks"]
+        by_question = {}
+        members = [set(block["questions"]) for block in blocks]
+        for index, names in enumerate(members):
+            for question in names:
+                by_question.setdefault(question, []).append(index)
         for index, first in enumerate(blocks):
-            for second in blocks[index + 1 :]:
-                a, b = set(first["questions"]), set(second["questions"])
-                if not a & b:
-                    continue
+            a = members[index]
+            overlaps = {j for q in a for j in by_question[q] if j > index}
+            for j in sorted(overlaps):
+                second, b = blocks[j], members[j]
                 if not (a <= b or b <= a):
                     raise SurveyError(
                         f"Blocks {first['name']!r} and {second['name']!r} partly "

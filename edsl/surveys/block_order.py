@@ -163,6 +163,16 @@ class OrderLayout:
             for p in sampled_block_orders(plan)
             for name in p["blocks"]
         ]
+        self.shuffled = {
+            q for name, block in self.blocks.items() if block["method"] == "permute"
+            for q in self.members[name]
+        }
+        self.block_by_question = {
+            policy["name"]: {
+                q: name for name in policy["blocks"] for q in self.members[name]
+            }
+            for policy in self.orders
+        }
         self.regions = {}
         for policy in self.orders:
             spots = [
@@ -174,16 +184,10 @@ class OrderLayout:
             self.regions[policy["name"]] = (min(spots), max(spots)) if spots else None
 
     def _shuffled(self, question):
-        return any(
-            block["method"] == "permute" and question in self.members[name]
-            for name, block in self.blocks.items()
-        )
+        return question in self.shuffled
 
     def _block_in(self, policy, question):
-        return next(
-            (name for name in policy["blocks"] if question in self.members[name]),
-            None,
-        )
+        return self.block_by_question[policy["name"]].get(question)
 
     def _place(self, policy, question):
         """The order's block holding a question, or the START/END edge around it."""
@@ -214,7 +218,7 @@ class OrderLayout:
                 return allowed is not None and all(
                     order.index(first) < order.index(second) for order in allowed
                 )
-        if any(
+        if parent in self.shuffled and any(
             block["method"] == "permute"
             and parent in self.members[name]
             and child in self.members[name]
