@@ -36,6 +36,7 @@ from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
     choice_slot_order,
+    inactive_choice_order,
     matrix_row_layout,
     simple_choice_draw,
     simple_order,
@@ -122,10 +123,7 @@ def _compiler_payload(raw):
                 **raw,
                 key: {k: v for k, v in policy.items() if k != "EvenPresentation"},
             }
-    # Some MC exports retain an empty subset box after the draw is disabled.
-    if (
-        raw.get("QuestionType") == "MC" and raw.get("Randomization") == {"TotalRandSubset": ""}
-    ):
+    if inactive_choice_order(raw):
         raw = {k: v for k, v in raw.items() if k != "Randomization"}
     script = raw.get("QuestionJS")
     if (

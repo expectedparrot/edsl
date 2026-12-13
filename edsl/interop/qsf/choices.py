@@ -43,6 +43,34 @@ def simple_order(policy, kind):
     )
 
 
+def inactive_choice_order(raw):
+    """Recognize editor remnants without dropping real draws or hidden rows."""
+    policy = raw.get("Randomization")
+    if policy == {"TotalRandSubset": ""}:
+        return True
+    if not simple_order(_row_policy(policy), "All"):
+        return False
+    if any(raw.get(key) for key in (
+        "DynamicChoices", "DynamicChoicesData", "DynamicAnswers",
+        "DynamicAnswersData", "ChoiceDisplayLogic", "Answers", "AnswerOrder",
+    )):
+        return False
+    kind, selector = raw.get("QuestionType"), raw.get("Selector")
+    choices = raw.get("Choices") or {}
+    order = raw.get("ChoiceOrder") or []
+    if kind == "Slider" and selector in ("HSLIDER", "HBAR"):
+        return (
+            isinstance(choices, dict) and len(choices) == 1
+            and (not order or (
+                isinstance(order, list) and len(order) == 1 and str(order[0]) in choices
+            ))
+        )
+    return not choices and not order and (
+        (kind == "DB" and selector == "TB")
+        or (kind == "TE" and selector in ("SL", "ML", "ESTB"))
+    )
+
+
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
     if single_response_matrix(q, raw):

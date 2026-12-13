@@ -1358,3 +1358,45 @@ def test_question_metadata_does_not_mask_untranslated_display_logic():
         d.feature for d in report.diagnostics
     }
     assert not report.assignments
+
+
+@pytest.mark.parametrize("kind,selector,policy", [
+    ("DB", "TB", {"Type": "All", "Advanced": None, "TotalRandSubset": ""}),
+    ("TE", "SL", {"Type": "All", "EvenPresentation": False}),
+    ("TE", "SL", {"TotalRandSubset": ""}),
+    ("Slider", "HSLIDER", {"Type": "All", "ConsistentScaleReversal": False}),
+])
+def test_empty_choice_order_preserves_the_surrounding_shuffle(kind, selector, policy):
+    data = instrument([["first"], ["second"]])
+    shuffle(data)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(QuestionType=kind, Selector=selector, Randomization=policy)
+    if kind == "Slider":
+        raw.update(
+            Choices={"8": {"Display": "rating"}}, ChoiceOrder=[8],
+            Configuration={"CSSliderMin": 0, "CSSliderMax": 10, "NumDecimals": 0},
+        )
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert not any(d.feature in ("Randomization", "Randomizer") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    if kind == "Slider":
+        assert report.slider_settings["first"]["format"]["max"] == 10
+    assert {
+        tuple(survey.draw_question_plan(order_seed=seed)["order"])
+        for seed in range(20)
+    } == {("first", "second"), ("second", "first")}
+
+
+@pytest.mark.parametrize("setting", [
+    {"EvenPresentation": True}, {"ConsistentScaleReversal": True},
+    {"Advanced": {"Undisplayed": ["8"]}}, {"TotalRandSubset": "1"},
+    {"Type": "ScaleReversal"}, {"UnknownSetting": False},
+])
+def test_nontrivial_choice_policy_on_text_still_requires_review(setting):
+    data = instrument([["first"], ["second"]])
+    shuffle(data)
+    data["SurveyElements"][0]["Payload"]["Randomization"] = {"Type": "All", **setting}
+    report = import_qsf(data)
+    assert {"Randomizer", "Randomization"} <= {d.feature for d in report.diagnostics}
