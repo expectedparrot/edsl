@@ -1,8 +1,50 @@
 # Shared-state CLI commands
 
-The CLI operates on a serialized `Machine` JSON file. It is useful for
-validation, local transition replay, and saved Results inspection; it does not
-provide an interactive Machine builder.
+## Local state explorer
+
+```bash
+ep state explore
+ep state explore --example parallel_booking
+ep state explore --example parallel_quota
+ep state explore --example parallel_market
+ep state explore --example parallel_poll
+ep state explore --example second_price_auction
+ep state explore --example ultimatum_game
+ep state explore --example activity_poll
+ep state explore --example crowdfunding
+ep state explore --example survey_statistics
+ep state explore survey.ep --people people.json
+ep state explore jobs.ep
+ep state explore results.ep
+ep state explore --machine machine.json
+```
+
+Open trusted local files only. The command opens a loopback URL and serves it until Ctrl-C. Use `--no-browser` to get the URL in `data.url` without opening a tab. In Python call `server = survey.explore(open_browser=False)`, visit `server.url` and call `server.close()` when done. Jobs, Results and Machine also have `.explore()`.
+
+In appointment booking, click **Start** on the first respondent card. Choose a slot and confirm. The completed card closes and turns gray. Open the next card to see which slots remain. Select **Changes** to see the reservation, click the earlier confirmation question on the timeline and release the slot instead. Use **Compare** to see how the paths differ. Follow the arrows above the cards to see answers travel to the machine, the command outcome, and values read back into the survey. **Replay** repeats that exchange without submitting anything. **Data flow** traces command inputs, returned views and references in question templates. Select a transfer heading to visit its timeline event. **Last read** shows what was visible to that participant at the time of the read. **Internal** includes private fields. **Run script** plays the remaining demo answers in a bundled example.
+
+The other parallel examples use the same controlled order. In **Parallel Quota**, change the second group to B so both get a place. In **Parallel Market**, set the first order to zero to keep the second quote valid. In **Parallel Poll**, reverse the voting order and compare the final counts.
+
+Select **Bird’s-eye view** and **Run script** to watch the current group of respondents interact with the machine. The moving dot follows a write toward the machine and a read toward the respondent. Select a respondent to open their card. Choose 1×, 2×, 4× or an approximate 20-second run. Groups larger than eight follow the active respondent in pages of eight.
+
+Drag the timeline slider to revisit an event on the selected path. The internal chart uses the machine snapshot at that event. **Visibility** compares the internal fields, the most recent view returned to this respondent in this scope, and the rendered question and choices. A write can change the internal chart before the next read refreshes the survey. Use the rightmost timeline button to return to the latest event.
+
+**Parallel Booking** starts after two respondents have read the same calendar and chosen a slot. Step twice to see the first hold and the second attempt. Reverse **First hold** or change one slot to compare outcomes. The example runs two independent interview cursors against one in-memory machine in a controlled order. It demonstrates stale reads and atomic holds without relying on thread timing.
+
+In **Survey Statistics**, open and answer both questions on the first card, then open the next. The machine counts each respondent ID once per study. The explorer supplies `current.run.elapsed_seconds` from time spent on open, unanswered questions in a visible tab. Scripted runs use labeled sample durations. For file-based rehearsal provide `elapsed_seconds` per participant. Outside the explorer, pass a duration source to `build_survey(seconds=...)`, such as `current.agent.duration_seconds` for previously measured times.
+
+For a survey with state bindings, edit **Participants** or supply a JSON array in execution order. Omit an answer to pause there. Supply displayed choices and use a fixed integer `seed` for repeatable draws.
+
+```json
+[
+  {"traits": {"role": "proposer", "pair_id": "A", "name": "Jo"}, "answers": {"offer": 25}},
+  {"traits": {"role": "responder", "pair_id": "A", "name": "Ali"}, "scenario": {}, "round": 1}
+]
+```
+
+Each path starts from fresh in-memory state. Jobs default to one interview per distinct agent and scenario index pair, in assignment order. Simulation uses the local machine runtime and runs interviews serially except in the parallel examples. It makes no inference calls and does not reproduce concurrent scheduling, automatic finalization or hosted form rendering. Use Results to inspect saved events in recorded order within each binding. Branches live in the browser tab and disappear on refresh.
+
+## Validation and inspection
 
 ```bash
 ep state validate --file machine.json

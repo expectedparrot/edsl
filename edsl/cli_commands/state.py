@@ -38,6 +38,83 @@ def register(app: click.Group, results: click.Group) -> None:
     def state_group():
         """Validate, inspect, and simulate serialized shared-state machines."""
 
+    @state_group.command("explore")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option(
+        "--machine", type=click.Path(exists=True), help="Standalone Machine JSON."
+    )
+    @click.option(
+        "--example",
+        help="Bundled example, e.g. appointment_booking or second_price_auction.",
+    )
+    @click.option(
+        "--people",
+        type=click.Path(exists=True),
+        help="JSON array of interviews with traits, scenario, round and answers.",
+    )
+    @click.option(
+        "--port",
+        type=click.IntRange(0, 65535),
+        default=0,
+        help="Local port. Default picks a free port.",
+    )
+    @click.option(
+        "--no-browser", is_flag=True, help="Print the URL without opening a tab."
+    )
+    def state_explore(path, machine, example, people, port, no_browser):
+        """Explore a trusted local Survey, Jobs, Results or Machine. Stop with Ctrl-C."""
+        import sys
+        import threading
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer_server import explore
+        from edsl.sharedstate.explorer import EXAMPLES
+
+        if sum(bool(x) for x in (path, machine, example)) > 1 or (people and not path):
+            error(
+                "USAGE_ERROR",
+                "Choose one source. --people requires a Survey or Jobs path.",
+                exit_code=EXIT_USAGE,
+            )
+        if not path and not machine:
+            example = example or EXAMPLES[0]
+            if example not in EXAMPLES:
+                error(
+                    "USAGE_ERROR",
+                    "Choose an example from " + ", ".join(EXAMPLES),
+                    exit_code=EXIT_USAGE,
+                )
+        try:
+            obj = (
+                load_any_object(path, preview=True)
+                if path
+                else _load_machine(machine)
+                if machine
+                else None
+            )
+            server = explore(
+                obj,
+                people=read_json_file(people) if people else None,
+                port=port,
+                open_browser=not no_browser,
+                example=example,
+            )
+        except Exception as exc:
+            error("EXPLORER_ERROR", str(exc), exit_code=EXIT_ERROR)
+        try:
+            output(
+                {
+                    "url": server.url,
+                    "mode": server.source.mode,
+                    "title": server.source.title,
+                }
+            )
+            sys.stdout.flush()
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.close()
+
     @state_group.command("validate")
     @click.option(
         "--file",

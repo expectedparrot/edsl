@@ -1395,6 +1395,12 @@ class Survey(Base):
             # no survey-level instructions.
             return []
 
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
+
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
         """Show the flow of the survey.
 
