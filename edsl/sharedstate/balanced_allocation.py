@@ -28,7 +28,9 @@ from .dsl import (
 )
 
 
-def balanced_allocator(alternatives, *, seed=None, sample_size=1):
+def balanced_allocator(
+    alternatives, *, seed=None, sample_size=1, with_eligibility=False
+):
     """Build a serializable least-assigned allocator, with seeded random ties.
 
     Counts advance at reservation, before the anchored question. They are not
@@ -39,6 +41,10 @@ def balanced_allocator(alternatives, *, seed=None, sample_size=1):
     For a subset, the alternative view returns an ordered list of distinct IDs.
     Each selected element receives one count. Presentation order is shuffled
     independently of the count ordering. A single draw retains its scalar view.
+
+    Set with_eligibility=True to supply eligible alternative IDs on each allocate
+    command. Counts are shared across eligible pools. A retry keeps the first
+    reservation, even if the eligible list has since changed.
 
     The private read view uses the current ``respondent_id`` context value.
     """
@@ -61,55 +67,60 @@ def balanced_allocator(alternatives, *, seed=None, sample_size=1):
             "sample_size must be an integer between one and the number of alternatives"
         )
     value_type = StateType.choice(alternatives)
-    if sample_size == 1:
-        ranked = reduce(
-            "sort_records",
-            map_sequence(
-                constant("alternatives"),
-                item="alternative",
-                value_expr=record(
-                    alternative=local("alternative"),
-                    count=counts.get(local("alternative")),
-                ),
-            ),
-            fields=["count", "alternative"],
-        )
-        tied = map_sequence(
-            filter_items(
-                ranked,
-                item="row",
-                predicate=local("row").get("count") == ranked.first().get("count"),
-            ),
+    inputs = {"respondent_id": StateType.text()}
+    requirements = [require(rid.stripped().length() > 0, code="missing_respondent_id")]
+    first_visit = ~assignments.contains(rid)
+    # Read each counter once and retain one row per configured alternative.
+    rows = map_items(
+        counts,
+        key="arm",
+        value="n",
+        key_expr=local("arm"),
+        value_expr=record(arm=local("arm"), count=local("n")),
+    ).values()
+    if with_eligibility:
+        inputs["eligible"] = StateType.sequence(value_type)
+        rows = filter_items(
+            rows,
             item="row",
-            value_expr=local("row").get("alternative"),
+            predicate=arg("eligible").contains(local("row").get("arm")),
         )
-        selected = seeded_order(
-            tied, seed=constant("seed"), scope="allocation", key=rid
-        ).first()
+        requirements.append(
+            when(
+                first_visit,
+                require(
+                    rows.length() >= sample_size,
+                    code="insufficient_eligible_alternatives",
+                ),
+            )
+        )
+
+    def arms_matching(condition):
+        return map_sequence(
+            filter_items(local("rows"), item="row", predicate=condition),
+            item="row",
+            value_expr=local("row").get("arm"),
+        )
+
+    n = local("row").get("count")
+    ranked = reduce("sort_records", local("rows"), fields=["count", "arm"])
+    cutoff = ranked.at(sample_size - 1).get("count")
+    tied = arms_matching(n == local("cutoff"))
+    if sample_size == 1:
+        selected = let(
+            "rows",
+            rows,
+            let(
+                "cutoff",
+                cutoff,
+                seeded_order(
+                    tied, seed=constant("seed"), scope="allocation", key=rid
+                ).first(),
+            ),
+        )
         increment = put("counts", selected, counts.get(selected) + 1)
     else:
-        # Visit each counter once. Reading the entire counts map separately for
-        # every arm makes large draws exceed the Machine's work budget.
-        rows = map_items(
-            counts,
-            key="arm",
-            value="n",
-            key_expr=local("arm"),
-            value_expr=record(arm=local("arm"), count=local("n")),
-        ).values()
-        ranked = reduce("sort_records", local("rows"), fields=["count"])
-        cutoff = ranked.at(sample_size - 1).get("count")
-
-        def arms_matching(condition):
-            return map_sequence(
-                filter_items(local("rows"), item="row", predicate=condition),
-                item="row",
-                value_expr=local("row").get("arm"),
-            )
-
-        n = local("row").get("count")
         lower = arms_matching(n < local("cutoff"))
-        tied = arms_matching(n == local("cutoff"))
         # Keep the same seeded tie priority as sorting the full shuffled pool.
         ties = seeded_order(tied, seed=constant("seed"), scope="ties", key=rid)
         remaining = expr("subtract", sample_size, local("lower").length())
@@ -127,6 +138,10 @@ def balanced_allocator(alternatives, *, seed=None, sample_size=1):
         )
         value_type = StateType.sequence(value_type)
         increment = assign("counts", reduce("increment_keys", counts, keys=selected))
+    reserve = put("assignments", rid, selected, once=True)
+    if with_eligibility:
+        # A repeated command may have an empty pool. Skip selection altogether.
+        reserve = when(first_visit, reserve)
     machine = Machine(
         name="BalancedAllocator",
         constants={"alternatives": alternatives, "seed": seed},
@@ -139,16 +154,9 @@ def balanced_allocator(alternatives, *, seed=None, sample_size=1):
         },
         commands={
             "allocate": Command(
-                inputs={"respondent_id": StateType.text()},
+                inputs=inputs,
                 timing="before_question",
-                effects=(
-                    require(rid.stripped().length() > 0, code="missing_respondent_id"),
-                    when(
-                        ~assignments.contains(rid),
-                        increment,
-                    ),
-                    put("assignments", rid, selected, once=True),
-                ),
+                effects=(*requirements, when(first_visit, increment), reserve),
             )
         },
         view={"alternative": assignments.get(current("respondent_id", ""), None)},

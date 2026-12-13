@@ -17,6 +17,36 @@ reservations at allocation, not exposure or completion. Keep the state identity
 and backend when resuming. The QSF importer uses this helper for explicitly
 configured [balanced one-of-N blocks](/en/latest/surveys#import-a-qualtrics-survey-file).
 
+## Balance among eligible alternatives
+
+When eligibility varies by respondent, create the allocator with
+`with_eligibility=True`. Pass a list of eligible IDs to each reservation,
+for example the answer to a preceding checkbox question. All respondents
+in the scope share the same counts. The allocator chooses among the
+least-assigned eligible alternatives and preserves the first reservation
+on replay. An initial request with fewer distinct eligible alternatives
+than `sample_size` returns `insufficient_eligible_alternatives` and leaves
+the counts intact.
+
+```python
+from edsl import QuestionCheckBox, QuestionCompute, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+
+topics = ["reading", "running", "music"]
+eligible = QuestionCheckBox(
+    question_name="eligible", question_text="Which topics apply?", question_options=topics,
+    min_selections=1,
+)
+spaces = SharedStateMap(SharedState(draw=balanced_allocator(topics, with_eligibility=True)))
+draw = spaces.by("study").draw
+survey = Survey([
+    eligible,
+    draw.allocate(respondent_id=current.agent.respondent_id, eligible=eligible.answer),
+    draw.read(),
+    QuestionCompute(question_name="topic", question_text="{{ shared_state.draw.alternative }}"),
+])
+```
+
 ## Build and run the complete example
 
 Everything needed for this example is defined on this page. Use an EDSL build
