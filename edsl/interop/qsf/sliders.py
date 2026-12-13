@@ -109,8 +109,15 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             if positions is not None:
                 start = Decimal(str(positions[choice.id]))
                 position = low + (high - low) * start
-                if not 0 <= start <= 1 or (step != unit and (position - low) % step):
+                if not 0 <= start <= 1:
                     return {}
+                if step != unit:
+                    # The source keeps the authored thumb fraction but exposes a
+                    # value at the configured decimal precision. A position that
+                    # rounds unambiguously to a selectable tick needs no answer.
+                    remainder = (position - low) % step
+                    if min(remainder, step - remainder) * 2 >= unit:
+                        return {}
                 fmt["initial_position"] = float(position)
             if choice.id in defaults:
                 entry = defaults[choice.id]

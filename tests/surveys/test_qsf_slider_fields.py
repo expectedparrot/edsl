@@ -290,3 +290,25 @@ def test_snapped_slider_preserves_selectable_values(grid, expected_step):
         assert result.survey[name].step == expected_step
         assert result.slider_settings[name]["format"]["step"] == expected_step
         assert result.survey[name].create_response_model()(answer="0.15").answer == 0.15
+
+
+@pytest.mark.parametrize(
+    ("start", "supported"),
+    [(0.5006226650062267, True), (0.499, True), (0.505, False), (0.54, False)],
+)
+def test_custom_start_that_rounds_to_a_snapped_tick(start, supported):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(CSSliderMin=0, CSSliderMax=100, NumDecimals=0,
+                                GridLines=10, SnapToGrid=True, CustomStart=True,
+                                SliderStartPositions={"1": start})
+    result = import_qsf(data)
+    row = next(row for row in result.questions if row["qid"] == raw["QuestionID"])
+    name, = row["edsl_names"]
+    if supported:
+        fmt = result.slider_settings[name]["format"]
+        assert fmt["initial_position"] == pytest.approx(100 * start)
+        assert fmt["step"] == result.survey[name].step == 10
+        assert "default_value" not in fmt
+    else:
+        assert name not in result.slider_settings
