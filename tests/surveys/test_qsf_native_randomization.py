@@ -1216,3 +1216,44 @@ def test_empty_choice_subset_without_an_enabled_draw_keeps_source_order(
     question = report.survey["consent"]
     assert question.question_options == ["Oui", "Non"]
     assert question.option_sample_size is None
+
+
+@pytest.mark.parametrize("subset", [False, True])
+def test_indexed_question_pool_matches_the_list_form_after_reload(subset):
+    data = instrument([("first", "second", "third")])
+    options = set_options(data, ["first", "second", "third"], size=2 if subset else None)
+    source = deepcopy(data)
+    layout = options["Randomization"]["Advanced"]
+    key = "RandomSubSet" if subset else "RandomizeAll"
+    layout[key] = {"10": "QIDthird", "7": "QIDsecond", "0": "QIDfirst"}
+    baseline = import_qsf(source).as_survey(strict=True)
+    actual = Survey.from_dict(import_qsf(data).as_survey(strict=True).to_dict())
+    for seed in range(16):
+        seeds = {"order_seed": seed, "sampling_seed": seed}
+        assert actual.draw_question_plan(**seeds) == baseline.draw_question_plan(**seeds)
+
+
+def test_indexed_singleton_preserves_its_fixed_slot_in_a_shuffled_flow():
+    data = instrument([("a", "b"), ("c",)])
+    shuffle(data)
+    options = set_options(data, ["a", "b"])
+    layout = options["Randomization"]["Advanced"]
+    layout.update(
+        FixedOrder={"12": "QIDa", "2": "{~Randomized~}"},
+        RandomizeAll={"8": "QIDb"},
+        QuestionsPerPage=0,
+        TotalRandSubset=0,
+    )
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    orders = {tuple(survey.draw_question_plan(order_seed=s)["order"]) for s in range(12)}
+    assert orders == {("b", "a", "c"), ("c", "b", "a")}
+
+
+def test_invalid_indexed_pool_key_keeps_the_question_order_under_review():
+    data = instrument([("a", "b")])
+    layout = set_options(data, ["a", "b"])["Randomization"]["Advanced"]
+    layout["RandomizeAll"] = {"first": "QIDa", "second": "QIDb"}
+    report = import_qsf(data)
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert not report.survey.question_order["blocks"]

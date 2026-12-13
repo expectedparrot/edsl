@@ -224,7 +224,7 @@ def fixed_block_layout(block, layout):
         ("RandomizeAll", "{~Randomized~}"),
         ("RandomSubSet", "{~SubSet~}"),
     ):
-        pool = layout.get(key, [])
+        pool = position_list(layout.get(key, []))
         if (
             not isinstance(pool, list)
             or len(pool) > 1
@@ -513,9 +513,10 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
         raise ValueError("random pool must contain at least two distinct questions")
     if advanced.get("Undisplayed"):
         raise ValueError("undisplayed questions require review")
-    all_pool, subset = advanced.get("RandomizeAll", []), advanced.get(
-        "RandomSubSet", []
-    )
+    all_pool = position_list(advanced.get("RandomizeAll", []))
+    subset = position_list(advanced.get("RandomSubSet", []))
+    if all_pool is None or subset is None:
+        raise ValueError("unrecognized question pool positions")
     if bool(all_pool) == bool(subset):
         raise ValueError("layout must contain exactly one random pool")
     pool = all_pool or subset
@@ -534,9 +535,7 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
         count = int(raw)
         if not 1 <= count <= len(qids):
             raise ValueError("question sample size is outside the pool")
-    fixed = advanced.get("FixedOrder")
-    if isinstance(fixed, dict):
-        fixed = list(fixed.values())
+    fixed = position_list(advanced.get("FixedOrder"))
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
     if not isinstance(fixed, list) or fixed != [marker] * count:
         raise ValueError("fixed positions or mixed randomization require review")
