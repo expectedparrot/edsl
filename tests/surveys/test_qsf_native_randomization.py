@@ -1632,3 +1632,30 @@ def test_positioned_bank_requires_exact_slot_and_membership(change):
     report = import_qsf(data)
     assert not report.assignments
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("case", ["extra", "fixed", "missing", "subset", "unknown"])
+def test_extra_shuffle_slots_require_a_complete_single_pool(case):
+    data = instrument([["a", "b", "c"]])
+    size = 2 if case == "subset" else None
+    layout = set_options(data, ["b", "c", "a"], size)["Randomization"]["Advanced"]
+    slots = layout["FixedOrder"]
+    if case == "missing":
+        slots.pop()
+    else:
+        slots.extend([slots[0], slots[0]])
+    if case == "fixed":
+        slots[-1] = "QIDa"
+    if case == "unknown":
+        layout["RandomizeAll"][0] = "QIDold"
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    if case != "extra":
+        assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+        assert not report.survey.question_order["blocks"]
+        return
+    survey = Survey.from_dict(report.as_survey(strict=True).to_dict())
+    assert sorted(survey.question_groups.values()) == [(0, 0), (1, 1), (2, 2)]
+    orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(100)}
+    assert len(orders) == 6 and all(sorted(order) == ["a", "b", "c"] for order in orders)

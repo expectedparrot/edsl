@@ -689,6 +689,15 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
             raise ValueError("question sample size is outside the pool")
     fixed = position_list(advanced.get("FixedOrder"))
     marker = "{~SubSet~}" if subset else "{~Randomized~}"
+    # Qualtrics can retain surplus placeholders after questions are deleted.
+    # Here the complete block is one RandomizeAll pool with one item per
+    # page. With no fixed positions, surplus placeholders cannot move a
+    # boundary or introduce another candidate. Keep subset sizes exact.
+    if (
+        all_pool and isinstance(fixed, list) and len(fixed) > count
+        and all(slot == marker for slot in fixed)
+    ):
+        fixed = fixed[:count]
     if not isinstance(fixed, list) or fixed != [marker] * count:
         raise ValueError("fixed positions or mixed randomization require review")
     return block, QuestionDraw(qids, count)
