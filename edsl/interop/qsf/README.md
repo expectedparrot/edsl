@@ -38,6 +38,13 @@ piped message templates require separate handling.
 
 ## Choice follow-ups
 
+The importer follows [Qualtrics logic precedence](https://www.qualtrics.com/support/survey-platform/survey-module/using-logic/).
+It evaluates each logic set separately and combines AND conditions before
+OR conditions. For example, `A OR B AND C` means `A OR (B AND C)`.
+Separate sets can express `(A OR B) AND C`. The same grouping applies to
+survey branches, question visibility and live follow-ups on a Humanize page.
+Unknown or conflicting connectors still require review.
+
 A later prompt in an ordered block can depend on a choice the respondent
 did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page
