@@ -291,16 +291,18 @@ class JobService:
                 # Reconstruct the preceding read phase, never a later phase
                 # left behind by another renderer or a delayed retry.
                 cached_view, cached_versions = {}, {}
-                for question in survey.questions:
-                    if question.question_name == task_def.question_name:
+                order = None
+                if survey._state_reads and survey.question_order["blocks"]:
+                    interview = self._interviews.get_definition(job_id, interview_id)
+                    order = interview.question_order
+                for name in order or survey.question_names:
+                    if name == task_def.question_name:
                         break
-                    if not getattr(survey, "_state_reads", {}).get(
-                        question.question_name
-                    ):
+                    if not survey._state_reads.get(name):
                         continue
                     saved = self._storage.read_persistent(
                         f"job:{job_id}:interview:{interview_id}:"
-                        f"state_observation:{question.question_name}"
+                        f"state_observation:{name}"
                     )
                     if saved is not None:
                         cached_view, cached_versions = saved["view"], saved["versions"]

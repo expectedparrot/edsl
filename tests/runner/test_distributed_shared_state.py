@@ -233,3 +233,72 @@ def test_state_command_inputs_create_task_dependencies(
     tasks = {task.question_name: task for task in definitions}
     assert tasks[dependency].task_id in tasks[anchor].depends_on
     assert service.tasks.get_status(tasks[anchor].task_id) == TaskStatus.PENDING
+
+
+def independent_assignments():
+    from edsl import QuestionCompute
+    from edsl.sharedstate import balanced_allocator, current
+
+    items = []
+    for name in ("left", "right"):
+        states = SharedStateMap(SharedState(**{name: balanced_allocator(["a", "b"])}))
+        handle = getattr(states.by("study"), name)
+        items.extend([
+            handle.allocate(respondent_id=current.agent.respondent_id),
+            handle.read(),
+            QuestionCompute(
+                question_name=name,
+                question_text="{{ shared_state." + name + ".alternative }}",
+                result_type="text",
+            ),
+        ])
+    return items
+
+
+def test_shuffled_allocation_observations_follow_interview_order(tmp_path):
+    storage = InMemoryStorage()
+
+    def service():
+        return JobService(
+            storage, distributed=True,
+            state_backend_factory=lambda job, state: SQLiteStateBackend(
+                state, tmp_path / job / f"{state.state_id}.sqlite"
+            ),
+        )
+
+    survey = Survey(independent_assignments())
+    survey.randomize_block_order(
+        "blocks", {"A": ["left"], "B": ["right"]}, allowed_orders=[["B", "A"]]
+    )
+    job = survey.by(Agent(traits={"respondent_id": "one"})).by(Model("test"))
+    job_id, _, _ = service().submit_job(job)
+    interview_id, = service().jobs.get_definition(job_id).interview_ids
+    interview = service().interviews.get_definition(job_id, interview_id)
+    assert interview.question_order == ["right", "left"]
+    tasks = {
+        service().tasks.get_definition(job_id, interview_id, task).question_name: task
+        for task in interview.task_ids
+    }
+
+    def read(name):
+        return service().state_for_direct_answer(job_id, interview_id, tasks[name])
+
+    first = read("right")
+    assert set(first[0]) == {"right"}
+    both = read("left")
+    assert set(both[0]) == {"right", "left"}
+    assert len(both[1]) == 2
+    assert read("right") == first
+    assert read("left") == both
+
+
+def test_shared_snapshot_consumer_keeps_phase_barriers():
+    from edsl.surveys.exceptions import SurveyError
+
+    items = independent_assignments()
+    items.insert(3, QuestionFreeText(
+        question_name="ask", question_text="{{ shared_state.left.alternative }}"
+    ))
+    survey = Survey(items)
+    with pytest.raises(SurveyError, match="depends on"):
+        survey.randomize_block_order("blocks", {"A": ["left", "ask"], "B": ["right"]})

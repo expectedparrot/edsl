@@ -13,6 +13,45 @@ def content_dependencies(survey) -> dict[int, set[int]]:
     return {child: set(parents) for child, parents in combined.items()}
 
 
+def _independent_allocations(survey, reads):
+    """Can each allocation travel with its own compute question?
+
+    Only a private allocate/read pair whose view is consumed immediately
+    qualifies. Keep phase barriers for ordinary reads, shared bindings,
+    instructions, and any other consumer of a snapshot.
+    """
+    before = survey._state_before_writes
+    if (
+        survey._state_writes
+        or reads.keys() != before.keys()
+        or getattr(survey, "_instruction_names_to_instructions", None)
+    ):
+        return False
+    bindings, targets = set(), set()
+    for question in survey.questions:
+        name = question.question_name
+        if name not in reads:
+            if "shared_state" in str(question.to_dict()):
+                return False
+            continue
+        if len(reads[name]) != 1 or len(before[name]) != 1:
+            return False
+        read, write = reads[name][0], before[name][0]
+        if (
+            question.question_type != "compute"
+            or question.question_text != "{{ shared_state." + read.target + ".alternative }}"
+            or write.command != "allocate"
+            or write.state_id != read.state_id
+            or write.target != read.target
+            or read.state_id in bindings
+            or read.target in targets
+        ):
+            return False
+        bindings.add(read.state_id)
+        targets.add(read.target)
+    return True
+
+
 def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[str]]:
     """Return the prerequisite question names for each dependent question.
 
@@ -80,6 +119,11 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
                 for ref in getattr(step, "answer_refs", ()):
                     if ref.question_name != name:
                         dag.setdefault(name, set()).add(ref.question_name)
+
+    # Shuffled interviews already run serially in their drawn order. An
+    # independent allocation needs its inputs above, not the preceding page.
+    if not written_order and reads and _independent_allocations(survey, reads):
+        return dag
 
     # Each read starts a snapshot phase. Its members wait for the read, and
     # the next read waits for every question in the preceding phase.

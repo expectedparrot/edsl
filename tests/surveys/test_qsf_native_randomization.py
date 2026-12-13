@@ -253,15 +253,27 @@ def test_omitted_root_type_in_legacy_exports_keeps_the_block_draw():
     assert import_qsf(data).source.flow.children[0].type == "unknown"
 
 
-def test_basic_one_of_n_blocks_draw_independently_after_reload(tmp_path):
+@pytest.mark.parametrize("mode", ["RandomWithOnlyX", "Advanced"])
+def test_one_of_n_blocks_draw_independently_after_reload(tmp_path, mode):
     data = instrument([["a", "b"], ["c", "d", "e"]])
-    for block in data["SurveyElements"][-2]["Payload"]:
+    for index, block in enumerate(data["SurveyElements"][-2]["Payload"]):
+        if mode == "Advanced":
+            names = ["a", "b"] if index == 0 else ["c", "d", "e"]
+            layout = set_options(data, names, 1, index=index)["Randomization"]["Advanced"]
+            layout["FixedOrder"] = {"3": "{~SubSet~}"}
+            if index == 0:
+                layout.pop("QuestionsPerPage")
+            else:
+                layout["QuestionsPerPage"] = 0
+            continue
         block["Options"] = {
             "RandomizeQuestions": "RandomWithOnlyX",
             "Randomization": {"Advanced": {"QuestionsPerPage": 0, "TotalRandSubset": 1}},
         }
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"QuestionsPerPage": "1"}})
     report = import_qsf(data)
-    survey = report.as_survey(strict=True)
+    assert [d.feature for d in report.diagnostics] == ["SurveyOptions"]
+    survey = report.survey
     path = tmp_path / "independent.ep"
     survey.save(str(path))
     survey = Survey.load(str(path))

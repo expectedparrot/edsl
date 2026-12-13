@@ -549,3 +549,28 @@ def test_subset_requires_known_writes_and_proven_branch_cardinality(case):
         for p in report.assignments
     )
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_even_one_slot_draw_keeps_independent_counters_across_page_limits():
+    from tests.surveys.test_qsf_native_randomization import set_options
+
+    data = instrument([["a", "b"], ["c", "d"]])
+    for i, names in enumerate((["a", "b"], ["c", "d"])):
+        config = set_options(data, names, 1, index=i)["Randomization"]
+        config["EvenPresentation"] = True
+        config["Advanced"]["FixedOrder"] = {"1": "{~SubSet~}"}
+    data["SurveyElements"].append({"Element": "SO", "Payload": {"QuestionsPerPage": "1"}})
+    assert not import_qsf(data).assignments
+    report = import_qsf(data, allocation_scope="independent_slots")
+    assert [d.feature for d in report.diagnostics] == ["SurveyOptions"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    left, right = report.assignments
+    assert left["state_id"] != right["state_id"]
+    results = run(survey, ["R0", "R1", "R2", "R3"])
+    for plan in (left, right):
+        selections = Counter(row.answer[plan["question"]] for row in results)
+        assert selections == {qid: 2 for qid in plan["alternatives"]}
+        for row in results:
+            for qid, members in plan["alternatives"].items():
+                shown = row.answer[plan["question"]] == qid
+                assert all((row.answer.get(name) == "ok") == shown for name in members)

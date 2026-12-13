@@ -3143,6 +3143,14 @@ class _Compiler:
 
         size = str(self.source.options.raw.get("QuestionsPerPage", ""))
         per_page = int(size) if size.isascii() and size.isdigit() else 0
+        # One visible slot occupies one page even if its candidate bank
+        # exceeds a survey-wide limit. Keep fixed prompts and timers separate.
+        one_slot = (
+            draw is not None and draw.single_page and draw.count == 1
+            and len(draw.qids) == sum(e.kind == "question" for e in block.elements)
+        )
+        if one_slot:
+            per_page = 0
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
@@ -3335,10 +3343,7 @@ class _Compiler:
                 )
             )
         if draw is not None:
-            uniform_one = (
-                options.get("RandomizeQuestions") == "RandomWithOnlyX"
-                and draw.count == 1 and draw.single_page and not draw.balanced
-            )
+            uniform_one = one_slot and not draw.balanced
             if (
                 uncertain
                 # A translated enclosing guard is already attached to each

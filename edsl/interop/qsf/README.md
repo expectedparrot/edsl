@@ -106,8 +106,10 @@ specified number without replacement (`RandomWithOnlyX`). The importer uses the
 same question pool and page-size rules as the corresponding Advanced layout.
 A page size of zero puts the draw on one page. Blocks that each select one of
 several questions can draw independently on entry using native background random
-questions. Unsupported combinations retain
-a question-randomization diagnostic.
+questions. This also applies to an Advanced layout with a single subset slot
+and no fixed prompts when the page size is zero or omitted. A survey-wide
+page limit counts the one displayed question, even when the bank spans many
+candidates. Unsupported combinations retain a question-randomization diagnostic.
 
 An Advanced block that fixes every item in the original order with empty pools and
 no pagination keeps its original single page, including its timer.
@@ -122,6 +124,11 @@ With `allocation_scope`, an evenly presented one-of-N subset uses a shared
 allocator immediately before its page. Reaching the page counts once per
 respondent and block. Resuming returns the same source QID. Its native questions
 appear together in the subset slot, and the fixed items keep their positions.
+A single balanced slot can also set the page size to one. Shuffled sections
+can carry separate allocation counters when each allocation is read immediately
+by its own compute question. The runner preserves dependencies on earlier
+answers. A shared counter or another prompt that reads the snapshot still
+requires the original read order.
 An authored timer must occupy a fixed slot. Separated pools, unknown page boundaries,
 and shuffles that cross an answer dependency require review.
 
@@ -143,15 +150,14 @@ Survey. Local model runs record `randomization.planned_block_order`,
 The native policies currently require local EDSL execution; full remote job
 offload and Humanize reject unsupported policies.
 
-Balanced allocation outside the opt-in one-of-N case below, selecting K of N
-whole blocks (1 < K < N), noncontiguous
-random question positions, other randomized page layouts, and multiple
-independent question-sampling pools still require review. Sampling members
-of a moving whole block is also unsupported. Native routing and dependency
-validation may reject an otherwise recognized layout; a rejected mapping does
-not partially change its policy or pages. These findings retain source IDs and
-settings. A draft may include alternatives in source order without allocation;
-use `--strict` to prevent saving it with unresolved findings.
+A uniform question sample can move with its enclosing section if every
+candidate stays inside that section. Samples across sections, multiple pools
+that each need the survey-wide sampler, and ambiguous page layouts still
+require review. Native routing and dependency validation may reject an
+otherwise recognized layout. A rejected mapping leaves the policy and pages
+intact. These findings retain source IDs and settings. A draft may include
+alternatives in source order without allocation.
+Use `--strict` to prevent saving it with unresolved findings.
 
 ### Qualtrics page timing
 

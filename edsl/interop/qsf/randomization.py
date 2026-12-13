@@ -479,6 +479,19 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
     if not isinstance(advanced, dict) or set(advanced) - fields:
         raise ValueError("unrecognized advanced randomization layout")
     balanced = evenly is True or evenly == "true"
+    # With exactly one subset slot the entire bank yields a single visible
+    # question. A page size of one therefore also fits the balanced page
+    # allocator. Keep ordinary one-question pages on the native sampler.
+    if (
+        position_list(advanced.get("FixedOrder")) == ["{~SubSet~}"]
+        and advanced.get("RandomSubSet")
+        and str(advanced.get("TotalRandSubset")) == "1"
+        and (
+            advanced.get("QuestionsPerPage") is None
+            or (balanced and str(advanced.get("QuestionsPerPage")) == "1")
+        )
+    ):
+        advanced = {**advanced, "QuestionsPerPage": 0}
     if balanced or evenly in (False, "false"):
         resolved = fixed_block_layout(block, advanced)
         if resolved is not None:
