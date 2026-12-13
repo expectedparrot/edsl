@@ -1,0 +1,126 @@
+"""Test shuffled groups that have further routing or allocation inside them."""
+
+import pytest
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+from tests.surveys.test_qsf_stratified_allocation import branch
+from tests.surveys.test_qsf_text_piping import source, PIPE
+
+
+def path(survey, seed, answers):
+    plan = survey.draw_question_plan(order_seed=seed)
+    assert plan == survey.draw_question_plan(order_seed=seed)
+    order = plan["order"]
+    page = survey.next_group(order=order)
+    visited = []
+    while not page["is_end"]:
+        visited.extend(page["question_names"])
+        page = survey.next_group(page["group_name"], answers, order=order)
+    return tuple(visited)
+
+
+def nested():
+    data = instrument([["entry"], ["left"], ["right"], ["fixed"], ["end"]])
+    question = data["SurveyElements"][0]["Payload"]
+    question.update(
+        QuestionType="MC",
+        Selector="SAVR",
+        Choices={"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+        ChoiceOrder=[1, 2],
+    )
+    root = data["SurveyElements"][-1]["Payload"]
+    entry, left, right, fixed, end = root["Flow"]
+    body = [
+        branch("QIDentry", 1, [left], "FL_yes"),
+        branch("QIDentry", 2, [right], "FL_no"),
+    ]
+    arm = branch("QIDentry", 1, body, "FL_arm")
+    draw = randomizer([arm, fixed])
+    root["Flow"] = [entry, branch("QIDentry", 1, [draw], "FL_outer"), end]
+    return data, arm
+
+
+def test_guarded_permutation_filters_nested_branches_before_serving():
+    data, _ = nested()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(12):
+        assert path(survey, seed, {"entry": "No"}) == ("entry", "end")
+        seen.add(path(survey, seed, {"entry": "Yes"}))
+    assert seen == {
+        ("entry", "left", "fixed", "end"),
+        ("entry", "fixed", "left", "end"),
+    }
+
+
+@pytest.mark.parametrize("case", ["sibling", "unknown", "action", "custom"])
+def test_unresolved_nested_arms_stay_under_review(case):
+    data, arm = nested()
+    child = arm["Flow"][0]
+    if case == "action":
+        child["Flow"].append({"Type": "WebService", "FlowID": "FL_side"})
+    elif case == "custom":
+        child["CustomAction"] = True
+    else:
+        target = "QIDfixed" if case == "sibling" else "QIDmissing"
+        if case == "sibling":
+            data["SurveyElements"][3]["Payload"].update(
+                QuestionType="MC",
+                Selector="SAVR",
+                Choices={"1": {"Display": "One"}, "2": {"Display": "Two"}},
+                ChoiceOrder=[1, 2],
+            )
+        arm["Flow"][0] = branch(target, 1, child["Flow"], "FL_yes")
+    report = import_qsf(data)
+    assert any(
+        d.source_id == "FL_order" and d.feature == "Randomizer"
+        for d in report.diagnostics
+    )
+    assert all(p.get("flow_id") != "FL_order" for p in report.assignments)
+
+
+@pytest.mark.parametrize("balanced", [False, True])
+def test_deep_permutation_keeps_inner_draw_nested(balanced):
+    data = instrument([["a"], ["b"], ["left"], ["right"], ["end"]])
+    root = data["SurveyElements"][-1]["Payload"]
+    a, b, left, right, end = root["Flow"]
+    inner = randomizer([left, right], "FL_draw", SubSet=1, EvenPresentation=balanced)
+    root["Flow"] = [randomizer([a, randomizer([b, inner], "FL_nested")]), end]
+    report = import_qsf(data, allocation_scope="deep")
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    (draw,) = [p for p in report.assignments if p["flow_id"] == "FL_draw"]
+    name = draw["question" if balanced else "draw"]
+    assert len(survey.question_order["block_order"]) == 2
+    if balanced:
+        assert name in survey._state_before_writes
+    for index, selected in enumerate(("left", "right")):
+        answers = {name: str(index) if balanced else index / 2 + 0.25}
+        seen = set()
+        for seed in range(24):
+            sequence = path(survey, seed, answers)
+            assert sequence.index(name) < sequence.index(selected)
+            seen.add(tuple(q for q in sequence if q != name))
+        assert seen == {
+            ("a", "b", selected, "end"),
+            ("a", selected, "b", "end"),
+            ("b", selected, "a", "end"),
+            (selected, "b", "a", "end"),
+        }
+
+
+def test_dollar_before_a_price_keeps_the_amount_and_real_unresolved_pipes():
+    data, _, follow = source()
+    follow["QuestionText"] = "Cost: $" + PIPE
+    report = import_qsf(data)
+    assert not report.diagnostics
+    name, target = report.survey.question_names
+    assert (
+        report.survey[target].render({name: {"answer": "12.50"}}).question_text
+        == "Cost: $12.50"
+    )
+    follow["QuestionText"] += " or $${e://Field/unknown}"
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)

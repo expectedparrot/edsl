@@ -2101,24 +2101,26 @@ class _Compiler:
             or node.randomizer.present != len(node.children)
         ):
             return False
-        for child in node.children:
-            if child.type == "branch":
-                if (
-                    child.raw.keys()
-                    - {"Type", "FlowID", "Description", "Flow", "BranchLogic"}
-                    or not child.children
-                    or not self.branch_condition(child.branch_logic)
-                ):
+
+        def movable(step):
+            # Resolve each predicate against the state at entry to the *outer*
+            # shuffle. An answer from a sibling may not have been collected yet.
+            if step.type in ("branch", "group"):
+                allowed = {"Type", "FlowID", "Description", "Flow"}
+                if step.type == "branch":
+                    allowed.add("BranchLogic")
+                    if not self.branch_condition(step.branch_logic):
+                        return False
+                if step.raw.keys() - allowed or not step.children:
                     return False
-                steps = child.children
-            else:
-                steps = [child]
-            if not all(
-                block_arm_steps(step, self.blocks, self.allocation_scope, nested=True)
-                for step in steps
+                return all(movable(child) for child in step.children)
+            if step.type == "randomizer" and len(step.children) > 1 and (
+                step.randomizer.present == len(step.children)
             ):
-                return False
-        return True
+                return self.full_draw_with_conditional_arms(step)
+            return bool(block_arm_steps(step, self.blocks, self.allocation_scope, nested=True))
+
+        return all(movable(child) for child in node.children)
 
     def exhausts_eligible_branches(self, node):
         """A permutation of all arms restricts to a uniform permutation of the eligible arms."""
@@ -2691,13 +2693,14 @@ class _Compiler:
             return self.shuffle_flow_blocks(node, guard, sample_size=policy.present)
         if (
             len(node.children) >= 2
-            and (
-                full_block_shuffle(node)
-                or self.full_draw_with_conditional_arms(node)
-                or self.exhausts_eligible_branches(node)
-            )
             and not uncertain
-            and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
+            and (
+                (
+                    (full_block_shuffle(node) or self.exhausts_eligible_branches(node))
+                    and (not guard or block_arm_steps(node, self.blocks, self.allocation_scope))
+                )
+                or self.full_draw_with_conditional_arms(node)
+            )
         ):
             return self.shuffle_flow_blocks(node, guard)
         if (
@@ -3799,7 +3802,9 @@ class _Compiler:
             text = re.sub(r"\$\{e://Field/([^{}]+)\}", render_field, q.raw_text)
             q = replace(q, raw_text=text)
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
-        if "${" in content:
+        # A currency sign can precede an EDSL expression inserted above.
+        # Authored template delimiters were already rejected before piping.
+        if re.search(r"\$\{(?!\{)", content):
             self.report(q.id, "PipedText", "Qualtrics piped text retained literally")
         if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", content, re.I):
             self.report(

@@ -116,6 +116,12 @@ each child once. Its order still varies by respondent. Static groups and nested
 full-shuffle randomizers are supported. Each block travels as a unit.
 [Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
+A full shuffle can sit inside a branch and contain its own groups, branches,
+full shuffles and one-of-N draws. The importer checks nested branch conditions
+against the inputs available before the outer shuffle. A condition that depends
+on an answer in a movable sibling still needs review. Balanced selections use
+the shared-state allocator only when their draw is reached.
+
 Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
 specified number without replacement (`RandomWithOnlyX`). The importer uses the
 same question pool and page-size rules as the corresponding Advanced layout.
