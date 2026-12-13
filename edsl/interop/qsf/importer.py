@@ -35,6 +35,7 @@ from .sliders import slider_row_pool, slider_settings
 from .piping import SliderValues, NumericalEntry, pipe_choices, pipe_text
 from .choices import (
     CheckboxChoices,
+    choice_slot_order,
     matrix_row_layout,
     simple_choice_draw,
     simple_order,
@@ -582,6 +583,7 @@ class _Compiler:
         self.optional_budgets = []
         self.file_uploads = {}
         self.message_css = {}
+        self.pinned_options = {}
         self.shuffled_questions = []
         self.names = set()
         self.rules = []
@@ -684,6 +686,7 @@ class _Compiler:
             sequence,
             name=self.source.name,
             questions_to_randomize=self.shuffled_questions,
+            options_to_pin=self.pinned_options,
         )
         for name, guard in self.rules:
             survey.add_skip_rule(name, guard)
@@ -977,7 +980,8 @@ class _Compiler:
                 )
                 items = []
             else:
-                items = self.question(question, raw, archived=True)
+                question, pins = choice_slot_order(question, raw)
+                items = self.question(question, raw, archived=True, pinned_choices=pins)
             self.items.extend(items)
             self.crosswalk.append(
                 {
@@ -990,7 +994,7 @@ class _Compiler:
                     "edsl_names": [item.question_name for item in items],
                 }
             )
-        bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions)
+        bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         self.attach_graphics()
         return QSFArchivedQuestions(
             bank,
@@ -3156,8 +3160,8 @@ class _Compiler:
                     block.id, "Question", f"missing question definition {qid!r}"
                 )
                 continue
-            q = self.questions[qid]
             raw = self.raw[qid]
+            q, pins = choice_slot_order(self.questions[qid], raw)
             display = raw.get("DisplayLogic")
             reactive = raw.get("InPageDisplayLogic")
             if (
@@ -3203,7 +3207,7 @@ class _Compiler:
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, text_answers=text_answers, flow_id=node.id
+                    q, raw, text_answers=text_answers, flow_id=node.id, pinned_choices=pins
                 )
             )
             if page_test:
@@ -3430,7 +3434,7 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None):
+    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -3468,6 +3472,7 @@ class _Compiler:
         ):
             if key == "Randomization" and (
                 shuffle
+                or pinned_choices is not None
                 or sample_size
                 or shuffles_all_choices(raw)
                 or (raw.get("QuestionType") == "PGR" and simple_order(raw.get(key), "All"))
@@ -3715,7 +3720,14 @@ class _Compiler:
                 q.validation and q.validation.force_response
             ):
                 self.optional_budgets.append(item.question_name)
-            if shuffle:
+            if pinned_choices is not None and len(q.choices) - len(pinned_choices) > 1:
+                self.shuffled_questions.append(item.question_name)
+                if pinned_choices:
+                    self.pinned_options[item.question_name] = [
+                        label for choice, label in zip(q.choices, item.question_options, strict=True)
+                        if choice.id in pinned_choices
+                    ]
+            elif shuffle:
                 self.shuffled_questions.append(item.question_name)
             if item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {

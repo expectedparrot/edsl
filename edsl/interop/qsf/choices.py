@@ -1,6 +1,6 @@
 """Qualtrics choice definitions and response identities."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .randomization import position_list
 
@@ -58,8 +58,8 @@ def single_response_matrix(q, raw):
     )
 
 
-def static_row_layout(q, raw):
-    """Decode static choice rows, including advanced permutation slots."""
+def static_row_layout(q, raw, *, allow_write_in=False):
+    """Decode source positions, the permuted pool, and fixed choice IDs."""
     policy = _row_policy(raw.get("Randomization"))
     if (
         not isinstance(policy, dict)
@@ -78,7 +78,7 @@ def static_row_layout(q, raw):
         or any(
             not isinstance(row, dict)
             or row.get("DisplayLogic")
-            or flagged(row.get("TextEntry"))
+            or (flagged(row.get("TextEntry")) and not allow_write_in)
             for row in choice_definitions(raw).values()
         )
     ):
@@ -126,6 +126,38 @@ def static_row_layout(q, raw):
     )
 
 
+def choice_slot_order(q, raw):
+    """Arrange the source choices in their authored slots and retain the fixed IDs."""
+    policy = raw.get("Randomization")
+    if (
+        raw.get("QuestionType") != "MC"
+        or raw.get("Selector") == "NPS"
+        or q.type not in ("single_choice", "multi_choice")
+        or not isinstance(policy, dict)
+        or policy.get("Type") != "Advanced"
+        or any("${" in str(c.text) or "{{" in str(c.text) for c in q.choices)
+    ):
+        return q, None
+    variants = choice_definitions(raw)
+    if not isinstance(variants, dict) or not all(isinstance(v, dict) for v in variants.values()):
+        return q, None
+    entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
+    if entries and (
+        q.type != "single_choice" or len(entries) != 1
+        or flagged(entries[0].get("TextEntryForceResponse"))
+        or entries[0].get("TextEntryValidation") not in (None, "", "None")
+    ):
+        return q, None
+    layout = static_row_layout(q, raw, allow_write_in=True)
+    if layout is None:
+        return q, None
+    ordered, pinned = layout
+    if len(ordered) < 2:
+        return q, None
+    choices = {choice.id: choice for choice in q.choices}
+    return replace(q, choices=[choices[cid] for cid in ordered]), pinned
+
+
 def simple_choice_draw(q, raw):
     """Return (shuffle all, subset size) for a static single-answer MC layout."""
     policy = raw.get("Randomization")
@@ -133,7 +165,6 @@ def simple_choice_draw(q, raw):
         q.type != "single_choice"
         or not isinstance(policy, dict)
         or set(policy) - {"Type", "Advanced", "TotalRandSubset"}
-        or policy.get("Advanced")
         or any(
             raw.get(k)
             for k in ("DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic")
@@ -141,6 +172,23 @@ def simple_choice_draw(q, raw):
         or any(flagged(c.get("TextEntry")) for c in choice_definitions(raw).values())
     ):
         return False, None
+    advanced = policy.get("Advanced")
+    if advanced:
+        if (
+            policy.get("Type") != "Advanced" or not isinstance(advanced, dict)
+            or policy.get("TotalRandSubset") not in (None, "")
+            or advanced.keys() - {"FixedOrder", "RandomSubSet", "RandomizeAll", "ScaleReversal", "Undisplayed", "TotalRandSubset"}
+            or any(advanced.get(k) for k in ("RandomizeAll", "ScaleReversal", "Undisplayed"))
+        ):
+            return False, None
+        slots = position_list(advanced.get("FixedOrder"))
+        pool = position_list(advanced.get("RandomSubSet"))
+        if (not isinstance(slots, list) or not slots or set(map(str, slots)) != {"{~SubSet~}"}
+                or not isinstance(pool, list) or len(slots) > len(pool)
+                or sorted(map(str, pool)) != sorted(c.id for c in q.choices)
+                or str(advanced.get("TotalRandSubset")) != str(len(slots))):
+            return False, None
+        return False, len(slots)
     count = policy.get("TotalRandSubset")
     if policy.get("Type") == "All" and count in (None, ""):
         return True, None
