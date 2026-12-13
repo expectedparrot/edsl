@@ -206,3 +206,209 @@ def test_only_inactive_loop_translations_may_reference_a_missing_cell(available)
     report = import_qsf(data)
     assert any(d.feature == "Looping" for d in report.diagnostics) == (available != {"EN": []})
     assert "FR" in elements[0]["Payload"]["Language"]
+
+
+def numbered_loop(policy):
+    data = source(policy)
+    elements = data["SurveyElements"]
+    spec = elements[2]["Payload"][0]["Options"]["LoopingOptions"]
+    spec["Static"]["21"] = {"1": "Juice"}
+    if policy == "Subset":
+        spec["TotalRandSubset"] = "2"
+    for element in elements[:2]:
+        element["Payload"][
+            "QuestionText"
+        ] = "Visit #${lm://CurrentLoopNumber}/${lm://TotalLoops} ${lm://Field/1}"
+    return data
+
+
+@pytest.mark.parametrize("policy", ["None", "All", "Subset"])
+def test_loop_ordinal_follows_realized_blocks_and_keeps_response_identity(policy):
+    from edsl.surveys.question_plan import block_positions
+
+    report = import_qsf(numbered_loop(policy))
+    survey = Survey.from_dict(report.survey.to_dict())
+    sizes = 2 if policy == "Subset" else 3
+    seen = set()
+    for seed in range(10):
+        draw = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        positions = block_positions(draw["block_order"])
+        seen.add(tuple(draw["order"]))
+        for i, name in enumerate(draw["order"]):
+            question = survey[name].render({"run": {"block_positions": positions}})
+            source_id = name.split("_")[1]
+            field = {"2": "Coffee", "10": "Tea", "21": "Juice"}[source_id]
+            assert question.question_text == f"Visit #{1+i//2}/{sizes} {field}"
+    assert (len(seen) > 1) == (policy != "None")
+
+
+def test_runner_renders_saved_loop_draw_in_single_and_batch_prompts():
+    from edsl import Model
+    from edsl.runner import Runner
+    from edsl.runner.render import RenderService
+
+    survey = import_qsf(numbered_loop("Subset")).survey
+    runner = Runner()
+    handle = runner.submit(survey.by(Model("test", canned_response="Oui")), cache=False)
+    job = runner.service._jobs.get_definition(handle.job_id)
+    (interview_id,) = job.interview_ids
+    interview = runner.service._interviews.get_definition(handle.job_id, interview_id)
+    renderer = RenderService(runner._storage)
+    for task_id in interview.task_ids:
+        task = runner.service._tasks.get_definition(
+            handle.job_id, interview_id, task_id
+        )
+        i = interview.question_order.index(task.question_name)
+        prompt = renderer.render_task(handle.job_id, interview_id, task_id)
+        assert f"Visit #{1+i//2}/2" in prompt.user_prompt
+    results = handle.results(stop_on_exception=True)
+    for i, name in enumerate(interview.question_order):
+        assert f"Visit #{1+i//2}/2" in str(results[0]["prompt"][name + "_user_prompt"])
+
+
+def test_duplicate_tags_are_distinct_by_question_id_and_row():
+    data = numbered_loop("All")
+    data["SurveyElements"][0]["Payload"]["DataExportTag"] = "consent"
+    report = import_qsf(data)
+    assert len({(r["loop_row"], r["qid"]) for r in report.questions}) == 6
+    assert len(set(report.survey.question_names)) == 6
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "<script>text</script>",
+        "<div onclick='x'>",
+        "{{ a }}",
+        "${lm://CurrentLoopNumber}",
+    ],
+)
+def test_row_data_cannot_introduce_expressions_or_active_markup(bad):
+    data = numbered_loop("All")
+    data["SurveyElements"][2]["Payload"][0]["Options"]["LoopingOptions"]["Static"]["2"][
+        "1"
+    ] = bad
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+def answer_loop(driver, matrix=False):
+    data = source("None")
+    elements = data["SurveyElements"]
+    choices = {"2": {"Display": "Coffee"}, "10": {"Display": "Tea"}}
+    question = {
+        "QuestionID": "QID3",
+        "DataExportTag": "drinks",
+        "QuestionText": "Drinks?",
+        "QuestionType": "MC",
+        "Selector": "MAVR",
+        "Choices": choices,
+        "ChoiceOrder": [2, 10],
+    }
+    if matrix:
+        question.update(
+            QuestionType="Matrix",
+            Selector="Likert",
+            SubSelector="MultipleAnswer",
+            Answers={"4": {"Display": "Today"}, "7": {"Display": "Yesterday"}},
+            AnswerOrder=[7, 4],
+        )
+    elements.append({"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": question})
+    blocks = elements[2]["Payload"]
+    options = blocks[0]["Options"]
+    options["Looping"] = "Question"
+    locator = f"q://QID3/ChoiceGroup/{driver}"
+    options["LoopingOptions"].update(
+        Static={"2": {"2": "A"}, "10": {"2": "B"}},
+        QID="QID3",
+        Locator=locator,
+        ChoiceGroupLocator=locator,
+    )
+    blocks.insert(
+        0,
+        {
+            "ID": "BL_pre",
+            "Description": "Before",
+            "BlockElements": [{"Type": "Question", "QuestionID": "QID3"}],
+        },
+    )
+    elements[3]["Payload"]["Flow"].insert(
+        0, {"Type": "Block", "ID": "BL_pre", "FlowID": "FL_pre"}
+    )
+    return data
+
+
+@pytest.mark.parametrize(
+    "locator,answer,shown",
+    [
+        ("SelectedChoices", ["Tea"], ["10"]),
+        ("UnselectedChoices", ["Tea"], ["2"]),
+        ("SelectedChoices", [], []),
+        (
+            "SelectedChoicesForAnswer/4",
+            {"Coffee": ["Yesterday", "Today"], "Tea": ["Yesterday"]},
+            ["2"],
+        ),
+        ("SelectedChoicesForAnswer/4", {"Tea": ["Today"]}, ["10"]),
+    ],
+)
+def test_answer_driven_rows_guard_every_page(locator, answer, shown):
+    data = answer_loop(locator, matrix="/" in locator)
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (plan,) = [p for p in report.assignments if p["kind"] == "loop_rows"]
+    session = survey.start_session()
+    session.answer("drinks", answer)
+    session.forward()
+    for row in shown:
+        for name in plan["rows"][row]["questions"]:
+            assert session.current_name == name
+            assert {"2": "Coffee", "10": "Tea"}[row] in survey[name].question_text
+            session.answer(name, "Oui")
+            session.forward()
+    assert session.current_name is None
+
+
+def test_dynamic_subset_does_not_sample_before_filtering():
+    data = answer_loop("SelectedChoices")
+    data["SurveyElements"][2]["Payload"][1]["Options"]["LoopingOptions"].update(
+        Randomization="Subset", TotalRandSubset="1"
+    )
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("whole_cell", [False, True])
+def test_row_library_images_need_local_original_and_keep_row_binding(whole_cell):
+    from edsl import FileStore
+    import base64
+
+    data = source("All")
+    elements = data["SurveyElements"]
+    text = "${lm://Field/2}"
+    tag = '<img src="${lm://Field/2}" style="width: 180px; height: 180px;" />'
+    elements[1]["Payload"]["QuestionText"] = "Compare " + (text if whole_cell else tag)
+    images = {}
+    for key, cells in elements[2]["Payload"][0]["Options"]["LoopingOptions"][
+        "Static"
+    ].items():
+        url = f"https://library.qualtrics.com/ControlPanel/Graphic.php?IM=IM_{key}"
+        cells["2"] = tag.replace(text, url) if whole_cell else url
+        images["IM_" + key] = FileStore(
+            base64_string=base64.b64encode(("image " + key).encode()).decode("ascii"),
+            suffix="png",
+            mime_type="image/png",
+            binary=True,
+            extracted_text="",
+        )
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
+    result = import_qsf(data, graphics=images)
+    survey = Survey.from_dict(result.survey.to_dict())
+    for row in ("2", "10"):
+        field = f"qsf_graphic_IM_{row}"
+        assert (
+            "{{ scenario." + field + " }}"
+            in survey[f"loop_{row}_consent"].question_text
+        )
+        assert (
+            result.scenario_list[0][field].base64_string
+            == images["IM_" + row].base64_string
+        )

@@ -23,7 +23,7 @@ class ChoiceNotSelected(ChoiceSelected):
 class MatrixCellSelected(ChoiceSelected):
     row: str
 
-    def expression(self, *, selected=True):
+    def expression(self, *, selected=True, multiple=False):
         def literal(text):
             return (
                 json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
@@ -35,10 +35,15 @@ class MatrixCellSelected(ChoiceSelected):
         name = self.source
         row, option = literal(self.row), literal(self.option)
         op = "==" if selected else "!="
+        cell = f"{name}.answer[{row}]"
+        if multiple:
+            membership = "in" if selected else "not in"
+            match = f"{cell} is sequence and {cell} is not string and {option} {membership} {cell}"
+        else:
+            match = f"{cell} {op} {option}"
         expression = (
             f"{name} is defined and {name}.answer is mapping and "
-            f"{row} in {name}.answer and {name}.answer[{row}] is not none "
-            f"and {name}.answer[{row}] {op} {option}"
+            f"{row} in {name}.answer and {cell} is not none and {match}"
         )
         return "'{{ " + expression + " }}' == 'True'"
 

@@ -28,7 +28,7 @@ from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
-from .loops import compile_loop
+from .loops import compile_loop, prompt_graphic
 from .logic import boolean_expression, constant_display_condition, question_exposure
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
@@ -590,6 +590,7 @@ class _Compiler:
                     re.findall(r'(?<!\$\{)q://([^/}"\s]+)/', json.dumps(value))
                 )
         self.loop_aliases = {}
+        self.loop_positions = {}
         self.loop_references = defaultdict(set)
         if any((b.raw.get("Options") or {}).get("LoopingOptions") for b in parsed.blocks):
             # Only a question's display condition can bind a choice to its own
@@ -4695,6 +4696,15 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if q.id in self.loop_positions:
+            ordinal, count = self.loop_positions[q.id]
+            text = q.raw_text.replace("${lm://CurrentLoopNumber}", ordinal).replace(
+                "${lm://TotalLoops}", count
+            )
+            text = prompt_graphic(self, text)
+            q = replace(q, raw_text=text)
+            raw = {**raw, "QuestionText": text}
+            content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if text_answers and "${q://" in content:
             q = replace(q, raw_text=pipe_text(q.raw_text, text_answers))
             # Field names remain stable when a slider or form expands into

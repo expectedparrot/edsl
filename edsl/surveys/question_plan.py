@@ -16,6 +16,18 @@ import secrets
 from .block_order import arrange, block_orders, sampled_block_orders
 
 
+def block_positions(block_order):
+    """One-based display positions within each realized whole-block order.
+
+    The saved draw already omits unselected blocks. Deriving this mapping from
+    the draw keeps prompt rendering independent of question count or retries.
+    """
+    return {
+        name: {block: i for i, block in enumerate(blocks, 1)}
+        for name, blocks in block_order.items()
+    }
+
+
 def draw_sample(policy, seed):
     """The questions a sampling policy asks and leaves out, for one seed."""
     eligible = list(policy["eligible_questions"])

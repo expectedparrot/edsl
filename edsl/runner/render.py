@@ -15,6 +15,7 @@ from .storage import StorageProtocol
 from .stores import JobStore, InterviewStore, TaskStore, AnswerStore
 from .models import TaskDefinition, TaskStatus, InterviewDefinition
 from .service import JobService
+from ..surveys.question_plan import block_positions
 
 # EDSL imports - relative since this module lives inside edsl package
 from ..scenarios import Scenario
@@ -73,6 +74,13 @@ class RenderedPrompt:
     # this schema rather than independently resolving the original question.
     resolved_question: dict[str, Any] | None = None
     question_presentation: dict[str, Any] | None = None
+
+
+def _run_context(task, interview):
+    context = {"round": task.iteration + 1}
+    if interview and interview.planned_block_order:
+        context["block_positions"] = block_positions(interview.planned_block_order)
+    return context
 
 
 class RenderService:
@@ -228,7 +236,7 @@ class RenderService:
         # Load stored objects
         scenario_data = self._jobs.get_scenario(job_id, task_def.scenario_id)
         scenario_data = dict(scenario_data or {})
-        scenario_data["run"] = {"round": task_def.iteration + 1}
+        scenario_data["run"] = _run_context(task_def, interview_def)
         agent_data = self._jobs.get_agent(job_id, task_def.agent_id)
         # Restore any offloaded FileStore blobs
         scenario_data = self._restore_scenario_filestores(scenario_data)
@@ -1250,7 +1258,7 @@ class RenderWorker:
             _survey_build_time += _time.time() - _t_survey
 
             shared_version = None
-            render_scenario = scenario | {"run": {"round": task_def.iteration + 1}}
+            render_scenario = scenario | {"run": _run_context(task_def, interview_def)}
             if self._job_service is not None:
                 traits = dict(agent.traits)
                 if agent.name:

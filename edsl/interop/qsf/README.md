@@ -164,6 +164,29 @@ IDs and unresolved presentation order still require review.
 
 ## Loop & Merge
 
+A loop expands into one native block per source row. Each row keeps its
+original ID and export tag even when two questions share the same tag.
+Use the question ID together with the row ID to identify a response.
+
+In a static loop, `${lm://CurrentLoopNumber}` is the one-based position in
+the respondent's drawn order. `${lm://TotalLoops}` is the number of rows
+drawn. For example, row 17 can be shown as 2 of 5 in a five-row sample.
+The EDSL runner and Coopr derive `run.block_positions` from the saved
+block order, including on refresh. A fixed loop uses its written order.
+
+Question-driven loops can use selected or unselected choices from a
+previous single-choice or checkbox question. A Likert matrix can supply
+the rows where a specific answer was selected, including multiple-answer
+matrices. Field 1 is the source label. Native skip rules guard every page
+of each row. Subsampling an answer-dependent pool or numbering only its
+eligible rows still requires review.
+
+For a single Qualtrics library image in a prompt, supply a raster
+`FileStore` in the `graphics` mapping keyed by its `IM_…` ID. The importer
+accepts a row containing the image tag or its source URL and binds the
+file to a reusable scenario field. Unknown markup or missing files leave
+the loop under review. Image dimensions follow the respondent renderer.
+
 Static loop rows can insert earlier single-choice answers and text entries
 into prompts. For example, a cell can read
 `${q://QID1/ChoiceGroup/SelectedChoices} should offer more courses`.
