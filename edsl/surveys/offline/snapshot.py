@@ -15,6 +15,7 @@ from edsl.cli_shared import private_output
 
 ASSETS = Path(__file__).parent
 from .answer_schema import choice_texts, contracts
+from .snapshot_schema import check_snapshot
 
 TYPE_FIELDS = {
     "free_text": (),
@@ -74,6 +75,8 @@ PIPE = re.compile(r"{{\s*([a-zA-Z_][a-zA-Z0-9_]*)\.answer\s*}}")
 TAG = re.compile(r"{{|{%|{#")
 MEDIA = re.compile(r"<\s*(?:img|video|audio|iframe|object|embed)\b|!\[[^\]]*\]\(", re.I)
 MAX_SAFE = 2**53 - 1
+# The interview contract shared by the page, its archives and the importer.
+RUNTIME_VERSION = 1
 
 
 def digest(value):
@@ -113,6 +116,15 @@ def _check_definition(data):
         issues.append(
             "question_groups: grouped pages require a different navigation policy."
         )
+    order = data.get("question_order") or {}
+    unknown = sorted(set(order) - {"version", "blocks", "memory"})
+    for field in unknown:
+        issues.append(
+            f"question_order.{field}: the offline runtime cannot reproduce this setting."
+        )
+    # The runtime shuffles the questions inside every block it is given.
+    if not unknown and any(b.get("method") != "permute" for b in order.get("blocks", [])):
+        issues.append("question_order: only shuffling within a block is supported.")
     for q in data["questions"]:
         if q.get("edsl_class_name") == "Instruction" and set(q) <= {
             "edsl_class_name",
@@ -233,7 +245,7 @@ def _condition(rule, questions):
     )
 
 
-def compile_plan(survey, runtime_version):
+def compile_plan(survey):
     questions = {}
     names = survey.question_names
     if not names:
@@ -257,26 +269,25 @@ def compile_plan(survey, runtime_version):
                     raise ValueError(
                         f"{q.name}: piping requires a preceding scalar answer ({ref})."
                     )
-        if runtime_version >= 2:
-            if q.question_type == "distribution":
-                from edsl.questions.distribution_intervals import parse_bins
+        if q.question_type == "distribution":
+            from edsl.questions.distribution_intervals import parse_bins
 
-                item.update(
-                    answer_keys=list(q.answer_keys),
-                    resolved_bins=q.resolved_bins,
-                    bin_bounds=None,
-                )
-                if q.resolved_bins:
+            item.update(
+                answer_keys=list(q.answer_keys),
+                resolved_bins=q.resolved_bins,
+                bin_bounds=None,
+            )
+            if q.resolved_bins:
 
-                    def finite(endpoint):
-                        value = float(endpoint)
-                        return value if math.isfinite(value) else None
+                def finite(endpoint):
+                    value = float(endpoint)
+                    return value if math.isfinite(value) else None
 
-                    item["bin_bounds"] = [
-                        {"lower": finite(b.lower), "upper": finite(b.upper)}
-                        for b in parse_bins(list(q.resolved_bins))
-                    ]
-            item["draft_schema"], item["answer_schema"] = contracts(item)
+                item["bin_bounds"] = [
+                    {"lower": finite(b.lower), "upper": finite(b.upper)}
+                    for b in parse_bins(list(q.resolved_bins))
+                ]
+        item["draft_schema"], item["answer_schema"] = contracts(item)
         questions[q.name] = {
             **item,
             "instructions": instructions,
@@ -338,23 +349,20 @@ def compile_plan(survey, runtime_version):
     }
 
 
-def snapshot(
-    survey, *, survey_id=None, title=None, runtime_version=2, _legacy_choices=False
-):
+def snapshot(survey, *, survey_id=None, title=None):
     definition = survey.to_dict(add_edsl_version=False)
     _check_definition(definition)
-    plan = compile_plan(survey, runtime_version)
-    if runtime_version >= 2 and not _legacy_choices:
-        for question in plan["questions"].values():
-            options = question.get("question_options", [])
-            # JSON numbers lose the distinction between authored 1 and 1.0 in JS.
-            if any(isinstance(value, float) for value in options):
-                question["choice_texts"] = choice_texts(options)
+    plan = compile_plan(survey)
+    for question in plan["questions"].values():
+        options = question.get("question_options", [])
+        # JSON numbers lose the distinction between authored 1 and 1.0 in JS.
+        if any(isinstance(value, float) for value in options):
+            question["choice_texts"] = choice_texts(options)
     # JSON object keys (in particular numeric scale labels) are strings on disk.
     definition, plan = json.loads(json.dumps([definition, plan], allow_nan=False))
     # Tie compatibility to the interview contract as well as authored content.
     version = digest(
-        {"runtime_version": runtime_version, "definition": definition, "plan": plan}
+        {"runtime_version": RUNTIME_VERSION, "definition": definition, "plan": plan}
     )
     if survey.git.worktree_path:
         worktree = Path(survey.git.worktree_path)
@@ -372,15 +380,17 @@ def snapshot(
     survey_id = survey_id if survey_id is not None else str(uuid4())
     if not isinstance(survey_id, str) or not survey_id.strip():
         raise ValueError("Supply a nonblank survey ID.")
-    return {
+    spec = {
         "format": "edsl.offline-survey",
-        "runtime_version": runtime_version,
+        "runtime_version": RUNTIME_VERSION,
         "survey_id": survey_id,
         "survey_version": version,
         "title": title or survey.name or "Offline survey",
         "definition": definition,
         "plan": plan,
     }
+    check_snapshot(spec)
+    return spec
 
 
 def export_html(survey, filename, *, sync=False, **kwargs):
@@ -504,22 +514,10 @@ def validate_snapshot(spec):
     """Recompile a received snapshot before trusting its plan or version."""
     from edsl.surveys import Survey
 
-    if not isinstance(spec["title"], str) or not spec["title"].strip():
-        raise ValueError("Expected a nonblank survey title.")
-    if spec["format"] != "edsl.offline-survey" or spec["runtime_version"] not in (1, 2):
-        raise ValueError("Unsupported offline survey format or runtime version.")
+    check_snapshot(spec)
     _check_definition(spec["definition"])
     survey = Survey.from_dict(spec["definition"])
-    checked = snapshot(
-        survey,
-        survey_id=spec["survey_id"],
-        title=spec["title"],
-        runtime_version=spec["runtime_version"],
-        # Previously distributed snapshots predate explicit floating-point labels.
-        _legacy_choices=not any(
-            "choice_texts" in q for q in spec["plan"]["questions"].values()
-        ),
-    )
+    checked = snapshot(survey, survey_id=spec["survey_id"], title=spec["title"])
     if checked != spec:
         raise ValueError(
             "The embedded survey definition, execution plan or version does not match."

@@ -187,7 +187,7 @@ def conforms(value, schema):
     return isinstance(value, bool) if kind == "boolean" else value is None
 
 
-def valid_recorded_answer(q, value, draft):
+def valid_recorded_answer(q, value, draft=False):
     if not conforms(value, q["draft_schema" if draft else "answer_schema"]):
         return False
     if draft:

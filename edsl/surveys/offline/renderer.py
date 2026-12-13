@@ -10,7 +10,7 @@ from edsl.cli_shared import private_output
 from edsl.config import cache_dir
 
 RELEASE = "1.0.0"
-MANIFEST_SHA256 = "e3f1321a5cf45c88037ccf0074511eb7c5915d9fa84ce4d51190a2a02f337258"
+MANIFEST_SHA256 = "d36897525b8dae3f9df0d0d42c43615ff11807e4d68dd663b0e17f92995e2f05"
 FILES = {
     "app.respond.js.gz",
     "app.respond.css.gz",
@@ -76,8 +76,8 @@ def load_renderer(release_dir=None):
     manifest = json.loads(verified("manifest.json", MANIFEST_SHA256, 64 * 1024))
     if (
         manifest["release"] != RELEASE
-        or manifest["renderer_contract"] != 2
-        or manifest["archive_contract"] != 2
+        or manifest["renderer_contract"] != 1
+        or manifest["archive_contract"] != 1
         or set(manifest["assets"]) != FILES
     ):
         raise RendererError("Incompatible offline renderer manifest.")

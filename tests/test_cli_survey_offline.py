@@ -35,8 +35,8 @@ def renderer_release(tmp_path, monkeypatch):
     }
     manifest = {
         "release": renderer.RELEASE,
-        "renderer_contract": 2,
-        "archive_contract": 2,
+        "renderer_contract": 1,
+        "archive_contract": 1,
         "assets": {
             name: {
                 "url": name,
@@ -145,7 +145,7 @@ def collection(identity):
     return {
         **identity,
         "format": "edsl.offline-archive",
-        "schema_version": 2,
+        "schema_version": 1,
         "exported_at": time,
         "fieldworker_id": "FW01",
         "session_count": 1,
@@ -1019,8 +1019,81 @@ def test_numeric_choice_archive_round_trip(kind, tmp_path, offline_chrome):
     ]
 
 
-def test_number_choice_labels_and_legacy_snapshot(tmp_path):
-    from edsl.surveys.offline.snapshot import _check_definition, digest
+def test_whole_block_shuffling_is_refused():
+    """The page would shuffle inside fixed blocks and never move the blocks."""
+    from edsl.surveys.offline.snapshot import snapshot
+
+    survey = Survey(
+        [
+            QuestionFreeText(question_name=name, question_text=name)
+            for name in ("a", "b", "c", "d")
+        ]
+    )
+    within = survey.duplicate().randomize_question_order("pair", ["a", "b"])
+    assert snapshot(within)["plan"]["blocks"] == [["a", "b"]]
+    blocks = survey.duplicate().randomize_block_order(
+        "sections", {"first": ["a", "b"], "second": ["c", "d"]}
+    )
+    with pytest.raises(ValueError, match="question_order.block_order"):
+        snapshot(blocks)
+
+
+def test_snapshot_schema():
+    from examples.offline_question_gallery import library_survey
+    from edsl.surveys.offline.snapshot import TYPE_FIELDS, snapshot
+    from edsl.surveys.offline.snapshot_schema import check_snapshot
+
+    # Making a snapshot checks it, so this covers every supported question type.
+    spec = snapshot(library_survey(), survey_id="library")
+    questions = spec["plan"]["questions"]
+    assert {q["question_type"] for q in questions.values()} == set(TYPE_FIELDS)
+
+    def missing_plan_field(s):
+        del s["plan"]["blocks"]
+
+    def missing_question_field(s):
+        del s["plan"]["questions"]["visited"]["answer_schema"]
+
+    def unknown_setting(s):
+        s["plan"]["block_order"] = []
+
+    def other_version(s):
+        s["runtime_version"] = 2
+
+    def boolean_version(s):
+        s["runtime_version"] = True
+
+    def unknown_shuffle(s):
+        s["plan"]["shuffle"] = ["absent"]
+
+    def unknown_target(s):
+        s["plan"]["questions"]["first_impression"]["before"][0]["target"] = "absent"
+
+    def missing_question(s):
+        del s["plan"]["questions"]["visited"]
+
+    def blank_title(s):
+        s["title"] = " "
+
+    for change, message in [
+        (missing_plan_field, "plan.blocks"),
+        (missing_question_field, "plan.questions.visited.answer_schema"),
+        (unknown_setting, "plan.block_order"),
+        (other_version, "runtime_version"),
+        (boolean_version, "runtime_version"),
+        (unknown_shuffle, "absent"),
+        (unknown_target, "absent"),
+        (missing_question, "definitions differ"),
+        (blank_title, "title"),
+    ]:
+        bad = deepcopy(spec)
+        change(bad)
+        with pytest.raises(ValueError, match=message):
+            check_snapshot(bad)
+
+
+def test_number_choice_labels(tmp_path):
+    from edsl.surveys.offline.snapshot import _check_definition
 
     survey = Survey(
         [
@@ -1045,20 +1118,6 @@ def test_number_choice_labels_and_legacy_snapshot(tmp_path):
     ambiguous["questions"][0]["question_options"] = [1, "1"]
     with pytest.raises(ValueError, match="distinct respondent labels"):
         _check_definition(ambiguous)
-
-    # Older HTML files have a version computed without the new renderer metadata.
-    del question["choice_texts"]
-    old_version = digest(
-        {k: spec[k] for k in ("runtime_version", "definition", "plan")}
-    )
-    assert old_version != spec["survey_version"]
-    spec["survey_version"] = old_version
-    html.write_text(
-        '<script type="application/json" id="edsl-survey">'
-        + json.dumps(spec)
-        + "</script>"
-    )
-    assert read_html(html)[1] == spec
 
 
 def test_humanize_field_link(monkeypatch):

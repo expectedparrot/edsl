@@ -14,7 +14,8 @@ from pydantic import (
     JsonValue,
 )
 
-from .snapshot import digest, safe_number
+from .answer_schema import valid_recorded_answer
+from .snapshot import digest
 
 
 class Record(BaseModel):
@@ -51,7 +52,7 @@ class Session(Record):
 
 class Archive(Record):
     format: Literal["edsl.offline-archive"]
-    schema_version: Literal[1, 2]
+    schema_version: Literal[1]
     exported_at: Timestamp
     survey_id: str
     survey_version: Version
@@ -106,34 +107,6 @@ def _matches(condition, answers):
     return compare[condition["op"]](answers[key], condition["value"])
 
 
-def _valid_answer(q, value, *, draft=False):
-    if "answer_schema" in q:
-        from .answer_schema import valid_recorded_answer
-
-        return valid_recorded_answer(q, value, draft)
-    kind = q["question_type"]
-    if kind == "free_text":
-        return isinstance(value, str)
-    if kind == "numerical":
-        if draft:
-            return isinstance(value, str)
-        return safe_number(value) and q.get("min_value", value) <= value <= q.get(
-            "max_value", value
-        )
-    choices = q["question_options"]
-    if kind == "multiple_choice":
-        return value in choices
-    if (
-        not isinstance(value, list)
-        or any(v not in choices for v in value)
-        or len(set(value)) != len(value)
-    ):
-        return False
-    return draft or q.get("min_selections", 0) <= len(value) <= q.get(
-        "max_selections", len(choices)
-    )
-
-
 def check_session(s, spec):
     _identity(s, spec)
     start = _time(s.started_at)
@@ -180,7 +153,7 @@ def check_session(s, spec):
             if name not in s.answers:
                 break
             value = s.answers[name]
-            if not _valid_answer(q, value):
+            if not valid_recorded_answer(q, value):
                 raise ValueError(f"Invalid answer for {name}.")
             answered[name] = value
             jump = next(
@@ -198,7 +171,7 @@ def check_session(s, spec):
     if cursor != s.current_question or answered.keys() != s.answers.keys():
         raise ValueError("Answers or current position disagree with the survey route.")
     if s.draft is not None and (
-        cursor is None or not _valid_answer(questions[cursor], s.draft, draft=True)
+        cursor is None or not valid_recorded_answer(questions[cursor], s.draft, draft=True)
     ):
         raise ValueError("Invalid draft at the current position.")
 

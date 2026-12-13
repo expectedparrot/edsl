@@ -1,4 +1,4 @@
-"""Generate test-local-survey-v2.html with all 26 offline Humanize question controls."""
+"""Generate test-local-survey.html with all 26 offline Humanize question controls."""
 
 from edsl import Question, Survey
 
@@ -197,7 +197,7 @@ def library_survey():
 
 if __name__ == "__main__":
     library_survey().to_offline_html(
-        "test-local-survey-v2.html",
+        "test-local-survey.html",
         title="An afternoon at the library",
         survey_id="library-question-gallery",
     )

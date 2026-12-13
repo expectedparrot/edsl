@@ -102,11 +102,11 @@ Point later imports at the same Results package. Exact duplicates are skipped, a
 
 Starting an interview opens Coopr’s default respondent controls, progress indicator and Next button. The dashboard contains the fieldworker ID, interview list and archive actions. Respondent-visible instructions authored in the survey still appear. The HTML embeds the renderer, Tailwind styling and Plus Jakarta Sans font at export. The first export needs a connection to download the renderer. Once EDSL has cached that release, later exports can run offline.
 
-To regenerate the 26-question library example from the checkout, run `python -m examples.offline_question_gallery`. It writes `test-local-survey-v2.html`. Choose Yes on the prior-visit question to see every control.
+To regenerate the 26-question library example from the checkout, run `python -m examples.offline_question_gallery`. It writes `test-local-survey.html`. Choose Yes on the prior-visit question to see every control.
 
 ## Offline compatibility
 
-| Feature | Supported in version 2 |
+| Feature | Supported |
 | --- | --- |
 | Questions | Free text, edit, survey message, email, URL, list, numerical, numerical range, date, date/time, yes/no, multiple choice, multiple choice with other, checkbox, checkbox with other, dropdown, five-point Likert, linear scale, rank, top-k, matrix, checkbox matrix, budget, demand, distribution and dictionary. Option lists and matrix rows must be fixed at export. |
 | Instructions | Active named instructions and keep/drop changes are resolved for each question. Question and instruction text use Coopr’s Markdown renderer. |
@@ -114,15 +114,15 @@ To regenerate the 26-question library example from the checkout, run `python -m 
 | Routing | Forward jumps, before-question skips, and early stops. Rules accept literal True/False, equality, inequality, scalar membership in a literal list or tuple, and ordered comparisons against a number for numerical answers. An unavailable answer makes its rule inapplicable. |
 | Randomization | Fixed option shuffles and contiguous question-order permutation blocks. Each session retains its realized orders through resume and import. Branching combined with question-order blocks is rejected. |
 
-For example, `{{ age.answer }} < 18` can skip a question before it appears, and `{{ consent.answer }} == 'No'` can finish an interview immediately after the consent question. Arbitrary Jinja filters, compound rule expressions, piping into choices, question sampling, grouped pages, pinned choices, embedded media, shared state, external API calls, and model-backed questions require capabilities outside this runtime. The exporter reports incompatible settings before writing the HTML.
+For example, `{{ age.answer }} < 18` can skip a question before it appears, and `{{ consent.answer }} == 'No'` can finish an interview immediately after the consent question. Arbitrary Jinja filters, compound rule expressions, piping into choices, question sampling, shuffling whole blocks, grouped pages, pinned choices, embedded media, shared state, external API calls, and model-backed questions require capabilities outside this runtime. The exporter reports incompatible settings before writing the HTML.
 
 ## Session archive schema
 
-`ep surveys offline-archive-schema` returns the machine-readable JSON Schema under `data` in the standard CLI envelope. The HTML embeds the same schema. The top-level object and each session require all their declared fields. Current exports use schema version 2. The local importer also accepts version 1 archives with their original HTML.
+`ep surveys offline-archive-schema` returns the machine-readable JSON Schema under `data` in the standard CLI envelope. The HTML embeds the same schema. The top-level object and each session require all their declared fields. The schema version is 1.
 
 | Record | Required fields |
 | --- | --- |
-| Archive | `format` = `edsl.offline-archive`, `schema_version` = `2`, `survey_id`, `survey_version`, `exported_at`, current `fieldworker_id`, `session_count`, and `sessions`. |
+| Archive | `format` = `edsl.offline-archive`, `schema_version` = `1`, `survey_id`, `survey_version`, `exported_at`, current `fieldworker_id`, `session_count`, and `sessions`. |
 | Session identity | `session_id` (UUID v4), `survey_id`, `survey_version`, and the originating `fieldworker_id`. |
 | Session lifecycle | `status` (`in_progress`, `completed`, or `abandoned`), `started_at`, and `completed_at`. Timestamps are UTC with millisecond precision. Only completed sessions have a completion timestamp. |
 | Interview state | `question_order` lists every question name in its assigned order. `option_order` maps every choice question to its displayed option values. `answers` maps submitted question names to their original typed values. `current_question` identifies the next question to submit. `draft` retains the current control value, including unfinished numeric text and structured form values. A completed session has a null cursor and draft. |
