@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from importlib import import_module
 from types import SimpleNamespace
 
+from .chess_rules import AVAILABLE as CHESS_AVAILABLE
 from .dsl import Machine
 from .dsl_runtime import default_runtime
 from .model import (
@@ -64,7 +65,7 @@ EXAMPLES = (
     "activity_poll",
     "crowdfunding",
     "survey_statistics",
-)
+) + (("chess_game",) if CHESS_AVAILABLE else ())
 
 
 def describe(machine):

@@ -1517,3 +1517,94 @@ dialog h2 {
   max-width: 100%;
   margin-left: 4px;
 }
+#visual.chess {
+  max-height: none;
+  background: #f5f7f5;
+}
+.chessStatus {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 5px 0 10px;
+}
+.chessBoard {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  aspect-ratio: 1;
+  container-type: inline-size;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.chessBoard button {
+  display: grid;
+  place-items: center;
+  position: relative;
+  opacity: 1;
+  border-radius: 0;
+  border: 0;
+  padding: 0;
+  font: 10cqi/1 "DejaVu Sans", "Apple Symbols", serif;
+  color: #15222d;
+  background: #eeebd7;
+}
+.chessBoard .dark {
+  background: #84aa99;
+}
+.chessBoard .recent {
+  background: #dfd470;
+}
+.chessBoard button.ivory {
+  color: white;
+  text-shadow: 0 1px 2px #172f37;
+  -webkit-text-stroke: 0.32cqi #213646;
+}
+.chessBoard button:hover:enabled,
+.chessBoard button.origin,
+.chessBoard button.chosen {
+  background: #f2c86b;
+  color: #15222d;
+}
+.chessBoard button.ivory:hover:enabled,
+.chessBoard button.ivory.origin {
+  color: white;
+}
+.chessBoard button.destination:after {
+  content: "";
+  position: absolute;
+  width: 30%;
+  aspect-ratio: 1;
+  background: #06483ca8;
+  border-radius: 50%;
+  outline: 1px solid #fff;
+}
+.chessBoard button.chosen:after {
+  width: 85%;
+  background: none;
+  outline: 2px solid #14574d;
+}
+.chessBoard small {
+  position: absolute;
+  top: 2%;
+  left: 4%;
+  font: 600 2.6cqi system-ui;
+  color: #224236;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.chessBoard small.file {
+  top: auto;
+  left: auto;
+  bottom: 1%;
+  right: 4%;
+}
+.scoreSheet {
+  margin-top: 8px;
+  font: 13px/1.5 ui-monospace, monospace;
+  max-height: 5em;
+  overflow: auto;
+}
+#chessMove {
+  display: block;
+  margin: 12px 0;
+  width: 100%;
+}

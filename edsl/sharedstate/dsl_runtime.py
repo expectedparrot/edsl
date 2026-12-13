@@ -1165,6 +1165,10 @@ def default_runtime() -> Runtime:
     runtime = mechanism_runtime()
     runtime.algorithms.update(lmsr_runtime().algorithms)
     from .call_market import submit_order, settle_market, validate_rules
+    from .chess_rules import AVAILABLE, play_move
+
+    if AVAILABLE:
+        runtime.register("chess_move", 1, play_move)
 
     runtime.register(
         "call_market_submit", 1, submit_order, validate_constants=validate_rules

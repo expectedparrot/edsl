@@ -86,7 +86,9 @@ def register(app: click.Group, results: click.Group) -> None:
             if example not in EXAMPLES:
                 error(
                     "USAGE_ERROR",
-                    "Choose an example from " + ", ".join(EXAMPLES),
+                    "Install chess==1.11.2 in the ep environment to use chess_game."
+                    if example == "chess_game"
+                    else "Choose an example from " + ", ".join(EXAMPLES),
                     exit_code=EXIT_USAGE,
                 )
         try:

@@ -42,6 +42,8 @@ Drag the timeline slider to revisit an event on the selected path. The internal 
 
 **Parallel Booking** starts after two respondents have read the same calendar and chosen a slot. Step twice to see the first hold and the second attempt. Reverse **First hold** or change one slot to compare outcomes. The example runs two independent interview cursors against one in-memory machine in a controlled order. It demonstrates stale reads and atomic holds without relying on thread timing.
 
+For **Chess Game**, install the optional `chess==1.11.2` package in the same environment as `ep`, then run `ep state explore --example chess_game`. Open one respondent per move. Pick a piece and a highlighted destination or select a coordinate move such as `e2e4`. The 80 cards alternate White and Black. **Run script** from reset demonstrates Scholar’s Mate. The machine rejects stale turns, wrong colors and illegal moves. Automatic draws and checkmate stop the schedule. Draw claims, resignation and clocks are outside this example.
+
 In **Survey Statistics**, open and answer both questions on the first card, then open the next. The machine counts each respondent ID once per study. The explorer supplies `current.run.elapsed_seconds` from time spent on open, unanswered questions in a visible tab. Scripted runs use labeled sample durations. For file-based rehearsal provide `elapsed_seconds` per participant. Outside the explorer, pass a duration source to `build_survey(seconds=...)`, such as `current.agent.duration_seconds` for previously measured times.
 
 For a survey with state bindings, edit **Participants** or supply a JSON array in execution order. Omit an answer to pause there. Supply displayed choices and use a fixed integer `seed` for repeatable draws.

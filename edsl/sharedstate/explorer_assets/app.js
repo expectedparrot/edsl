@@ -1035,6 +1035,115 @@ function visibility(e, read) {
   );
 }
 
+function chessBoard(s, interactive) {
+  const glyphs = "kqrbnp",
+    names = ["king", "queen", "rook", "bishop", "knight", "pawn"];
+  const cells = s.fen
+    .split(" ")[0]
+    .replaceAll("/", "")
+    .replace(/[1-8]/g, (n) => ".".repeat(+n));
+  const last = [s.last_move.slice(0, 2), s.last_move.slice(2, 4)];
+  const history = s.moves
+    .map((move, i) => (i % 2 ? "" : 1 + i / 2 + ". ") + move)
+    .join(" ");
+  return (
+    '<div class="chessStatus">' +
+    esc(s.result || s.side + " to move" + (s.check ? " · In check" : "")) +
+    "</div>" +
+    '<div class="chessBoard" aria-label="Chessboard, White at bottom">' +
+    Array.from(cells, (c, i) => {
+      const x = i % 8,
+        y = Math.floor(i / 8),
+        square = "abcdefgh"[x] + (8 - y);
+      const kind = glyphs.indexOf(c.toLowerCase()),
+        white = c !== c.toLowerCase();
+      const piece = kind < 0 ? "" : (white ? "White " : "Black ") + names[kind];
+      return (
+        '<button type="button" data-square="' +
+        square +
+        '" aria-label="' +
+        square +
+        " " +
+        piece +
+        '" class="' +
+        ((x + y) % 2 ? "dark " : "light ") +
+        (white ? "ivory " : "") +
+        (last.includes(square) ? "recent" : "") +
+        '" ' +
+        (interactive ? "" : "disabled") +
+        ">" +
+        (x === 0 ? "<small>" + (8 - y) + "</small>" : "") +
+        (y === 7 ? '<small class="file">' + "abcdefgh"[x] + "</small>" : "") +
+        (kind < 0 ? "" : String.fromCodePoint(0x265a + kind)) +
+        "</button>"
+      );
+    }).join("") +
+    "</div>" +
+    '<div class="scoreSheet">' +
+    esc(history || "Starting position") +
+    "</div>"
+  );
+}
+function bindChess(e) {
+  const select = $("chessMove");
+  if (!select || overview) return;
+  let from = "";
+  const squares = $("visual").querySelectorAll("[data-square]");
+  function mark() {
+    for (const b of squares) {
+      const sq = b.dataset.square;
+      b.classList.toggle("origin", sq === from);
+      b.classList.toggle(
+        "destination",
+        !!from && e.options.some((m) => m.startsWith(from + sq))
+      );
+      b.classList.toggle(
+        "chosen",
+        !!select.value && select.value.slice(2, 4) === sq
+      );
+    }
+    $("submit").disabled = !select.value;
+  }
+  select.onchange = () => {
+    from = select.value.slice(0, 2);
+    mark();
+  };
+  for (const b of squares)
+    b.onclick = () => {
+      const sq = b.dataset.square;
+      const moves = from
+        ? e.options.filter((m) => m.startsWith(from + sq))
+        : [];
+      if (moves.length > 1) {
+        modal(
+          "Promote pawn",
+          moves
+            .map(
+              (m) =>
+                '<button data-promotion="' +
+                esc(m) +
+                '">' +
+                { q: "Queen", r: "Rook", b: "Bishop", n: "Knight" }[m[4]] +
+                "</button>"
+            )
+            .join(" ")
+        );
+        for (const choice of $("body").querySelectorAll("[data-promotion]"))
+          choice.onclick = () => {
+            select.value = choice.dataset.promotion;
+            $("modal").close();
+            mark();
+          };
+        return;
+      }
+      select.value = moves[0] || "";
+      if (!moves.length)
+        from = from !== sq && e.options.some((m) => m.startsWith(sq)) ? sq : "";
+      mark();
+    };
+  select.onchange();
+}
+
 function inspect(e) {
   for (const id of ["visibility", "exchange", "state", "view", "diff"])
     $(id).classList.toggle("active", tab === id);
@@ -1072,7 +1181,17 @@ function inspect(e) {
       hint("Scope · " + JSON.stringify(e.scope))
     : "";
   const visual = $("visual");
-  const chart = m && e.state ? visualSummary(e.state, m.constants) : "";
+  const chess =
+    m?.name === "ChessGame" &&
+    typeof e.state?.fen === "string" &&
+    typeof e.state.last_move === "string" &&
+    Array.isArray(e.state.moves);
+  visual.classList.toggle("chess", !!chess);
+  const chart = chess
+    ? chessBoard(e.state, !!$("chessMove") && !overview)
+    : m && e.state
+    ? visualSummary(e.state, m.constants)
+    : "";
   visual.hidden = !chart;
   const content = chart ? label(m.name + " · Internal") + chart : "";
   if (visual.contentKey !== content) {
@@ -1097,6 +1216,11 @@ function inspect(e) {
     }
     visual.machine = e.machine;
     visual.scope = JSON.stringify(e.scope);
+  }
+  if (chess) {
+    bindChess(e);
+    const sheet = visual.querySelector(".scoreSheet");
+    sheet.scrollTop = sheet.scrollHeight;
   }
   if (tab === "visibility") html = visibility(e, read);
   if (tab === "state") html += fields(e.state);
@@ -1150,6 +1274,23 @@ function questionSource(e) {
   );
 }
 function input(e) {
+  if (info.machines[e.machine]?.name === "ChessGame" && e.label === "move")
+    return (
+      '<label style="display:block;margin-top:14px">Pick a piece and destination on the board, or select a move. <select id="chessMove"><option value="">Choose move</option>' +
+      e.options
+        .map(
+          (m) =>
+            "<option " +
+            (m === e.answer ? "selected " : "") +
+            'value="' +
+            esc(m) +
+            '">' +
+            esc(m) +
+            "</option>"
+        )
+        .join("") +
+      "</select></label>"
+    );
   const multi = e.type === "checkbox";
   const selected = own(e, "answer") ? e.answer : undefined;
   if (
@@ -1196,7 +1337,8 @@ function input(e) {
 }
 function submit(e) {
   let value;
-  if ($("value"))
+  if ($("chessMove")) value = $("chessMove").value;
+  else if ($("value"))
     value =
       e.type === "free_text" ? $("value").value : JSON.parse($("value").value);
   else {
@@ -1341,10 +1483,13 @@ function respondentCards(content) {
     ? finished.size
     : interviews.size - Number(playing ? !atBoundary : waiting);
   const ready = next !== null;
-  const summary = completed + " of " + people.length + " complete";
+  const summary =
+    (info.machines[current().machine]?.name === "ChessGame" &&
+      current().state.result) ||
+    completed + " of " + people.length + " complete";
   roster.innerHTML =
     '<div class="head"><h2>Respondents</h2><small role="status">' +
-    summary +
+    esc(summary) +
     '</small></div><div class="roster">' +
     people
       .map((person, i) => {
@@ -1371,11 +1516,16 @@ function respondentCards(content) {
           : count
           ? "Resume →"
           : "Start →";
-        const note = done
-          ? count
-            ? count + " answer" + (count === 1 ? "" : "s")
-            : "No questions asked"
-          : null;
+        const note =
+          done &&
+          info.machines[current().machine]?.name === "ChessGame" &&
+          item?.questions.length
+            ? events[item.questions[0]].answer
+            : done
+            ? count
+              ? count + " answer" + (count === 1 ? "" : "s")
+              : "No questions asked"
+            : null;
         const duration =
           done && info.timed && person.elapsed_seconds != null
             ? Number(person.elapsed_seconds).toFixed(1) +
@@ -1438,6 +1588,8 @@ function respondentCards(content) {
   }
 }
 function promptText(e) {
+  if (info.machines[e.machine]?.name === "ChessGame" && e.label === "move")
+    return "<h3>" + esc(e.text.split(" Position (FEN)")[0]) + "</h3>";
   if (!info.timed) return "<h3>" + esc(e.text) + "</h3>";
   const parts = e.text.split("\n\n");
   const question = parts.pop();
