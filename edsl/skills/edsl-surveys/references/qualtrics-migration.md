@@ -46,6 +46,12 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Verify assignments across draws
+
+- When a literal default precedes a pick-one draw, check the initial and updated names in `assignments`. Try a skipped draw and each eligible arm. Confirm that the skipped path retains the default and consumes no allocation.
+- When rounds draw from independent pools, group `distinct_round` entries by `state_id`. Check that identical pools share a ledger and disjoint pools have separate ledgers. Shuffle the round order and reverse the alternative order within one round. Verify that a topic is never repeated, including after refresh.
+- Check the `round_completion` fields after the draw. A topic gated by a “not seen” test starts blank if no other assignment supplies its value. Only selected topics receive the authored marker.
+
 ## Verify carried choices and text lookups
 
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.

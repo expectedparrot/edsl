@@ -1,6 +1,7 @@
 """Translate shuffled rounds that retire one eligible topic per visit."""
 
-from collections import Counter
+import json
+from collections import Counter, defaultdict
 from dataclasses import replace
 
 from ...questions import QuestionCompute
@@ -11,7 +12,7 @@ from .randomization import block_arm_steps, question_layout
 from .treatment import initial_literals
 
 
-def _flag(test):
+def _flag(test, operator="EqualTo"):
     if (
         test.keys()
         - {
@@ -25,7 +26,7 @@ def _flag(test):
         }
         or test.get("Type") != "Expression"
         or test.get("LogicType") != "EmbeddedField"
-        or test.get("Operator") != "EqualTo"
+        or test.get("Operator") != operator
         or test.get("_HiddenExpression")
         or not isinstance(test.get("LeftOperand"), str)
     ):
@@ -263,27 +264,168 @@ def compile_display_rounds(compiler, outer):
     return True
 
 
+def compile_unseen_rounds(compiler, outer):
+    """Recognize shuffled topic pools whose own branches set a seen flag."""
+    if (
+        outer.type != "randomizer"
+        or not compiler.allocation_scope
+        or not compiler.literal_writes
+        or not compiler.plain_draw(outer)
+        or outer.randomizer.evenly is None
+        or outer.randomizer.present != len(outer.children)
+        or len(outer.children) < 2
+    ):
+        return False
+
+    allowed = {"Type", "FlowID", "Description", "Flow"}
+    pools, final, rounds = {}, {}, []
+    counts = Counter()
+    for draw in outer.children:
+        if (
+            draw.type != "randomizer"
+            or not compiler.plain_draw(draw)
+            or draw.randomizer.present != 1
+            or draw.randomizer.evenly is None
+            or len(draw.children) < 2
+        ):
+            return False
+        choices = {}
+        for arm in draw.children:
+            if arm.type != "branch" or arm.raw.keys() - allowed - {"BranchLogic"}:
+                return False
+            match = boolean_expression(
+                arm.branch_logic, lambda t: _flag(t, "NotEqualTo"), lambda *_: None
+            )
+            if not match:
+                return False
+            key, marker = match
+            children = arm.children
+            if len(children) == 1 and children[0].type == "group":
+                if children[0].raw.keys() - allowed:
+                    return False
+                children = children[0].children
+            if len(children) != 2:
+                return False
+            step, write = children
+            if (
+                not marker
+                or key in choices
+                or key.startswith("Q_")
+                or initial_literals(write) != {key: marker}
+                or len(write.raw["EmbeddedData"]) != 1
+                or not compiler.supports_positioned_literal(write)
+                or final.setdefault(key, marker) != marker
+                or step.type not in ("block", "standard")
+                or not block_arm_steps(
+                    step, compiler.blocks, compiler.allocation_scope, nested=True
+                )
+            ):
+                return False
+            # The terminal write must run whenever this arm is selected.
+            block = compiler.blocks[step.block_id]
+            if any(
+                e.raw.get("SkipLogic")
+                or compiler.raw.get(e.question_id, {}).get("SkipLogic")
+                for e in block.elements
+            ):
+                return False
+            choices[key] = (replace(arm, children=children), [step])
+            counts[key] += 1
+        pool = frozenset(choices)
+        # Independent allocators are valid only for identical or disjoint sets.
+        if any(other != pool and other & pool for other in pools):
+            return False
+        pools.setdefault(pool, []).append(len(rounds))
+        rounds.append(([], draw, choices))
+    if any(len(indices) > len(pool) for pool, indices in pools.items()):
+        return False
+    folded = Counter()
+    for field, n in compiler.writers.items():
+        folded[field.casefold()] += n
+    flags = {key.casefold() for key in counts}
+    if len(flags) != len(counts) or any(
+        folded[k.casefold()] != v for k, v in counts.items()
+    ):
+        return False
+    # Postpone materializing the flags until after the shuffle only when
+    # no respondent-facing step inside it can observe an intermediate value.
+    if any(
+        flags.intersection(k.casefold() for k in compiler.arm_field_references(step))
+        for _, _, choices in rounds
+        for _, (step,) in choices.values()
+    ):
+        return False
+
+    start = len(compiler.assignments)
+    _compile_rounds(compiler, outer, rounds, None, final)
+    selected = defaultdict(list)
+    for plan in compiler.assignments[start:]:
+        if plan.get("kind") == "distinct_round":
+            for alt in plan["alternatives"]:
+                selected[alt["flag"]].append(
+                    f"{plan['question']}.answer == {alt['alternative']!r}"
+                )
+    fields = {}
+    start = len(compiler.items)
+    for key, marker in final.items():
+        name = make_name(f"qsf_{key}", outer.id, compiler.names)
+        expression = (
+            json.dumps(marker, ensure_ascii=False)
+            + " if "
+            + " or ".join(selected[key])
+            + " else ''"
+        )
+        compiler.items.append(
+            QuestionCompute(
+                question_name=name,
+                question_text="{{ " + expression + " }}",
+                result_type="text",
+            )
+        )
+        fields[key] = name
+        compiler.fields[key] = name, {"", marker}
+        compiler.guaranteed_field_domains[key] = {"", marker}
+    compiler.positioned_fields.update(fields)
+    compiler.field_windows.append((start, len(compiler.items) - 1))
+    compiler.assignments.append(
+        dict(kind="round_completion", flow_id=outer.id, fields=fields)
+    )
+    return True
+
+
 def _compile_rounds(compiler, outer, rounds, keys, final=None):
     exposures = {}
-    ids = [str(i) for i in range(len(keys))]
-    machine = make_name("qsf_rounds", outer.id, compiler.names)
-    uniform = [
-        ids[i] for i, (_, draw, _) in enumerate(rounds) if not draw.randomizer.evenly
-    ]
-    allocator = balanced_allocator(
-        ids, rounds=ids[: len(rounds)], uniform_rounds=uniform
-    )
-    states = SharedStateMap(SharedState(**{machine: allocator}))
-    handle = getattr(states.by(compiler.allocation_scope), machine)
+    # An outer shuffle can interleave independent, differently sized pools.
+    # Round IDs stay stable across refreshes, regardless of visit order.
+    groups = defaultdict(list)
+    for index, (_, _, choices) in enumerate(rounds):
+        groups[frozenset(choices)].append(index)
+    bindings = {}
+    for indices in groups.values():
+        ordered = keys if keys is not None else list(rounds[indices[0]][2])
+        ids = [str(i) for i in range(len(ordered))]
+        machine = make_name("qsf_rounds", outer.id, compiler.names)
+        allocator = balanced_allocator(
+            ids,
+            rounds=[str(i) for i in indices],
+            uniform_rounds=[
+                str(i) for i in indices if not rounds[i][1].randomizer.evenly
+            ],
+        )
+        states = SharedStateMap(SharedState(**{machine: allocator}))
+        handle = getattr(states.by(compiler.allocation_scope), machine)
+        for i in indices:
+            bindings[i] = ordered, ids, machine, states, handle
 
     def visit(index):
         prefix, draw, choices = rounds[index]
+        ordered, ids, machine, states, handle = bindings[index]
         for step in prefix:
             compiler.visit(step)
         name = make_name("qsf_assignment", draw.id, compiler.names)
         compiler.state_prefixes[name] = [
             handle.allocate(
-                respondent_id=current.agent.respondent_id, round_id=ids[index]
+                respondent_id=current.agent.respondent_id, round_id=str(index)
             ),
             handle.read(),
         ]
@@ -300,11 +442,11 @@ def _compile_rounds(compiler, outer, rounds, keys, final=None):
         )
         # Topic identities follow the initial fields, independent of the
         # order in which each round's branches happen to be listed.
-        arms, bodies = zip(*(choices[key] for key in keys))
+        arms, bodies = zip(*(choices[key] for key in ordered))
         alternatives = compiler.selected_blocks(
             replace(draw, children=arms), bodies, name, None, None
         )
-        for key, arm, entry in zip(keys, arms, alternatives):
+        for key, arm, entry in zip(ordered, arms, alternatives):
             if final is not None:
                 entry.update(
                     flag=key,
@@ -323,7 +465,7 @@ def _compile_rounds(compiler, outer, rounds, keys, final=None):
             dict(
                 kind="distinct_round" if final is not None else "display_round",
                 flow_id=draw.id,
-                round_id=ids[index],
+                round_id=str(index),
                 evenly=draw.randomizer.evenly,
                 order_flow_id=outer.id,
                 question=name,

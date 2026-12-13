@@ -822,6 +822,22 @@ when the draw is reached. Returning to the same round retrieves the existing
 assignment. The import report maps each `distinct_round` assignment to its
 source branches, flag fields and selected questions.
 
+A survey can also shuffle several independent pools. Suppose two rounds
+draw papers from a set of nine and two other rounds draw from a set of
+eight. Each branch checks that a paper's field is not equal to `Seen`,
+shows its block and writes `Seen` to that field. No earlier assignment
+initializes these fields, so the importer starts each one blank. Each
+distinct pool gets its own allocator. The first round reached in that pool
+reserves a paper, which the other round in the pool must skip. The order
+of branches in the source can differ between rounds.
+
+Inspect `round_completion` for the native question names of the resulting
+fields. Unselected papers retain a blank value. The importer requires
+identical or disjoint topic sets, enough topics for the number of rounds,
+and a consistent marker per topic. Partly overlapping sets, other writers,
+early exits in an arm and blocks that read a flag during the shuffle require
+review.
+
 ### Balanced embedded data
 
 An eligible initial balanced draw produces an attached ScenarioList. When a later
@@ -834,6 +850,12 @@ recovers the same alternative.
 The assignment report records the selected alternative's source flow ID,
 field values and native compute question names. The native fields preserve text
 such as `01` and can drive subsequent branch conditions and question text.
+A top-level literal assignment can supply a default before a pick-one draw.
+For example, set `code` to `00` before the screening question. An eligible
+respondent can receive `01` or `02`. A respondent who skips the draw keeps
+`00`. The import report gives the original and updated values separate
+compute questions. A later declaration cannot supply an earlier default.
+
 Several ordered pick-one draws may write the same fields, including draws
 inside branches. For example, an initial draw can give one group a fixed
 condition and leave the condition blank for a second group. A later balanced

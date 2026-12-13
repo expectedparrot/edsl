@@ -23,7 +23,9 @@ from ...surveys.in_page_conditions import (
 )
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
-from .distinct_rounds import compile_distinct_rounds, compile_display_rounds
+from .distinct_rounds import (
+    compile_distinct_rounds, compile_display_rounds, compile_unseen_rounds,
+)
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
@@ -2353,7 +2355,7 @@ class _Compiler:
         )
         ordered = iter(enumerate(children))
         for index, child in ordered:
-            if compile_display_rounds(self, child):
+            if compile_display_rounds(self, child) or compile_unseen_rounds(self, child):
                 continue
             if index + 1 < len(children) and compile_distinct_rounds(
                 self, child, children[index + 1]
@@ -2383,11 +2385,16 @@ class _Compiler:
             values = defaults.get(index) or (
                 initial_literals(child, writers) if self.literal_writes else None
             )
-            if not values and self.conditional_fields and child.type == "embedded_data":
+            if (
+                not values and child.type == "embedded_data"
+                and (self.conditional_fields or self.stratified_fields)
+            ):
                 # A root default may share a declaration with ordinary constants.
                 literals = initial_literals(child)
                 if literals and all(
-                    key in self.conditional_fields or self.writers[key] == 1
+                    key in self.conditional_fields
+                    or key in self.stratified_fields
+                    or self.writers[key] == 1
                     for key in literals
                 ):
                     values = literals
@@ -2640,8 +2647,20 @@ class _Compiler:
         return total == node.randomizer.present
 
     def stratified_draw_fields(self, root):
-        """Identify fields written exclusively by ordered pick-one draws."""
+        """Version ordered pick-one writes, including an earlier root default."""
         covered, draws = Counter(), Counter()
+        # A declaration after a draw is an overwrite, not an initial value.
+        # Count the entire declaration only if it can be bound at its position.
+        defaults, prior = [], set()
+        for child in root.children:
+            values = initial_literals(child)
+            if (
+                values and self.supports_positioned_literal(child)
+                and len(values) == len(child.raw["EmbeddedData"])
+                and not prior.intersection(values)
+            ):
+                defaults.append(set(values))
+            prior.update(writer_counts(child))
         pending = [root]
         while pending:
             node = pending.pop()
@@ -2667,11 +2686,14 @@ class _Compiler:
                     continue
                 covered.update(counts)
                 draws.update(counts.keys())
-        return {
-            key
-            for key, n in draws.items()
+        eligible = {
+            key for key, n in draws.items()
             if n > 1 and covered[key] == self.writers[key]
         }
+        for keys in defaults:
+            if all(covered[key] + 1 == self.writers[key] for key in keys):
+                eligible.update(keys.intersection(draws))
+        return eligible
 
     def draw_writers(self, node, writers):
         """Count only this draw's writes for fields versioned across ordered draws."""
@@ -3024,7 +3046,10 @@ class _Compiler:
             self.fields[field] = name, domain
             # Every conditional write runs its fallback too. The finite
             # domain includes the empty string until a default is established.
-            if domain and (field in self.conditional_fields or self.writers[field] == 1):
+            if domain and (
+                field in self.conditional_fields or field in self.stratified_fields
+                or self.writers[field] == 1
+            ):
                 self.guaranteed_field_domains[field] = domain
             fields[field] = name
         self.positioned_fields.update(fields)

@@ -120,3 +120,20 @@ def test_unsupported_writer_or_guard_cannot_leave_stale_routes(issue):
         d.feature == "BranchLogic" and d.source_id == "FL_path1"
         for d in report.diagnostics
     )
+
+
+@pytest.mark.parametrize("case", ["later_default", "unknown_writer", "hidden_default"])
+def test_pick_one_cannot_assume_a_default_with_unresolved_writers(case):
+    data, flow = staged()
+    default = write("base", label="Fixed", cond="0")
+    flow[0] = default
+    draw = flow[2]["Flow"][0]
+    flow[2] = draw
+    if case == "later_default":
+        flow.append(flow.pop(0))
+    elif case == "unknown_writer":
+        flow.append(write("later", label="${e://Field/missing}"))
+    else:
+        default["EmbeddedData"][0]["DataVisibility"] = ["Private"]
+    result = import_qsf(data, allocation_scope="test")
+    assert any(d.feature == "Randomizer" for d in result.diagnostics)

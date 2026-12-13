@@ -1278,3 +1278,35 @@ def test_sparse_control_does_not_hide_an_unsupported_write(bad):
     report = import_qsf(data, allocation_scope="sparse_reject")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
     assert not report.survey._state_before_writes
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_skipped_pick_one_draw_preserves_initial_field_after_reload(tmp_path, even):
+    from tests.surveys.test_qsf_piped_writes import write
+
+    data = source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    gate = flow[1]
+    gate["Flow"] = [randomizer(
+        [write("a", code="01"), write("b", code="02")],
+        "FL_pick", SubSet=1, EvenPresentation=even,
+    )]
+    flow[:] = [write("initial", code="00", label="unchanged"), flow[0], gate, flow[-1]]
+    elements[3]["Payload"]["QuestionText"] = "After ${e://Field/code}"
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert not any(d.feature in {"Randomizer", "BranchLogic", "PipedText"} for d in report.diagnostics)
+    initial, pick = [a for a in report.assignments if "code" in a.get("fields", {})]
+    assert initial["fields"]["code"] != pick["fields"]["code"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    results = run(survey, [("a", "Woman", ""), ("b", "Man", "")])
+    for result in results:
+        taken = result.answer["gender"] == "Woman"
+        value = result.answer[pick["fields"]["code"]]
+        assert value in ({"01", "02"} if taken else {"00"})
+        assert result.answer[initial["fields"]["code"]] == "00"
+        rendered = survey["end"].render({
+            name: {"answer": result.answer[name]}
+            for name in (initial["fields"]["code"], pick["fields"]["code"])
+        })
+        assert rendered.question_text == f"After {value}"

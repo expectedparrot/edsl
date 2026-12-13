@@ -116,6 +116,25 @@ blocking answers can enter a different ledger. See the importer's [counting and 
 `native_gap` identifies a verified limitation of the native question type. `import_review` covers source features that need translation or verification. For exact-count rank items, `report.rankings[name].decode(cells)` converts a mapping of source choice IDs to rank strings into an ordered list of EDSL labels. `encode(answer)` maps the labels back to source IDs, including blank cells. The report holds this source mapping separately from the saved EDSL survey.
 
 
+### Check assignments across randomized paths
+
+Suppose a survey sets a code to `00`, then assigns eligible respondents to `01` or `02`. Look up the original and updated question names in the import report. Check that an ineligible respondent keeps `00` and that a refresh preserves an eligible respondent's assignment.
+
+For a shuffled sequence of rounds, imagine choosing two papers from one list and two from another. A branch offers a paper if its flag differs from `Seen` and writes `Seen` after showing the paper. When these flags have no other writers, the importer treats them as initially blank. It uses a separate shared-state allocator for each disjoint list. Rounds using the same list draw without replacement, even if their branches list the papers in different orders.
+
+```python
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf("papers.qsf", allocation_scope="papers-study")
+for step in report.assignments:
+    if step.get("kind") == "distinct_round":
+        print(step["flow_id"], step["state_id"], step["round_id"])
+    elif step.get("kind") == "round_completion":
+        print(step["fields"])
+```
+
+After a saved attempt resumes, check that each paper appears at most once and that only the chosen papers have the marker. Partially overlapping lists require review.
+
 ### Check imported loop rows
 
 Suppose two branches show the same Qualtrics Loop & Merge tasting block in different parts of a survey. In both branches the row for tea has ID `M2` and the source question has export tag `M2_tried`. Each placement needs its own answer, draw and page timer. Use the flow ID to distinguish the placements. Keep the row ID even if tea comes last on screen.

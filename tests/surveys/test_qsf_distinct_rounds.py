@@ -194,3 +194,102 @@ def test_unsafe_display_rounds_remain_in_review(error):
     )
     assert not any(a["kind"] == "display_round" for a in report.assignments)
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def unseen_pools():
+    pools = (("one", "two", "three"), ("red", "blue"))
+    groups = [pools[i] for i in (0, 1, 0, 1)]
+    data = instrument(
+        [[f"topic_{i}_{key}"] for i, pool in enumerate(groups) for key in pool]
+        + [["finish"]]
+    )
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    draws = []
+    for i, pool in enumerate(groups):
+        choices = []
+        for key in pool:
+            gate = dict(
+                Type="Expression",
+                LogicType="EmbeddedField",
+                Operator="NotEqualTo",
+                LeftOperand=key,
+                RightOperand="Seen",
+            )
+            group = dict(
+                Type="Group",
+                FlowID=f"FL_group_{i}_{key}",
+                Flow=[flow.pop(0), write(f"{i}_{key}", **{key: "Seen"})],
+            )
+            choices.append(
+                dict(
+                    Type="Branch",
+                    FlowID=f"FL_branch_{i}_{key}",
+                    Flow=[group],
+                    BranchLogic={
+                        "Type": "BooleanExpression",
+                        "0": {"Type": "If", "0": gate},
+                    },
+                )
+            )
+        if i >= 2:
+            choices.reverse()
+        draws.append(
+            randomizer(choices, f"FL_draw_{i}", SubSet=1, EvenPresentation=True)
+        )
+    flow.insert(0, randomizer(draws))
+    return data, flow
+
+
+def test_interleaved_pools_keep_separate_ledgers_and_retire_only_the_selected_topics(
+    tmp_path,
+):
+    data, _ = unseen_pools()
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    assert not report.diagnostics
+    rounds = [p for p in report.assignments if p.get("kind") == "distinct_round"]
+    (completed,) = [
+        p for p in report.assignments if p.get("kind") == "round_completion"
+    ]
+    assert len(rounds) == 4
+    assert rounds[0]["state_id"] == rounds[2]["state_id"]
+    assert rounds[1]["state_id"] == rounds[3]["state_id"]
+    assert rounds[0]["state_id"] != rounds[1]["state_id"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    results = run(survey, [f"id{i}" for i in range(4)])
+    for result in results:
+        chosen = set()
+        for draw in rounds:
+            arm = draw["alternatives"][int(result.answer[draw["question"]])]
+            assert arm["flag"] not in chosen
+            chosen.add(arm["flag"])
+            for alt in draw["alternatives"]:
+                (name,) = alt["questions"]
+                assert name.endswith(alt["flag"])
+                assert result.answer.get(name) == ("ok" if alt == arm else None)
+        assert {"red", "blue"} <= chosen
+        for key, name in completed["fields"].items():
+            assert result.answer[name] == ("Seen" if key in chosen else "")
+
+
+@pytest.mark.parametrize(
+    "case", ["overlap", "wrong_marker", "reader", "default", "exit", "missing_scope"]
+)
+def test_unproven_unseen_pools_stay_in_review(case):
+    data, flow = unseen_pools()
+    arm = flow[0]["Flow"][0]["Flow"][0]
+    write_node = arm["Flow"][0]["Flow"][-1]
+    if case == "overlap":
+        arm["BranchLogic"]["0"]["0"]["LeftOperand"] = "red"
+        write_node["EmbeddedData"][0]["Field"] = "red"
+    elif case == "wrong_marker":
+        write_node["EmbeddedData"][0]["Value"] = "Other"
+    elif case == "reader":
+        data["SurveyElements"][0]["Payload"]["QuestionText"] = "Seen ${e://Field/one}"
+    elif case == "default":
+        flow.insert(0, write("existing", one="Seen"))
+    elif case == "exit":
+        data["SurveyElements"][0]["Payload"]["SkipLogic"] = [{"Condition": "Selected"}]
+    report = import_qsf(
+        data, allocation_scope=None if case == "missing_scope" else "test"
+    )
+    assert not any(p.get("kind") == "distinct_round" for p in report.assignments)
