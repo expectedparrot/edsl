@@ -331,6 +331,22 @@ async function load(example) {
       showReport();
       if (recording.report) overview = true;
     }
+    $("pondGuide").hidden = !isPond();
+    $("pondActions").hidden = !!recording;
+    if (isPond())
+      $("harvestPlan").innerHTML = options(
+        info.scripts.map(
+          (k) =>
+            ({
+              sustainable: "Sustainable · 2 each",
+              regrowth: "Regrowth · 5 each",
+              depletion: "Depletion · 20 each",
+              "unequal-rationing": "Unequal rationing",
+              "no-extraction": "No harvest",
+            }[k])
+        ),
+        0
+      );
     $("cascadeGuide").hidden = info.template !== "information-cascade";
     $("cascadeActions").hidden = !!recording;
     $("cascadeLive").hidden = !!recording;
@@ -847,6 +863,144 @@ function urnChip(value) {
     "</span>"
   );
 }
+function isPond() {
+  return info.template === "common-pool-resource";
+}
+const qty = (x) => String(Math.round(x * 100) / 100);
+const sumMap = (map) => Object.values(map).reduce((n, x) => n + x, 0);
+function pondChart(e) {
+  const s = e.state,
+    c = info.machines[e.machine].constants;
+  const caught = sumMap(s.last_allocations);
+  const remaining = Math.max(0, s.last_stock - caught);
+  const round = s.round - 1;
+  // Disperse successive fish over the whole pond, including sparse populations.
+  const fish = Array.from({ length: Math.ceil(s.stock) }, (_, i) => {
+    const cell = (i * 17) % 40;
+    const x = 20 + 37 * (cell % 8) + 5 * Math.sin(i * 3);
+    const y = 18 + 28 * Math.floor(cell / 8) + 5 * Math.cos(i * 4);
+    return (
+      '<g transform="translate(' +
+      x +
+      " " +
+      y +
+      ") scale(" +
+      (i % 3 ? -1 : 1) +
+      ' 1)" class="' +
+      (e.feedback && i >= remaining ? "newFish" : "") +
+      '"><g class="swimmer" style="animation-delay:-' +
+      (i % 11) * 0.36 +
+      's"><path fill="' +
+      (i % 4 ? "#ffcd6c" : "#fff3cb") +
+      '" d="M-7 0 Q-1 -9 10 0 Q-1 9 -7 0 L-12 5 Q-10 0 -12 -5Z"/><circle cx="5" cy="-1" r="1.1" fill="#173e48"/></g></g>'
+    );
+  }).join("");
+  const water =
+    '<svg class="pond" viewBox="0 0 300 150" role="img" aria-label="Stock ' +
+    qty(s.stock) +
+    '"><path fill="#ffffff0e" d="M0 42Q80 0 160 40T300 20V0H0Z"/><path fill="#063e5238" d="M0 110Q70 80 160 118T300 95V150H0Z"/>' +
+    fish +
+    '<g fill="#91bd71"><path d="M0 0H30A21 21 0 0 1 19 16L8 6 12 21A21 21 0 0 1 0 20Z"/><circle cx="36" cy="3" r="9"/><circle cx="298" cy="144" r="17"/><circle cx="277" cy="149" r="9"/></g></svg>';
+  const history = path()
+    .events.slice(0, pos + 1)
+    .filter((x) => x.feedback);
+  const ledger = history
+    .map((x) => {
+      const a = x.state,
+        take = sumMap(a.last_allocations);
+      return (
+        '<div class="pondLedger"><b>R' +
+        (a.round - 1) +
+        "</b><span>" +
+        qty(a.last_stock) +
+        " − " +
+        qty(take) +
+        " caught + " +
+        qty(a.stock - a.last_stock + take) +
+        " growth</span><strong>" +
+        qty(a.stock) +
+        "</strong></div>"
+      );
+    })
+    .join("");
+  const status = e.complete
+    ? "Final stock"
+    : "Round " +
+      s.round +
+      " · " +
+      s.sealed +
+      " of " +
+      c.roster.length +
+      " sealed";
+  return (
+    '<div class="row"><b>' +
+    status +
+    "</b><b>" +
+    qty(s.stock) +
+    " / " +
+    c.capacity +
+    "</b></div>" +
+    water +
+    ledger +
+    (!round
+      ? hint("The catch is settled when all four requests are in.")
+      : '<table class="urnTable"><thead><tr><th>Round ' +
+        round +
+        "</th><th>Asked</th><th>Caught</th><th>Total tokens</th></tr></thead><tbody>" +
+        c.roster
+          .map(
+            (k) =>
+              "<tr><th>" +
+              esc(k) +
+              "</th><td>" +
+              qty(s.last_requests[k]) +
+              "</td><td>" +
+              qty(s.last_allocations[k]) +
+              "</td><td>" +
+              qty(s.cumulative[k]) +
+              "</td></tr>"
+          )
+          .join("") +
+        "</tbody></table>" +
+        details(
+          "Round " + round + " feedback",
+          history
+            .at(-1)
+            .feedback.map(
+              (v, i) => "<p><b>Player " + (i + 1) + "</b> " + esc(v) + "</p>"
+            )
+            .join("")
+        ))
+  );
+}
+function pondCompare(a, b) {
+  const metrics = [
+    ["Stock left", a.stock, b.stock],
+    ["Total tokens", sumMap(a.cumulative), sumMap(b.cumulative)],
+    ...Object.keys(a.cumulative).map((k) => [
+      k + " tokens",
+      a.cumulative[k],
+      b.cumulative[k],
+    ]),
+  ];
+  return (
+    '<table class="urnTable"><thead><tr><th>Outcome</th><th>Selected path</th><th>Current path</th></tr></thead><tbody>' +
+    metrics
+      .map(
+        ([name, x, y]) =>
+          "<tr><th>" +
+          esc(name) +
+          "</th><td>" +
+          qty(x) +
+          "</td><td>" +
+          qty(y) +
+          "</td></tr>"
+      )
+      .join("") +
+    "</tbody></table>"
+  );
+}
+
 function cascadeChart(e) {
   const s = e.state;
   const predictions = Object.values(s.decisions);
@@ -1320,7 +1474,10 @@ function inspect(e) {
   visual.classList.toggle("chess", !!chess);
   const cascade = info.template === "information-cascade";
   visual.classList.toggle("cascade", cascade);
-  const chart = cascade
+  visual.classList.toggle("fishery", isPond());
+  const chart = isPond()
+    ? pondChart(e)
+    : cascade
     ? cascadeChart(e)
     : chess
     ? chessBoard(e.state, !!$("chessMove") && !overview)
@@ -1329,7 +1486,9 @@ function inspect(e) {
     : "";
   visual.hidden = !chart;
   const content = chart
-    ? (cascade
+    ? (isPond()
+        ? label("Shared pond")
+        : cascade
         ? label(e.complete ? "Results" : "Information cascade")
         : label(m.name + " · Internal")) + chart
     : "";
@@ -1413,6 +1572,14 @@ function questionSource(e) {
   );
 }
 function input(e) {
+  if (isPond())
+    return (
+      '<div class="harvest"><label for="value">Your request</label><input id="value" type="number" min="0" max="20" step="any" value="' +
+      esc(e.answer ?? 2) +
+      '"><input type="range" aria-label="Harvest request" id="catchSlider" min="0" max="20" value="' +
+      esc(e.answer ?? 2) +
+      '"></div>'
+    );
   if (info.machines[e.machine]?.name === "ChessGame" && e.label === "move")
     return (
       '<label style="display:block;margin-top:14px">Pick a piece and destination on the board, or select a move. <select id="chessMove"><option value="">Choose move</option>' +
@@ -1627,7 +1794,9 @@ function respondentCards(content) {
       current().state.result) ||
     completed + " of " + people.length + " complete";
   roster.innerHTML =
-    '<div class="head"><h2>Respondents</h2><small role="status">' +
+    '<div class="head"><h2>' +
+    (isPond() ? "4 players · 2 rounds" : "Respondents") +
+    '</h2><small role="status">' +
     esc(summary) +
     '</small></div><div class="roster">' +
     people
@@ -1640,10 +1809,11 @@ function respondentCards(content) {
         const disabled = !item && i !== next;
         const name = respondent(i);
         const role = person.traits?.role;
-        const title =
-          name === "Respondent " + (i + 1)
-            ? name
-            : "Respondent " + (i + 1) + " · " + name;
+        const title = isPond()
+          ? name + " · Round " + person.round
+          : name === "Respondent " + (i + 1)
+          ? name
+          : "Respondent " + (i + 1) + " · " + name;
         const count =
           item?.questions.filter((j) => own(events[j], "answer")).length || 0;
         const status = disabled
@@ -1728,6 +1898,14 @@ function respondentCards(content) {
   }
 }
 function promptText(e) {
+  if (isPond())
+    return (
+      "<h3>How much will you request?</h3>" +
+      tag(qty(e.view.stock) + " units available", "green") +
+      " " +
+      hint("Choose between 0 and 20 units.") +
+      details("Full question", "<p>" + esc(e.text) + "</p>")
+    );
   if (info.template === "information-cascade") return cascadeQuestion(e);
   if (info.machines[e.machine]?.name === "ChessGame" && e.label === "move")
     return "<h3>" + esc(e.text.split(" Position (FEN)")[0]) + "</h3>";
@@ -1802,6 +1980,11 @@ function card(e) {
         $("exchange").click();
         $("exchange").scrollIntoView({ block: "nearest" });
       };
+    if ($("catchSlider")) {
+      $("catchSlider").oninput = () =>
+        ($("value").value = $("catchSlider").value);
+      $("value").oninput = () => ($("catchSlider").value = $("value").value);
+    }
     if ($("submit")) $("submit").onclick = () => attempt(() => submit(e));
     if ($("next")) $("next").onclick = () => walk(pos + 1);
   }
@@ -1972,6 +2155,8 @@ function timeline() {
     active
   );
   $("compare").disabled = paths.length < 2;
+  $("pondCompare").hidden =
+    !isPond() || !current().complete || paths.length < 2;
   $("compareCascade").hidden =
     info.template !== "information-cascade" ||
     !current().complete ||
@@ -2655,6 +2840,10 @@ function draw(animate = false) {
     : info.mode === "machine"
     ? "Isolated command sandbox"
     : "Saved state events · " + (e.execution || "");
+  if (isPond())
+    $("subtitle").textContent = e.complete
+      ? "Both rounds settled"
+      : respondent(e.person) + " · Round " + p.round;
   if (info.timed) {
     const simulated = path().people.some((p) => p.simulated);
     $("subtitle").textContent +=
@@ -2695,6 +2884,17 @@ function canRunScript() {
   const last = path().events.at(-1);
   return path().pending || (last.kind === "question" && !own(last, "answer"));
 }
+$("pondCompare").onclick = () => $("compare").click();
+function harvestPlan(people) {
+  const script = info.scripts[$("harvestPlan").selectedIndex];
+  return people.map((p) => ({ ...p, script }));
+}
+$("pondRun").onclick = () =>
+  simulate(harvestPlan(info.people), [], {
+    auto: true,
+    fork: path().events.length > 2,
+    start: 0,
+  });
 $("compareCascade").onclick = () => $("compare").click();
 $("signals").onclick = () =>
   simulate(
@@ -2705,7 +2905,10 @@ $("signals").onclick = () =>
 $("play").onclick = () => {
   if (timer) return play();
   if (info.scripted && canRunScript())
-    return simulate(path().people, [], { auto: true, start: pos });
+    return simulate(isPond() ? harvestPlan(path().people) : path().people, [], {
+      auto: true,
+      start: pos,
+    });
   play();
 };
 $("layout").onclick = () => {
@@ -2817,6 +3020,10 @@ $("compare").onclick = () => {
       other?.complete
     ) {
       $("comparison").innerHTML = compareCascade(other.state, e.state);
+      return;
+    }
+    if (isPond() && e.complete && other?.complete) {
+      $("comparison").innerHTML = pondCompare(other.state, e.state);
       return;
     }
     $("comparison").innerHTML = other

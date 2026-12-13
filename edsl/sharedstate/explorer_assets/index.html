@@ -75,6 +75,26 @@
             <small id="count"></small>
           </div>
           <div id="flow"></div>
+          <div id="pondGuide" hidden>
+            <h3>One pond, two rounds</h3>
+            <p>
+              The same four players return each round. Each unit caught earns
+              two tokens. Requests stay sealed until everyone chooses.
+            </p>
+            <p>
+              If requests exceed the stock, players split the catch in
+              proportion to their requests. The remaining stock grows 50% up to
+              40. An empty pond stays empty.
+            </p>
+            <div id="pondActions">
+              <label for="harvestPlan">Scripted requests</label>
+              <select id="harvestPlan"></select>
+              <button id="pondRun">Play both rounds</button>
+              <button class="primary" id="pondCompare" hidden>
+                Compare results
+              </button>
+            </div>
+          </div>
           <div id="cascadeGuide" hidden>
             <h3>One urn, six people</h3>
             <p>

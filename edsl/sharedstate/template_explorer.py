@@ -1,4 +1,4 @@
-"""Drive the information-cascade template through the local workflow engine."""
+"""Drive decision and feedback templates through the local workflow engine."""
 
 from tempfile import TemporaryDirectory
 
@@ -6,26 +6,23 @@ from .explorer import Explorer, describe
 from .model import step_to_dict
 
 
-class CascadeExplorer(Explorer):
+class TemplateExplorer(Explorer):
     """Each path replays immutable participant assignments in a fresh workflow."""
 
-    title = "Information Cascade"
     mode = "workflow"
     parallel = None
-    template = "information-cascade"
-    case = "wrong-cascade"
 
     def __init__(self):
         from edsl.workflows.templates import load_template
 
         self.experiment, case = load_template(self.template).rehearsal(self.case)
         rows = case["responses"]
-        self.decisions = [r for r in rows if "prediction" in r["answers"]]
-        self.feedback = [r for r in rows if "acknowledge" in r["answers"]]
-        self.people = [
-            dict(traits=dict(respondent_id=f"Player {i}", role=f"Position {i}"))
-            for i in range(1, len(self.decisions) + 1)
-        ]
+        self.decisions = [r for r in rows if self.question in r["answers"]]
+        self.feedback = []
+        for row in rows:
+            if "acknowledge" in row["answers"]:
+                self.feedback.append(row)
+        self.people = self.participants()
         step = self.experiment.workflow.steps[0]
         (read,) = step.reads
         (write,) = step.writes
@@ -34,7 +31,7 @@ class CascadeExplorer(Explorer):
         self.flow = []
         for kind, label, op in (
             ("read", read.target, read),
-            ("question", "prediction", step.survey["prediction"]),
+            ("question", self.question, step.survey[self.question]),
             ("write", write.command, write),
         ):
             detail = (
@@ -68,7 +65,7 @@ class CascadeExplorer(Explorer):
             p["traits"] != fixed["traits"] for p, fixed in zip(people, self.people)
         ):
             raise ValueError("The experiment template fixes the participant order.")
-        with TemporaryDirectory(prefix="edsl-cascade-") as root:
+        with TemporaryDirectory(prefix="edsl-template-") as root:
             run = LiveWorkflow(self.experiment, root)
             try:
                 return self._play(run, people, auto)
@@ -88,12 +85,9 @@ class CascadeExplorer(Explorer):
             item = self._item(run, row)
             opened = run.store.rendered_item(item["id"])
             view = opened["shared_state"][target]
-            # Never send hidden draws or the urn to the browser before settlement.
-            state = {
-                "decisions": {
-                    p["position"]: p["prediction"] for p in view["prior_predictions"]
-                }
-            }
+            state = self.visible_state(
+                backend.snapshot(self.binding.scope).state[target]
+            )
             base = dict(
                 person=i,
                 machine=target,
@@ -112,27 +106,23 @@ class CascadeExplorer(Explorer):
                 kind="question",
                 label=q["question_name"],
                 text=q["question_text"],
-                options=q["question_options"],
+                options=q.get("question_options"),
                 type=q["question_type"],
             )
             events.append(question)
             answers = person.get("answers", {})
-            if "prediction" in answers:
-                answer = answers["prediction"]
+            if self.question in answers:
+                answer = answers[self.question]
             elif auto:
-                answer = (
-                    view["private_signal"]
-                    if person.get("follow_signal")
-                    else row["answers"]["prediction"]
-                )
+                answer = self.scripted_answer(person, row, view, i)
             else:
                 return events
-            run.submit(row["participant"], item["id"], {"prediction": answer})
+            run.submit(row["participant"], item["id"], {self.question: answer})
             question["answer"] = answer
             writes = [event for event in backend.history() if event["kind"] == "write"]
             receipt = writes[-1]
             snapshot = backend.snapshot(self.binding.scope).state[target]
-            closed = snapshot["closed"]
+            closed = i + 1 == len(self.decisions)
             events.append(
                 dict(
                     base,
@@ -144,14 +134,90 @@ class CascadeExplorer(Explorer):
                     version=receipt["version"],
                     before=state,
                     next=None,
-                    state=snapshot if closed else {"decisions": snapshot["decisions"]},
+                    state=self.visible_state(snapshot),
                     complete=closed,
                 )
             )
-        feedback = []
-        for row in self.feedback:
-            item = self._item(run, row)
-            feedback.append(item["questions"][0]["question_text"])
-            run.submit(row["participant"], item["id"], row["answers"])
-        events[-1]["feedback"] = feedback
+            if (i + 1) % self.batch_size == 0:
+                feedback = []
+                for reply in self.feedback[i + 1 - self.batch_size : i + 1]:
+                    form = self._item(run, reply)
+                    feedback.append(form["questions"][0]["question_text"])
+                    run.submit(reply["participant"], form["id"], reply["answers"])
+                events[-1]["feedback"] = feedback
         return events
+
+
+class CascadeExplorer(TemplateExplorer):
+    title = "Information Cascade"
+    template = "information-cascade"
+    case = "wrong-cascade"
+    question = "prediction"
+
+    def participants(self):
+        self.batch_size = len(self.decisions)
+        return [
+            dict(traits=dict(respondent_id=f"Player {i}", role=f"Position {i}"))
+            for i in range(1, self.batch_size + 1)
+        ]
+
+    @staticmethod
+    def visible_state(state):
+        return state if state["closed"] else {"decisions": state["decisions"]}
+
+    def scripted_answer(self, person, row, view, i):
+        return (
+            view["private_signal"]
+            if person.get("follow_signal")
+            else row["answers"][self.question]
+        )
+
+
+class PondExplorer(TemplateExplorer):
+    title = "Common Pool Resource"
+    template = "common-pool-resource"
+    case = "sustainable"
+    question = "request"
+
+    def __init__(self):
+        from edsl.workflows.templates import load_template
+
+        super().__init__()
+        template = load_template(self.template)
+        self.scripts = {}
+        for case in template.definition["rehearsals"]:
+            if case.get("parameters"):
+                continue
+            _, expanded = template.rehearsal(case["name"])
+            self.scripts[case["name"]] = [
+                row["answers"]["request"]
+                for row in expanded["responses"]
+                if "request" in row["answers"]
+            ]
+
+    def participants(self):
+        ids = list(dict.fromkeys(row["participant"] for row in self.decisions))
+        self.batch_size = len(ids)
+        return [
+            dict(
+                round=i // self.batch_size + 1,
+                traits=dict(
+                    respondent_id=f"Player {ids.index(row['participant']) + 1}"
+                ),
+            )
+            for i, row in enumerate(self.decisions)
+        ]
+
+    def info(self):
+        return dict(super().info(), scripts=list(self.scripts))
+
+    @staticmethod
+    def visible_state(state):
+        # Show how many sealed requests arrived without publishing their values.
+        return {
+            **{k: v for k, v in state.items() if k != "requests"},
+            "sealed": len(state["requests"]),
+        }
+
+    def scripted_answer(self, person, row, view, i):
+        return self.scripts[person.get("script", self.case)][i]
