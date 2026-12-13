@@ -188,6 +188,69 @@ def choice_slot_order(q, raw):
     return replace(q, choices=[choices[cid] for cid in ordered]), pinned
 
 
+@dataclass(frozen=True)
+class ChoiceSubset:
+    ids: tuple[str, ...]
+    count: int
+    balanced: bool
+
+
+def choice_subset(q, raw):
+    """Resolve a static subset with hidden IDs or balanced membership."""
+    policy = raw.get("Randomization")
+    if (
+        q.type != "single_choice" or raw.get("QuestionType") != "MC"
+        or raw.get("Selector") == "NPS" or not isinstance(policy, dict)
+        or policy.get("Type") != "Advanced"
+        or policy.keys() - {"Type", "Advanced", "EvenPresentation", "TotalRandSubset"}
+        or policy.get("TotalRandSubset") not in (None, "")
+    ):
+        return None
+    layout = policy.get("Advanced")
+    even = policy.get("EvenPresentation", False)
+    definitions = choice_definitions(raw)
+    if (
+        not isinstance(layout, dict) or not layout.get("RandomSubSet")
+        or not isinstance(definitions, dict)
+        or not (layout.get("Undisplayed") or "EvenPresentation" in policy)
+        or even not in (False, "false", True, "true")
+        or layout.keys() - {
+            "FixedOrder", "RandomSubSet", "RandomizeAll", "ScaleReversal",
+            "Undisplayed", "TotalRandSubset",
+        }
+        or layout.get("RandomizeAll") or layout.get("ScaleReversal")
+        or any(raw.get(k) for k in (
+            "DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic",
+            "DynamicAnswers", "DynamicAnswersData", "DefaultChoices",
+        ))
+        or any(
+            not isinstance(c, dict) or flagged(c.get("TextEntry")) or c.get("DisplayLogic")
+            for c in definitions.values()
+        )
+        or any(token in str(c.text) for c in q.choices for token in ("${", "{{", "{%", "{#"))
+    ):
+        return None
+    slots = position_list(layout.get("FixedOrder"))
+    pool = position_list(layout.get("RandomSubSet"))
+    hidden = position_list(layout.get("Undisplayed", []))
+    if not all(isinstance(v, list) for v in (slots, pool, hidden)):
+        return None
+    ids = tuple(map(str, pool))
+    source = [c.id for c in q.choices]
+    if (
+        not 1 <= len(slots) <= len(ids)
+        or slots != ["{~SubSet~}"] * len(slots)
+        or str(layout.get("TotalRandSubset")) != str(len(slots))
+        or len(set(source)) != len(source)
+        or sorted([*ids, *map(str, hidden)]) != sorted(source)
+    ):
+        return None
+    balanced = even in (True, "true") and len(slots) < len(ids)
+    if balanced and any(not cid.isascii() or not cid.isdecimal() for cid in ids):
+        return None
+    return ChoiceSubset(ids, len(slots), balanced)
+
+
 def simple_choice_draw(q, raw):
     """Return (shuffle all, subset size) for a static single-answer MC layout."""
     policy = raw.get("Randomization")

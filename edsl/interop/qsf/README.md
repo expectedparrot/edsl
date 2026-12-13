@@ -713,6 +713,17 @@ one, use `bind_metadata_to_page(template, page_name)` and add the result to the
 destination survey's `survey.browser_metadata` list. The page name must match
 the presentation mode (question or group).
 
+For a single-answer multiple choice question with only `{~SubSet~}` slots,
+the importer checks that the eligible and hidden choices partition the source
+IDs. A uniform draw uses `option_sample_size` on the eligible options. With
+`EvenPresentation` and a smaller draw, supply `allocation_scope` and a stable
+`respondent_id`. A shared allocator selects source IDs when the page is
+entered. The options render from that saved assignment, including on retry.
+Subsequent branches still use the original choice identities. Allocation
+counts page entry even if a respondent leaves without submitting an answer.
+Balanced draws on conditional questions, mixed slots, dynamic options and
+write-ins require review.
+
 For a static single-answer Likert or bipolar matrix, a simple `Randomization.Type = All`
 sets `QuestionMatrix.randomize_items`. The respondent's statements shuffle,
 the answer scale stays in its authored order, and answers are keyed by

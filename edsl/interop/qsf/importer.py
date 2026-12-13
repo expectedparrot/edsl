@@ -41,6 +41,7 @@ from .piping import (
 from .choices import (
     CheckboxChoices,
     choice_slot_order,
+    choice_subset,
     inactive_choice_order,
     matrix_row_layout,
     simple_choice_draw,
@@ -3897,13 +3898,28 @@ class _Compiler:
                 eligibility[qid] = (
                     uncertain or "Untranslated question display predicate"
                 )
+            subset = choice_subset(q, raw)
+            if subset and subset.balanced and not (
+                self.allocation_scope and ordered_page and not (display or reactive)
+                and self.question_placements[qid] == 1
+                and not any(i in self.display_page_breaks for i in range(page_start, len(self.items) + 1))
+            ):
+                subset = None
+            # Compile references against the full source bank. The respondent
+            # sees only the eligible labels, even when a branch uses a hidden ID.
             items = (
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, text_answers=text_answers, flow_id=node.id, pinned_choices=pins
+                    q, raw, text_answers=text_answers, flow_id=node.id,
+                    pinned_choices=pins, subset=subset
                 )
             )
+            rendered_items = items
+            if subset and len(items) == 1:
+                rendered_items = [self.subset_question(node, q, items[0], subset, page_start, guard)]
+                if subset.balanced:
+                    page_start += 1
             if page_test:
                 if items:
                     self.pending_in_page_conditions.append((qid, [item.question_name for item in items], page_test))
@@ -3966,7 +3982,7 @@ class _Compiler:
                     # A required draw of one has exactly one possible answer.
                     # Reuse its submitted label, never sample the option bank again.
                     if (
-                        items[0].option_sample_size == 1
+                        (subset.count if subset else items[0].option_sample_size) == 1
                         and q.validation and q.validation.force_response is True
                         and q.validation.raw.get("ForceResponseType") in (None, "ON")
                     ):
@@ -3983,7 +3999,7 @@ class _Compiler:
                     self.block_answer_pipes.setdefault(block.id, {}).update(fields)
             if items:
                 page_answers.add(qid)
-            for item in items:
+            for item in rendered_items:
                 self.items.append(item)
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
@@ -4217,7 +4233,35 @@ class _Compiler:
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
 
-    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None):
+    def subset_question(self, node, q, item, subset, page_start, guard):
+        by_id = dict(zip((c.id for c in q.choices), item.question_options, strict=True))
+        pool = {cid: by_id[cid] for cid in subset.ids}
+        if not subset.balanced:
+            # Preserve source order in the native bank. Sampling determines
+            # display order, and hidden IDs never enter the draw.
+            options = [label for cid, label in by_id.items() if cid in pool]
+            return type(item)(**{
+                **item.data, "question_options": options, "option_sample_size": subset.count,
+            })
+        plan = self.allocate_at_entry(
+            node, guard, alternatives=list(pool), position=page_start, sample_size=subset.count
+        )
+        plan.update(
+            kind="balanced_choice_subset", source_id=q.id, target=item.question_name,
+            alternatives=pool, sample_size=subset.count, count_basis="allocation_at_page_entry",
+        )
+        self.assignments.append(plan)
+        # The saved allocator returns a source ID or a pipe-delimited sample.
+        # Render one native option per selected ID, without a second draw.
+        lookup = json.dumps(pool, ensure_ascii=False).replace("'", r"\u0027").replace(r'\"', r"\u0022")
+        answer = plan["question"] + ".answer"
+        keys = [answer] if subset.count == 1 else [
+            f'{answer}.split("|")[{i + 1}]' for i in range(subset.count)
+        ]
+        options = ["{{ " + lookup + "[" + key + "] }}" for key in keys]
+        return type(item)(**{**item.data, "question_options": options})
+
+    def question(self, q, raw, *, archived=False, text_answers=None, flow_id=None, pinned_choices=None, subset=None):
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
@@ -4254,7 +4298,8 @@ class _Compiler:
             "ChoiceDisplayLogic",
         ):
             if key == "Randomization" and (
-                shuffle
+                subset is not None
+                or shuffle
                 or pinned_choices is not None
                 or sample_size
                 or shuffles_all_choices(raw)

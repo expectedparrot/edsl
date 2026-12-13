@@ -3,6 +3,7 @@ from copy import deepcopy
 import pytest
 
 from edsl import Survey
+from edsl.surveys.base import EndOfSurvey
 from edsl.interop.qsf import import_qsf
 from tests.surveys.test_qsf_native_randomization import instrument, shuffle
 
@@ -194,3 +195,94 @@ def test_inline_checkbox_values_roundtrip(tmp_path, mode, use_code):
     ):
         with pytest.raises(ValidationError):
             model(answer=invalid)
+
+
+def subset_source(*, balanced=True, count=1):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = authored()
+    elements = data["SurveyElements"]
+    elements[0]["Payload"]["Randomization"] = {
+        "Type": "Advanced",
+        "EvenPresentation": balanced,
+        "Advanced": {
+            "FixedOrder": ["{~SubSet~}"] * count,
+            "RandomSubSet": ["1", "3", "4"],
+            "Undisplayed": ["2", "5"],
+            "TotalRandSubset": count,
+        },
+    }
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = branch("QIDanswer", "3", [flow[1]], "FL_blue")
+    return data
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_balanced_subset_pipes_the_saved_choice_ids_without_renumbering(tmp_path, count):
+    data = subset_source(count=count)
+    report = import_qsf(data, allocation_scope="test")
+    assert not any(d.feature in ("BranchLogic", "Randomization") for d in report.diagnostics)
+    plan, = report.assignments
+    assert plan["kind"] == "balanced_choice_subset"
+    assert plan["alternatives"] == {"1": "Red", "3": "Blue", "4": "Other"}
+    path = tmp_path / "options.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.get_question_group("answer") == survey.get_question_group("follow")
+    assert survey.get_question_group(plan["question"]) != survey.get_question_group("answer")
+    selected = "3" if count == 1 else "|3|1|"
+    shown = survey["answer"].render({plan["question"]: {"answer": selected}})
+    assert shown.question_options == ["Blue", "Red"][:count]
+    assert survey.next_question("follow", {"answer": "Blue"}).question_name == "last"
+    assert survey.next_question("follow", {"answer": "Red"}) == EndOfSurvey
+
+
+def test_uniform_subset_excludes_hidden_options_even_for_a_single_candidate():
+    data = subset_source(balanced=False)
+    layout = data["SurveyElements"][0]["Payload"]["Randomization"]["Advanced"]
+    layout.update(RandomSubSet=["3"], Undisplayed=["1", "2", "4", "5"])
+    report = import_qsf(data)
+    assert not any(d.feature in ("BranchLogic", "Randomization") for d in report.diagnostics)
+    assert report.survey["answer"].question_options == ["Blue"]
+    assert report.survey.next_question("follow", {"answer": "Blue"}).question_name == "last"
+
+
+@pytest.mark.parametrize("case", ["scope", "overlap", "missing", "write_in", "count"])
+def test_unproven_choice_subset_retains_review(case):
+    data = subset_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    layout = raw["Randomization"]["Advanced"]
+    if case == "overlap":
+        layout["Undisplayed"] = ["3", "5"]
+    elif case == "missing":
+        layout["Undisplayed"] = ["5"]
+    elif case == "write_in":
+        raw["Choices"]["1"]["TextEntry"] = "true"
+    elif case == "count":
+        layout["TotalRandSubset"] = 2
+    report = import_qsf(data, allocation_scope=None if case == "scope" else "test")
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.assignments
+
+
+def test_balanced_answers_use_stable_source_ids_on_retry(tmp_path):
+    from collections import Counter
+    from tests.surveys.test_qsf_balanced_allocation import run
+
+    data = subset_source()
+    label = """Bob's "Tea" offer"""
+    data["SurveyElements"][0]["Payload"]["Choices"]["3"]["Display"] = label
+    report = import_qsf(data, allocation_scope="test")
+    gate = report.assignments[0]["question"]
+    survey = report.survey
+    survey.add_stop_rule(gate, f"{{{{ {gate}.answer }}}} != ''")
+    path = tmp_path / "retry.ep"
+    survey.git.save(path)
+    saved = Survey.git.load(path, sync_coop=False)
+    ids = [f"R{i}" for i in range(6)]
+    first = [row.answer[gate] for row in run(saved, ids)]
+    assert Counter(first) == {"1": 2, "3": 2, "4": 2}
+    assert [row.answer[gate] for row in run(saved, ids)] == first
+    for cid in first:
+        actual = saved["answer"].render({gate: {"answer": cid}})
+        assert actual.question_options == [{"1": "Red", "3": label, "4": "Other"}[cid]]
