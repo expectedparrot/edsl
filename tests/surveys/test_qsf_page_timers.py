@@ -2045,3 +2045,37 @@ def test_joint_coverage_limits_only_referenced_domains():
     assert covers_field_combinations(guards, domains)
     assert not covers_field_combinations(guards, dict(domains, variant=many))
     assert not covers_field_combinations(guards, {"arm": domains["arm"]})
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_page_timer_layout_hints_preserve_the_full_control_and_source(visible):
+    data, _, timer = source()
+    config = timer["Configuration"]
+    config.update(MinSeconds=120, MaxSeconds=0, Seconds=120, ShowTimer=visible)
+    expected = import_qsf(deepcopy(data)).humanize_schema["survey"]["page_timers"]
+    if visible:
+        config.update(InputWidth=680, InputHeight=375)
+    else:
+        config.update(TextPosition="inline")
+    before = deepcopy(config)
+    report = import_qsf(data)
+    assert report.humanize_schema["survey"]["page_timers"] == expected
+    assert config == before
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"InputWidth": 680},
+        {"InputWidth": 640, "InputHeight": True},
+        {"InputWidth": 0, "InputHeight": 10},
+        {"InputWidth": 640, "InputHeight": 29, "OtherSetting": 1},
+        {"TextPosition": "inline", "ShowTimer": True},
+        {"TextPosition": "other", "ShowTimer": False},
+    ],
+)
+def test_unrecognized_timer_layout_settings_still_require_review(extra):
+    data, _, timer = source()
+    timer["Configuration"].update(extra)
+    report = import_qsf(data)
+    assert "Review source timing settings" in report.page_timers[0]["reason"]

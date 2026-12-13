@@ -173,6 +173,8 @@ in `page_timers`, with the source QID, export tag, block, flow and page number.
 For a mapped placement, `timer` identifies the EDSL question group, the selected
 metrics and their source choice IDs. It preserves minimum and maximum durations,
 clock visibility, and a single page-submit-below-threshold exit to end of survey.
+For `PageTimer`, paired positive input dimensions have no text box to resize.
+Inline text placement on a hidden clock also leaves the timing controls unchanged.
 
 Use the companion `humanize_schema` with the imported survey to collect these
 measurements in a browser. It requires the EDSL Humanize page timer schema and a

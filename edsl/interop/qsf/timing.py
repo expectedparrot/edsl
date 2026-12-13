@@ -164,6 +164,16 @@ def controls(raw, element):
         unknown.difference_update(("Seconds", "CountDirection"))
         if not maximum or start != maximum:
             display = {"direction": "down", "start_seconds": start}
+    if selector == "PageTimer":
+        # A page timer has no text-entry widget. The editor may retain the
+        # paired dimensions of a previous input, even beside a visible clock.
+        if all(
+            type(config.get(key)) is int and config[key] > 0
+            for key in ("InputHeight", "InputWidth")
+        ):
+            unknown.difference_update(("InputHeight", "InputWidth"))
+        if not visible and config.get("TextPosition") == "inline":
+            unknown.discard("TextPosition")
     if unknown:
         raise ValueError("Review source timing settings: " + ", ".join(sorted(unknown)))
     visibility = raw.get("DataVisibility") or {}
