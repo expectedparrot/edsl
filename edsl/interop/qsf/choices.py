@@ -173,9 +173,10 @@ def choice_slot_order(q, raw):
         return q, None
     entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
     if entries and (
-        len(entries) != 1
-        or (q.type == "single_choice" and flagged(entries[0].get("TextEntryForceResponse")))
-        or entries[0].get("TextEntryValidation") not in (None, "", "None")
+        (q.type == "multi_choice" and len(entries) != 1)
+        or (q.type == "single_choice" and len(entries) == 1
+            and flagged(entries[0].get("TextEntryForceResponse")))
+        or any(e.get("TextEntryValidation") not in (None, "", "None") for e in entries)
     ):
         return q, None
     layout = static_row_layout(q, raw, allow_write_in=True)

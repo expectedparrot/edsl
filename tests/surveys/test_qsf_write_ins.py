@@ -1,0 +1,65 @@
+"""Source choice IDs carry their text boxes through import, shuffling and routing."""
+
+import pytest
+
+from edsl import Survey
+from edsl.questions.exceptions import QuestionAnswerValidationError
+from edsl.interop.qsf import import_qsf
+from edsl.questions.question_multiple_choice_with_other import QuestionMultipleChoiceWithOther
+from tests.surveys.test_qsf_choice_routes import source, check
+from tests.surveys.test_qsf_choice_slots import authored
+
+
+def test_save_draw_and_answer(tmp_path):
+    data = authored(write_in=True)
+    choices = data["SurveyElements"][0]["Payload"]["Choices"]
+    choices["3"].update(Display="Team: Blue", TextEntry=True, TextEntryForceResponse=True)
+    report = import_qsf(data)
+    assert not report.diagnostics
+    path = tmp_path / "choices.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    orders = set()
+    for seed in range(8):
+        q = survey["answer"].draw(random_seed=seed, pin_options=survey.options_to_pin["answer"])
+        orders.add(tuple(q.question_options))
+        assert q.write_in_options == {"Team: Blue": "required", "Other": "optional"}
+        assert q.question_html_content.count('type="text"') == 2
+        for value in ("Other", "Other: A", "Red", "Team: Blue: a: b"):
+            assert q._validate_answer({"answer": value})["answer"] == value
+        for value in ("Team: Blue", "Team: Blue:  ", "Red: a", "Other: ", "Unknown"):
+            with pytest.raises(QuestionAnswerValidationError):
+                q._validate_answer({"answer": value})
+    assert len(orders) == 2
+    instructions = str(q.get_instructions().render(q.data))
+    assert "Team: Blue: [your text] (text is required)" in instructions
+    assert "Other: [your text] (text is optional)" in instructions
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected", "Empty", "NotEmpty"])
+def test_route_by_correct_owner(operator):
+    data = source(operator=operator)
+    data["SurveyElements"][0]["Payload"]["Choices"]["8"].update(
+        Display="SPECIFY", TextEntry=True
+    )
+    if operator in ("Empty", "NotEmpty"):
+        rule = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+        rule["ChoiceLocator"] = "q://QIDcolor/ChoiceTextEntryValue/13"
+    values = [
+        (None, False), ("SPECIFY: x", False), ("Specify", operator in ("Selected", "NotSelected")),
+        ("Specify: ': {{ color.answer }}", True), ("Blue's {shade}", False),
+    ]
+    check(data, [(v, hit == (operator in ("Selected", "NotEmpty"))) for v, hit in values])
+
+
+@pytest.mark.parametrize("options,modes", [
+    (["A", "B"], {"A": "unknown"}),
+    (["A", "B"], {"C": "required"}),
+    (["A", "A: B"], {"A": "optional"}),
+])
+def test_reject_ambiguous_or_invalid_labels(options, modes):
+    with pytest.raises(ValueError):
+        QuestionMultipleChoiceWithOther(
+            question_name="q", question_text="Pick", question_options=options,
+            write_in_options=modes,
+        )

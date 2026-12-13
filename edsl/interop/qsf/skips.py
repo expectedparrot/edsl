@@ -173,7 +173,7 @@ def source_page_elements(block, raw_questions, questions_per_page=0):
 
 
 def _write_in(question, item, raw):
-    """Check that exactly one source field maps to the native Other choice."""
+    """Check that every source write-in has a distinct native label."""
     options = item.question_options
     definitions = choice_definitions(raw or {})
     entries = [
@@ -182,6 +182,11 @@ def _write_in(question, item, raw):
         if flagged(definitions.get(choice.id, {}).get("TextEntry"))
     ]
     other = item.other_option_text
+    named = getattr(item, "write_in_options", None)
+    if named:
+        if set(entries) != set(named):
+            raise ValueError("write-in labels differ from authored choices")
+        return other
     if entries != [other] or any(
         "{{" in label
         or (label != other and re.match(re.escape(other) + r"\s*:", label, re.I))
@@ -197,22 +202,27 @@ def _write_in_test(question, item, locator, condition, rule):
     Ordinary choices, an omitted answer and the bare Other label all
     have empty text.
     """
+    labels = getattr(item, "write_in_options", None) or {item.other_option_text}
+    label = next((
+        text for choice, text in zip(question.choices, item.question_options, strict=True)
+        if locator == f"q://{question.id}/ChoiceTextEntryValue/{choice.id}"
+    ), None)
     if (
         item.question_type != "multiple_choice_with_other"
         or rule.get("RightOperand") not in (None, "")
-        or not any(
-            locator == f"q://{question.id}/ChoiceTextEntryValue/{choice.id}"
-            and label == item.other_option_text
-            for choice, label in zip(question.choices, item.question_options, strict=True)
-        )
+        or label not in labels
     ):
         raise ValueError("not a single-choice write-in locator")
     name = item.question_name
-    label = item.other_option_text
     literal = repr(label.lower()).replace("{", r"\x7b").replace("}", r"\x7d")
     # Rule rendering quotes strings as Python literals. Inspect the decoded
     # value so quotes and template characters in the typed text stay data.
     answer = f"({{{{ {name}.answer if {name} and {name}.answer else 'None' }}}} or '')"
+    if getattr(item, "write_in_options", None):
+        prefix = repr(label + ": ").replace("{", r"\x7b").replace("}", r"\x7d")
+        n = len(label) + 2
+        filled = f"({answer}[:{n}] == {prefix} and {answer}[{n}:].strip() != '')"
+        return (f"not {filled}" if condition == "Empty" else filled), None
     suffix = f"{answer}[{len(label)}:].strip()"
     filled = (
         f"({answer}[:{len(label)}].lower() == {literal} and "
@@ -295,6 +305,11 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
         # Python literal during Jinja rendering so the enclosing guard can skip it.
         reference += f" if {name} else 'None'"
     answer = "{{ " + reference + " }}"
+    if label in (getattr(item, "write_in_options", None) or {}):
+        # A bare optional choice and a labeled write-in have the same source ID.
+        prefix = repr(label + ": ").replace("{", r"\x7b").replace("}", r"\x7d")
+        selected = f"({answer} == {literal} or ({answer} or '')[:{len(label)+2}] == {prefix})"
+        return (selected if condition == "Selected" else "not " + selected), label
     if other is not None and label == other:
         # The validated answer contains either the bare label or "label: text".
         # Only this option can produce a value outside the fixed alternatives.

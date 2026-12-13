@@ -43,7 +43,14 @@ did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page
 still requires a supported Humanize predicate.
 
-For a single-choice question with one write-in option, `Empty` and `NotEmpty`
+When a single-choice question has several text boxes, `write_in_options`
+maps each fixed option label to `"optional"` or `"required"`. For example,
+choosing “City” and typing “Lima” yields `"City: Lima"`. An optional text
+box can also yield the bare label `"City"`. Randomization keeps each box
+attached to its label. Dynamic labels, ambiguous prefixes and custom
+text validation require review.
+
+For a single-choice question with write-in options, `Empty` and `NotEmpty`
 on `ChoiceTextEntryValue/<choice ID>` test the text entered for that option.
 Selecting another choice or submitting just the write-in label leaves its
 text empty. Repeated visits to a block use their own answers and forward skip

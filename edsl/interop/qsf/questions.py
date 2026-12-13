@@ -617,11 +617,18 @@ def convert_item(
             for i, c in enumerate(q.choices)
             if flagged(values.get(c.id, {}).get("TextEntry"))
         ]
+        named = (
+            q.type == "single_choice" and len(entry) > 1
+            and all(label and "{{" not in label and "${" not in label for label in opts)
+            and not any(label.startswith(opts[i] + ": ") for label in opts for i in entry)
+        )
         for i in entry:
             cid = q.choices[i].id
             choice = values[cid]
             checks = []
-            if flagged(choice.get("TextEntryForceResponse")) and not (q.type == "multi_choice" and len(entry) == 1):
+            if flagged(choice.get("TextEntryForceResponse")) and not (
+                named or (q.type == "multi_choice" and len(entry) == 1)
+            ):
                 checks.append("TextEntryForceResponse")
             rule = choice.get("TextEntryValidation")
             if rule not in (None, "", "None"):
@@ -631,7 +638,7 @@ def convert_item(
                     f"Choice {cid} ({opts[i]}): write-in checks require review "
                     f"({', '.join(checks)})"
                 )
-        if len(entry) > 1:
+        if len(entry) > 1 and not named:
             notes.append("Additional write-in choice fields require review")
         kwargs = (
             {"option_sample_size": option_sample_size} if option_sample_size else {}
@@ -650,7 +657,14 @@ def convert_item(
             )
             other = opts[entry[0]]
             kwargs["other_option_text"] = other
-            if q.type == "multi_choice" and len(entry) == 1:
+            if named:
+                kwargs["write_in_options"] = {
+                    opts[i]: "required"
+                    if flagged(values[q.choices[i].id].get("TextEntryForceResponse"))
+                    else "optional"
+                    for i in entry
+                }
+            elif q.type == "multi_choice" and len(entry) == 1:
                 text_choice = values[q.choices[entry[0]].id]
                 kwargs["inline_other"] = "required" if flagged(text_choice.get("TextEntryForceResponse")) else "optional"
             elif q.type == "multi_choice" and len(opts) > 1:

@@ -91,6 +91,7 @@ def test_unsupported_routes_remain_visible(kind):
     if kind == "ambiguous":
         opts["8"]["Display"] = "Specify: Red"
     elif kind == "multiple":
+        data["SurveyElements"][0]["Payload"]["Selector"] = "MAVR"
         opts["8"]["TextEntry"] = True
     elif kind == "missing":
         data = source(choice=999)
