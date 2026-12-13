@@ -590,6 +590,31 @@ _NUMERIC_TESTS = {
 _DECIMAL_LITERAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
+def _matching_codes(pattern, domain):
+    """Translate simple regex searches over a finite, authored set of treatment codes.
+
+    Restrict the syntax before compiling: ASCII literals, wildcard dots, optional
+    anchors and at most one single-character quantifier. No groups, backreferences,
+    nested quantifiers or patterns evaluated against respondent text.
+    """
+    if (
+        len(pattern) > 128
+        or not re.fullmatch(r"\^?[a-zA-Z0-9_. -]+(?:[*+?][a-zA-Z0-9_. -]*)?\$?", pattern)
+        or any(
+            not isinstance(code, str) or not code.isascii() or len(code) > 128
+            or not code.isprintable() or "{" in code or "}" in code
+            for code in domain
+        )
+    ):
+        return None
+    exact = re.compile(pattern)
+    folded = re.compile(pattern, re.IGNORECASE | re.ASCII)
+    matches = {code for code in domain if exact.search(code)}
+    if any(code not in matches and folded.search(code) for code in domain):
+        return None
+    return matches
+
+
 def matching_field_values(test, domain):
     """Resolve a comparison over authored field values while keeping their text codes."""
     if (
@@ -621,6 +646,8 @@ def matching_field_values(test, domain):
         or any(c in value for c in "{}<>")
     ):
         return None
+    if op == "MatchesRegex":
+        return _matching_codes(value, domain)
     if op in ("Contains", "DoesNotContain"):
         return {item for item in domain if (value in item) == (op == "Contains")}
     if op in _NUMERIC_TESTS and all(
@@ -796,7 +823,7 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
         if op in ("Contains", "DoesNotContain"):
             operation = " in " if op == "Contains" else " not in "
             return repr(value) + operation + answer
-        # Compare the numeric codes exactly, retaining text answers at runtime.
+        # The saved rule compares the original text codes, including leading zeros.
         return answer + " in " + repr(sorted(matches))
     if not isinstance(value, str):
         return None

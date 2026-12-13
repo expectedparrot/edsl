@@ -159,6 +159,15 @@ disabled becomes a persisted `QuestionRandom` draw and equal-probability routing
 Simple alternatives that assign fixed embedded-data tuples can also be
 translated; their source IDs and assignments are recorded in the report.
 
+For an embedded field guaranteed to contain one of a fixed set of treatment
+codes, the importer can evaluate `MatchesRegex` once per code. For example,
+`^LR` over `LR01`, `LR02` and `HR01` becomes a membership test for `LR01`
+and `LR02`. The saved survey uses the original strings. Patterns support
+simple ASCII literals, dots, optional anchors and at most one single-character
+quantifier. Patterns and codes are limited to 128 characters. Open-ended
+inputs, unsupported syntax and matches that depend on case sensitivity
+require review.
+
 When a flow draws several complete blocks without replacement, uniform sampling
 uses `randomize_block_order(..., sample_size=k)`. With even presentation, the
 shared-state allocator selects the `k` least-assigned alternatives at draw

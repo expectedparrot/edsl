@@ -1229,6 +1229,12 @@ def test_conditional_assignment_can_leave_the_timed_page_empty():
     "values,first,second,expected",
     [
         (
+            ["WIUNG", "WISB", "IUNG", "ISB"],
+            ("MatchesRegex", "^WI.*"),
+            ("MatchesRegex", "^I.*"),
+            ["left", "left", "right", "right"],
+        ),
+        (
             ["AIHI", "HMHI", "AILO", "HMLO"],
             ("Contains", "HI"),
             ("DoesNotContain", "HI"),
