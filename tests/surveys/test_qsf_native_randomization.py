@@ -1257,3 +1257,40 @@ def test_invalid_indexed_pool_key_keeps_the_question_order_under_review():
     report = import_qsf(data)
     assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
     assert not report.survey.question_order["blocks"]
+
+
+@pytest.mark.parametrize("even", [False, True])
+def test_question_metadata_preserves_shuffle_and_review_findings(even):
+    data = instrument()
+    shuffle(data)
+    elements = data["SurveyElements"]
+    elements[-1]["Payload"]["Flow"][0]["EvenPresentation"] = even
+    elements[0]["Payload"]["Language"] = {"DE": {"QuestionText": "Frage"}}
+    elements[2]["Payload"]["GradingData"] = [{"Answer": "yes", "Points": 1}]
+    report = import_qsf(data)
+    assert {(d.source_id, d.feature) for d in report.diagnostics} == {
+        ("QIDa1", "Language"), ("QIDb1", "GradingData")
+    }
+    with pytest.raises(ValueError):
+        report.as_survey(strict=True)
+    reopened = Survey.from_dict(report.survey.to_dict())
+    blocks = [("a1", "a2"), ("b1", "b2"), ("c",)]
+    orders = set()
+    for seed in range(64):
+        plan = reopened.draw_question_plan(order_seed=seed)
+        assert plan == report.survey.draw_question_plan(order_seed=seed)
+        orders.add(tuple(plan["order"]))
+    assert orders == {sum(p, ()) for p in permutations(blocks)}
+
+
+def test_question_metadata_does_not_mask_untranslated_display_logic():
+    data = instrument()
+    shuffle(data)
+    first = data["SurveyElements"][0]["Payload"]
+    first["Language"] = {"DE": {"QuestionText": "Frage"}}
+    first["DisplayLogic"] = {"Type": "Unsupported"}
+    report = import_qsf(data)
+    assert {"Language", "DisplayLogic", "Randomizer"} <= {
+        d.feature for d in report.diagnostics
+    }
+    assert not report.assignments

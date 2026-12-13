@@ -2639,9 +2639,12 @@ class _Compiler:
             name = make_name("qsf_block", child.id, self.names)
             blocks[name] = [q.question_name for q in self.items[start:]]
         locations = self.occurrences[first_occurrence:]
-        # These findings concern a question's presentation or validation.
-        # They remain visible in the report and do not change block order.
+        # Question translations and scoring metadata, like presentation and
+        # validation findings, cannot change membership or block order. Keep
+        # the diagnostics for review. Flow conditions still gate the shuffle.
         content_findings = {
+            "GradingData",
+            "Language",
             "Media",
             "RequestResponse",
             "StimulusContext",
