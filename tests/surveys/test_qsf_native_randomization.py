@@ -1523,3 +1523,46 @@ def test_single_grouped_default_is_not_a_random_assignment(one_of_one):
     ]
     assert [a["kind"] for a in report.assignments] == ["scenario_list", "block_order"]
     assert "scenario['phrase']" in report.survey["right"].question_text
+
+
+def test_full_subset_permutations_keep_fixed_prompts_on_each_page(tmp_path):
+    data = instrument([["intro", "a", "b", "header", "c"], ["finish"]])
+    layout = set_options(data, ["a", "b", "c"], 3)["Randomization"]["Advanced"]
+    layout.update(
+        QuestionsPerPage="3",
+        FixedOrder=["QIDintro", "{~SubSet~}", "{~SubSet~}", "QIDheader", "{~SubSet~}"],
+    )
+    report = import_qsf(data)
+    path = tmp_path / "pages.ep"
+    report.as_survey(strict=True).git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    seen = set()
+    for seed in range(50):
+        plan = survey.draw_question_plan(order_seed=seed)
+        assert not plan["unselected"]
+        order = plan["order"]
+        first = survey.next_group(order=order)
+        second = survey.next_group(first["group_name"], order=order)
+        assert first["question_names"][0] == "intro"
+        assert second["question_names"][0] == "header"
+        assert survey.next_group(second["group_name"], order=order)["question_names"] == ["finish"]
+        seen.add(tuple(first["question_names"][1:] + second["question_names"][1:]))
+    assert seen == set(permutations(["a", "b", "c"]))
+
+
+@pytest.mark.parametrize("case", ["partial", "duplicate", "missing"])
+def test_invalid_or_partial_multi_page_subset_is_not_a_full_permutation(case):
+    data = instrument([["intro", "a", "b", "c"]])
+    layout = set_options(data, ["a", "b", "c"], 3)["Randomization"]["Advanced"]
+    layout["QuestionsPerPage"] = 2
+    layout["FixedOrder"].insert(0, "QIDintro")
+    if case == "partial":
+        layout["TotalRandSubset"] = 2
+        layout["FixedOrder"].pop()
+    elif case == "duplicate":
+        layout["RandomSubSet"][2] = "QIDb"
+    else:
+        layout["FixedOrder"].pop()
+    report = import_qsf(data)
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+    assert not report.survey.question_order["blocks"]

@@ -593,6 +593,16 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
     page_draw = single_page_draw(block, advanced, raw_questions)
     if page_draw:
         return page_draw
+    # A uniform subset can fill every slot, including on several pages.
+    # Keep the standalone one-question-per-page sampler for whole blocks.
+    if (
+        mode == "Advanced" and advanced.get("RandomSubSet")
+        and not advanced.get("RandomizeAll")
+        and per_page not in (1, "1")
+    ):
+        full = full_question_pools(block, advanced, raw_questions)
+        if full is not None:
+            return full
     positioned = positioned_page_draw(block, advanced, raw_questions)
     if positioned:
         return positioned

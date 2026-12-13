@@ -261,7 +261,10 @@ requires the original read order.
 [Question randomization](https://www.qualtrics.com/support/survey-platform/survey-module/block-options/question-randomization/)
 sets the block’s page boundaries even when the survey has a different page limit.
 When every candidate appears, balancing membership requires no counter. EDSL
-shuffles each full pool independently in its own slots. The import report
+shuffles each full pool independently in its own slots. For example, a
+uniform subset that presents all 43 candidates can share a four-item page
+layout with fixed instructions. Each draw fills the random slots and leaves
+the instructions at their original page positions. The import report
 records a second pool under `other_pool`. A full matrix statement shuffle also
 keeps every row, even if the editor retained the even-presentation flag.
 Interleaved pools, partial mixed draws and shuffles that cross an answer
