@@ -699,10 +699,16 @@ class _Compiler:
             survey.add_stop_rule(name, "{{ " + name + ".answer }} == 'end'")
         repeated = {qid for qid, count in self.referenced.items() if count > 1}
         skips = []
+        shuffled = {
+            flow_id
+            for locations in self.order_occurrences.values()
+            for _, flow_id, *_ in locations
+        }
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
             install_block_skips(
-                survey, block, rows, end, repeated, eligibility, skip_audit, self.raw
+                survey, block, rows, end, repeated, eligibility, skip_audit, self.raw,
+                shuffled=flow_id in shuffled,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
 

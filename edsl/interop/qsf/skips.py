@@ -294,6 +294,8 @@ def install_block_skips(
     eligibility_notes,
     audit,
     raw_questions,
+    *,
+    shuffled=False,
 ):
     """Install unambiguous jumps. Keep the entire source decision for review on ambiguity."""
     names = survey.question_names
@@ -304,6 +306,12 @@ def install_block_skips(
         owner = element.question_id
         question, items = rows_by_qid.get(owner, (None, []))
         compiled = []
+        local_exit = shuffled and all(
+            isinstance(rule, dict)
+            and rule.get("Condition") == "Selected"
+            and rule.get("SkipToDestination") == "ENDOFBLOCK"
+            for rule in rules
+        )
         try:
             if not items or owner in repeated:
                 raise ValueError("source item omitted or repeated in flow")
@@ -313,7 +321,11 @@ def install_block_skips(
                 if not isinstance(rule, dict):
                     raise ValueError("unrecognized skip statement")
                 expression, choice = predicate(
-                    rule, question, items, raw=raw_questions.get(owner)
+                    rule,
+                    question,
+                    items,
+                    raw=raw_questions.get(owner),
+                    allow_missing=local_exit,
                 )
                 target = rule.get("SkipToDestination")
                 if target == "ENDOFSURVEY":
@@ -356,11 +368,15 @@ def install_block_skips(
             for expression, _, destination in compiled:
                 grouped[destination].append(expression)
             for destination, expressions in grouped.items():
-                survey.add_rule(
-                    items[-1].question_name,
-                    " or ".join(f"({x})" for x in expressions),
-                    destination,
-                )
+                trigger = " or ".join(f"({x})" for x in expressions)
+                if local_exit:
+                    # The next block varies by respondent. Suppress only the
+                    # tail of this block and follow the respondent's plan.
+                    start = names.index(items[-1].question_name) + 1
+                    for name in names[start:end_index]:
+                        survey.add_skip_rule(name, trigger)
+                else:
+                    survey.add_rule(items[-1].question_name, trigger, destination)
             status, reason = "compiled", ""
         for i, rule in enumerate(rules):
             rule = rule if isinstance(rule, dict) else {}
@@ -376,7 +392,11 @@ def install_block_skips(
                     status=status,
                     reason=reason,
                     destination=(
-                        (None if compiled[i][2] is EndOfSurvey else compiled[i][2])
+                        (
+                            None
+                            if local_exit or compiled[i][2] is EndOfSurvey
+                            else compiled[i][2]
+                        )
                         if status == "compiled"
                         else None
                     ),

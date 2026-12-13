@@ -121,3 +121,40 @@ def test_write_in_block_skip():
 
     assert survey.next_question("color", {"color": "Specify: Green"}) == EndOfSurvey
     assert survey.next_question("color", {"color": "Red"}).question_name == "follow"
+
+
+def test_exit_follows_respondent_order_after_a_shuffled_block():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = instrument([("color", "a", "b"), ("other",), ("another",), ("end",)])
+    elements = data["SurveyElements"]
+    elements[0] = source()["SurveyElements"][0]
+    first = elements[-2]["Payload"][0]["BlockElements"][0]
+    first["SkipLogic"] = [
+        {
+            "ChoiceLocator": f"q://QIDcolor/SelectableChoice/{i}",
+            "Condition": "Selected",
+            "SkipToDestination": "ENDOFBLOCK",
+        }
+        for i in (8, 13)
+    ]
+    root = elements[-1]["Payload"]
+    root["Flow"] = [randomizer(root["Flow"][:-1]), root["Flow"][-1]]
+    report = import_qsf(data)
+    assert report.diagnostics == []
+    survey = Survey.from_dict(report.survey.to_dict())
+    following = set()
+    for seed in range(32):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        target = order[order.index("b") + 1]
+        following.add(target)
+        for value, expected in [
+            ("Red", target),
+            ("Specify: Green", target),
+            ("Blue's {shade}", "a"),
+        ]:
+            reached = survey.next_question_with_instructions(
+                "color", {"color": value}, order=order
+            )
+            assert reached.question_name == expected
+    assert following == {"other", "another", "end"}
