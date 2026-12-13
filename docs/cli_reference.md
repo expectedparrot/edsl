@@ -331,6 +331,7 @@ edsl humanize schema set <human_survey_uuid> --clear-logo
 edsl humanize schema set <human_survey_uuid> --javascript rating:question.ready=rating.js
 edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
+edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
@@ -367,6 +368,8 @@ edsl humanize prolific delete <human_survey_uuid> <draft_study_id> --yes
 `edsl humanize assets` manages the image library a survey's logo is drawn from. Upload once and reference the asset uuid with `--logo-asset`, or pass `--logo-file` to `edsl humanize schema set` to upload and apply in one step. `edsl humanize schema create` accepts `--logo-asset` only, because it makes no server calls. Setting a new logo requires `--logo-alt` or `--logo-decorative`.
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
+
+Survey email is available on approved accounts only; check with `edsl humanize email-access`.
 
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 

@@ -638,7 +638,7 @@ class QuestionBase(
             if question_type == "linear_scale":
                 # This is a fix for issue https://github.com/expectedparrot/edsl/issues/165
                 options_labels = local_data.get("option_labels", None)
-                if options_labels:
+                if isinstance(options_labels, dict):
                     options_labels = {
                         int(key): value for key, value in options_labels.items()
                     }

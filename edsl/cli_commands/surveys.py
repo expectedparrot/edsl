@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 import webbrowser
 
@@ -92,6 +93,7 @@ def register(surveys_group: click.Group) -> None:
     for command in (archive_schema, export_offline, import_offline, offline_inventory):
         surveys_group.add_command(command)
 
+    from .survey_draft_review import review_draft
     from .survey_diff import survey_diff
     from .survey_history_search import find_revisions
     from .survey_qsf import import_qsf_command
@@ -99,6 +101,7 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(import_qsf_command)
 
     surveys_group.add_command(survey_diff)
+    surveys_group.add_command(review_draft)
     surveys_group.add_command(find_revisions)
 
     from .survey_answers import check_answers, menu_contract_guidance, response_schema
@@ -107,8 +110,10 @@ def register(surveys_group: click.Group) -> None:
     surveys_group.add_command(response_schema)
 
     from . import survey_edits
+    from .questionnaire_review import register as register_questionnaire_review
 
     survey_edits.register(surveys_group)
+    register_questionnaire_review(surveys_group)
 
     @surveys_group.command("export-docx")
     @click.argument("survey_path", type=click.Path(exists=True))
@@ -196,7 +201,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--host", default="127.0.0.1", show_default=True, help="Host for the local review server.")
     @click.option("--port", default=8008, show_default=True, type=int, help="Port for the local review server.")
     @click.option("--browser/--no-browser", default=True, help="Open the review UI in a browser.")
-    def review_survey(survey_path: str, host: str, port: int, browser: bool):
+    @click.option("--findings", type=click.Path(exists=True, dir_okay=False), help="Show a saved questionnaire audit and select edits.")
+    def review_survey(survey_path: str, host: str, port: int, browser: bool, findings: str | None):
         """Serve a local UI for reading and commenting until interrupted.
 
         --no-browser suppresses the browser launch and still runs the server.
@@ -210,7 +216,9 @@ def register(surveys_group: click.Group) -> None:
 
             from edsl.surveys.survey_review_server import create_review_app
 
-            app = create_review_app(survey_path)
+            app = create_review_app(
+                survey_path, review=load_json_object(findings) if findings else None
+            )
             url = f"http://{host}:{port}"
             output(
                 {
@@ -245,8 +253,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
-    @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")
@@ -268,6 +276,7 @@ def register(surveys_group: click.Group) -> None:
         \b
         Examples:
           ep surveys create --question-type free_text --question-name q0 --question-text "What is your name?" --output survey.ep
+          ep surveys create --question-type linear_scale --question-name interest --question-text "Rate your interest in {{ scenario.item }}." --option-json 1 --option-json 2 --option-json 3 --option-json 4 --option-json 5 --output survey.ep
           ep surveys create --question-type numerical --question-name age --question-text "Age?" --min-value 18 --max-value 99 --output survey.ep
           ep surveys create --question-type matrix --question-name prefs --question-text "Rate these." --question-item price --question-item quality --option-json 1 --option-json 5 --option-label 1=Low --option-label 5=High --output survey.ep
           ep surveys create --question-type extract --question-name details --question-text "Extract details." --answer-template '{"name":"example","age":0}' --output survey.ep
@@ -335,8 +344,8 @@ def register(surveys_group: click.Group) -> None:
     @click.option("--value-description", "value_descriptions", multiple=True, help="Description for dict answer keys. Repeat in answer-key order.")
     @click.option("--answer-template", default=None, help="Answer template JSON string or path for extract questions.")
     @click.option("--option-label", "option_labels", multiple=True, help="Option label as OPTION=LABEL. Repeat for linear scale/matrix.")
-    @click.option("--min-value", default=None, type=float, help="Minimum numeric answer value.")
-    @click.option("--max-value", default=None, type=float, help="Maximum numeric answer value.")
+    @click.option("--min-value", default=None, type=float, help="Lower bound for a numerical question. For linear_scale, repeat --option-json for the scale points.")
+    @click.option("--max-value", default=None, type=float, help="Upper bound for a numerical question.")
     @click.option("--num-selections", default=None, type=int, help="Exact number of ranked selections.")
     @click.option("--min-selections", default=None, type=int, help="Minimum checkbox/top-k selections.")
     @click.option("--max-selections", default=None, type=int, help="Maximum checkbox/top-k selections.")
@@ -623,9 +632,9 @@ def register(surveys_group: click.Group) -> None:
     ):
         """Shuffle the order of answer choices for each interview.
 
-        To change which choices appear, inspect the question's own settings
-        with ep schema show --question-type multiple_choice and apply the
-        relevant field with ep surveys update-question --patch.
+        To sample a subset per interview, keep the multiple-choice option
+        source and run ep surveys update-question survey.ep q0 --patch
+        '{"option_sample_size":2}'. Sampling also randomizes the order.
 
         \b
         Examples:
@@ -1149,7 +1158,7 @@ def register(surveys_group: click.Group) -> None:
 
     @surveys_group.command("add-skip-rule", cls=SurveyEditCommand)
     @click.argument("survey_path")
-    @click.option("--question", "question_name", required=True, help="Question name where the rule is evaluated.")
+    @click.option("--question", "question_name", required=True, help="Question to skip before it is shown. The expression can use earlier answers.")
     @click.option("--expression", required=True, help="Expression that triggers the rule.")
     @click.option("--next", "next_question", default=None, help="Destination question name or index. Defaults to the next question.")
     @click.option("--output", "-o", "output_path", default=None, help="Output .ep package, serialized file, or '-' for raw JSON stdout. Defaults to SURVEY_PATH.")
@@ -1158,6 +1167,10 @@ def register(surveys_group: click.Group) -> None:
 
         Example:
           ep surveys add-skip-rule survey.ep --question q1 --expression "{{ q0.answer }} == 'no'"
+
+        To end the interview after an answer (including a Qualtrics ENDOFSURVEY
+        destination), use add-stop-rule on the question that receives that answer.
+        Replay both branches with surveys check-paths --routes.
 
         When several destination rules match the same question, the last added wins.
         If no skip condition matches, the respondent answers this question and then
@@ -1178,14 +1191,26 @@ def register(surveys_group: click.Group) -> None:
             saved = _save_survey_edit(survey, output_path or survey_path)
             if raw_output_written(saved):
                 return
-            output(_survey_summary(survey, saved=saved))
+            # The saved rule also contains the normalized form of a legacy expression.
+            rule = survey.rule_collection[-1]
+            warnings = []
+            if re.search(r"\{\{\s*" + re.escape(question_name) + r"\s*\.\s*answer\b", rule.expression):
+                warnings.append({
+                    "code": "SKIP_USES_CURRENT_ANSWER",
+                    "message": f"The skip rule runs before {question_name} has an answer.",
+                    "suggestion": "To end after this answer, use ep surveys add-stop-rule on this question. "
+                                  "To skip a later question, attach the skip rule to that later question. "
+                                  "Verify both routes with ep surveys check-paths.",
+                })
+            output(_survey_summary(survey, saved=saved), warnings=warnings)
         except SystemExit:
             raise
         except Exception as e:
             error(
                 "SURVEYS_ADD_SKIP_RULE_ERROR",
                 str(e),
-                suggestion="Check the survey path, question name, expression, and destination.",
+                suggestion="Use an existing question as the skip destination. To finish after an answer, "
+                           "use ep surveys add-stop-rule on the question being answered.",
                 exit_code=EXIT_ERROR,
             )
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import json
 import re
+import sys
+from contextlib import redirect_stdout
 from itertools import zip_longest
 import shlex
 from pathlib import Path
@@ -1884,8 +1886,11 @@ def register(humanize: click.Group) -> None:
         """Check whether your account may use custom JavaScript in a humanize schema."""
         try:
             from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
 
-            allowed = Coop().get_custom_js_access()
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_custom_js_access()
             data = {"custom_js_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
@@ -1903,6 +1908,32 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+            from edsl.coop.coop import noninteractive_requests
+
+            # A bad key must be an error here, not a login prompt and a "no".
+            with noninteractive_requests(), redirect_stdout(sys.stderr):
+                allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")

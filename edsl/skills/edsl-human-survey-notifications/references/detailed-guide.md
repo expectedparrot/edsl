@@ -4,6 +4,21 @@ To email respondents, deploy the survey via `.humanize()` with an `AgentList` at
 
 `HumanSurveyNotificationHandler` manages the full email notification lifecycle for a human survey: triggered sends, scheduled campaigns, completion callbacks, and delivery monitoring.
 
+## Check access first
+
+Survey email, including owner alerts, is available on approved accounts only. Check
+before setting up a send, schedule, or email callback:
+
+```bash
+ep humanize email-access
+```
+
+If `email_allowed` is `false`, tell the researcher to email info@expectedparrot.com to
+request access, and don't plan the survey around email until it is approved. Callbacks
+that only call webhooks don't need approval.
+
+## CLI workflows
+
 For CLI workflows, use `ep humanize deliveries`, `ep humanize schedules`, and
 `ep humanize callbacks`. Routes and respondent filters can be supplied as JSON
 files; the examples below use the Python API for operations that need its richer

@@ -244,6 +244,9 @@ class Survey(Base):
         # if a rule collection is provided, use it instead of the constructed one
         if rule_collection is not None:
             self.rule_collection = rule_collection
+        # The question list is authoritative, including for older serialized
+        # surveys whose count was not updated after adding questions.
+        self.rule_collection.num_questions = len(self.questions)
 
         self.name = name
 
@@ -773,6 +776,24 @@ class Survey(Base):
         for question in self.questions:
             text.append(question.human_readable())
         return "\n\n".join(text)
+
+    def update_questions(self, patches):
+        """Return a revised survey from a mapping of question names to field patches."""
+        from .questionnaire_review import update_questions
+
+        return update_questions(self, patches)
+
+    def review_questionnaire(self, *, proposals=None, model=None):
+        """Audit item wording and measurement changes using a reviewer or supplied proposals."""
+        from .questionnaire_review import review_questionnaire
+
+        return review_questionnaire(self, proposals=proposals, model=model)
+
+    def apply_review(self, review, accepted):
+        """Return a revised copy containing the named accepted edits."""
+        from .questionnaire_review import apply_review
+
+        return apply_review(self, review, accepted)
 
     def create_review_survey(
         self,
@@ -1391,6 +1412,18 @@ class Survey(Base):
             # injected Loop & Merge follow-up question). Such questions carry
             # no survey-level instructions.
             return []
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None, renderer: Optional[str] = None):
         """Show authored routing, groups, randomization policies, and state steps.

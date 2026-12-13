@@ -4,20 +4,20 @@ description: Configure web surveys for human respondents, including pages, Back 
 tags: [edsl, reference]
 ---
 
-# EDSL humanized surveys
+# Create a respondent link
 
-`Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.
+```bash
+ep auth status
+ep check
+ep humanize schema create --survey survey.ep --optional comments --output web.json
+ep humanize create --survey survey.ep --schema web.json --name "Feedback"
+ep humanize schema get UUID
+```
 
-Before fielding, run `ep humanize schema validate --survey survey.ep --schema humanize.json`. Compare `data.layout.pages` with the page boundaries the researcher requested and inspect `data.layout.pages[].assistant` for page-wide chat and later context, and `data.layout.assistant` for survey-wide answer filling. If the brief specifies the questions on each screen, assert them with `--expect-page consent --expect-page flavor,texture --expect-page comments`. For a total alone, use `--expect-page-count 3`. A mismatch returns the observed layout and exits with code 5. Use `runway check survey.ep --schema humanize.json --json` for local preview coverage.
+Use saved question names. Omit the schema for default settings. Verify deployed settings with the returned UUID. The creation receipt supplies separate respondent, preview and management URLs. Invitations require a delivery. Preview a local draft with `ep humanize preview --survey survey.ep --schema web.json`. Revise existing settings with `schema create --base-schema current.json`.
 
-To revise a local web configuration, use `ep humanize schema create --survey survey.ep --base-schema current.json --output revised.json` with the desired controls. Use `ep surveys questions survey.ep` to match the question wording to its saved name.
+For page assignments, run `ep humanize schema validate --survey survey.ep --schema web.json --expect-page consent --expect-page flavor,texture --expect-page comments`. Inspect `data.layout.pages` on mismatch. Use `--expect-page-count` for totals. Assistant visibility and later context are page-wide.
 
-Memory modes for simulated `.run()` jobs do not apply to humanized surveys. Pipe earlier answers into later question text with `{{ question_name.answer }}`. For API details, consult [schema](references/humanize-schema.md), [grouped pages](references/grouped-pages-and-messages.md), [background questions](references/background-questions.md), [interviews](references/question-interview.md), [in-progress responses](references/in-progress-responses.md), [live editing](references/editing-live-surveys.md), and [interview languages](references/interview-languages.md).
+Pipe earlier answers into browser wording or interview guides with `{{ rating.answer }}`. Check conditional copy with `ep surveys check-wording survey.ep --schema web.json --cases approved.json --output wording-check.csv`. Each case supplies a name, answers and expected wording. For multilingual interviews validate the rendered guide and test the route for each language.
 
-For an AI follow-up, create a question of type `interview`. Put `{{ rating.answer }}` directly in its interview guide when the interviewer needs the earlier rating. For wording that changes with a language selection, use a Jinja `{% if %}` in the structured question text so responses stay in one column. With `ep humanize schema validate --survey survey.ep --schema browser.json --answers '{"rating":2}'`, supply each example language and inspect `rendered_question_texts`, the rendered guide, and the language assigned to each active mode. When the participant chooses the language for the opening turn, route to an interview configured for that language and check both paths with `ep surveys check-paths`.
-
-For one local wording check, use `ep surveys check-wording survey.ep --answers '{"channel":"Phone"}' --expect next "When should we call?"`. Repeat `--expect` for additional questions in that answer history. Supply `--schema` if checking specific browser settings.
-
-For copy sign-off across answer histories, run `ep surveys check-wording survey.ep --schema web.json --cases approved.json --output wording-check.csv`. The examples file has a `cases` list. Each entry has a unique `name`, sample `answers`, and an `expected` object mapping question names to exact approved wording. A mismatch writes the comparison report and exits with code 5. Use the same command after editing the survey.
-
-Related EDSL bundles: `edsl:edsl-human-survey-agent-access`, `edsl:edsl-human-survey-assistant`, `edsl:edsl-human-survey-css`, `edsl:edsl-human-survey-javascript`, `edsl:edsl-human-survey-notifications`, `edsl:edsl-human-survey-preview`, and `edsl:edsl-prolific`.
+[Schema](references/humanize-schema.md) · [Grouped pages and messages](references/grouped-pages-and-messages.md) · [Background questions](references/background-questions.md) · [Interview questions](references/question-interview.md) · [Interview languages](references/interview-languages.md) · [Partial responses](references/in-progress-responses.md) · [Live edits](references/editing-live-surveys.md)

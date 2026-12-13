@@ -1,0 +1,13 @@
+case,earned,possible,turns,router_first,tool_errors,failed
+bakery-exit,7,10,1,True,1,next_step
+library-tradeoffs,10,10,1,True,0,
+bus-pass-routing,10,10,1,True,1,
+library-service-ratings,10,10,1,True,3,
+missed-bus-interview,10,10,1,True,0,
+depot-forecast,10,10,1,True,2,
+repair-triage,10,10,1,True,1,
+transit-reliability,7,10,1,True,0,"exit, single"
+delivery-auditor,7,10,2,True,2,piping
+museum-ballot,10,10,2,True,0,
+ferry-interview-guide,10,10,1,True,1,
+repair-intake-pages,10,10,1,True,1,

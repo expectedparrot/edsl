@@ -717,6 +717,12 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
     def columns(self) -> list[str]:
         return self._properties.columns
 
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
+
     def show_columns(self):
         """Display columns in a tree format using a mermaid diagram.
 

@@ -85,6 +85,25 @@ if TYPE_CHECKING:
 
 VisibilityType = Literal["private", "public", "unlisted"]
 
+# Post-run result transforms allowed to REPLAY from a deserialized Jobs
+# (_post_run_methods). Mirrors the recording allowlist plus the builtin->dunder
+# conversions. Methods that touch the filesystem/network are blocked on replay
+# even if present here, so a stored job cannot write files or exfiltrate.
+_POST_RUN_ALLOWED_METHODS = frozenset(
+    {
+        "to_pandas", "to_dict", "to_csv", "to_json", "to_list", "select",
+        "filter", "sort_values", "head", "tail", "groupby", "pivot", "melt",
+        "drop", "rename", "to_scenario_list", "to_agent_list", "to_survey",
+        "concatenate", "collapse", "expand", "first", "last",
+        "len", "str", "repr", "bool", "int", "float", "hash", "iter",
+        "next", "reversed",
+    }
+)
+_POST_RUN_DISALLOWED_METHODS = frozenset(
+    {"to_csv", "to_json", "to_excel", "to_docx", "to_sqlite", "to_pdf",
+     "save", "push"}
+)
+
 
 class Jobs(MarkdownPreviewMixin, Base):
     """A collection of agents, scenarios, models, and a survey that orchestrates interviews.
@@ -883,6 +902,18 @@ class Jobs(MarkdownPreviewMixin, Base):
             yield from InterviewsConstructor(
                 self, cache=self.run_config.environment.cache
             ).create_interviews()
+
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
 
     def show_flow(self, filename: Optional[str] = None) -> None:
         """Visualize either the *Job* dependency/post-processing flow **or** the underlying survey flow.
@@ -2062,6 +2093,20 @@ class Jobs(MarkdownPreviewMixin, Base):
             else:
                 # Handle new format (method name, args, kwargs)
                 method_name, args, kwargs = method_info
+
+            # Security: enforce the allowlist at REPLAY, not only when .then()
+            # records a method. A Jobs rebuilt from stored JSON (from_dict)
+            # carries attacker-controlled _post_run_methods; unchecked
+            # getattr(...)(*args) would invoke any method (e.g. ggplot2 -> R,
+            # to_sqlite, FileStore.write) with attacker arguments.
+            if (
+                not isinstance(method_name, str)
+                or method_name not in _POST_RUN_ALLOWED_METHODS
+                or method_name in _POST_RUN_DISALLOWED_METHODS
+            ):
+                raise JobsImplementationError(
+                    f"Post-run method '{method_name}' is not an allowed operation."
+                )
 
             # Convert built-in function names to their dunder method equivalents
             if method_name in builtin_to_dunder:
