@@ -191,6 +191,36 @@ def _write_in(question, item, raw):
     return other
 
 
+def _write_in_test(question, item, locator, condition, rule):
+    """Test the text part of one validated single-choice write-in.
+
+    Ordinary choices, an omitted answer and the bare Other label all
+    have empty text.
+    """
+    if (
+        item.question_type != "multiple_choice_with_other"
+        or rule.get("RightOperand") not in (None, "")
+        or not any(
+            locator == f"q://{question.id}/ChoiceTextEntryValue/{choice.id}"
+            and label == item.other_option_text
+            for choice, label in zip(question.choices, item.question_options, strict=True)
+        )
+    ):
+        raise ValueError("not a single-choice write-in locator")
+    name = item.question_name
+    label = item.other_option_text
+    literal = repr(label.lower()).replace("{", r"\x7b").replace("}", r"\x7d")
+    # Rule rendering quotes strings as Python literals. Inspect the decoded
+    # value so quotes and template characters in the typed text stay data.
+    answer = f"({{{{ {name}.answer if {name} and {name}.answer else 'None' }}}} or '')"
+    suffix = f"{answer}[{len(label)}:].strip()"
+    filled = (
+        f"({answer}[:{len(label)}].lower() == {literal} and "
+        f"{suffix}[:1] == ':' and {suffix}[1:].strip() != '')"
+    )
+    return (f"not {filled}" if condition == "Empty" else filled), None
+
+
 def _selection_count(rule, item, allow_missing):
     symbols = {
         "LessThan": "<",
@@ -237,6 +267,8 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
     other = None
     if item.question_type in ("multiple_choice_with_other", "checkbox_with_other"):
         other = _write_in(question, item, raw)
+        if condition in ("Empty", "NotEmpty"):
+            return _write_in_test(question, item, locator, condition, rule)
     if locator == f"q://{question.id}/SelectedChoicesCount":
         return _selection_count(rule, item, allow_missing), None
     match = re.fullmatch(r"q://([^/]+)/SelectableChoice/([^/]+)", locator)

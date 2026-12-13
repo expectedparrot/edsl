@@ -324,3 +324,55 @@ def test_compound_checkbox_and_radio_conditions_use_the_same_answers_in_both_mod
                 expected = (all if op == "all" else any)(["Red" in (colors or []), color == "Blue"])
                 assert is_visible(test, answers) == expected
                 assert ("why" in saved.next_group(None, answers)["question_names"]) == expected
+
+
+def test_local_negative_selection_uses_this_visit_and_checks_the_enclosing_arm():
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    elements[2]["Payload"]["DisplayLogic"]["0"]["0"]["Operator"] = "NotSelected"
+    report = import_qsf(data)
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    start = survey.next_group()
+    for selection, expected in [("Yes", "closing"), ("No", "followup"), (None, "followup")]:
+        page = survey.next_group(start["group_name"], {"route": "Yes"})
+        assert page["question_names"] == ["choice"]
+        next_page = survey.next_group(page["group_name"], {"route": "Yes", "choice": selection})
+        assert next_page["question_names"] == [expected]
+    bypass = survey.next_group(start["group_name"], {"route": "No"})
+    assert bypass["question_names"] == ["closing"]
+
+
+def test_negative_display_is_not_a_positive_same_page_predicate():
+    data = local_display_source()
+    logic = data["SurveyElements"][2]["Payload"]["DisplayLogic"]
+    logic["0"]["0"]["Operator"] = "NotSelected"
+    logic["inPage"] = True
+    report = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    assert not report.in_page_conditions
+
+
+def test_skip_and_display_read_the_write_in_from_each_repeated_block(tmp_path):
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    choice = elements[1]["Payload"]
+    choice["Choices"]["2"]["TextEntry"] = "true"
+    locator = "q://QIDchoice/ChoiceTextEntryValue/2"
+    logic = elements[2]["Payload"]["DisplayLogic"]
+    logic["0"]["0"].update(Operator="Empty", ChoiceLocator=locator)
+    block = elements[-2]["Payload"][1]
+    block["BlockElements"][0]["SkipLogic"] = [{
+        "Condition": "Empty", "ChoiceLocator": locator, "SkipToDestination": "QIDfollowup"
+    }]
+    flow = elements[-1]["Payload"]["Flow"]
+    first = flow[1]["Flow"][0]
+    flow[1:2] = [first, dict(first, FlowID="FL_second")]
+    report = import_qsf(data)
+    assert not any(d.feature in ("DisplayLogic", "SkipLogic") for d in report.diagnostics)
+    assert [s["destination"] for s in report.skips] == ["followup", "followup_2"]
+    report.survey.git.save(tmp_path / "visits")
+    survey = Survey.git.load(tmp_path / "visits", sync_coop=False)
+    for value, expected in [("No: text", "closing"), ("Yes", "followup_2"), (None, "followup_2")]:
+        answers = {"choice": "No: old", "choice_2": value}
+        assert survey.next_question("choice_2", answers).question_name == expected

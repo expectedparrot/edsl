@@ -36,6 +36,19 @@ message where applicable. Missing library entries remain review findings.
 This input accepts literal text and preserves line breaks. Rich HTML and
 piped message templates require separate handling.
 
+## Choice follow-ups
+
+A later prompt in an ordered block can depend on a choice the respondent
+did not select. If the source question was itself conditional, the follow-up
+also checks its visibility. A live condition that changes on the same page
+still requires a supported Humanize predicate.
+
+For a single-choice question with one write-in option, `Empty` and `NotEmpty`
+on `ChoiceTextEntryValue/<choice ID>` test the text entered for that option.
+Selecting another choice or submitting just the write-in label leaves its
+text empty. Repeated visits to a block use their own answers and forward skip
+destinations. Ambiguous source IDs within a visit still require review.
+
 ## Reusing a randomly assigned choice
 
 For a required single-answer question that displays one randomly sampled

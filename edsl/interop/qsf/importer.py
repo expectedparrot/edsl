@@ -52,6 +52,7 @@ from .randomization import (
     selected_single_child,
     ordered_flow_blocks,
     preceding_flow_blocks,
+    uses_source_order,
 )
 from .scoring import score_expression
 from .side_by_side import side_by_side_question
@@ -719,8 +720,19 @@ class _Compiler:
         }
         for block, flow_id, end, rows, eligibility, _ in self.occurrences:
             skip_audit = []
+            # Each visit to an ordered block owns distinct native questions.
+            # A forward jump inside that visit can resolve both ends locally.
+            ambiguous = repeated
+            if (
+                self.block_placements[block.id] > 1
+                and flow_id not in shuffled and uses_source_order(block)
+            ):
+                ambiguous = {
+                    qid for qid in repeated
+                    if self.question_placements[qid] != self.block_placements[block.id]
+                }
             install_block_skips(
-                survey, block, rows, end, repeated, eligibility, skip_audit, self.raw,
+                survey, block, rows, end, ambiguous, eligibility, skip_audit, self.raw,
                 shuffled=flow_id in shuffled,
             )
             skips.extend(dict(flow_id=flow_id, **skip) for skip in skip_audit)
@@ -3344,6 +3356,8 @@ class _Compiler:
             for qid, answer in self.block_choice_answers.get(earlier, {}).items()
         }
 
+        local_visibility = {}
+
         def selected_on_visit(test):
             # Each visit to a repeated block has its own native answer names.
             # A skipped or unanswered choice cannot satisfy a positive selection.
@@ -3352,7 +3366,7 @@ class _Compiler:
                 not fixed_within_block
                 or test.get("Type") != "Expression"
                 or test.get("LogicType") != "Question"
-                or test.get("Operator") not in ("Selected", "NotSelected")
+                or test.get("Operator") not in ("Selected", "NotSelected", "Empty", "NotEmpty")
                 or test.get("QuestionIDFromLocator", source) != source
                 or not source
             ):
@@ -3366,10 +3380,19 @@ class _Compiler:
                     return None
             else:
                 answer = preceding_choices.get(source)
-            if test["Operator"] == "NotSelected" and (
-                not answer or len(answer[1]) != 1 or answer[1][0].question_type != "matrix"
-            ):
-                return None
+            if test["Operator"] != "Selected":
+                if not answer or len(answer[1]) != 1:
+                    return None
+                if answer[1][0].question_type != "matrix":
+                    # A missing answer from another arm does not establish
+                    # that the respondent saw this choice and declined it.
+                    if source not in local_visibility:
+                        return None
+                    expr = self.answer_test(test, answer, allow_missing=True)
+                    visible = local_visibility[source]
+                    if expr and visible:
+                        return f"({visible}) and ({expr})"
+                    return expr
             return self.answer_test(test, answer, allow_missing=True)
 
         ordered_page = fixed_within_block and not any(skip_statements(e) for e in block.elements)
@@ -3386,7 +3409,10 @@ class _Compiler:
 
         def page_selection(test):
             source = test.get("QuestionID")
-            if source not in page_answers or selected_on_visit(test) is None:
+            if (
+                test.get("Operator") != "Selected"
+                or source not in page_answers or selected_on_visit(test) is None
+            ):
                 return None
             question, items = rows[source]
             item = items[0]
@@ -3497,7 +3523,7 @@ class _Compiler:
                 # Keep all native items expanded from a source question together.
                 reads_page_answer = any(
                     test.get("LogicType") == "Question"
-                    and test.get("Operator") in ("Selected", "NotSelected")
+                    and test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
                     and test.get("QuestionID") in page_answers
                     for group_key, group in display.items()
                     if group_key.isdigit()
@@ -3563,6 +3589,13 @@ class _Compiler:
                 if current_guard:
                     self.rules.append((item.question_name, current_guard))
             rows[qid] = q, items
+            if (
+                len(items) == 1 and not (page_test or display_unknown)
+                and items[0].question_type in (
+                    "multiple_choice", "multiple_choice_with_other", "checkbox", "checkbox_with_other"
+                )
+            ):
+                local_visibility[qid] = show
             if (
                 fixed_within_block and not display_unknown
                 and self.question_placements[qid] == 1 and len(items) == 1

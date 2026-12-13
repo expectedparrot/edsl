@@ -158,3 +158,24 @@ def test_exit_follows_respondent_order_after_a_shuffled_block():
             )
             assert reached.question_name == expected
     assert following == {"other", "another", "end"}
+
+
+@pytest.mark.parametrize("operator", ["Empty", "NotEmpty"])
+def test_write_in_text_is_distinct_from_selecting_the_option(operator):
+    data = source(operator=operator)
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    test["ChoiceLocator"] = "q://QIDcolor/ChoiceTextEntryValue/13"
+    values = [
+        (None, False), ("", False), ("Red", False), ("Blue's {shade}", False),
+        ("Specify", False), ("Specify:  ", False), ("Specify: text", True),
+        ("Specify: ': {{ color.answer }}", True), ("Specify: 0", True),
+    ]
+    check(data, [(v, filled == (operator == "NotEmpty")) for v, filled in values])
+
+
+@pytest.mark.parametrize("choice", [8, 404])
+def test_empty_write_in_requires_the_exact_source_option(choice):
+    data = source(operator="Empty")
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    test["ChoiceLocator"] = f"q://QIDcolor/ChoiceTextEntryValue/{choice}"
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
