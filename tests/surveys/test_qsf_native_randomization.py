@@ -304,18 +304,23 @@ def test_subset_that_fits_one_page_stays_on_one_page():
         assert survey.next_group(first["group_name"], **args)["is_end"]
 
 
-def test_multiple_pools_are_not_silently_replaced():
+def test_multiple_pools_draw_independently_after_reload():
     data = instrument([["a", "b"], ["c", "d"]])
     set_options(data, ["a", "b"], 1)
     set_options(data, ["c", "d"], 1, index=1)
     report = import_qsf(data)
-    assert sum("multiple independent" in d.message for d in report.diagnostics) == 2
-    assert report.survey.question_sampling is None
-    assert report.survey.question_order["blocks"] == []
-    assert len(report.survey.question_groups) == 2
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(32):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=3)
+        assert plan["order"] == plan["sampled"]
+        assert set(plan["unselected"]) == set(survey.question_names) - set(plan["order"])
+        seen.add(tuple(plan["order"]))
+    assert seen == {(x, y) for x in "ab" for y in "cd"}
 
 
-def test_single_question_pages_keep_their_sample_when_another_page_draw_is_unresolved():
+def test_single_question_pages_keep_their_sample_alongside_a_timed_draw():
     from tests.surveys.test_qsf_page_timers import source
 
     data = instrument([["a", "b"], ["c", "d"]])
@@ -329,8 +334,16 @@ def test_single_question_pages_keep_their_sample_when_another_page_draw_is_unres
     )
     report = import_qsf(data)
     assert report.survey.question_sampling["eligible_questions"] == ["c", "d"]
-    assert report.humanize_schema is None
-    assert "resolved page order" in report.page_timers[0]["reason"]
+    assert report.humanize_schema["survey"]["page_timers"] == [report.page_timers[0]["timer"]]
+    survey = Survey.from_dict(report.survey.to_dict())
+    outcomes = set()
+    for seed in range(32):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=1)
+        page = survey.next_group(order=plan["order"], unselected=plan["unselected"])
+        assert page["group_name"] == report.page_timers[0]["timer"]["page"]["group"]
+        assert page["question_names"] == plan["order"][:1]
+        outcomes.add(tuple(plan["order"]))
+    assert outcomes == {(x, y) for x in "ab" for y in "cd"}
 
 
 def test_dependency_rejection_preserves_original_pages_and_no_policy():

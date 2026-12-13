@@ -120,6 +120,13 @@ order policy names the pool and the Humanize timer stays bound to the whole page
 A uniform subset on one timed page uses the same order policy plus
 `sample_questions()`. The bank keeps every eligible question. Each respondent
 sees the requested count without replacement between the authored fixed items.
+When several blocks draw independent subsets, the importer uses
+`randomize_block_order(..., sample_size=k)` with one question per alternative.
+Each draw keeps its own count. Adjacent alternatives can move together inside
+a display group as long as the entire draw stays in that group. Fixed prompts
+and the page timer remain in place. The saved respondent plan records the
+selected and omitted questions across all draws.
+
 With `allocation_scope`, an evenly presented one-of-N subset uses a shared
 allocator immediately before its page. Reaching the page counts once per
 respondent and block. Resuming returns the same source QID. Its native questions

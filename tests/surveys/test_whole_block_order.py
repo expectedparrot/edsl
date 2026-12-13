@@ -340,3 +340,30 @@ def test_nested_block_samples_leave_omitted_inner_regions_empty():
         else:
             assert "inside" not in draw["block_order"]
             assert draw["order"] == expected([outer])
+
+
+def test_sampling_subgroups_within_a_page_keeps_fixed_prompts():
+    survey = questionnaire()
+    survey.add_question_group("intro", "c3", "page")
+    survey.randomize_block_order("sample", BLOCKS, sample_size=2)
+    saved = Survey.from_dict(survey.to_dict())
+    seen = set()
+    for seed in range(48):
+        plan = saved.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        blocks = plan["block_order"]["sample"]
+        assert len(blocks) == 2
+        seen.add(tuple(blocks))
+        assert plan["order"] == expected(blocks)
+        page = saved.next_group(order=plan["order"], unselected=plan["unselected"])
+        assert page["question_names"] == plan["order"][:-1]
+        assert page["group_name"] == "page"
+    assert seen == set(permutations(BLOCKS, 2))
+
+
+def test_sampling_subgroups_cannot_move_a_question_between_pages():
+    survey = questionnaire()
+    survey.add_question_group("intro", "a2", "first")
+    survey.add_question_group("b", "c3", "second")
+    with pytest.raises(SurveyError, match="split display group"):
+        survey.randomize_block_order("sample", BLOCKS, sample_size=2)
+    assert not survey.question_order["blocks"]

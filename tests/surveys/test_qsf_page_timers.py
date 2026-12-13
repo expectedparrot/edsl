@@ -1917,3 +1917,47 @@ def test_imported_timer_and_conditional_followup_share_a_rendered_group():
     assert timer["source"]["qid"] == raw["QuestionID"]
     start, end = survey.question_groups[timer["page"]["group"]]
     assert survey.question_names[start:end + 1] == ["choice", "followup"]
+
+
+def test_two_timed_subsets_keep_fixed_prompts_and_page_timers_after_reload(tmp_path):
+    from tests.surveys.test_qsf_native_randomization import instrument, set_options
+
+    pools = [("a", "b", "c"), ("d", "e", "f")]
+    data = instrument([[f"start{i}", *pool, f"end{i}"] for i, pool in enumerate(pools)])
+    elements = data["SurveyElements"]
+    blocks = elements[-2]["Payload"]
+    timers = []
+    for i, pool in enumerate(pools):
+        qid = f"QIDtimer{i}"
+        settings = set_options(data, pool, 2, index=i)
+        layout = settings["Randomization"]["Advanced"]
+        layout.update(
+            QuestionsPerPage=0,
+            FixedOrder=[f"QIDstart{i}", *layout["FixedOrder"], qid, f"QIDend{i}"],
+        )
+        blocks[i]["BlockElements"].append({"Type": "Question", "QuestionID": qid})
+        timer = dict(source()[2], QuestionID=qid, DataExportTag=f"read{i}")
+        timers.append({"Element": "SQ", "PrimaryAttribute": qid, "Payload": timer})
+    elements.extend(timers)
+    report = import_qsf(data)
+    pages = report.humanize_schema["survey"]["page_timers"]
+    assert len(pages) == 2
+    path = tmp_path / "independent.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    seen = set()
+    for seed in range(64):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=5)
+        assert plan == report.survey.draw_question_plan(sampling_seed=seed, order_seed=5)
+        assert len(plan["unselected"]) == 2
+        seen.add(tuple(plan["unselected"]))
+        args = {"order": plan["order"], "unselected": plan["unselected"]}
+        page = survey.next_group(**args)
+        for i, pool in enumerate(pools):
+            assert page["group_name"] == pages[i]["page"]["group"]
+            start, left, right, end = page["question_names"]
+            assert (start, end) == (f"start{i}", f"end{i}")
+            assert {left, right} == set(pool) - set(plan["unselected"])
+            page = survey.next_group(page["group_name"], **args)
+        assert page["is_end"]
+    assert seen == {(x, y) for x in pools[0] for y in pools[1]}

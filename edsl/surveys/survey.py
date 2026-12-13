@@ -2324,8 +2324,8 @@ class Survey(Base):
                 intersection = grouped.intersection(members)
                 if block["method"] == "fixed" and grouped.issubset(members):
                     continue
-                if block["method"] == "permute" and set(members) < grouped:
-                    within_page[name] = group_name
+                if set(members) < grouped:
+                    within_page.setdefault(name, set()).add(group_name)
                     continue
                 if len(grouped) > 1 and intersection and grouped != set(members):
                     raise SurveyError(
@@ -2337,11 +2337,13 @@ class Survey(Base):
         if version == 2:
             validate_block_order(plan, sequence_names)
             for policy in plan["block_order"]:
-                for name in policy["blocks"]:
-                    if name in within_page:
-                        raise SurveyError(
-                            f"Moving block {name!r} would split display group {within_page[name]!r}."
-                        )
+                # Moving adjacent blocks inside a single page keeps its boundary
+                # intact. A block crossing that boundary would split the page.
+                pages = [within_page.get(name, set()) for name in policy["blocks"]]
+                if any(page != pages[0] for page in pages[1:]):
+                    raise SurveyError(
+                        f"Moving blocks in {policy['name']!r} would split display groups."
+                    )
             self._validate_block_order_sampling(plan, self.question_sampling)
 
         if plan["blocks"]:

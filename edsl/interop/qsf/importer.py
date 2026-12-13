@@ -1058,8 +1058,8 @@ class _Compiler:
         sampling = [
             p for p in self.question_plans if p["sample_size"] < len(p["questions"])
         ]
-        # Retain an existing one-question-per-page sampler if a second, in-page
-        # sample cannot coexist with it in the native single-pool policy.
+        # Preserve an existing standalone sampler. Additional independent pools
+        # use the native block sampler with one question per alternative.
         standalone = [p for p in sampling if not p.get("page_questions")]
         supported_pool = standalone[0] if len(standalone) == 1 else None
         for plan in [*self.question_plans, *self.order_plans]:
@@ -1078,14 +1078,6 @@ class _Compiler:
                     )
                 elif plan["kind"] == "question_order":
                     names = plan["questions"]
-                    if (
-                        plan["sample_size"] < len(names)
-                        and len(sampling) > 1
-                        and plan is not supported_pool
-                    ):
-                        raise ValueError(
-                            "multiple independent question-sampling pools are not supported"
-                        )
                     if plan.get("page_questions"):
                         page_names = plan["page_questions"]
                         if not any(
@@ -1122,13 +1114,24 @@ class _Compiler:
                             if page not in covered:
                                 group = make_name(f"{name}_page", name, used_names)
                                 candidate.question_groups[group] = page
-                    candidate.randomize_question_order(
-                        plan["name"],
-                        names,
-                        fixed_page_slots=bool(plan.get("slot_pages")),
-                    )
-                    if plan["sample_size"] < len(names):
-                        candidate.sample_questions(names, plan["sample_size"])
+                    sample = plan["sample_size"] < len(names)
+                    if sample and len(sampling) > 1 and plan is not supported_pool:
+                        blocks = {
+                            make_name(f"{plan['name']}_{i}", name, self.names): [name]
+                            for i, name in enumerate(names)
+                        }
+                        candidate.randomize_block_order(
+                            plan["name"], blocks, sample_size=plan["sample_size"]
+                        )
+                        plan = dict(plan, sample_blocks=blocks)
+                    else:
+                        candidate.randomize_question_order(
+                            plan["name"],
+                            names,
+                            fixed_page_slots=bool(plan.get("slot_pages")),
+                        )
+                        if sample:
+                            candidate.sample_questions(names, plan["sample_size"])
                 else:
                     blocks = {}
                     owned = {
