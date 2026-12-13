@@ -55,6 +55,13 @@ Separate sets can express `(A OR B) AND C`. The same grouping applies to
 survey branches, question visibility and live follow-ups on a Humanize page.
 Unknown or conflicting connectors still require review.
 
+A flow branch can use a literal Boolean or test both possible display
+states of the same question. For example, `Displayed OR NotDisplayed`
+makes a draw alternative eligible even when the question occurs inside
+the draw itself. Joining the same tests with AND makes it ineligible.
+The importer checks the whole question locator and requires a non-loop
+reference. A test of one state alone still needs a known display history.
+
 A later prompt in an ordered block can depend on a choice the respondent
 did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page

@@ -28,7 +28,7 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
 from .loops import compile_loop
-from .logic import boolean_expression
+from .logic import boolean_expression, constant_display_condition
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
@@ -1235,12 +1235,19 @@ class _Compiler:
         return survey
 
     def branch_condition(self, logic):
-        return boolean_expression(
+        return constant_display_condition(logic, self.raw) or boolean_expression(
             logic, lambda test: self.condition_test(test, flow_branch=True)
         )
 
     def condition_test(self, test, *, flow_branch=False, prior_entry=False):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
+            return None
+        if flow_branch and test.get("LogicType") == "BooleanValue":
+            if test.keys() - {"Type", "LogicType", "Value", "Description", "Conjunction", "Conjuction"}:
+                return None
+            value = test.get("Value")
+            if isinstance(value, bool) or value in ("True", "False"):
+                return str(value)
             return None
         if flow_branch and test.get("LogicType") == "DeviceType":
             device = test.get("LeftOperand")
