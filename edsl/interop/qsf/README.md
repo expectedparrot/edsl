@@ -573,6 +573,12 @@ nonnegative integer codes. Codes compare as text, so a supplied `"01"` is
 distinct from the authored code `"1"`. This also
 lets a full shuffle filter its conditional children on an incoming site code.
 
+A custom field named `site` with the exact value `${e://Field/site}` also
+reads the incoming `site` scenario value when this is its only declaration
+and a branch tests it. A reference to another field or a later rewrite
+requires separate handling. If the import already provides scenario rows
+for images, retain those columns when adding recipient values.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside

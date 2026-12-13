@@ -77,9 +77,9 @@ def test_unknown_or_mutable_recipient_inputs_keep_unresolved_branch(case):
     if case == "numeric":
         test["RightOperand"] = "01"
     elif case == "script":
-        data["SurveyElements"][0]["Payload"][
-            "QuestionJS"
-        ] = "Qualtrics.SurveyEngine.addOnload(function(){Qualtrics.SurveyEngine.setEmbeddedData('site','excluded');});"
+        data["SurveyElements"][0]["Payload"]["QuestionJS"] = (
+            "Qualtrics.SurveyEngine.addOnload(function(){Qualtrics.SurveyEngine.setEmbeddedData('site','excluded');});"
+        )
     elif case == "rewrite":
         flow.insert(
             2,
@@ -107,8 +107,13 @@ def test_unknown_or_mutable_recipient_inputs_keep_unresolved_branch(case):
 
 
 @pytest.mark.parametrize("placement", ["entry", "after_page", "mixed"])
-def test_text_codes_route_at_the_declaration_in_a_saved_survey(placement):
-    data, _, test = source()
+@pytest.mark.parametrize("self_reference", [False, True])
+def test_text_codes_route_at_the_declaration_in_a_saved_survey(
+    placement, self_reference
+):
+    data, field, test = source()
+    if self_reference:
+        field.update(Type="Custom", Value="${e://Field/site}")
     test.update(Operator="EqualTo", RightOperand="1")
     flow = data["SurveyElements"][-1]["Payload"]["Flow"]
     if placement == "after_page":
@@ -152,3 +157,36 @@ def test_branch_before_a_recipient_declaration_stays_unresolved():
     flow.insert(2, flow.pop(0))
     report = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "case", ["other", "prefix", "duplicate", "mutable", "private", "typed", "late"]
+)
+def test_only_unambiguous_incoming_text_is_a_scenario_input(case):
+    data, field, _ = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    field.update(Type="Custom", Value="${e://Field/site}")
+    if case == "other":
+        field["Value"] = "${e://Field/Site}"
+    elif case == "prefix":
+        field["Value"] = "Group ${e://Field/site}"
+    elif case == "duplicate":
+        flow[0]["EmbeddedData"].append(dict(field, Field="SITE"))
+    elif case == "mutable":
+        flow.insert(
+            2,
+            dict(flow[0], FlowID="FL_write", EmbeddedData=[dict(field, Value="later")]),
+        )
+    elif case == "private":
+        field["DataVisibility"] = "Private"
+    elif case == "typed":
+        field["VariableType"] = "Scale"
+    else:
+        flow.insert(2, flow.pop(0))
+    result = import_qsf(data)
+    if case != "mutable":
+        assert any(d.feature == "BranchLogic" for d in result.diagnostics)
+    if case != "late":
+        assert not any(
+            a["kind"] == "recipient_scenario_input" for a in result.assignments
+        )

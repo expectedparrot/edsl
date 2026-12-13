@@ -2132,7 +2132,7 @@ class _Compiler:
         def routed_inputs(node):
             return [
                 key
-                for key in recipient_inputs(node)
+                for key in recipient_inputs(node, include_self_pipes=True)
                 if key in inputs and spellings[key.casefold()] == 1
             ]
 

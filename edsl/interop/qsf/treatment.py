@@ -99,8 +99,12 @@ def without_editor_fields(node):
     return replace(node, children=[without_editor_fields(child) for child in node.children])
 
 
-def recipient_inputs(node):
-    """External inputs declared here, before a later unconditional overwrite."""
+def recipient_inputs(node, *, include_self_pipes=False):
+    """Yield declared inputs, optionally including a field that copies itself.
+
+    Only the ordered root routing pass opts in. It checks that the self-copy
+    is the sole writer, so the value must come from the incoming scenario.
+    """
     if (
         node.type != "embedded_data"
         or node.children
@@ -114,8 +118,14 @@ def recipient_inputs(node):
         if (
             isinstance(field, dict)
             and isinstance(field.get("Field"), str)
-            and field.get("Type") == "Recipient"
-            and field.get("Value") is None
+            and (
+                (field.get("Type") == "Recipient" and field.get("Value") is None)
+                or (
+                    include_self_pipes
+                    and field.get("Type") == "Custom"
+                    and field.get("Value") == "${e://Field/" + field["Field"] + "}"
+                )
+            )
             and field.get("VariableType") in (None, "String", "Nominal")
             and not field.get("DataVisibility")
             and field.get("AnalyzeText") in (None, False)
