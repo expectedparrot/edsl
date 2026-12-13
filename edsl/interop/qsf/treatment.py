@@ -100,7 +100,13 @@ def initial_literals(node, writers=None, *, branch=False):
             continue
         if (
             field.get("Type") not in (None, "Custom")
-            or field.get("VariableType") not in (None, "String", "Nominal")
+            or not (
+                field.get("VariableType") in (None, "String", "Nominal")
+                or (
+                    branch and field.get("VariableType") == "Scale"
+                    and isinstance(value, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})", value)
+                )
+            )
             or field.get("DataVisibility")
             or field.get("AnalyzeText") not in (None, False)
             or not isinstance(key, str)

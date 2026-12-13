@@ -128,3 +128,34 @@ def test_multiple_choice_score_uses_only_prior_responses():
     score = report.survey[assignment["fields"]["score"]]
     assert score.answer_question_directly(ctx)["answer"] == 2
     assert score.answer_question_directly({})["answer"] == 0
+
+
+def additive_source(value):
+    data = score_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[1]["EmbeddedData"][0]["Value"] = value
+    flow.insert(1, dict(
+        Type="EmbeddedData", FlowID="FL_points",
+        EmbeddedData=[dict(Type="Custom", Field="points", Value="2")],
+    ))
+    return data
+
+
+def test_add_fixed_points_and_multiple_scores():
+    data = additive_source("$e{ ${e://Field/points} + ${gr://SC_a/Score} + ${gr://SC_b/Score} }")
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    points, total = report.assignments
+    score = survey[total["fields"]["score"]]
+    for answers, expected in [({"A": "High"}, 6), (None, 2)]:
+        ctx = {"rating": {"answer": answers}, points["fields"]["points"]: {"answer": "2"}}
+        assert score.answer_question_directly(ctx)["answer"] == expected
+
+
+@pytest.mark.parametrize("term", [
+    "${e://Field/unknown}", "${gr://SC_unknown/Score}", "1", "{{ 2 + 3 }}", "",
+])
+def test_score_sum_requires_all_operands(term):
+    report = import_qsf(additive_source("$e{ ${e://Field/points} + " + term + " }"))
+    assert all("score" not in p.get("fields", {}) for p in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

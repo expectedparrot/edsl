@@ -413,7 +413,17 @@ A flow branch may also test whether a particular choice was selected on an
 earlier conditional page. The source must have a known position and a mapped
 choice ID. Skipping the source page or leaving its question unanswered makes
 the positive selection test false. A later branch can therefore gate a timed
-page on the submitted choice.
+page on the submitted choice. This also works for a choice hidden by a
+translated display condition. Within the same branch, a nested decision can
+test either `Selected` or `NotSelected` after an earlier block that presents
+every question. Reusing the block in another branch reads that visit's own
+answers. A skipped source outside the branch cannot establish a negative test.
+
+A Qualtrics sum such as `$e{ ${e://Field/points} + ${gr://SC_a/Score} }`
+can combine integer values assigned by prior steps with additive category
+scores. Every operand must be mapped, including the default value of any
+conditional field. Unknown categories and unsupported arithmetic stay under
+review.
 
 A one-of-N draw with equal selection probabilities can choose a group of blocks
 or another supported draw. The selected group preserves its internal order. A

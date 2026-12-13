@@ -376,3 +376,66 @@ def test_skip_and_display_read_the_write_in_from_each_repeated_block(tmp_path):
     for value, expected in [("No: text", "closing"), ("Yes", "followup_2"), (None, "followup_2")]:
         answers = {"choice": "No: old", "choice_2": value}
         assert survey.next_question("choice_2", answers).question_name == expected
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_nested_choice_decision_uses_the_current_visit(operator):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    entry, outer, end = flow
+    del data["SurveyElements"][2]["Payload"]["DisplayLogic"]
+    follow = branch("QIDchoice", 1, [end], "FL_follow")
+    follow["BranchLogic"]["0"]["0"]["Operator"] = operator
+    outer["Flow"].append(follow)
+    other = deepcopy(outer)
+    other["FlowID"] = "FL_other"
+    other["BranchLogic"]["0"]["0"]["ChoiceLocator"] = "q://QIDroute/SelectableChoice/2"
+    other["Flow"][0]["FlowID"] = "FL_again"
+    other["Flow"][1]["FlowID"] = "FL_again_follow"
+    other["Flow"][1]["Flow"][0]["FlowID"] = "FL_again_end"
+    flow[:] = [entry, outer, other]
+    report = import_qsf(data)
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for route, suffix in [("Yes", ""), ("No", "_2")]:
+        group = survey.next_group()
+        page = survey.next_group(group["group_name"], {"route": route})
+        assert "choice" + suffix in page["question_names"]
+        for value in ("Yes", "No", None):
+            answers = {"route": route, "choice" + suffix: value}
+            result = survey.next_group(page["group_name"], answers)
+            if (operator == "Selected") == (value == "Yes"):
+                assert result["question_names"] == ["closing" + suffix]
+            else:
+                assert result["is_end"]
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_conditional_question_only_supports_positive_cross_branch_test(operator):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    entry, outer, end = flow
+    block = outer["Flow"][0]
+    elements[1]["Payload"]["DisplayLogic"] = branch("QIDroute", 1, [], "unused")["BranchLogic"]
+    del elements[2]["Payload"]["DisplayLogic"]
+    follow = branch("QIDchoice", 1, [end], "FL_follow")
+    follow["BranchLogic"]["0"]["0"]["Operator"] = operator
+    flow[:] = [entry, block, follow]
+    report = import_qsf(data)
+    unresolved = any(d.feature == "BranchLogic" for d in report.diagnostics)
+    assert unresolved == (operator == "NotSelected")
+    if not unresolved:
+        survey = Survey.from_dict(report.survey.to_dict())
+        for route, choice in [("No", None), ("Yes", None), ("Yes", "Yes"), ("Yes", "No")]:
+            answers = {"route": route}
+            page = survey.next_group(survey.next_group()["group_name"], answers)
+            assert ("choice" in page["question_names"]) == (route == "Yes")
+            if choice:
+                answers["choice"] = choice
+            result = survey.next_group(page["group_name"], answers)
+            assert result["is_end"] == (choice != "Yes")

@@ -632,6 +632,8 @@ class _Compiler:
         self.earlier_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.prior_choice_pages = {}
+        self.choice_branch = None
+        self.branch_choices = {}
         self.preceding_blocks = preceding_flow_blocks(parsed.flow)
         self.block_answer_pipes = {}
         self.block_choice_answers = {}
@@ -1304,12 +1306,29 @@ class _Compiler:
                 )
         if (flow_branch or prior_entry) and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
             return self.entry_condition(test, previous)
-        # The source may be inside an earlier conditional block. A positive
-        # selection test can only match a choice that was actually submitted.
-        if flow_branch and previous is None and operator == "Selected":
-            source = self.prior_choice_pages.get(qid)
-            if source and test.get("QuestionIDFromLocator", qid) == qid:
-                return self.answer_test(test, source[3], allow_missing=True)
+        if (
+            flow_branch and previous is None
+            and operator in ("Selected", "NotSelected")
+            and test.get("QuestionIDFromLocator", qid) == qid
+        ):
+            # A preceding block in this same branch ran whenever this
+            # decision is reached. Each visit has its own native answer name.
+            local = self.branch_choices.get(qid)
+            if local and local[0] == self.referenced[qid]:
+                return self.answer_test(test, local[1], allow_missing=True)
+            # A source on a different path may have been skipped. Only
+            # positive tests can be established by a submitted choice alone.
+            if operator == "Selected":
+                source = self.prior_choice_pages.get(qid)
+                if source:
+                    return self.answer_test(test, source[3], allow_missing=True)
+                exposure = self.flow_exposures.get(qid)
+                if (
+                    exposure and self.referenced[qid] == self.question_placements[qid] == 1
+                    and not self.scripted and len(exposure[1][1]) == 1
+                    and exposure[1][1][0].question_type in ("checkbox", "multiple_choice", "linear_scale")
+                ):
+                    return self.answer_test(test, exposure[1], allow_missing=True)
         return self.answer_test(test, previous)
 
     def entry_condition(self, test, previous):
@@ -1741,6 +1760,8 @@ class _Compiler:
     def visit_branch(self, node, guard, uncertain):
         expr = self.branch_condition(node.branch_logic)
         enclosing = self.branch_domains
+        outer_branch, outer_choices = self.choice_branch, self.branch_choices
+        self.choice_branch, self.branch_choices = node, {}
         self.branch_domains = enclosing.copy()
         try:
             if expr and self.literal_writes:
@@ -1771,6 +1792,7 @@ class _Compiler:
                 self.visit(child, guard, uncertain)
         finally:
             self.branch_domains = enclosing
+            self.choice_branch, self.branch_choices = outer_branch, outer_choices
 
     def conditional_draw_arms(self, node):
         """Read each immediate arm's admission condition before entering its body."""
@@ -2556,11 +2578,16 @@ class _Compiler:
         )
         if not expressions:
             kind = "score_field_write"
+            inputs = {
+                key: (name, domain)
+                for key, (name, domain) in self.fields.items()
+                if self.guaranteed_field_domains.get(key) == domain
+            }
             expressions = {}
             for key, value in values.items():
                 expression = score_expression(
                     value, self.raw, self.earlier_answers,
-                    self.question_placements, self.referenced,
+                    self.question_placements, self.referenced, fields=inputs,
                 )
                 if not expression:
                     return False
@@ -3787,6 +3814,7 @@ class _Compiler:
                     edsl_names=[item.question_name for item in items],
                 )
             )
+        full_order = draw is None
         if draw is not None:
             uniform_one = one_slot and not draw.balanced
             track_draw = known_placement and no_script and (
@@ -3897,6 +3925,7 @@ class _Compiler:
                         if names:
                             plan["slot_pages"].append(names)
                 self.question_plans.append(plan)
+                full_order = draw.count == len(draw.qids)
 
         if page_start < len(self.items):
             self.pages.append((block, page_start, len(self.items)))
@@ -3904,6 +3933,24 @@ class _Compiler:
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
             )
+        # Only direct, ordered siblings share the same enclosing decision.
+        # A full question permutation preserves membership, a subset does not.
+        if (
+            self.choice_branch is not None
+            and any(node is child for child in self.choice_branch.children)
+            and row_block is None and known_placement and not self.scripted
+            and full_order
+            and not any(skip_statements(e) for e in block.elements)
+        ):
+            for qid, (question, items) in rows.items():
+                if (
+                    len(items) == 1
+                    and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
+                    and not self.raw[qid].get("DisplayLogic")
+                    and not self.raw[qid].get("InPageDisplayLogic")
+                    and not self.raw[qid].get("SkipLogic")
+                ):
+                    self.branch_choices[qid] = self.referenced[qid], (question, items)
         # Snapshot the values available at this placement. A later assignment
         # or another placement of the same block can have a different domain.
         domains = {

@@ -92,12 +92,40 @@ def _terms(raw, mapped, grades):
     return terms
 
 
-def score_expression(value, sources, earlier, placements, referenced):
+_FIELD = re.compile(r"\$\{e://Field/(\w+)\}")
+
+
+def score_expression(value, sources, earlier, placements, referenced, *, fields=None):
+    """Read one category or a sum of prior integer fields and category scores."""
+    operands = [value]
+    if value.startswith("$e{") and value.endswith("}"):
+        operands = [part.strip() for part in value[3:-1].split("+")]
+        if len(operands) < 2:
+            return None
+    terms = []
+    for operand in operands:
+        match = _SCORE.fullmatch(operand)
+        if match:
+            category = _category_terms(match[1], sources, earlier, placements, referenced)
+            if not category:
+                return None
+            terms.extend(category)
+            continue
+        field = _FIELD.fullmatch(operand)
+        if len(operands) == 1 or not field or not fields or field[1] not in fields:
+            return None
+        name, domain = fields[field[1]]
+        if not domain or not all(
+            isinstance(item, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})", item)
+            for item in domain
+        ):
+            return None
+        terms.append(f"({name}.answer | int)")
+    return "{{ [" + ", ".join(terms) + "] | sum }}"
+
+
+def _category_terms(category, sources, earlier, placements, referenced):
     """Only use uniquely placed inputs that have already been reached."""
-    match = _SCORE.fullmatch(value)
-    if not match:
-        return None
-    category = match[1]
     terms = []
     for qid, raw in sources.items():
         if not referenced[qid] or not raw.get("GradingData"):
@@ -124,5 +152,4 @@ def score_expression(value, sources, earlier, placements, referenced):
         if not contributions:
             return None
         terms.extend(contributions)
-    if terms:
-        return "{{ [" + ", ".join(terms) + "] | sum }}"
+    return terms
