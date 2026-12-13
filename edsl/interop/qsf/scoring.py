@@ -1,0 +1,128 @@
+"""Translate additive QSF category scores at the point where the flow reads them."""
+
+import json
+import re
+
+from .questions import labels
+
+
+_SCORE = re.compile(r"\$\{gr://(SC_[A-Za-z0-9_]+)/Score\}")
+
+
+def _text(label):
+    # A label can itself contain template delimiters.
+    return (
+        json.dumps(label, ensure_ascii=False)
+        .replace("{", r"\u007b")
+        .replace("}", r"\u007d")
+    )
+
+
+def _label_map(choices):
+    return dict(zip((c.id for c in choices), labels(choices)))
+
+
+def _terms(raw, mapped, grades):
+    question, items = mapped
+    if len(items) != 1 or any(
+        raw.get(key)
+        for key in (
+            "DynamicChoices",
+            "DynamicAnswers",
+            "DynamicChoicesData",
+            "DynamicAnswersData",
+            "ChoiceDisplayLogic",
+            "QuestionJS",
+        )
+    ):
+        return None
+    item = items[0]
+    matrix = item.question_type == "matrix"
+    if matrix:
+        if (
+            raw.get("QuestionType") != "Matrix"
+            or raw.get("Selector") != "Likert"
+            or raw.get("SubSelector") not in ("SingleAnswer", "DL")
+        ):
+            return None
+        rows = _label_map(question.choices)
+        if sorted(rows.values()) != sorted(item.question_items):
+            return None
+        options = _label_map(question.scale)
+    elif item.question_type == "multiple_choice" and raw.get("QuestionType") == "MC":
+        options = _label_map(question.choices)
+    else:
+        return None
+    if list(options.values()) != item.question_options:
+        return None
+
+    weights = {}
+    for cell, value in grades:
+        if cell.keys() - {
+            "ChoiceID",
+            "AnswerID",
+            "Grades",
+            "index",
+        } or not re.fullmatch(r"-?[0-9]{1,12}", str(value)):
+            return None
+        choice = str(cell.get("ChoiceID"))
+        if matrix:
+            if choice not in rows:
+                return None
+            row, option = rows[choice], str(cell.get("AnswerID"))
+        else:
+            if "AnswerID" in cell:
+                return None
+            row, option = None, choice
+        table = weights.setdefault(row, {})
+        if option not in options or options[option] in table:
+            return None
+        table[options[option]] = int(value)
+
+    terms = []
+    name = item.question_name
+    for row, table in weights.items():
+        lookup = "{" + ", ".join(f"{_text(k)}: {v}" for k, v in table.items()) + "}"
+        answer = f"{name}.answer"
+        guard = f"{name} is defined"
+        if matrix:
+            guard += f" and {answer} is mapping and {_text(row)} in {answer}"
+            answer += f"[{_text(row)}]"
+        terms.append(f"({lookup}.get({answer}, 0) if {guard} else 0)")
+    return terms
+
+
+def score_expression(value, sources, earlier, placements, referenced):
+    """Only use uniquely placed inputs that have already been reached."""
+    match = _SCORE.fullmatch(value)
+    if not match:
+        return None
+    category = match[1]
+    terms = []
+    for qid, raw in sources.items():
+        if not referenced[qid] or not raw.get("GradingData"):
+            continue
+        cells = raw["GradingData"]
+        if not isinstance(cells, list):
+            return None
+        grades = []
+        for cell in cells:
+            if not isinstance(cell, dict):
+                return None
+            scores = cell.get("Grades")
+            if scores == []:
+                continue
+            if not isinstance(scores, dict):
+                return None
+            if category in scores:
+                grades.append((cell, scores[category]))
+        if not grades:
+            continue
+        if placements[qid] != 1 or qid not in earlier:
+            return None
+        contributions = _terms(raw, earlier[qid], grades)
+        if not contributions:
+            return None
+        terms.extend(contributions)
+    if terms:
+        return "{{ [" + ", ".join(terms) + "] | sum }}"

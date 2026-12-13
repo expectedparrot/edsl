@@ -1,0 +1,130 @@
+from copy import deepcopy
+
+import pytest
+
+from edsl import Survey
+from edsl.interop.qsf import import_qsf
+from tests.surveys.test_qsf_matrix_statement_order import cell_branch_source
+
+
+def score_source():
+    data = cell_branch_source()
+    elements = data["SurveyElements"]
+    raw = elements[0]["Payload"]
+    raw["GradingData"] = [
+        {"ChoiceID": row, "AnswerID": option, "Grades": {"SC_a": a, "SC_b": b}}
+        for row, option, a, b in [(8, "3", -2, 2), ("2", 5, "3", 1)]
+    ]
+    flow = elements[-1]["Payload"]["Flow"]
+    for step, op in zip(flow[1:3], ["GreaterThanOrEqual", "LessThan"]):
+        step["BranchLogic"]["0"]["0"] = dict(
+            Type="Expression",
+            LogicType="EmbeddedField",
+            LeftOperand="score",
+            Operator=op,
+            RightOperand="1",
+        )
+    flow.insert(
+        1,
+        dict(
+            Type="EmbeddedData",
+            FlowID="FL_score",
+            EmbeddedData=[
+                dict(Type="Custom", Field="score", Value="${gr://SC_a/Score}"),
+                dict(Type="Custom", Field="other", Value="${gr://SC_b/Score}"),
+            ],
+        ),
+    )
+    return data
+
+
+def test_scores_follow_source_ids_and_saved_labels(tmp_path):
+    data = score_source()
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert original == data
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    (assignment,) = report.assignments
+    assert assignment["kind"] == "score_field_write"
+    path = str(tmp_path / "scores.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    score, other = [survey[assignment["fields"][key]] for key in ("score", "other")]
+    assert survey["rating"].randomize_items
+    (skip,) = survey.rule_collection.applicable_rules(
+        survey.question_names.index("yes"), before_rule=True
+    )
+    for answers, expected, secondary in [
+        ({"A": "High", "Bob's {item}": "Low"}, 1, 3),
+        ({"Bob's {item}": "Low"}, -2, 2),
+        ({"A": "Low"}, 0, 0),
+        ({"A": "High"}, 3, 1),
+        (None, 0, 0),
+    ]:
+        ctx = {"rating": {"answer": answers}}
+        actual = score.answer_question_directly(ctx)["answer"]
+        assert actual == expected
+        assert other.answer_question_directly(ctx)["answer"] == secondary
+        assert bool(skip.evaluate({score.question_name + ".answer": actual})) == (
+            actual < 1
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "early",
+        "duplicate",
+        "stale",
+        "decimal",
+        "unknown",
+        "repeated",
+        "wrong_type",
+        "hidden",
+    ],
+)
+def test_unsafe_grades_do_not_partially_bind(case):
+    data = score_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    cells = raw["GradingData"]
+    if case == "early":
+        flow[0], flow[1] = flow[1], flow[0]
+    elif case == "duplicate":
+        cells.append(cells[0])
+    elif case == "stale":
+        cells[0]["ChoiceID"] = 99
+    elif case == "decimal":
+        cells[0]["Grades"]["SC_b"] = "0.25"
+    elif case == "unknown":
+        flow[1]["EmbeddedData"][1]["Value"] = "${gr://SC_unknown/Score}"
+    elif case == "repeated":
+        flow.append(dict(flow[0], FlowID="FL_again"))
+    elif case == "hidden":
+        flow[1]["EmbeddedData"][1]["DataVisibility"] = ["private"]
+    else:
+        cells[0]["Grades"] = None
+    report = import_qsf(data)
+    assert not any(a["kind"] == "score_field_write" for a in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_multiple_choice_score_uses_only_prior_responses():
+    data = score_source()
+    for i in (0, 3):
+        q = data["SurveyElements"][i]["Payload"]
+        for key in ("SubSelector", "Randomization", "Answers", "AnswerOrder"):
+            q.pop(key, None)
+        q.update(
+            QuestionType="MC",
+            Selector="SAVR",
+            ChoiceOrder=["2", "8"],
+            Choices={"2": {"Display": "Cat"}, "8": {"Display": "Dog"}},
+            GradingData=[dict(ChoiceID=8, Grades={"SC_a": 2, "SC_b": -1})],
+        )
+    report = import_qsf(data)
+    (assignment,) = report.assignments
+    ctx = {q: {"answer": "Dog"} for q in ("rating", "finish")}
+    score = report.survey[assignment["fields"]["score"]]
+    assert score.answer_question_directly(ctx)["answer"] == 2
+    assert score.answer_question_directly({})["answer"] == 0

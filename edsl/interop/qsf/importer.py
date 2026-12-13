@@ -51,6 +51,7 @@ from .randomization import (
     ordered_flow_blocks,
     preceding_flow_blocks,
 )
+from .scoring import score_expression
 from .side_by_side import side_by_side_question
 from .skips import (
     install_block_skips,
@@ -63,6 +64,7 @@ from .treatment import (
     random_integer_fields,
     random_integer_service,
     numeric_field_predicate,
+    numeric_field_values,
     slider_field_expressions,
     field_values_for_logic,
     matching_field_values,
@@ -1916,7 +1918,7 @@ class _Compiler:
             elif not (
                 self.literal_writes
                 and child.type == "embedded_data"
-                and self.bind_slider_fields(child)
+                and self.bind_numeric_fields(child)
             ):
                 self.visit(child, root_writers=writers)
             if not self.scripted:
@@ -2325,18 +2327,31 @@ class _Compiler:
             )
         return True
 
-    def bind_slider_fields(self, node):
+    def bind_numeric_fields(self, node):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
             or not all(isinstance(field, dict) for field in node.raw["EmbeddedData"])
             or not self.supports_positioned_literal(node)
         ):
             return False
+        values = numeric_field_values(node, self.writers)
+        if not values:
+            return False
+        kind = "slider_field_write"
         expressions = slider_field_expressions(
-            node, self.raw, self.earlier_answers, self.question_placements, self.writers
+            values, self.raw, self.earlier_answers, self.question_placements
         )
         if not expressions:
-            return False
+            kind = "score_field_write"
+            expressions = {}
+            for key, value in values.items():
+                expression = score_expression(
+                    value, self.raw, self.earlier_answers,
+                    self.question_placements, self.referenced,
+                )
+                if not expression:
+                    return False
+                expressions[key] = expression
         start = len(self.items)
         fields = {}
         for key, expression in expressions.items():
@@ -2350,7 +2365,7 @@ class _Compiler:
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
-            dict(kind="slider_field_write", flow_id=node.id, fields=fields)
+            dict(kind=kind, flow_id=node.id, fields=fields)
         )
         return True
 

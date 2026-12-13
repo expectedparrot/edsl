@@ -488,8 +488,8 @@ def _slider_operand(name, missing):
     return f"({name}.answer if {name} is defined and {name}.answer is number else {missing})"
 
 
-def slider_field_expressions(node, sources, earlier, placements, writers):
-    """Compile direct slider totals and their difference at an embedded-data step."""
+def numeric_field_values(node, writers):
+    """Read a declaration of single-writer numeric fields at its flow position."""
     if node.type != "embedded_data" or node.children:
         return None
     row = {}
@@ -510,6 +510,14 @@ def slider_field_expressions(node, sources, earlier, placements, writers):
             or not isinstance(value, str)
         ):
             return None
+        row[key] = value
+    return row
+
+
+def slider_field_expressions(values, sources, earlier, placements):
+    """Compile direct slider totals and their difference at an embedded-data step."""
+    row = {}
+    for key, value in values.items():
         match = _SLIDER_VALUE.fullmatch(value) or _SLIDER_DIFF.fullmatch(value)
         if not match:
             return None
