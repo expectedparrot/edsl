@@ -940,7 +940,10 @@ class _Compiler:
                 qid, row_id, tag = self.loop_aliases[record["qid"]]
                 record.update(qid=qid, loop_row=row_id, export_tag=tag)
                 if "timer" in record:
-                    record["timer"]["source"].update(qid=qid, export_tag=tag)
+                    source = record["timer"]["source"]
+                    source.update(qid=qid, export_tag=tag)
+                    if self.block_placements[record["block_id"]] > 1:
+                        source["placement"] = record["flow_id"]
         self.attach_graphics()
         return QSFImportResult(
             self.source,

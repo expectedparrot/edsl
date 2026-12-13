@@ -166,7 +166,16 @@ IDs and unresolved presentation order still require review.
 
 A loop expands into one native block per source row. Each row keeps its
 original ID and export tag even when two questions share the same tag.
-Use the question ID together with the row ID to identify a response.
+Each placement of a repeated block has its own questions, draw and page
+timers. In the import report, use `flow_id`, `block_id`, `loop_row` and `qid`
+together to identify a response. For example, two visits to the same
+row can both have the source export tag `M2_Wrong`. The field
+`edsl_names` identifies their separate answer columns. A current-row
+display condition reads the answer from its own visit.
+
+Numeric row keys use numeric order. Named rows such as `M2` and `M10`
+keep their authored order before any draw. Repeated blocks with missing
+or duplicate flow IDs and references to an unspecified visit require review.
 
 In a static loop, `${lm://CurrentLoopNumber}` is the one-based position in
 the respondent's drawn order. `${lm://TotalLoops}` is the number of rows

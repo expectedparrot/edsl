@@ -53,7 +53,7 @@ _CELL_ANSWER = re.compile(
 )
 
 
-def bind_display(logic, prior, row_id):
+def bind_display(logic, prior, row_key):
     """Point each current-row choice test at the expanded source question."""
     logic = deepcopy(logic)
 
@@ -75,7 +75,7 @@ def bind_display(logic, prior, row_id):
             or locator.split("/")[-1] not in prior[source]
         ):
             return None
-        virtual = f"{source}_loop_{row_id}"
+        virtual = f"{source}_loop_{row_key}"
         choice = locator.split("/")[-1]
         if locator != f"q://{source}/SelectableChoice/{choice}":
             return None
@@ -312,14 +312,35 @@ def answer_rows(compiler, spec, table, *, compute=False):
     return {k: {**table[k], "1": label} for k, label in choices.items()}, conditions
 
 
-def prepare_rows(compiler, block, prior_answers):
+def visit_prefix(compiler, node, block):
+    """Require an unambiguous source flow ID for each repeat of this block."""
+    placements = compiler.block_placements[block.id]
+    if placements == 1:
+        return ""
+    pending = [compiler.source.flow]
+    visits = set()
+    while pending:
+        current = pending.pop()
+        pending.extend(current.children)
+        if current.block_id != block.id or current.type not in ("block", "standard"):
+            continue
+        if not isinstance(current.id, str) or not re.fullmatch(
+            r"[A-Za-z0-9_]+", current.id
+        ):
+            return None
+        visits.add(current.id)
+    if len(visits) != placements or node.id not in visits:
+        return None
+    return f"{node.id}_"
+
+
+def prepare_rows(compiler, block, prior_answers, prefix):
     options = block.raw.get("Options") or {}
     spec = options.get("LoopingOptions")
     if (
         options.get("Looping") not in ("Static", "Question")
         or not isinstance(spec, dict)
         or options.get("BlockRandomization")
-        or compiler.block_placements[block.id] != 1
         or compiler.scripted
     ):
         return None
@@ -387,7 +408,9 @@ def prepare_rows(compiler, block, prior_answers):
             return None
         table, conditions = bound
     if any(
-        not isinstance(k, str) or not re.fullmatch(r"[1-9][0-9]*", k) for k in table
+        not isinstance(k, str)
+        or not re.fullmatch(r"[1-9][0-9]*|[A-Za-z][A-Za-z0-9_]*", k)
+        for k in table
     ):
         return None
     qids = [e.question_id for e in block.elements if e.kind == "question"]
@@ -402,7 +425,7 @@ def prepare_rows(compiler, block, prior_answers):
         return None
     if any(
         compiler.loop_references[qid].difference(qids)
-        or compiler.question_placements[qid] != 1
+        or compiler.question_placements[qid] != compiler.block_placements[block.id]
         for qid in qids
     ):
         return None
@@ -462,23 +485,29 @@ def prepare_rows(compiler, block, prior_answers):
         ):
             return None
         payloads[qid] = raw
-    # Export tags need not be unique. The original QID and row key
-    # identify the source response, and make_name disambiguates native names.
+    # Preserve the original QID, export tag and row in the crosswalk. Only
+    # native questions and current-row references need the visit prefix.
     rows = {}
     try:
-        for row_id in list(table) if driven else sorted(table, key=int):
+        # Numeric row IDs follow Qualtrics numeric order. Named rows keep
+        # their authored order (M1, M2, ..., M10), without renumbering.
+        row_ids = list(table)
+        if not driven and all(key.isdecimal() for key in row_ids):
+            row_ids.sort(key=int)
+        for row_id in row_ids:
+            row_key = prefix + row_id
             row = {}
             prior = {}
             for qid, raw in payloads.items():
-                virtual = f"{qid}_loop_{row_id}"
+                virtual = f"{qid}_loop_{row_key}"
                 if virtual in compiler.questions:
                     return None
-                tag = f"{row_id}_{raw['DataExportTag']}"
+                tag = f"{row_key}_{raw['DataExportTag']}"
                 if raw.get("DisplayLogic"):
                     raw = {
                         **raw,
                         "DisplayLogic": bind_display(
-                            raw["DisplayLogic"], prior, row_id
+                            raw["DisplayLogic"], prior, row_key
                         ),
                     }
                 payload = bind_text(raw, table[row_id], prior_answers=prior_answers)
@@ -540,7 +569,10 @@ def select_eligible_rows(compiler, node, order, names, conditions, count, guard)
 def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     if uncertain:
         return False
-    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node))
+    prefix = visit_prefix(compiler, node, block)
+    if prefix is None:
+        return False
+    prepared = prepare_rows(compiler, block, compiler.prior_answer_pipes(node), prefix)
     if prepared is None:
         return False
     policy, rows, conditions, row_draw = prepared

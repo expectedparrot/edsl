@@ -584,3 +584,94 @@ def test_checkbox_shuffle_and_external_loop_images_need_explicit_url_bindings():
             == graphics[row["2"]].base64_string
         )
         assert "https:" not in prompt
+
+
+def two_visits(policy="All"):
+    data = source(policy)
+    elements = data["SurveyElements"]
+    spec = elements[2]["Payload"][0]["Options"]["LoopingOptions"]
+    spec["Static"] = {"M2": {"1": "Tea"}, "M10": {"1": "Coffee"}}
+    flow = elements[3]["Payload"]["Flow"]
+    flow.append({**flow[0], "FlowID": "FL_9"})
+    return data
+
+
+@pytest.mark.parametrize("policy", ["All", "None", "Subset"])
+def test_repeated_loop_draws_and_current_row_references_are_visit_local(policy):
+    data = two_visits(policy)
+    elements = data["SurveyElements"]
+    if policy == "Subset":
+        elements[2]["Payload"][0]["Options"]["LoopingOptions"]["TotalRandSubset"] = "1"
+    elements[0]["Payload"]["DisplayLogic"] = current_row_condition()
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    plans = [p for p in report.assignments if p["kind"] == "loop_rows"]
+    assert [p["flow_id"] for p in plans] == ["FL_2", "FL_9"]
+    assert len(survey.question_names) == len(set(survey.question_names)) == 8
+    assert len(report.questions) == 8
+    for record in report.questions:
+        flow, key = record["flow_id"], record["loop_row"]
+        suffix = "consent" if record["qid"] == "QID1" else "feedback"
+        assert record["export_tag"] == f"{key}_{suffix}"
+        assert record["edsl_names"] == [f"loop_{flow}_{key}_{suffix}"]
+    for plan in plans:
+        assert list(plan["rows"]) == ["M2", "M10"]
+        for row in plan["rows"].values():
+            first, second = row["questions"]
+            (rule,) = [
+                r
+                for r in survey.rule_collection
+                if r.before_rule
+                and r.current_q == survey.question_name_to_index[second]
+            ]
+            answers = {
+                n + ".answer": "Oui"
+                for n in survey.question_names
+                if n.endswith("_consent")
+            }
+            assert not rule.evaluate(answers)
+            answers[first + ".answer"] = "Non"
+            assert rule.evaluate(answers)
+    if policy == "None":
+        assert survey.question_names == [
+            n for p in plans for row in p["rows"].values() for n in row["questions"]
+        ]
+    else:
+        assert plans[0]["order"] != plans[1]["order"]
+        seen = set()
+        for seed in range(20):
+            draw = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+            assert len(draw["order"]) == (4 if policy == "Subset" else 8)
+            seen.add(tuple(tuple(draw["block_order"][p["order"]]) for p in plans))
+        assert len(seen) == 4
+
+
+@pytest.mark.parametrize("flow_id", [None, "FL_2", ""])
+def test_loop_visits_without_unique_flow_ids_stay_under_review(flow_id):
+    data = two_visits()
+    data["SurveyElements"][3]["Payload"]["Flow"][-1]["FlowID"] = flow_id
+    report = import_qsf(data)
+    assert any(d.feature == "Looping" for d in report.diagnostics)
+    assert not any(p["kind"] == "loop_rows" for p in report.assignments)
+
+
+def test_repeated_timer_retains_source_and_qualifies_placement():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+    from tests.surveys.test_qsf_page_timers import source as timed_source
+
+    data = two_visits()
+    elements = data["SurveyElements"]
+    timed, block, _ = timed_source()
+    elements.append(timed["SurveyElements"][-1])
+    elements[2]["Payload"][0]["BlockElements"].append(block["BlockElements"][-1])
+    report = import_qsf(data)
+    timers = [r["timer"] for r in report.page_timers]
+    assert len({t["key"] for t in timers}) == len(timers) == 4
+    assert {(t["source"]["placement"], t["source"]["export_tag"]) for t in timers} == {
+        (visit, row + "_ReadTime")
+        for visit in ("FL_2", "FL_9")
+        for row in ("M2", "M10")
+    }
+    validate_humanize_schema(
+        Survey.from_dict(report.survey.to_dict()), report.humanize_schema
+    )
