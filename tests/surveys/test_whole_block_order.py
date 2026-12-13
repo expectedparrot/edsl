@@ -153,8 +153,45 @@ def test_dependencies_checked_against_permitted_orders():
         Survey(
             [*questions[:3], Instruction(name="pause", text="Pause"), *questions[3:]]
         ).randomize_block_order("blocks", BLOCKS)
-    with pytest.raises(SurveyError, match="sampling can omit"):
-        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "a2"], 1)
+    with pytest.raises(SurveyError, match="crosses moving block"):
+        questionnaire().randomize_block_order("blocks", BLOCKS).sample_questions(["a1", "b"], 1)
+
+
+@pytest.mark.parametrize("sample_first", [True, False])
+def test_question_sample_moves_with_its_section_and_replays(sample_first):
+    survey = questionnaire()
+    if sample_first:
+        survey.sample_questions(BLOCKS["C"], 2, required_questions=["c1"])
+    survey.randomize_block_order("blocks", BLOCKS)
+    if not sample_first:
+        survey.sample_questions(BLOCKS["C"], 2, required_questions=["c1"])
+    restored = Survey.from_dict(survey.to_dict())
+    seen = set()
+    for seed in range(128):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        assert restored.draw_question_plan(sampling_seed=seed, order_seed=seed) == plan
+        other = survey.draw_question_plan(sampling_seed=seed, order_seed=seed + 1)
+        assert plan["sampled"] == other["sampled"]
+        assert plan["sampled"][0] == "c1"
+        assert len(plan["unselected"]) == 1
+        blocks = plan["block_order"]["blocks"]
+        assert plan["order"] == [q for q in expected(blocks) if q not in plan["unselected"]]
+        seen.add((tuple(blocks), plan["unselected"][0]))
+    assert len(seen) == 12
+
+
+def test_nested_sampling_must_respect_inner_block_boundaries():
+    survey = questionnaire().randomize_block_order(
+        "inside", {"x": ["c1"], "y": ["c2", "c3"]}
+    )
+    survey.randomize_block_order("outside", BLOCKS)
+    with pytest.raises(SurveyError, match="crosses moving block"):
+        survey.sample_questions(["c1", "c2", "c3"], 1)
+    survey.sample_questions(["c2", "c3"], 1)
+    plan = survey.draw_question_plan(sampling_seed=1, order_seed=2)
+    assert len(plan["order"]) == len(NAMES) - 1
+    assert "c1" in plan["order"]
+    assert set(plan["block_order"]["inside"]) == {"x", "y"}
 
 
 def test_cli_saved_package_and_failed_replacement(tmp_path):

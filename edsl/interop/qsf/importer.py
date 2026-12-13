@@ -1031,6 +1031,17 @@ class _Compiler:
             message_css=self.message_css,
         )
 
+    def order_unresolved_since(self, start):
+        """Keep content diagnostics without treating them as membership changes."""
+        content_findings = {
+            "GradingData", "Language", "Media", "RequestResponse",
+            "StimulusContext", "Validation",
+        }
+        return any(
+            d.feature not in content_findings and d.category != "question_content"
+            for d in self.diagnostics[start:]
+        )
+
     def unresolved_order(self, locations):
         for _, _, _, rows, eligibility, _ in locations:
             for qid in rows:
@@ -2639,22 +2650,7 @@ class _Compiler:
             name = make_name("qsf_block", child.id, self.names)
             blocks[name] = [q.question_name for q in self.items[start:]]
         locations = self.occurrences[first_occurrence:]
-        # Question translations and scoring metadata, like presentation and
-        # validation findings, cannot change membership or block order. Keep
-        # the diagnostics for review. Flow conditions still gate the shuffle.
-        content_findings = {
-            "GradingData",
-            "Language",
-            "Media",
-            "RequestResponse",
-            "StimulusContext",
-            "Validation",
-        }
-        unresolved = any(
-            d.feature not in content_findings and d.category != "question_content"
-            for d in self.diagnostics[before:]
-        )
-        if unresolved or not all(blocks.values()):
+        if self.order_unresolved_since(before) or not all(blocks.values()):
             self.unresolved_order(locations)
             self.report(
                 node.id,
@@ -3345,10 +3341,12 @@ class _Compiler:
             )
             if (
                 uncertain
-                or (guard and not (draw.single_page or draw.fixed_page_slots))
+                # A translated enclosing guard is already attached to each
+                # item. Native order validation checks that its dependencies
+                # precede every possible permutation of these questions.
                 or (
                     not (draw.single_page or draw.fixed_page_slots)
-                    and len(self.diagnostics) != findings_start
+                    and self.order_unresolved_since(findings_start)
                 )
                 or eligibility
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)

@@ -2671,7 +2671,7 @@ class Survey(Base):
 
     @staticmethod
     def _validate_block_order_sampling(plan, sampling):
-        """Every moving block must remain intact in every interview."""
+        """A question sample may shrink a moving block, but must stay inside it."""
         from .exceptions import SurveyError
 
         from .block_order import sampled_block_orders
@@ -2699,11 +2699,16 @@ class Survey(Base):
         )
         moving = {name for policy in plan["block_order"] for name in policy["blocks"]}
         for block in plan["blocks"]:
-            if block["name"] in moving and optional.intersection(
-                block["questions"]
+            # Sampling precedes ordering. A positive-size pool contained in
+            # the block always leaves at least one member for the permutation.
+            # Check every enclosing order, including nested permutations.
+            if (
+                block["name"] in moving
+                and optional.intersection(block["questions"])
+                and not eligible.issubset(block["questions"])
             ):
                 raise SurveyError(
-                    f"Question sampling can omit members of whole block {block['name']!r}."
+                    f"Question sampling crosses moving block {block['name']!r}."
                 )
 
     def _inherit_question_order(self, new_survey: Survey) -> None:

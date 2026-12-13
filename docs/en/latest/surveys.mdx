@@ -476,6 +476,15 @@ Run `ep surveys set-block-order survey.ep --clear` to restore the authored block
 
 List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
 
+To show two of three questions inside a shuffled section, call
+`survey.sample_questions(["item_a", "item_b", "item_c"], sample_size=2)`
+with all three questions in that section. EDSL draws the sample first. The
+selected questions travel together when the section moves. Use
+`randomize_question_order()` as well to vary their order inside the section.
+A question pool cannot span moving sections or overlap a draw that samples
+whole sections. The sampling seed controls membership and the order seed
+controls presentation.
+
 ### Several block orders
 
 A survey can have more than one block order. Each call to `randomize_block_order()` adds one, and calling again with a name already used replaces that order. An order's blocks must sit inside a single block of another order, or apart from it entirely. For example, shuffle three sections, and inside section A shuffle three pages after a fixed introduction:

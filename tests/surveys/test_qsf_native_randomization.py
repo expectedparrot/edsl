@@ -355,19 +355,65 @@ def test_dependency_rejection_preserves_original_pages_and_no_policy():
     assert len(report.survey.question_groups) == 2
 
 
-def test_sampled_members_cannot_silently_move_as_whole_blocks():
+@pytest.mark.parametrize("even", [False, True])
+def test_sample_inside_whole_block_order(even, tmp_path):
     data = instrument()
     set_options(data, ["a1", "a2"], 1)
     shuffle(data)
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["EvenPresentation"] = even
     report = import_qsf(data)
-    assert any(
-        d.feature == "Randomizer" and "sampling can omit" in d.message
-        for d in report.diagnostics
+    survey = report.as_survey(strict=True)
+    path = tmp_path / "nested.ep"
+    survey.save(str(path))
+    loaded = Survey.load(str(path))
+    seen = set()
+    for seed in range(64):
+        plan = loaded.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        assert survey.draw_question_plan(sampling_seed=seed, order_seed=seed) == plan
+        assert len(plan["sampled"]) == len(plan["unselected"]) == 1
+        order = plan["order"]
+        assert len(order) == 4
+        assert order.index("b1") + 1 == order.index("b2")
+        assert set(order) == {*plan["sampled"], "b1", "b2", "c"}
+        seen.add(tuple(order))
+    assert len(seen) == 12
+    results = loaded.by(Model("test", canned_response="ok")).run(
+        n=3, cache=False, disable_remote_inference=True,
+        disable_remote_cache=True, progress_bar=False,
     )
-    assert not report.survey.question_order.get("block_order")
-    assert report.survey.question_sampling["sample_size"] == 1
-    with pytest.raises(ValueError):
-        report.as_survey(strict=True)
+    for row in results:
+        record = row["randomization"]
+        assert record["planned_question_order"] == record["exposure_order"]
+        assert len(record["exposure_order"]) == 4
+        assert len(record["unselected_questions"]) == 1
+
+
+def test_conditional_shuffle_retains_review_and_obeys_branch():
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = instrument([["start"], ["a", "b"], ["end"]])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(
+        QuestionType="MC", Selector="SAVR", ChoiceOrder=["1", "2"],
+        Choices={"1": {"Display": "yes"}, "2": {"Display": "no"}},
+    )
+    elements[1]["Payload"]["Language"] = {"DE": {"QuestionText": "Frage"}}
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = branch("QIDstart", 1, [flow[1]], "FL_guard")
+    set_options(data, ["a", "b"], index=1)
+    report = import_qsf(data)
+    assert [d.feature for d in report.diagnostics] == ["Language"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    seen = set()
+    for seed in range(12):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        seen.add(order[1])
+        for answer, expected in [("yes", order[1]), ("no", "end")]:
+            item = survey.next_question_with_instructions(
+                "start", {"start": answer}, order=order
+            )
+            assert item.question_name == expected
+    assert seen == {"a", "b"}
 
 
 def test_sampled_local_run_records_unselected_and_exposed_questions():
@@ -603,17 +649,17 @@ def test_archive_keeps_turnstile_settings_with_the_correct_survey(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "failure",
+    "case",
     [
         None,
         "missing block",
-        "incompatible sampling",
+        "nested sample",
         "omitted matrix",
         "omitted message",
         "script",
     ],
 )
-def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failure):
+def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, case):
     from tests.surveys.test_qsf_page_timers import source
 
     data = instrument()
@@ -630,21 +676,21 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
         Choices={"1": {"Display": "First"}, "2": {"Display": "Second"}},
         Answers={"1": {"Display": "Low"}, "2": {"Display": "High"}},
     )
-    if failure == "omitted matrix":
+    if case == "omitted matrix":
         matrix["Answers"] = {}
-    elif failure == "omitted message":
+    elif case == "omitted message":
         data["SurveyElements"][1]["Payload"].update(
             QuestionType="DB", Selector="TB", QuestionText=""
         )
-    elif failure == "script":
+    elif case == "script":
         matrix["QuestionJS"] = (
             "Qualtrics.SurveyEngine.addOnload(function(){this.hideNextButton();});"
         )
     _, _, timer_source = source()
     blocks[1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
-    if failure == "missing block":
+    if case == "missing block":
         root["Flow"].append({"Type": "Block", "ID": "missing", "FlowID": "FL_missing"})
-    elif failure == "incompatible sampling":
+    elif case == "nested sample":
         set_options(data, ["a1", "a2"], 1)
     root["Flow"] = [randomizer(root["Flow"], EvenPresentation=True)]
     data["SurveyElements"].insert(
@@ -652,12 +698,12 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     )
     report = import_qsf(data)
     assert any(d.feature == "Validation" for d in report.diagnostics)
-    if failure != "omitted matrix":
+    if case != "omitted matrix":
         assert any(
             d.feature == "Matrix" and d.category == "question_content"
             for d in report.diagnostics
         )
-    if failure:
+    if case not in (None, "nested sample"):
         assert report.humanize_schema is None
         assert "unresolved block order" in report.page_timers[0]["reason"]
         return
@@ -667,12 +713,13 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
     survey = Survey.load(str(path))
     (timer,) = report.humanize_schema["survey"]["page_timers"]
     orders = set()
-    for seed in range(32):
-        order = survey.draw_question_plan(order_seed=seed)["order"]
+    for seed in range(96):
+        plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+        order = plan["order"]
         group = None
         pages = []
         for _ in range(4):
-            page = survey.next_group(group, order=order)
+            page = survey.next_group(group, order=order, unselected=plan["unselected"])
             if page["is_end"]:
                 break
             group = page["group_name"]
@@ -680,9 +727,14 @@ def test_even_full_order_timer_requires_an_executable_page_order(tmp_path, failu
             assert (timer["page"]["group"] == group) == (members == ("b1", "b2"))
             pages.append(members)
         assert page["is_end"]
-        assert sorted(pages) == [("a1", "a2"), ("b1", "b2"), ("c",)]
+        a = ("a1", "a2")
+        if case == "nested sample":
+            assert len(plan["sampled"]) == 1
+            assert set(plan["sampled"] + plan["unselected"]) == set(a)
+            a = tuple(plan["sampled"])
+        assert sorted(pages) == [a, ("b1", "b2"), ("c",)]
         orders.add(tuple(pages))
-    assert len(orders) == 6
+    assert len(orders) == (12 if case == "nested sample" else 6)
 
 
 @pytest.mark.parametrize("count", [None, 2])
