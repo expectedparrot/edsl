@@ -60,7 +60,7 @@ from ..surveys.option_draw import (
     draw_scale_directions,
     present_scale,
     replay_option_draw,
-    shuffle_pinned,
+    replay_row_draw,
 )
 from ..surveys.ordered_route import OrderedRoute
 from ..surveys.question_plan import draw_question_plan
@@ -861,11 +861,17 @@ class JobService:
                 ]
 
                 # Generate randomized question options for this interview
-                question_option_permutations = draw_option_permutations(
+                option_permutation_draws = draw_option_permutations(
                     interview_questions,
                     full_shuffles,
                     getattr(survey, "options_to_pin", None),
                 )
+                question_option_permutations = {
+                    name: order for name, (_, order) in option_permutation_draws.items()
+                }
+                question_option_permutation_seeds = {
+                    name: seed for name, (seed, _) in option_permutation_draws.items()
+                }
                 scale_directions = {}
                 scale_direction_seeds = {}
                 assignment_key = (agent_index, scenario_index, iteration)
@@ -962,6 +968,7 @@ class JobService:
                     task_ids=task_ids,
                     iteration=iteration,
                     question_option_permutations=question_option_permutations,
+                    question_option_permutation_seeds=question_option_permutation_seeds,
                     question_item_randomization_seeds=question_item_randomization_seeds,
                     treatment_assignment=(
                         treatment_realization.to_dict()
@@ -3495,7 +3502,11 @@ class JobService:
                 "agent_scenario_iteration" if scale_directions else None
             ),
             "option_seeds": {
-                name: draw["seed"] for name, draw in option_randomizations.items()
+                **(
+                    getattr(interview_def, "question_option_permutation_seeds", {})
+                    or {}
+                ),
+                **{name: draw["seed"] for name, draw in option_randomizations.items()},
             },
             "matrix_row_seeds": dict(item_randomization_seeds),
             "planned_question_order": list(
@@ -4191,10 +4202,8 @@ class JobService:
             return items
         if not question_data.get("randomize_items") or randomization_seed is None:
             return items
-        return shuffle_pinned(
-            items,
-            question_data.get("items_to_pin") or [],
-            random.Random(randomization_seed),
+        return replay_row_draw(
+            items, question_data.get("items_to_pin") or [], randomization_seed
         )
 
     # =========================================================================

@@ -382,6 +382,26 @@ def test_block_exit_and_question_stop_keep_their_timing_after_edit_and_reload():
     assert route.next("trust", answers) == "age"
 
 
+@pytest.mark.parametrize("stopper", ["trust", "fairness"])
+@pytest.mark.parametrize("exit_first", [True, False])
+def test_a_stop_in_a_block_beats_its_exit_in_every_order(stopper, exit_first):
+    from edsl.surveys.ordered_route import OrderedRoute
+
+    survey = make_survey().randomize_question_order("items", ["trust", "fairness"])
+    if exit_first:
+        survey.add_block_exit_rule("items", "True", "age")
+    survey.add_stop_rule(stopper, f"{{{{ {stopper}.answer }}}} == 'stop'")
+    if not exit_first:
+        survey.add_block_exit_rule("items", "True", "age")
+
+    for block in (["trust", "fairness"], ["fairness", "trust"]):
+        route = OrderedRoute(survey, ["intro", *block, "satisfaction", "age"])
+        answers = {"trust.answer": "go", "fairness.answer": "go"}
+        assert route.next(block[-1], answers) == "age"
+        answers[f"{stopper}.answer"] = "stop"
+        assert route.next(stopper, answers) is None
+
+
 def test_block_exit_enters_the_first_presented_member_of_the_next_block():
     from edsl.surveys.ordered_route import OrderedRoute
 
