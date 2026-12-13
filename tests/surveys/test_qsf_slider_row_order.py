@@ -21,20 +21,25 @@ def slider_source(policy):
 
 
 @pytest.mark.parametrize("fixed", [False, True])
-def test_saved_row_slots_keep_prompts_and_starts_together(fixed):
+@pytest.mark.parametrize("selector", ["HSLIDER", "HBAR"])
+def test_saved_row_slots_keep_prompts_and_starts_together(fixed, selector):
     policy = {"Type": "All", "EvenPresentation": False}
     if fixed:
         policy.update(Type="Advanced", Advanced={
             "FixedOrder": ["{~Randomized~}", "2", "{~Randomized~}"],
             "RandomizeAll": ["3", "1"],
         })
-    report = import_qsf(slider_source(policy))
+    data = slider_source(policy)
+    data["SurveyElements"][1]["Payload"]["Selector"] = selector
+    report = import_qsf(data)
     (plan,) = report.assignments
     names = plan["rows"]
     assert names == report.questions[1]["edsl_names"]
     assert "rating_1" not in names
     survey = Survey.from_dict(report.survey.to_dict())
     for i, name in enumerate(names, start=1):
+        fmt = report.humanize_schema["questions"][name]["format"]
+        assert fmt.get("appearance", "slider") == ("bar" if selector == "HBAR" else "slider")
         assert f"Row {i}" in survey[name].question_text
         assert report.humanize_schema["questions"][name]["format"]["initial_position"] == 50 * (i - 1)
     orders = set()

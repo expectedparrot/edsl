@@ -27,7 +27,7 @@ def slider_labels(captions, name):
 def slider_row_pool(q, raw):
     """Return the row IDs that may trade slots in this expanded question."""
     if (
-        raw.get("Selector") != "HSLIDER"
+        raw.get("Selector") not in ("HSLIDER", "HBAR")
         or len(q.choices) < 2
         or not isinstance(raw.get("Randomization"), dict)
         or raw["Randomization"].get("Type") not in ("All", "Advanced")
@@ -47,7 +47,7 @@ def slider_row_pool(q, raw):
 
 def slider_settings(raw, question, items, message_css, *, row_pool=None):
     if (
-        raw.get("Selector") != "HSLIDER"
+        raw.get("Selector") not in ("HSLIDER", "HBAR")
         or not items
         or len(items) != len(question.choices)
         or raw.get("DefaultChoices")
@@ -86,6 +86,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         if step != unit or (high - low) % step:
             return {}
         base = dict(type="slider", min=float(low), max=float(high), step=float(step))
+        if raw["Selector"] == "HBAR":
+            base["appearance"] = "bar"
         if grid:
             base["grid_intervals"] = grid
         if config.get("CenterLabels") and len(captions) > 1:

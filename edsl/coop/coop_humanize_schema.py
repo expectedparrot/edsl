@@ -1377,6 +1377,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     max: float = 100.0
     step: float = 1.0
 
+    appearance: Literal["slider", "bar"] = "slider"
     initial_position: Optional[float] = None
     show_value: bool = True
     grid_intervals: int = Field(default=0, ge=0)
