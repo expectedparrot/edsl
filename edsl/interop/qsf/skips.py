@@ -44,27 +44,31 @@ def _explicit_and_skip_pages(block, raw_questions):
         )
 
 
-def exhaustive_timed_followups(previous, following, raw_questions):
-    """Prove that exactly one prompt is eligible for every required answer."""
+def timed_followup_coverage(previous, following, raw_questions) -> bool | None:
+    """Return whether a timed follow-up is guaranteed, or None for an unknown layout.
+
+    One prompt per choice proves the page boundary even when respondents can
+    decline to answer. Only a required selection guarantees a second visit.
+    """
     if not previous or len(following) < 3:
-        return False
+        return None
     if raw_questions.get(following[-1].question_id, {}).get("QuestionType") != "Timing":
-        return False
+        return None
     choice = previous[-1]
     if raw_questions.get(choice.question_id, {}).get("QuestionType") == "Timing":
         if len(previous) < 2:
-            return False
+            return None
         choice = previous[-2]
     source = raw_questions.get(choice.question_id, {})
     options = source.get("Choices")
-    validation = source.get("Validation")
-    settings = validation.get("Settings") if isinstance(validation, dict) else None
+    validation = source.get("Validation", {})
+    settings = validation.get("Settings", {}) if isinstance(validation, dict) else None
     if (
         source.get("QuestionType") != "MC"
         or source.get("Selector") not in ("SAVR", "SAHR", "SACOL", "DL", "SB")
         or not isinstance(settings, dict)
-        or settings.get("ForceResponse") != "ON"
-        or settings.get("ForceResponseType") not in (None, "ON")
+        or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
+        or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
         or not isinstance(options, dict)
         or len(options) != len(following) - 1
         or any(
@@ -77,7 +81,7 @@ def exhaustive_timed_followups(previous, following, raw_questions):
             )
         )
     ):
-        return False
+        return None
     for element in [*previous, *following]:
         raw = raw_questions.get(element.question_id, {})
         if (
@@ -86,7 +90,7 @@ def exhaustive_timed_followups(previous, following, raw_questions):
             or raw.get("QuestionJS")
             or raw.get("SkipLogic")
         ):
-            return False
+            return None
 
     def selected(test):
         if (
@@ -103,16 +107,20 @@ def exhaustive_timed_followups(previous, following, raw_questions):
         if raw.get("QuestionType") in (None, "Meta", "Timing") or raw.get(
             "InPageDisplayLogic"
         ):
-            return False
+            return None
         locator = boolean_expression(
             raw.get("DisplayLogic"), selected, combine=lambda *args: None
         )
         if not isinstance(locator, str):
-            return False
+            return None
         seen.add(locator)
-    return seen == {
+    if seen != {
         f"q://{choice.question_id}/SelectableChoice/{key}" for key in options
-    }
+    }:
+        return None
+    return settings.get("ForceResponse") == "ON" and settings.get(
+        "ForceResponseType"
+    ) in (None, "ON")
 
 
 def source_pages(block, raw_questions):
@@ -138,16 +146,17 @@ def source_pages(block, raw_questions):
                 "DisplayLogic"
             ):
                 start -= 1
-            if start and exhaustive_timed_followups(
-                page[:start], page[start:], raw_questions
-            ):
-                yield number, page[:start], False
-                page = page[start:]
-                offset += 1
-                number += 1
-                covered = True
-            elif not start and previous_number == number - 1:
-                covered = exhaustive_timed_followups(previous, page, raw_questions)
+            if start or previous_number == number - 1:
+                coverage = timed_followup_coverage(
+                    page[:start] if start else previous, page[start:], raw_questions
+                )
+                if coverage is not None:
+                    if start:
+                        yield number, page[:start], False
+                        page = page[start:]
+                        offset += 1
+                        number += 1
+                    covered = coverage
         yield number, page, covered
         previous, previous_number = page, number
 

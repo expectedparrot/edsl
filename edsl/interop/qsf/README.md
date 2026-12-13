@@ -207,6 +207,11 @@ A timer with its own condition must still match the prompts. Browser metadata
 capture still requires a visible prompt on every route. The joint coverage
 check considers up to 4,096 combinations of known field values.
 
+When each option of a single-choice question leads to a different timed
+follow-up, the importer separates the decision and the follow-up even if the
+QSF omits the page break. The two stages keep their own timers. A respondent
+who skips an optional choice or dismisses its reminder skips the second stage.
+
 ### Human verification
 
 When a referenced block contains a Qualtrics CAPTCHA, the import report records the

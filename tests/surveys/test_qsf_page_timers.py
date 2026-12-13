@@ -1792,8 +1792,30 @@ def test_exhaustive_answer_followups_keep_two_timed_stages(explicit_break, tmp_p
         assert (page["group_name"], page["question_names"]) == (second, [name])
 
 
+@pytest.mark.parametrize("explicit_break", [False, True])
+@pytest.mark.parametrize("mode", [None, "OFF", "RequestResponse"])
+def test_optional_choice_skips_only_the_unanswered_followup_timer(explicit_break, mode):
+    data = timed_choice_source(explicit_break)
+    choice = data["SurveyElements"][1]["Payload"]
+    if mode is None:
+        choice.pop("Validation")
+    else:
+        choice["Validation"]["Settings"] = {"ForceResponse": mode, "ForceResponseType": mode}
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    first, second = report.humanize_schema["survey"]["page_timers"]
+    assert [first["source"]["qid"], second["source"]["qid"]] == ["QID5", "QID3"]
+    assert [t.get("skip_if_empty", False) for t in report.page_timers] == [False, True]
+    group = first["page"]["group"]
+    for answer, expected in (("Oui", "feedback"), ("Non", "other")):
+        page = survey.next_group(group, {"consent.answer": answer})
+        assert page["group_name"] == second["page"]["group"]
+        assert page["question_names"] == [expected]
+    assert survey.next_group(group, {"consent.answer": None})["is_end"]
+
+
 @pytest.mark.parametrize(
-    "case", ["optional", "in_page", "overlap", "script", "checkbox", "uncovered"]
+    "case", ["in_page", "overlap", "script", "checkbox", "uncovered"]
 )
 def test_uncertain_followup_visits_withhold_timer(case):
     data = timed_choice_source()
@@ -1802,9 +1824,7 @@ def test_uncertain_followup_visits_withhold_timer(case):
         for e in data["SurveyElements"]
         if e["Element"] == "SQ"
     }
-    if case == "optional":
-        definitions["QID1"].pop("Validation")
-    elif case == "in_page":
+    if case == "in_page":
         definitions["QID2"]["DisplayLogic"]["inPage"] = True
     elif case == "overlap":
         definitions["QID4"]["DisplayLogic"] = deepcopy(
