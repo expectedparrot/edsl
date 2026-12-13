@@ -1,5 +1,9 @@
 {# Answering Instructions #}
-{% if use_code %}
+{% if write_in_options %}
+Return a list of selected option labels. Select each option at most once. To enter text for a marked option, use its exact label followed by ": " and your text.
+{% for label, mode in write_in_options.items() %}"{{ label }}: your response" (text is {{ mode }} when selected)
+{% endfor %}
+{% elif use_code %}
 Please respond only with a comma-separated list in square brackets. Use option codes for predefined choices and "{{other_option_text}}: your response" for a custom choice. E.g., [0, 2, "{{other_option_text}}: another choice"]
 {% else %}
 Please respond only with a comma-separated list in square brackets. Use the option text for predefined choices and "{{other_option_text}}: your response" for a custom choice. E.g., ["Good", "{{other_option_text}}: another choice"]

@@ -4312,6 +4312,7 @@ class _Compiler:
                         (cid for cid, label in choices.items() if label == write_in),
                         None,
                     ),
+                    write_in_options=getattr(item, "write_in_options", None),
                 )
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(

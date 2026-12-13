@@ -173,8 +173,7 @@ def choice_slot_order(q, raw):
         return q, None
     entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
     if entries and (
-        (q.type == "multi_choice" and len(entries) != 1)
-        or (q.type == "single_choice" and len(entries) == 1
+        (q.type == "single_choice" and len(entries) == 1
             and flagged(entries[0].get("TextEntryForceResponse")))
         or any(e.get("TextEntryValidation") not in (None, "", "None") for e in entries)
     ):
@@ -238,6 +237,7 @@ def simple_choice_draw(q, raw):
 class CheckboxChoices:
     choices: dict[str, str]
     write_in_id: str | None = None
+    write_in_options: dict[str, str] | None = None
 
     def encode(self, answer):
         """Return selected source IDs and any text attached to the write-in choice."""
@@ -254,7 +254,14 @@ class CheckboxChoices:
         selected = []
         values = {}
         for label in answer:
-            if label in ids:
+            if self.write_in_options:
+                from edsl.questions.write_in_options import split_write_in
+
+                owner, text = split_write_in(label, ids, self.write_in_options)
+                cid = ids[owner]
+                if text is not None:
+                    values[cid] = text
+            elif label in ids:
                 cid = ids[label]
             elif prefix and label.casefold().startswith(prefix.casefold()):
                 cid = self.write_in_id

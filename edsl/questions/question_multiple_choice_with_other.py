@@ -5,6 +5,7 @@ from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
 
 from . import markdown_layout as md
+from .write_in_options import primary_write_in, split_write_in
 from .question_base import QuestionBase
 from .descriptors import QuestionOptionsDescriptor, OtherOptionTextDescriptor
 from .decorators import inject_exception
@@ -76,13 +77,8 @@ def _write_in_model(options, modes):
         @field_validator("answer")
         @classmethod
         def validate_write_in(cls, answer):
-            if answer in options and modes.get(answer) != "required":
-                return answer
-            for label in modes:
-                prefix = label + ": "
-                if answer.startswith(prefix) and answer[len(prefix):].strip():
-                    return answer
-            raise ValueError("Select a listed option and supply any required write-in text")
+            split_write_in(answer, options, modes)
+            return answer
 
     return NamedWriteInResponse
 
@@ -502,21 +498,10 @@ class QuestionMultipleChoiceWithOther(QuestionBase):
         self.question_text = question_text
         self.question_options = question_options
         if write_in_options is not None:
-            if (
-                use_code or not isinstance(write_in_options, dict) or not write_in_options
-                or not all(isinstance(opt, str) for opt in question_options)
-                or any(
-                    not label or label not in question_options or mode not in ("optional", "required")
-                    or any(opt.startswith(label + ": ") for opt in question_options)
-                    for label, mode in write_in_options.items()
-                )
-            ):
-                raise ValueError("Write-ins require distinct, unambiguous text options and valid modes")
+            other_option_text = primary_write_in(
+                question_options, write_in_options, other_option_text, use_code
+            )
             self._write_in_options = dict(write_in_options)
-            # Package JSON sorts mapping keys. Retain the original primary
-            # label through save/load and draws that reorder the choices.
-            if other_option_text not in write_in_options:
-                other_option_text = next(opt for opt in question_options if opt in write_in_options)
         self.other_option_text = other_option_text
 
         # Add other specific attributes

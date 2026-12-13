@@ -618,7 +618,7 @@ def convert_item(
             if flagged(values.get(c.id, {}).get("TextEntry"))
         ]
         named = (
-            q.type == "single_choice" and len(entry) > 1
+            len(entry) > 1
             and all(label and "{{" not in label and "${" not in label for label in opts)
             and not any(label.startswith(opts[i] + ": ") for label in opts for i in entry)
         )

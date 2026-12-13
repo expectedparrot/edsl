@@ -43,14 +43,20 @@ did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page
 still requires a supported Humanize predicate.
 
-When a single-choice question has several text boxes, `write_in_options`
+When a single-choice or checkbox question has several text boxes, `write_in_options`
 maps each fixed option label to `"optional"` or `"required"`. For example,
 choosing “City” and typing “Lima” yields `"City: Lima"`. An optional text
 box can also yield the bare label `"City"`. Randomization keeps each box
 attached to its label. Dynamic labels, ambiguous prefixes and custom
 text validation require review.
 
-For a single-choice question with write-in options, `Empty` and `NotEmpty`
+A checkbox answer lists each selected label once. For example,
+`["City: Lima", "Region", "Employer: Lima"]` preserves two separate entries
+even when their text is identical. Use `report.checkboxes[name].encode(answer)`
+to recover the selected Qualtrics choice IDs and a mapping from IDs to text.
+Selecting an exclusive option still clears all other choices.
+
+For single-choice questions and checkboxes with named write-ins, `Empty` and `NotEmpty`
 on `ChoiceTextEntryValue/<choice ID>` test the text entered for that option.
 Selecting another choice or submitting just the write-in label leaves its
 text empty. Repeated visits to a block use their own answers and forward skip

@@ -64,3 +64,57 @@ def test_reject_ambiguous_or_invalid_labels(options, modes):
             question_name="q", question_text="Pick", question_options=options,
             write_in_options=modes,
         )
+
+
+def test_checkbox_entries_survive_shuffle_validation_and_export(tmp_path):
+    data = authored("MAVR", write_in=True)
+    choices = data["SurveyElements"][0]["Payload"]["Choices"]
+    choices["3"].update(Display="Team: Blue", TextEntry=True, TextEntryForceResponse=True)
+    choices["2"].update(ExclusiveAnswer=True, TextEntry=True)
+    report = import_qsf(data)
+    assert not report.diagnostics
+    path = tmp_path / "checkboxes.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    assert survey.to_dict() == report.survey.to_dict()
+    mapping = report.checkboxes["answer"]
+    answers = ["Other: same", "Team: Blue: same", "Red"]
+    assert mapping.encode(answers) == {
+        "selected": ["4", "3", "1"], "write_ins": {"3": "same", "4": "same"}
+    }
+    assert mapping.encode(["Other", "Team: Blue: more: text"]) == {
+        "selected": ["4", "3"], "write_ins": {"3": "more: text"}
+    }
+    with pytest.raises(ValueError):
+        mapping.encode(["Other", "Other: repeated"])
+    for seed in range(4):
+        q = survey["answer"].draw(random_seed=seed, pin_options=survey.options_to_pin["answer"])
+        assert q.write_in_options == {
+            "Green": "optional", "Team: Blue": "required", "Other": "optional"
+        }
+        assert q.question_html_content.count('type="text"') == 3
+        assert "Team: Blue: your response" in str(q.get_instructions().render(q.data))
+        for value in (answers, ["Green: only"], ["Other"], ["Other: A", "Red"]):
+            assert q._validate_answer({"answer": value})["answer"] == value
+        for value in (
+            ["Green: only", "Red"], ["Team: Blue"], ["Team: Blue:  "],
+            ["Other", "Other: repeated"], ["Other: a", "Other: b"], ["Red: a"],
+        ):
+            with pytest.raises(QuestionAnswerValidationError):
+                q._validate_answer({"answer": value})
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected", "Empty", "NotEmpty"])
+def test_checkbox_entry_route(operator):
+    data = source("MAVR", choice=9, operator=operator)
+    data["SurveyElements"][0]["Payload"]["Choices"]["9"]["TextEntry"] = True
+    if operator in ("Empty", "NotEmpty"):
+        rule = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+        rule["ChoiceLocator"] = "q://QIDcolor/ChoiceTextEntryValue/9"
+    label = "Blue's {shade}"
+    values = [
+        ([], False), (["Specify: " + label + ": data"], False),
+        ([label, "Specify: data"], operator in ("Selected", "NotSelected")),
+        (["Red", label + ": ': {{ color.answer }}"], True),
+    ]
+    check(data, [(v, hit == (operator in ("Selected", "NotEmpty"))) for v, hit in values])

@@ -196,6 +196,30 @@ def _write_in(question, item, raw):
     return other
 
 
+def _checkbox_write_in_test(name, label, *, include_bare, allow_missing):
+    """Test list entries in Jinja so respondent text never becomes rule code."""
+    values = f"{name}.answer or []"
+    if allow_missing:
+        values = f"({values}) if {name} else []"
+
+    def literal(value):
+        return (
+            json.dumps(value, ensure_ascii=False)
+            .replace("'", r"\u0027")
+            .replace("{", r"\u007b")
+            .replace("}", r"\u007d")
+        )
+
+    # Keep the first n characters, with no ellipsis, word boundary or leeway.
+    # Submitted answers have already passed the nonblank text validator.
+    prefix = label + ": "
+    prefixes = f'({values}) | map("truncate", {len(prefix)}, true, "", 0) | list'
+    test = f"{literal(prefix)} in ({prefixes})"
+    if include_bare:
+        test = f"{literal(label)} in ({values}) or {test}"
+    return "'{{ " + test + " }}' == 'True'"
+
+
 def _write_in_test(question, item, locator, condition, rule):
     """Test the text part of one validated single-choice write-in.
 
@@ -208,12 +232,16 @@ def _write_in_test(question, item, locator, condition, rule):
         if locator == f"q://{question.id}/ChoiceTextEntryValue/{choice.id}"
     ), None)
     if (
-        item.question_type != "multiple_choice_with_other"
+        (item.question_type != "multiple_choice_with_other"
+         and not getattr(item, "write_in_options", None))
         or rule.get("RightOperand") not in (None, "")
         or label not in labels
     ):
-        raise ValueError("not a single-choice write-in locator")
+        raise ValueError("unsupported write-in locator")
     name = item.question_name
+    if item.question_type == "checkbox_with_other":
+        filled = _checkbox_write_in_test(name, label, include_bare=False, allow_missing=True)
+        return (f"not ({filled})" if condition == "Empty" else filled), None
     literal = repr(label.lower()).replace("{", r"\x7b").replace("}", r"\x7d")
     # Rule rendering quotes strings as Python literals. Inspect the decoded
     # value so quotes and template characters in the typed text stay data.
@@ -306,6 +334,11 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
         reference += f" if {name} else 'None'"
     answer = "{{ " + reference + " }}"
     if label in (getattr(item, "write_in_options", None) or {}):
+        if item.question_type == "checkbox_with_other":
+            selected = _checkbox_write_in_test(
+                name, label, include_bare=True, allow_missing=allow_missing
+            )
+            return (selected if condition == "Selected" else f"not ({selected})"), label
         # A bare optional choice and a labeled write-in have the same source ID.
         prefix = repr(label + ": ").replace("{", r"\x7b").replace("}", r"\x7d")
         selected = f"({answer} == {literal} or ({answer} or '')[:{len(label)+2}] == {prefix})"

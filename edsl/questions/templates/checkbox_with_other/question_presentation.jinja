@@ -1,14 +1,14 @@
 {{question_text}}
 {% if use_code %}
     {% for option in question_options %}
-{{ loop.index0 }}: {{option}}{% if inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
+{{ loop.index0 }}: {{option}}{% if write_in_options and option in write_in_options %} [{{write_in_options[option]}} text]{% elif inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% else %}
     {% for option in question_options %}
-{{ option }}{% if inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
+{{ option }}{% if write_in_options and option in write_in_options %} [{{write_in_options[option]}} text]{% elif inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% endif %}
-{% if not inline_other %}{{other_option_text}}: [your custom response]{% endif %}
+{% if not inline_other and not write_in_options %}{{other_option_text}}: [your custom response]{% endif %}
 
 {% if min_selections != None and max_selections != None and min_selections == max_selections %}
 You must select exactly {{min_selections}} options.
