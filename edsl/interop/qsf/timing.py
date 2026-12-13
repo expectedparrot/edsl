@@ -213,7 +213,7 @@ def controls(raw, element):
             raise ValueError("Unrecognized or duplicate timing metric")
         ids[metric] = str(choice_id)
     tag = raw.get("DataExportTag")
-    if not isinstance(tag, str) or not tag.strip():
+    if not isinstance(tag, str):
         raise ValueError("Missing timing export tag")
     qid = element.question_id
     key = "qsf_" + qid

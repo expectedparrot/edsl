@@ -429,7 +429,7 @@ class GroupPage(TimingModel):
 class TimerSource(TimingModel):
     qid: TimingName
     placement: TimingName | None = None
-    export_tag: TimingName
+    export_tag: str
     choice_ids: dict[TimingMetric, str] = Field(default_factory=dict)
 
 
@@ -483,7 +483,9 @@ def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
                 for t in placements[1:]
             ):
                 raise ValueError("Repeated placements must use the same source metrics and choice IDs.")
-        if tag_counts[tag] > 1:
+        # A blank Qualtrics tag cannot identify a result column, even when
+        # this is the only timer in the survey. Keep its original QID.
+        if not tag.strip() or tag_counts[tag] > 1:
             if qid in qualified_qids:
                 raise ValueError("QIDs used for distinct repeated export tags must be unique.")
             qualified_qids.add(qid)

@@ -2123,3 +2123,27 @@ def test_unrecognized_timer_layout_settings_still_require_review(extra):
     timer["Configuration"].update(extra)
     report = import_qsf(data)
     assert "Review source timing settings" in report.page_timers[0]["reason"]
+
+
+@pytest.mark.parametrize("tag", ["", "   "])
+def test_blank_timer_tag_round_trips_and_uses_qid_for_export(tag):
+    from edsl.coop.coop_humanize_schema import PageTimer, timers_with_repeated_tags
+
+    data, _, raw = source()
+    raw["DataExportTag"] = tag
+    report = import_qsf(data)
+    (record,) = report.page_timers
+    (saved,) = report.humanize_schema["survey"]["page_timers"]
+    timer = PageTimer.model_validate(saved)
+    assert record["timer"]["source"]["export_tag"] == timer.source.export_tag == tag
+    assert timer.source.qid == "QID3"
+    assert timer.min_seconds == 2
+    assert timers_with_repeated_tags([timer]) == {timer.key}
+
+
+@pytest.mark.parametrize("tag", [None, 0])
+def test_malformed_timer_export_metadata_still_needs_review(tag):
+    data, _, raw = source()
+    raw["DataExportTag"] = tag
+    (record,) = import_qsf(data).page_timers
+    assert record["reason"] == "Missing timing export tag"
