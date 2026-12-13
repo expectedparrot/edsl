@@ -1597,6 +1597,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     """Presentation and hook settings for a display-only survey message."""
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 
 
