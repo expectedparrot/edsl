@@ -589,6 +589,14 @@ class _Compiler:
                 self.choice_logic_targets.update(
                     re.findall(r'(?<!\$\{)q://([^/}"\s]+)/', json.dumps(value))
                 )
+        self.block_placements = _block_placements(parsed)
+        self.question_placements = Counter()
+        for block in parsed.blocks:
+            for element in block.elements:
+                if element.kind == "question":
+                    self.question_placements[
+                        element.question_id
+                    ] += self.block_placements.get(block.id, 0)
         self.loop_aliases = {}
         self.loop_positions = {}
         self.loop_answers = {}
@@ -612,20 +620,17 @@ class _Compiler:
                         self.loop_references[target].add(display_owner)
 
             index_references(parsed.flow.raw)
+            # Deleted or unplaced follow-ups cannot read a live row.
+            # Their references stay in the separate archive report.
             for block in parsed.blocks:
-                index_references(block.raw)
+                if self.block_placements[block.id]:
+                    index_references(block.raw)
             for qid, raw in raw_questions.items():
+                if not self.question_placements[qid]:
+                    continue
                 index_references({k: v for k, v in raw.items() if k != "DisplayLogic"})
                 index_references(raw.get("DisplayLogic"), qid, logic=True)
 
-        self.block_placements = _block_placements(parsed)
-        self.question_placements = Counter()
-        for block in parsed.blocks:
-            for element in block.elements:
-                if element.kind == "question":
-                    self.question_placements[
-                        element.question_id
-                    ] += self.block_placements.get(block.id, 0)
         scripts = [
             script
             for block in parsed.blocks

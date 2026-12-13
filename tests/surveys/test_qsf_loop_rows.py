@@ -1014,3 +1014,38 @@ def test_invalid_loop_image_rejects_whole_draw(case):
     result = import_qsf(data, graphics=images)
     assert any(d.feature == "Looping" for d in result.diagnostics)
     assert not any(p["kind"] == "loop_rows" for p in result.assignments)
+
+
+def test_deleted_reference_cannot_block_a_live_loop():
+    data = source("All")
+    elements = data["SurveyElements"]
+    elements.append(
+        dict(
+            Element="SQ",
+            PrimaryAttribute="QIDold",
+            Payload=dict(
+                QuestionID="QIDold",
+                DataExportTag="old",
+                QuestionType="TE",
+                Selector="SL",
+                QuestionText="You said ${q://QID1/ChoiceGroup/SelectedChoices}",
+            ),
+        )
+    )
+    elements[2]["Payload"].append(
+        dict(
+            ID="BL_old",
+            Type="Trash",
+            Description="Discarded",
+            BlockElements=[dict(Type="Question", QuestionID="QIDold")],
+        )
+    )
+    report = import_qsf(data, include_archived_questions=True)
+    assert any(a["kind"] == "loop_rows" for a in report.assignments)
+    assert not any(q["qid"] == "QIDold" for q in report.questions)
+    assert any(q["qid"] == "QIDold" for q in report.archived_questions.questions)
+    elements[2]["Payload"][-1]["Type"] = "Standard"
+    elements[3]["Payload"]["Flow"].append(
+        dict(Type="Block", ID="BL_old", FlowID="FL_old")
+    )
+    assert any(d.feature == "Looping" for d in import_qsf(data).diagnostics)
