@@ -2919,6 +2919,111 @@ class _Compiler:
             audit["eligibility"] = guard
         return audit
 
+    def nested_treatments(self, root, guard, writers):
+        """Validate the complete tree before installing a draw or binding a field."""
+        if not self.literal_writes or not any(
+            arm.type == "group" and any(step.type == "randomizer" for step in arm.children)
+            for arm in root.children
+        ):
+            return False
+
+        plans = {}
+
+        def prepare(node):
+            if (
+                not self.plain_draw(node) or node.randomizer.present != 1
+                or node.randomizer.evenly is None or len(node.children) < 2
+                or (node.randomizer.evenly and not self.allocation_scope)
+                or not node.id or node.id in plans
+            ):
+                return False
+            fields, arms = [], []
+            for group in node.children:
+                if (
+                    group.type != "group" or len(group.children) < 2
+                    or group.raw.keys() - {"Type", "FlowID", "Description", "Flow"}
+                    or group.children[0].type != "embedded_data"
+                    or not isinstance(group.children[0].raw.get("EmbeddedData"), list)
+                    or not all(isinstance(f, dict) for f in group.children[0].raw["EmbeddedData"])
+                    or not self.supports_positioned_literal(group.children[0])
+                ):
+                    return False
+                fields.append(group.children[0])
+                steps = []
+                for child in group.children[1:]:
+                    plain = block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                    if plain:
+                        steps.extend(plain)
+                    elif child.type == "randomizer" and prepare(child):
+                        steps.append(child)
+                    else:
+                        return False
+                arms.append(steps)
+            draw = replace(node, children=fields)
+            try:
+                rows = treatment_rows(
+                    draw, writer_counts(draw),
+                    target="balanced" if node.randomizer.evenly else "uniform",
+                )
+            except ValueError:
+                return False
+            if node.id in plans or any(
+                key.startswith("Q_") or "{" in value or "}" in value
+                for row in rows for key, value in row.items()
+            ):
+                return False
+            plans[node.id] = node, rows, arms
+            return True
+
+        if not prepare(root) or len(plans) < 2:
+            return False
+        # Sibling draws may write the same field. A declaration outside the
+        # tree, including one with a different spelling, needs a separate merge.
+        counts = writer_counts(root)
+        folded = Counter()
+        for key, count in writers.items():
+            folded[key.casefold()] += count
+        if any(folded[key.casefold()] != count for key, count in counts.items()):
+            return False
+        self.emit_treatment_draw(root, guard, plans)
+        return True
+
+    def emit_treatment_draw(self, node, guard, plans):
+        """Advance fields through skipped siblings without entering their allocators."""
+        _, rows, arms = plans[node.id]
+        preserve = rows[0].keys() if guard else ()
+        if node.randomizer.evenly:
+            self.balanced_fields(node, rows, guard, preserve=preserve)
+        else:
+            draw = make_name(f"qsf_draw_{len(self.assignments)+1}", node.id, self.names)
+            self.uniform_fields(node, draw, rows, guard, preserve=preserve)
+        audit = self.assignments[-1]
+        for key in preserve:
+            self.guaranteed_field_domains.pop(key, None)
+        for i, (arm, steps) in enumerate(zip(node.children, arms)):
+            start = len(self.items)
+            if node.randomizer.evenly:
+                name = audit["question"]
+                answer = "{{ " + name + ".answer if " + name + " else 'None' }}"
+                skip = answer + " != " + repr(str(i))
+            else:
+                answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
+                skip = f"not ({i/len(arms)!r} <= {answer} and {answer} < {(i+1)/len(arms)!r})"
+            inactive = exclude_when(guard, skip)
+            for step in steps:
+                if step.id in plans and step is plans[step.id][0]:
+                    self.emit_treatment_draw(step, inactive, plans)
+                else:
+                    self.visit(step, inactive, arm_guard=inactive)
+            members = [q.question_name for q in self.items[start:]]
+            if not members:
+                self.report(arm.id, "Randomizer", "treatment alternative yielded no questions")
+            details = dict(flow_id=arm.id, fields_flow_id=arm.children[0].id, questions=members)
+            if node.randomizer.evenly:
+                audit["alternatives"][i].update(details)
+            else:
+                audit.setdefault("arms", []).append(details)
+
     def randomizer(self, node, guard, uncertain, writers):
         policy = node.randomizer
         if empty_flow_draw(node):
@@ -2945,6 +3050,8 @@ class _Compiler:
             writes = shuffled_field_writes(node, writers, sources=self.draw_sources(node))
             if writes:
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
+                return True
+            if self.nested_treatments(node, guard, writers):
                 return True
         if policy.evenly is True and policy.present == 1:
             if self.allocation_scope is None:

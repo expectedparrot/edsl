@@ -195,6 +195,14 @@ quantifier. Patterns and codes are limited to 128 characters. Open-ended
 inputs, unsupported syntax and matches that depend on case sensitivity
 require review.
 
+A pick-one treatment can assign a literal row and then run another pick-one
+draw. Each level keeps its own policy. Even draws use independent shared-state
+allocators and uniform draws use saved random questions. Only a reached
+draw assigns a treatment. If sibling draws set the same field, later prompts
+receive the value from the selected path. The importer checks the complete
+tree before allocating anything. Unsupported actions, different field sets
+within a draw and writes to the same field outside the tree require review.
+
 When a flow draws several complete blocks without replacement, uniform sampling
 uses `randomize_block_order(..., sample_size=k)`. With even presentation, the
 shared-state allocator selects the `k` least-assigned alternatives at draw
