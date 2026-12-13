@@ -49,7 +49,16 @@ each child once. Its order still varies by respondent. Static groups and nested
 full-shuffle randomizers are supported. Each block travels as a unit.
 [Qualtrics randomizer settings](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/randomizer/)
 
-Within a block, a narrowly defined `Advanced` layout also maps to native APIs:
+An Advanced block that fixes every item in the original order with empty pools and
+no pagination keeps its original single page, including its timer.
+
+When an Advanced block displays all its questions on one timed page, the importer
+can permute a contiguous run of prompts between fixed items. The saved native
+order policy names the pool and the Humanize timer stays bound to the whole page.
+The source timer must occupy a fixed slot. Separated pools, unknown page boundaries,
+and shuffles that cross an answer dependency require review.
+
+For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
 `FixedOrder` must consist solely of the matching random placeholders, and
 `QuestionsPerPage` must be 1. These layouts use `randomize_question_order()`
@@ -68,8 +77,8 @@ The native policies currently require local EDSL execution; full remote job
 offload and Humanize reject unsupported policies.
 
 Balanced allocation outside the opt-in one-of-N case below, selecting K of N
-whole blocks (1 < K < N), mixed
-fixed/random question positions, other randomized page layouts, and multiple
+whole blocks (1 < K < N), noncontiguous
+random question positions, other randomized page layouts, and multiple
 independent question-sampling pools still require review. Sampling members
 of a moving whole block is also unsupported. Native routing and dependency
 validation may reject an otherwise recognized layout; a rejected mapping does
@@ -158,8 +167,19 @@ The Survey package contains the machine definition and identity, not the live
 ledger. Preserve that database or configure a durable backend for long-running
 studies; copying the package alone to another machine does not transfer counts.
 This path has been tested with local model execution, not Humanize or remote
-offload. Balanced randomizers whose alternatives are themselves branches or
-randomizers, balanced embedded-data tuples, and balanced subsets still need review.
+offload. A balanced arm can contain ordered groups, another scoped one-of-N block draw,
+or a shuffle that presents every child block. Each reached inner allocation
+keeps its own ledger. A full shuffle behind a translated branch preserves its
+page order for respondents who enter. Eligible alternatives made from branch
+predicates and balanced selections of several children still require review.
+
+A later Qualtrics branch can ask whether the respondent saw a question in a
+treatment block. For an unconditional one-of-N block draw, the importer uses
+the original assignment to evaluate `Displayed` and `NotDisplayed` on a
+uniquely placed, unconditionally visible item. This also works for messages and
+unanswered questions. A prior skip within the block, question sampling, or a
+script can make actual exposure depend on more than the assignment. Those
+cases retain a review finding.
 
 ### Answer-based strata in conditional branches
 
@@ -210,9 +230,27 @@ Exact top-three and top-five ranks already work in `QuestionRank`. The importer 
 
 For the expert-preferences item QID7, all 213 answered vectors and seven blank vectors decoded and re-encoded to the original columns. A saved and reopened question excerpt also mapped codes 0, 1 and 2 to the first three displayed labels in a shuffled local test-model interview. In the punishment study, QID348 round-tripped 884 top-five vectors and five blank vectors. These checks cover the ranking items and response columns. Their parent surveys still have import diagnostics. [Expert QSF](https://osf.io/rb536/) · [Expert CSV](https://osf.io/s3qrk/) · [Punishment QSF](https://osf.io/pqzch/) · [Punishment CSV](https://osf.io/65asv/files/osfstorage/6841d829877b25891685b582)
 
+### Fixed embedded fields at survey entry
+
+A leading Qualtrics EmbeddedData element can give every respondent the same
+literal fields. The importer preserves those as text in a one-row ScenarioList
+with `scenario_list_method="single_scenario"`. Attach it with
+`report.survey.by(report.scenario_list)` for a model job. Pass the list and its
+method to Humanize for a human survey. If an eligible balanced draw immediately
+follows the declarations, each treatment row includes the fixed fields and the
+list uses the balanced method. Question text and translated branches can read
+these values. Recipient inputs, computed expressions, typed numeric fields and
+fields written again later require separate handling.
+
 ### Balanced embedded-data rows later in the flow
 
-An eligible initial draw still produces an attached ScenarioList. When a later
+An eligible uniform pick-one at entry produces a ScenarioList with method
+`randomize`. Coopr samples a complete row with replacement for each participant.
+For a later uniform pick-one, EDSL draws when the flow reaches the randomizer
+and keeps the selected row’s string and nominal values (including `01`) as
+text. An ineligible respondent receives empty fields.
+
+An eligible initial balanced draw produces an attached ScenarioList. When a later
 unconditional root randomizer selects one balanced row of literal embedded
 fields, an explicit `allocation_scope` enables the shared-state allocator at
 that point in the survey. Each draw has its own ledger. Someone who exits
@@ -232,7 +270,13 @@ maps each supported unused source block ID to a standalone survey and its
 Humanize schema. A timer here measures the original block page if the block is
 fielded separately. The CLI includes the block surveys, settings and source
 page crosswalks under `archived_questions.timed_blocks` in the JSON report.
-Timers in Trash or without a surviving page retain a review diagnostic.
+When the sole placement of a supported timer is in Trash, its settings are saved
+in `archived_questions.timer_templates`, keyed by the original QID. The live
+survey never serves it. To restore the definition, choose a destination group
+and call `bind_timer_to_group(template, group_name)` from `edsl.interop.qsf`.
+Add the returned timer to the destination survey's Humanize `survey.page_timers`
+with group presentation. A timer lacking any source placement, with conflicting
+placements or unresolved behavior, retains a review diagnostic.
 
 
 A balanced draw of literal embedded-data rows inside a translated branch runs
@@ -240,3 +284,81 @@ when an eligible respondent reaches it. Only those respondents count toward the
 draw. The selected tuple stays together, including numeric-looking text. When
 the branch is skipped, the fields have blank values for subsequent piping,
 equality and emptiness tests. Each field must have a single source of values.
+
+### Constant-sum entry limits
+
+A text-entry constant sum with a positive whole-number total and a range from
+zero to at least that total can use a native budget. Every allocation is
+nonnegative and the entries must add to the authored total. The importer keeps
+the choice order, marks optional budgets in the Humanize settings and retains
+percentage units in the prompt. A positive lower bound or a cap below the
+total can exclude otherwise valid allocations and still requires review.
+
+### Balanced treatment groups with embedded fields and pages
+
+When each arm starts by setting a literal row and then presents a sequence of
+blocks, the selected row and those pages come from the same assignment. At survey
+entry, the attached balanced ScenarioList includes an arm index so even two rows
+with the same authored values can route to different pages. Later in the flow,
+the existing shared-state allocator runs at the draw. A skipped branch leaves
+the fields blank and consumes no allocation. The assignment report records
+each arm's embedded-data flow ID, its values and its block and question names.
+
+An unconditional timer can share a page with condition-specific prompts when the
+imported assignment guarantees at least one visible prompt for every field value.
+This includes an attached ScenarioList and unconditional in-flow draws. A field
+set only on some branches cannot establish that guarantee.
+
+### Randomized embedded-field write order
+
+When a randomizer runs every child and the children write literal embedded
+data, the importer records the shuffled source Flow IDs in a text answer such
+as `FL_24_DO`. Each field takes its value from the last child that wrote it.
+The assignment report maps the order and the resulting fields to their native
+question names. A skipped randomizer has no recorded order.
+
+At entry, when every child sets the same attachable fields, each ScenarioList
+row identifies a possible last writer and its values. Sample with
+`scenario_list_method="randomize"`. Every child runs once per visit, so even
+presentation gives each child one presentation regardless of which finishes
+last. The survey shuffles the remaining children without replacement.
+For a later randomizer the order is drawn where it occurs in the flow.
+
+When checking whether question JavaScript can change an embedded field, the
+importer follows the source flow into every branch and randomizer arm. A script
+confined to Trash or an unused block remains available for review in the archive.
+Comments and the editor's empty load, ready, and unload callbacks have no effect
+on field values. The original QSF retains their text.
+
+### Browser metadata
+
+For a Qualtrics Meta Info item, inspect `report.browser_metadata` for the source
+QID, flow placement, page number, metric choice IDs and export names. Supply
+`report.humanize_schema` when publishing the survey to Coopr. A browser
+submitting that page records the declared fields. The response table uses
+columns such as `browser_metadata.MetaInfo_Resolution`. An unvisited or
+unsubmitted page has empty cells. Questions answered by a model produce no
+browser sample.
+
+A metadata-only page, an unresolved display condition, or repeated placements
+or export tags require review. With `include_archived_questions=True`, eligible
+Trash items appear under `archived_questions.metadata_templates`. To restore
+one, use `bind_metadata_to_page(template, page_name)` and add the result to the
+destination survey's `survey.browser_metadata` list. The page name must match
+the presentation mode (question or group).
+
+For a static single-answer Likert matrix, a simple `Randomization.Type = All`
+sets `QuestionMatrix.randomize_items`. The respondent's statements shuffle,
+the answer scale stays in its authored order, and answers are keyed by
+statement. A per-statement display condition, dynamic choices or an additional
+scale randomization requires review. An explicit `Type = None` with empty
+advanced and subset settings preserves the authored order.
+
+A recipient field can take an initial value from the contact record or survey
+link. When every arm of a later top-level randomizer explicitly writes this
+field, subsequent pages read the selected arm's value. The compiler still
+reports the external input. A draw at survey entry can use a ScenarioList.
+After an intervening page, a balanced draw runs when that respondent reaches
+the randomizer, and its computed fields are available to subsequent pages.
+Conditional overwrites, additional writers and later recipient declarations
+can still require review.

@@ -328,7 +328,8 @@ def test_strict_cli_saves_supported_native_policy(tmp_path, sample):
 
 
 @pytest.mark.parametrize("field_type", ["String", "Nominal"])
-def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
+@pytest.mark.parametrize(("even", "method"), [(True, "balanced"), (False, "randomize")])
+def test_initial_field_rows_are_an_attachment(tmp_path, field_type, even, method):
     from edsl import ScenarioList
 
     data = instrument(groups=(("followup",),))
@@ -347,7 +348,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
         }
         for row in rows
     ]
-    draw = randomizer(children, SubSet=1, EvenPresentation=True)
+    draw = randomizer(children, SubSet=1, EvenPresentation=even)
     (block,) = root["Flow"]
     branch = {
         "Type": "Branch",
@@ -373,7 +374,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
     question = report.survey["followup"]
     assert question.question_text == "Name something {{ scenario['color'] }}."
     assert not any(d.feature == "PipedText" for d in report.diagnostics)
-    assert report.scenario_list_method == "balanced"
+    assert report.scenario_list_method == method
     with pytest.raises(ValueError, match="attached ScenarioList"):
         report.as_survey()
     results = (
@@ -400,7 +401,7 @@ def test_initial_balanced_field_rows_are_an_attachment(tmp_path, field_type):
     )
     assert run.exit_code == 0, run.output
     saved = json.loads((tmp_path / "survey.ep.qsf-report.json").read_text())
-    assert saved["scenario_list_method"] == "balanced"
+    assert saved["scenario_list_method"] == method
     assert [dict(row) for row in ScenarioList.from_dict(saved["scenario_list"])] == rows
     data["SurveyElements"][0]["Payload"][
         "QuestionText"
@@ -604,3 +605,258 @@ def test_one_question_per_page_draws_preserve_other_timed_groups(tmp_path, count
         assert visited[-1] == "read"
         observed.add(tuple(visited[:-1]))
     assert observed == set(permutations(("a", "b", "c"), count or 3))
+
+
+@pytest.mark.parametrize("with_draw", [False, True])
+def test_initial_fixed_fields_survive_attachment_and_control_routing(
+    tmp_path, with_draw
+):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("followup",), ("skipped",)))
+    root = data["SurveyElements"][-1]["Payload"]
+    first, second = root["Flow"]
+    literal = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_site",
+        "EmbeddedData": [
+            {"Field": "site", "Type": "Custom", "Value": "007"},
+            {"Field": "external", "Type": "Recipient"},
+        ],
+    }
+
+    def gated(block, operator):
+        return {
+            "Type": "Branch",
+            "Flow": [block],
+            "BranchLogic": {
+                "Type": "BooleanExpression",
+                "0": {
+                    "Type": "If",
+                    "0": {
+                        "Type": "Expression",
+                        "LogicType": "EmbeddedField",
+                        "LeftOperand": "site",
+                        "Operator": operator,
+                        "RightOperand": "007",
+                    },
+                },
+            },
+        }
+
+    arms = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "arm", "Value": arm}]}
+        for arm in ["01", "02"]
+    ]
+    draw = randomizer(arms, SubSet=1, EvenPresentation=True)
+    root["Flow"] = (
+        [literal]
+        + ([draw] if with_draw else [])
+        + [
+            gated(first, "EqualTo"),
+            gated(second, "NotEqualTo"),
+        ]
+    )
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Site ${e://Field/site}"
+    report = import_qsf(data)
+    assert report.scenario_list_method == (
+        "balanced" if with_draw else "single_scenario"
+    )
+    assert [dict(row) for row in report.scenario_list] == (
+        [{"site": "007", "arm": "01"}, {"site": "007", "arm": "02"}]
+        if with_draw
+        else [{"site": "007"}]
+    )
+    assert any(
+        d.source_id == "FL_site" and "recipient" in d.message
+        for d in report.diagnostics
+    )
+    survey_path, rows_path = (str(tmp_path / p) for p in ("survey.ep", "rows.ep"))
+    report.survey.save(survey_path, sync_coop=False)
+    report.scenario_list.save(rows_path, sync_coop=False)
+    survey = Survey.git.load(survey_path, sync_coop=False)
+    rows = ScenarioList.git.load(rows_path, sync_coop=False)
+    results = (
+        survey.by(rows)
+        .by(Model("test", canned_response="ok"))
+        .run(
+            cache=False,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            progress_bar=False,
+            stop_on_exceptions=True,
+        )
+    )
+    for result, row in zip(results, rows):
+        assert result.answer["qsf_site"] == "007"
+        assert (
+            result.answer["followup"] == "ok" and result.answer.get("skipped") is None
+        )
+        assert "Site 007" in result["prompt"]["followup_user_prompt"].text
+        if with_draw:
+            assert result.answer["qsf_arm"] == row["arm"]
+    assert len(results) == len(rows)
+
+
+@pytest.mark.parametrize(
+    "variant", ["later", "overwritten", "expression", "hidden", "numeric", "script"]
+)
+def test_nonconstant_embedded_writes_are_not_initial_scenario_values(variant):
+    from copy import deepcopy
+
+    data = instrument(groups=(("live",),))
+    root = data["SurveyElements"][-1]["Payload"]
+    node = {
+        "Type": "EmbeddedData",
+        "FlowID": "FL_code",
+        "EmbeddedData": [{"Field": "site", "Value": "01"}],
+    }
+    (block,) = root["Flow"]
+    root["Flow"] = [node, block]
+    if variant == "later":
+        root["Flow"] = [block, node]
+    elif variant == "overwritten":
+        root["Flow"].append(deepcopy(node))
+    elif variant == "expression":
+        node["EmbeddedData"][0]["Value"] = "$e{1 + 1}"
+    elif variant == "script":
+        data["SurveyElements"][0]["Payload"][
+            "QuestionJS"
+        ] = "Qualtrics.SurveyEngine.setEmbeddedData(nameFromInput, newValue);"
+    elif variant == "hidden":
+        node["EmbeddedData"][0]["DataVisibility"] = ["Private"]
+    else:
+        node["EmbeddedData"][0]["VariableType"] = "Scale"
+    assert import_qsf(data).scenario_list is None
+
+
+@pytest.mark.parametrize("at_entry", [True, False])
+def test_full_embedded_shuffle_keeps_the_order_and_last_assignment(tmp_path, at_entry):
+    from edsl import ScenarioList
+
+    data = instrument(groups=(("intro",), ("followup",)))
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    ids = ["FL_alpha", "FL_beta", "FL_gamma"]
+    writes = [
+        {"code": "01", "color": "red"},
+        {"code": "02", "color": "red"},
+        {"code": "01", "color": "blue"},
+    ]
+    if not at_entry:
+        del writes[1]["color"]
+    children = [
+        {
+            "Type": "EmbeddedData",
+            "FlowID": flow_id,
+            "EmbeddedData": [
+                {"Field": key, "Type": "Custom", "Value": value}
+                for key, value in row.items()
+            ],
+        }
+        for flow_id, row in zip(ids, writes)
+    ]
+    flow.insert(0 if at_entry else 1, randomizer(children, EvenPresentation=True))
+    report = import_qsf(data)
+    (plan,) = report.assignments
+    path = str(tmp_path / "survey.ep")
+    report.survey.save(path, sync_coop=False)
+    saved = Survey.git.load(path, sync_coop=False)
+    if at_entry:
+        assert (
+            report.scenario_list_method == "randomize"
+            and len(report.scenario_list) == 3
+        )
+        rows = ScenarioList.from_dict(report.scenario_list.to_dict())
+    else:
+        assert report.scenario_list is None
+    for order in permutations(ids):
+        pool = ids.copy()
+        answers = {}
+        if at_entry:
+            pool.remove(order[-1])
+            answers["scenario"] = next(
+                row for row in rows if row[plan["last_writer_field"]] == order[-1]
+            )
+        for name, flow_id in zip(plan["order_draws"], order):
+            answers[name] = {"answer": (pool.index(flow_id) + 0.5) / len(pool)}
+            pool.remove(flow_id)
+        order_name = plan["write_order"]
+        answers[order_name] = saved[order_name].answer_question_directly(answers)
+        assert answers[order_name]["answer"] == "|".join(order)
+        expected = {}
+        for flow_id in order:
+            expected.update(writes[ids.index(flow_id)])
+        for key, name in plan["fields"].items():
+            assert (
+                saved[name].answer_question_directly(answers)["answer"] == expected[key]
+            )
+
+    for malformed in ("duplicate_id", "external_writer", "dynamic"):
+        bad = deepcopy(data)
+        nodes = bad["SurveyElements"][-1]["Payload"]["Flow"]
+        group = next(n for n in nodes if n["Type"] == "BlockRandomizer")
+        if malformed == "duplicate_id":
+            group["Flow"][0]["FlowID"] = group["Flow"][1]["FlowID"]
+        elif malformed == "external_writer":
+            nodes.append(deepcopy(group["Flow"][0]))
+        else:
+            group["Flow"][0]["EmbeddedData"][0]["Value"] = "${e://Field/external}"
+        assert not any("write_order" in a for a in import_qsf(bad).assignments)
+
+
+@pytest.mark.parametrize(
+    "script, placement, attached",
+    [
+        ("this.hideNextButton();", "unused", True),
+        ("Qualtrics.SurveyEngine.setEmbeddedData('site', 'new');", "trash", True),
+        ("this.hideNextButton();", "nested", False),
+        ("this.hideNextButton();", "shared", False),
+        ("// The author left this empty.\n/* nothing */", "live", True),
+        (
+            "Qualtrics.SurveyEngine.addOnReady(function() { /* empty */ });",
+            "live",
+            True,
+        ),
+        (
+            "Qualtrics.SurveyEngine.addOnload(function(){ // comment\n });\n"
+            "Qualtrics.SurveyEngine.addOnUnload(function(){});",
+            "live",
+            True,
+        ),
+        (
+            "Qualtrics.SurveyEngine.addOnReady(function(){ this.hideNextButton(); });",
+            "live",
+            False,
+        ),
+        ("// empty\u2028this.hideNextButton();", "live", False),
+        ("/* unclosed comment", "live", False),
+        ('"https://example.org"; changeField();', "live", False),
+        ("Qualtrics.SurveyEngine.addOnReady(function(){}); run();", "live", False),
+    ],
+)
+def test_scripts_only_guard_fields_when_their_code_can_run(script, placement, attached):
+    data = instrument(groups=(("first",), ("other",)))
+    elements = data["SurveyElements"]
+    blocks, root = elements[-2]["Payload"], elements[-1]["Payload"]
+    first, second = root["Flow"]
+    root["Flow"] = [
+        {"Type": "EmbeddedData", "EmbeddedData": [{"Field": "site", "Value": "001"}]},
+        first,
+    ]
+    if placement == "nested":
+        root["Flow"].append({"Type": "Group", "Flow": [second]})
+    if placement == "shared":
+        blocks[0]["BlockElements"].extend(blocks[1]["BlockElements"])
+    if placement == "trash":
+        blocks[1]["Type"] = "Trash"
+    question = elements[0 if placement == "live" else 1]["Payload"]
+    question["QuestionJS"] = script
+    report = import_qsf(data, include_archived_questions=True)
+    assert (report.scenario_list is not None) == attached
+    if attached:
+        assert report.scenario_list[0]["site"] == "001"
+    assert question["QuestionJS"] == script
+    if placement in ("unused", "trash"):
+        assert any(
+            d.feature == "QuestionJS" for d in report.archived_questions.diagnostics
+        )

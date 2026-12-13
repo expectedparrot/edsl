@@ -20,7 +20,7 @@ from ...questions import (
     SurveyMessage,
 )
 from ...utilities.utilities import is_valid_variable_name
-from .choices import choice_definitions, flagged
+from .choices import choice_definitions, flagged, shuffles_matrix_statements
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -224,6 +224,53 @@ def is_static_choice_message(raw):
     return True
 
 
+def bounded_budget_prompt(raw, validation, total, prompt):
+    """A nonnegative fixed-total vector already bounds each entry by its total."""
+    config = raw.get("Configuration") or {}
+    visibility = raw.get("DataVisibility") or {}
+    if (
+        raw.get("Selector") not in {"VR", "HR", "VRTL", "HRTL"}
+        or raw.get("SubSelector") != "TX"
+        or not isinstance(config, dict)
+        or set(config) - {"QuestionDescriptionOption", "CSSliderMin", "CSSliderMax"}
+        or source_number(config.get("CSSliderMin")) != 0
+        or source_number(config.get("CSSliderMax")) < total
+        or set(validation)
+        - {"EnforceRange", "Type", "ForceResponse", "ForceResponseType", "ChoiceTotal"}
+        or validation.get("ForceResponse", "OFF") not in ("ON", "OFF")
+        or validation.get("ForceResponseType", "ON") not in ("ON", "OFF")
+        or any(
+            raw.get(k)
+            for k in (
+                "DefaultChoices",
+                "QuestionJS",
+                "Randomization",
+                "DynamicChoices",
+                "DynamicChoicesData",
+                "Language",
+                "ChoiceDisplayLogic",
+                "GradingData",
+                "Labels",
+            )
+        )
+        or not isinstance(visibility, dict)
+        or any(visibility.values())
+        or any(
+            not isinstance(c, dict)
+            or c.get("DisplayLogic")
+            or flagged(c.get("TextEntry"))
+            for c in choice_definitions(raw).values()
+        )
+    ):
+        raise ValueError("Constant-sum inputs or per-entry limits require review")
+    symbol = raw.get("ClarifyingSymbol")
+    if raw.get("ClarifyingSymbolType") in ("Before", "After") and symbol == "%":
+        return prompt + "\nEnter each amount as a percentage."
+    if raw.get("ClarifyingSymbolType") not in (None, "None") or symbol:
+        raise ValueError("Constant-sum unit requires translation")
+    return prompt
+
+
 def convert_item(q, raw, name, notes, *, option_sample_size=None):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
@@ -251,11 +298,10 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
         ]
     if qtype == "CS" and validation.get("Type") == "ChoicesTotal" and opts and prompt:
         total = str(validation.get("ChoiceTotal", ""))
-        if (
-            total.isdecimal()
-            and int(total) > 0
-            and validation.get("EnforceRange", "OFF") == "OFF"
-        ):
+        enforce_range = validation.get("EnforceRange", "OFF")
+        if total.isdecimal() and int(total) > 0 and enforce_range in ("OFF", "ON"):
+            if enforce_range == "ON":
+                prompt = bounded_budget_prompt(raw, validation, int(total), prompt)
             notes.append(
                 "Fixed total retained as an EDSL budget; review any browser input constraints"
             )
@@ -423,6 +469,7 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 question_items=opts,
                 question_options=choices,
                 allow_partial=allow_partial,
+                randomize_items=shuffles_matrix_statements(q, raw),
             )
         ]
     if q.type in ("single_choice", "multi_choice"):
