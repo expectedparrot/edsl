@@ -16,6 +16,7 @@ Run `ep skills show NAME --reference SKILL.md` for the matching task.
 | --- | --- |
 | Create or edit a questionnaire | `edsl-surveys` |
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
+| Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
