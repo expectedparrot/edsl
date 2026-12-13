@@ -774,6 +774,24 @@ class Survey(Base):
             text.append(question.human_readable())
         return "\n\n".join(text)
 
+    def update_questions(self, patches):
+        """Return a revised survey from a mapping of question names to field patches."""
+        from .questionnaire_review import update_questions
+
+        return update_questions(self, patches)
+
+    def review_questionnaire(self, *, proposals=None, model=None):
+        """Audit item wording and measurement changes using a reviewer or supplied proposals."""
+        from .questionnaire_review import review_questionnaire
+
+        return review_questionnaire(self, proposals=proposals, model=model)
+
+    def apply_review(self, review, accepted):
+        """Return a revised copy containing the named accepted edits."""
+        from .questionnaire_review import apply_review
+
+        return apply_review(self, review, accepted)
+
     def create_review_survey(
         self,
         *,

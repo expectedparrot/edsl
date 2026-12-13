@@ -2546,6 +2546,51 @@ class TestModels:
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
 
+    def test_models_seeded_sample_is_stable_across_catalog_order_and_sort(self, fake_model_catalog, monkeypatch):
+        import edsl.coop
+
+        runner = CliRunner()
+        args = ["models", "--text", "--sample", "2", "--seed", "42"]
+        first = runner.invoke(cli_module.app, args)
+        assert first.exit_code == 0, first.output
+        data = json.loads(first.output)["data"]
+        identities = lambda rows: {(m["service_name"], m["model_name"]) for m in rows}
+        selected = identities(data["models"])
+        assert len(selected) == data["count"] == 2
+        assert data["total_count"] == 3
+        assert data["filters"]["sample"] == 2
+        assert data["filters"]["seed"] == 42
+
+        repeated = runner.invoke(cli_module.app, args)
+        assert repeated.exit_code == 0, repeated.output
+        assert json.loads(repeated.output)["data"]["models"] == data["models"]
+        original = edsl.coop.Coop.fetch_working_models
+        monkeypatch.setattr(edsl.coop.Coop, "fetch_working_models", lambda self: list(reversed(original(self))))
+        reordered = runner.invoke(cli_module.app, [*args, "--refresh", "--sort", "input-price"])
+        assert reordered.exit_code == 0, reordered.output
+        rows = json.loads(reordered.output)["data"]["models"]
+        assert identities(rows) == selected
+        assert [m["usd_per_1M_input_tokens"] for m in rows] == sorted(m["usd_per_1M_input_tokens"] for m in rows)
+
+    def test_models_sample_applies_filters_first(self, fake_model_catalog):
+        result = CliRunner().invoke(cli_module.app, ["models", "--service", "openai", "--no-vision", "--sample", "1", "--seed", "0"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["count"] == data["total_count"] == 1
+        assert data["models"][0]["model_name"] == "gpt-text-only"
+
+    @pytest.mark.parametrize("args", [
+        ["--sample", "4"],
+        ["--service", "missing", "--sample", "1"],
+        ["--sample", "1", "--limit", "1"],
+        ["--seed", "42"],
+        ["--sample", "0"],
+    ])
+    def test_models_sample_rejects_invalid_requests(self, fake_model_catalog, args):
+        result = CliRunner().invoke(cli_module.app, ["models", *args])
+        assert result.exit_code == cli_module.EXIT_USAGE
+        assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
     def test_models_returns_list(self, fake_model_catalog):
         result = CliRunner().invoke(cli_module.app, ["models"])
 
@@ -2565,6 +2610,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
 
     def test_model_entries_have_fields(self, fake_model_catalog):
@@ -2609,6 +2656,8 @@ class TestModels:
             "vision": None,
             "sort": "service",
             "limit": None,
+            "sample": None,
+            "seed": None,
         }
         assert out["data"]["models"] == [
             {
@@ -8616,7 +8665,8 @@ class TestRunValidation:
         out = json.loads(result.output)
         assert out["error"]["code"] == "USAGE_ERROR"
 
-    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("row_count", [0, 10])
+    def test_run_background_wait_fetches_and_saves_results(self, tmp_path, monkeypatch, row_count):
         from types import SimpleNamespace
         from edsl.jobs import Jobs
         from edsl.results import Results
@@ -8644,7 +8694,7 @@ class TestRunValidation:
                 iteration=0,
                 answer={"name": "Ada"},
             )
-            return Results(survey=survey, data=[result])
+            return Results(survey=survey, data=[result] * row_count)
 
         def fake_run(self, **kwargs):
             captured.update(kwargs)
@@ -8714,6 +8764,9 @@ class TestRunValidation:
         assert wait_data["saved"]["format"] == "ep"
         assert out["data"]["meta"]["saved"]["path"] == str(output_path)
         assert output_path.exists()
+        reopened = Results.git.load(output_path)
+        assert len(reopened) == row_count
+        assert out["data"]["meta"]["result_count"] == wait_data["result_count"] == len(reopened)
 
     def test_run_background_wait_timeout(self, monkeypatch):
         from types import SimpleNamespace

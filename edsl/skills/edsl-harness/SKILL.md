@@ -1,6 +1,6 @@
 ---
 name: edsl-harness
-description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a routine count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
+description: Use for research design and analysis, including interpreting open-ended comments, coding interview transcripts, reviewing a questionnaire, planning a simulation, and working with EDSL objects. When a research method is needed, run ep search for the decision. Follow the relevant next_command to read a playbook or package guide even for a plan alone. For a simple descriptive report, count, export, or file edit, skip playbook discovery. Treat .ep files as opaque EDSL objects and use ep to read, edit, and verify them. Use ep surveys questions or ep surveys show to inspect a survey. Read separate JSON settings normally.
 tags: [edsl, harness, routing]
 ---
 
@@ -13,15 +13,21 @@ Expected Parrot research package.
 
 When a user asks you to run or pilot a study with simulated respondents, execute the interviews through EDSL. Base your findings on answers you verified in the resulting `Results` object. If the run fails or produces no answers, say so. Label illustrative responses as examples.
 
-For study design, instrument review, or analysis of existing responses, start with
-`ep search "<decision or method>"`. Search before previewing rows if the method
-requires blind judgments. For a routine count, export, or question rename,
-go directly to the relevant CLI or skill.
+Match the method to the requested deliverable. For a simple descriptive report,
+counts, a brief summary of a small set of responses, an export, or a question
+rename, go directly to the relevant CLI or skill. Do not turn these tasks into
+a qualitative-coding study or add a model panel unless the user asks for it or
+the analysis requires it. A discovery suggestion does not expand the task.
+
 For counts of human respondents who logged a particular browser event, use
 `ep results event-summary --help` with the saved Results and full event downloads.
 For a custom report joining saved Results to other Results, CSVs, or JSON Lines event
 logs, use `ep results sql --help`. It can run a saved query and write the full
 report from the original files.
+
+When study design, instrument review, or substantive analysis needs a research
+method, start with `ep search "<decision or method>"`. Search before previewing
+rows if the chosen method requires blind judgments.
 
 Read the descriptions in `data.results` and follow the relevant `next_command`.
 A playbook can guide the design and a package can implement it. If both
@@ -52,6 +58,23 @@ answer together. When one answer
 determines the next question, ask them in sequence. Wait for the answers
 before making decisions that depend on them.
 
+If the host advertises EDSL user-input cards, build a small local `.ep` Survey
+with native `ep surveys` commands and run `ep ask brief.ep --output brief.answers.json`.
+This asks the person in the current conversation, not simulated respondents.
+The command returns `data.state: awaiting_user`; stop dependent work until the
+host resumes the conversation with the saved response. Never supply answers on
+the user's behalf. Inspect the response's `status`, `answers` keyed by question
+name, and `skipped` names. Cancellation and skipping are not consent or answers.
+The receipt includes the frozen EDSL Survey and its SHA-256. It is JSON, not an
+EDSL Results object. Keep this clarification survey separate from the study's
+participant questionnaire.
+
+The initial cards support static free-text, multiple-choice and checkbox
+questions with string options. They reject custom routing, memory, templating,
+randomization, sampling, shared-state steps and probabilistic responses.
+Without a connected host, `ep ask` returns
+`USER_INPUT_UNAVAILABLE`; ask in ordinary chat or use an available host tool.
+
 For a more involved brief, offer a tailored web questionnaire the researcher
 can complete on their own time. For example, ask whom they want to hear from,
 then show recruitment questions only if they choose human participants. If
@@ -77,6 +100,8 @@ with that installed EDSL version. If a relevant skill is missing, check the
 installed version and use that version's CLI help and documentation rather
 than guessing command flags.
 
+For a saved questionnaire audit, `ep surveys audit SURVEY` returns the full instrument and an offline reviewer brief. Load `edsl-surveys` for the finding format, selecting edits, and bulk updates.
+
 A project with `.ep-workflow/` has a saved approval history. Use `ep workflow status` to inspect sign-offs and `ep workflow audit-files` to compare the present files with the active receipts. Add `--csv review.csv` for a handoff. The audit returns all file findings, including on a mismatch, without rerunning the study.
 
 For durable EDSL objects and source conventions, use `edsl:edsl-study-files`.
@@ -84,13 +109,39 @@ For question construction, use `edsl:edsl-surveys`; for a CLI or API edge case,
 use `edsl:edsl-quirks`. Search the catalog for other topics instead of loading
 every skill into the conversation.
 
-## Expected Parrot authentication
+## Expected Parrot cloud access
 
 Before an operation that needs Expected Parrot cloud access, run
-`ep auth status` and inspect `data.authenticated`. If no key is configured,
-run `ep auth login`, complete its browser flow, then check the status again.
+`ep auth status`. Its `data.authenticated` can mean only that a key is
+configured; it is not proof that the server accepted the key or is reachable.
+If no key is configured, run `ep auth login` when network access is available,
+complete its browser flow, then check again. A key supplied through the
+environment does not require a local `.env` file.
 Do not print, copy into prompts, or expose API keys. Local EDSL work does not
 require cloud authentication.
+
+When a cloud command fails, distinguish connection failures from credential
+rejection before suggesting a fix. Use `ep check --timeout 10` in the same
+execution environment; inspect its reported configuration source and
+`checks.reachable` and `checks.authenticated` (in `error.details` on failure).
+Confirm the check uses the same configuration as the failed command.
+
+- For DNS, connection, or timeout errors, inspect the agent session's network
+  and sandbox permissions first. If network access is disabled, say so and
+  explicitly suggest enabling network access for the session. Use a permitted
+  network approval mechanism when available; otherwise explain the setting
+  the user needs to change. Do not bypass restrictions. If access is enabled,
+  investigate the configured host, DNS, proxy, or service availability.
+- For an explicit credential rejection from the server, investigate the key
+  or login. A connection failure alone is not evidence of an invalid key;
+  replacing it or adding `.env` will not restore blocked network access.
+- A successful browser or HTTP-tool request does not establish that the
+  process running `ep` has the same network access.
+
+After access is restored, retry the original CLI operation. For a create or
+submit request whose outcome is uncertain, check remote state first to avoid
+duplicates. While access remains blocked, finish useful local work and state
+what has and has not been published or run.
 
 ## Organize new EDSL work
 
