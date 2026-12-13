@@ -1878,6 +1878,29 @@ def register(humanize: click.Group) -> None:
                 exit_code=EXIT_REMOTE,
             )
 
+    @humanize.command("email-access")
+    def humanize_email_access():
+        """Check whether your account may send email from human surveys."""
+        try:
+            from edsl.coop import Coop
+
+            allowed = Coop().get_humanize_email_access()
+            data = {"email_allowed": allowed}
+            if not allowed:
+                data["next_step"] = (
+                    "Survey email is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access."
+                )
+            output(data)
+        except SystemExit:
+            raise
+        except Exception as e:
+            error(
+                "HUMANIZE_ERROR",
+                str(e),
+                suggestion="Check your Expected Parrot API key with 'ep auth status'.",
+                exit_code=EXIT_REMOTE,
+            )
 
     @humanize_schema.command("get")
     @click.argument("human_survey_uuid")

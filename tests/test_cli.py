@@ -4098,6 +4098,7 @@ class TestHumanizeCli:
             "schema",
             "css",
             "custom-js-access",
+            "email-access",
             "assets",
             "prolific",
         ]
@@ -6045,6 +6046,23 @@ class TestHumanizeCli:
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)["data"]
         assert data["custom_js_allowed"] is allowed
+        assert ("next_step" in data) is not allowed
+
+    @pytest.mark.parametrize("allowed", [True, False])
+    def test_humanize_email_access(self, monkeypatch, allowed):
+        import edsl.coop
+
+        class FakeCoop:
+            def get_humanize_email_access(self):
+                return allowed
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+
+        result = CliRunner().invoke(cli_module.app, ["humanize", "email-access"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["email_allowed"] is allowed
         assert ("next_step" in data) is not allowed
 
     def _events_coop(self, monkeypatch, fail_after_batches=None):
