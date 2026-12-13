@@ -707,3 +707,164 @@ def test_repeated_timer_retains_source_and_qualifies_placement():
     validate_humanize_schema(
         Survey.from_dict(report.survey.to_dict()), report.humanize_schema
     )
+
+
+def specific_followup(op="Selected", *, branch=False, policy="All", row="2"):
+    data = source(policy)
+    elements = data["SurveyElements"]
+    (block,) = elements[2]["Payload"]
+    spec = block["Options"]["LoopingOptions"]
+    if policy == "Subset":
+        spec["TotalRandSubset"] = "1"
+    if row != "2":
+        spec["Static"][row] = spec["Static"].pop("2")
+    logic = current_row_condition()
+    test = logic["0"]["0"]
+    test.update(LoopAndMergeLoops=f"{block['ID']},{row}", Operator=op)
+    operand = "SelectableChoice/7"
+    if op in ("Displayed", "NotDisplayed"):
+        payload = elements[1]["Payload"]
+        payload.update(QuestionType="DB", Selector="TB")
+        del payload["Choices"], payload["ChoiceOrder"]
+        test["ChoiceLocator"] = "q://QID1/DisplayableQuestion/1"
+        operand = "QuestionDisplayed"
+    elif op == "EqualTo":
+        test.update(
+            QuestionID="QID2",
+            QuestionIDFromLocator="QID2",
+            ChoiceLocator="q://QID2/ChoiceTextEntryValue",
+            RightOperand="correct",
+        )
+        operand = "ChoiceTextEntryValue"
+    test["LeftOperand"] = f"q://{row}_{test['QuestionID']}/{operand}"
+    item = dict(
+        QuestionID="QID3",
+        QuestionType="TE",
+        Selector="SL",
+        QuestionText="Tell us more.",
+        DataExportTag="detail",
+    )
+    elements.append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=item))
+    elements[2]["Payload"].append(
+        dict(
+            ID="BL_after",
+            Description="After",
+            BlockElements=[dict(Type="Question", QuestionID="QID3")],
+        )
+    )
+    after = dict(Type="Block", ID="BL_after", FlowID="FL_after")
+    if branch:
+        after = dict(Type="Branch", BranchLogic=logic, FlowID="FL_if", Flow=[after])
+    else:
+        item["DisplayLogic"] = logic
+    elements[3]["Payload"]["Flow"].append(after)
+    return data, test
+
+
+@pytest.mark.parametrize("branch", [True, False])
+@pytest.mark.parametrize("op", ["Selected", "Displayed", "NotDisplayed", "EqualTo"])
+@pytest.mark.parametrize("policy", ["None", "All", "Subset"])
+def test_specific_row_followup_reads_only_the_authored_row(branch, op, policy):
+    data, test = specific_followup(op, branch=branch, policy=policy, row="agent3")
+    report = import_qsf(data)
+    assert not [
+        d
+        for d in report.diagnostics
+        if d.feature in ("Looping", "DisplayLogic", "BranchLogic", "Randomization")
+    ]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert len(survey) == (6 if policy == "Subset" else 5)
+    (rule,) = [
+        r
+        for r in survey.rule_collection
+        if r.before_rule and r.current_q == survey.question_name_to_index["detail"]
+    ]
+    suffix = "feedback" if op == "EqualTo" else "consent"
+    target = f"loop_agent3_{suffix}"
+    positive = {"EqualTo": "correct", "Selected": "Oui"}.get(op, "continued")
+    other = {f"loop_10_{suffix}.answer": positive}
+    assert rule.evaluate(other) == (op != "NotDisplayed")
+    assert rule.evaluate({target + ".answer": positive}) == (op == "NotDisplayed")
+    assert test["LeftOperand"].startswith("q://agent3_")
+    if policy == "Subset":
+        from edsl.surveys.question_plan import block_positions
+
+        loop = next(p for p in report.assignments if p["kind"] == "loop_rows")
+        seen = set()
+        for seed in range(10):
+            plan = survey.draw_question_plan(sampling_seed=seed, order_seed=seed)
+            positions = block_positions(plan["block_order"])
+            selected = survey[loop["selection_question"]].answer_question_directly(
+                {"run": {"block_positions": positions}}
+            )["answer"]
+            assert len(selected) == 1
+            seen.update(selected)
+            assert (
+                loop["rows"][selected[0]]["block"]
+                == plan["block_order"][loop["order"]][0]
+            )
+        assert seen == {"agent3", "10"}
+
+
+@pytest.mark.parametrize("branch", [True, False])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "wrong_row",
+        "wrong_block",
+        "wrong_operand",
+        "repeat",
+        "future",
+        "aggregate",
+        "unordered",
+    ],
+)
+def test_specific_row_requires_an_unambiguous_completed_placement(branch, case):
+    data, test = specific_followup(branch=branch)
+    flow = data["SurveyElements"][3]["Payload"]["Flow"]
+    if case == "wrong_row":
+        test.update(
+            LoopAndMergeLoops="BL_1,99", LeftOperand="q://99_QID1/SelectableChoice/7"
+        )
+    elif case == "wrong_block":
+        test.update(LoopAndMergeLoops="BL_other,2")
+    elif case == "wrong_operand":
+        test.update(LeftOperand="q://10_QID1/SelectableChoice/7")
+    elif case == "repeat":
+        flow.insert(1, dict(flow[0], FlowID="FL_repeat"))
+    elif case == "future":
+        flow.reverse()
+    elif case == "unordered":
+        flow[:] = [
+            dict(Type="BlockRandomizer", FlowID="FL_mix", SubSet=2, Flow=list(flow))
+        ]
+    else:
+        test.update(
+            LoopAndMergeLoops="BL_1,any", LoopTarget="evaluateAnyInArrayFunction"
+        )
+    report = import_qsf(data)
+    assert any(
+        d.feature in ("DisplayLogic", "BranchLogic", "FlowRandomizer", "Randomizer")
+        for d in report.diagnostics
+    ), report.diagnostics
+
+
+def test_specific_numeric_row_compares_zero_and_missing_separately():
+    data, test = specific_followup("EqualTo")
+    test.update(Operator="LessThanOrEqual", RightOperand="10")
+    data["SurveyElements"][0]["Payload"]["Validation"] = {
+        "Settings": {
+            "Type": "ContentType",
+            "ContentType": "ValidNumber",
+            "ValidNumber": {"Min": "0", "Max": "250", "NumDecimals": "2"},
+        }
+    }
+    survey = import_qsf(data).survey
+    (rule,) = [
+        r
+        for r in survey.rule_collection
+        if r.before_rule and r.current_q == survey.question_name_to_index["detail"]
+    ]
+    for value in (0, 10, 10.01):
+        assert rule.evaluate({"loop_2_feedback.answer": value}) == (value > 10)
+    assert rule.evaluate({"loop_10_feedback.answer": 0})

@@ -135,7 +135,11 @@ for plan in report.assignments:
 
 The report lists all potential questions. Check the responses on each branch to see which were asked. A follow-up about tea should read the answer for tea on that visit. Check that a skipped branch contributes no submitted answers. Missing or duplicate flow IDs on a reused block require review.
 
-A static sample of two rows uses whole-block sampling. If the request is “ask about two drinks **from those checked earlier**,” EDSL shuffles the candidates, filters them using the earlier answer, then takes up to two. With one eligible drink the respondent sees one row. With none they go straight past the loop. For this design, read the response named by `selection_question` for the ordered IDs actually selected. The saved candidate order alone cannot tell you which drinks qualified.
+Suppose a later question asks about milk only if the participant saw the milk introduction. The source identifies milk as row 6. The follow-up should appear whether the message came first or second, and disappear if milk was sampled out. EDSL uses the message's `continued` response to check this. A later condition can also check a selected choice or compare an entry from a particular row. The loop must have one placement and finish before the decision. Conditions about **any** or **all** iterations require separate review.
+
+A static sample of two rows normally uses whole-block sampling. When a later rule reads a specific row, EDSL saves the candidate order, takes the requested number of rows and skips the rest. In that case, the answer named by `selection_question` records the sample.
+
+If the request is “ask about two drinks **from those checked earlier**,” EDSL shuffles the candidates, filters them using the earlier answer, then takes up to two. With one eligible drink the respondent sees one row. With none they go straight past the loop. For this design, read the response named by `selection_question` for the ordered IDs actually selected. The saved candidate order alone cannot tell you which drinks qualified.
 
 A row can refer to a previous form entry. Suppose field 1 holds `${q://QID7/ChoiceTextEntryValue/2}` and the participant entered “Sam” in that field. The option `$2 for ${lm://Field/1}` displays as **$2 for Sam**. A second option offering $4 remains distinguishable even if the name is blank. The importer flags labels that could become identical or that control a routing rule. Test a blank entry as well as a filled one.
 

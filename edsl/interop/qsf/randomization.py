@@ -84,18 +84,19 @@ def ordered_flow_blocks(root, *, include_repeated=False):
 
 
 def preceding_flow_blocks(root):
-    """For each block placement, which unique blocks finish first if both run?"""
+    """Which unique blocks finish before each block or branch if both run?"""
     placements = Counter()
     preceding = {}
 
     def visit(node, earlier):
-        if node.type in ("block", "standard"):
-            placements[node.block_id] += 1
+        if node.type in ("block", "standard", "branch"):
             placement = (node.block_id, node.id)
             if placement in preceding:
                 preceding[placement].intersection_update(earlier)
             else:
                 preceding[placement] = earlier.copy()
+        if node.type in ("block", "standard"):
+            placements[node.block_id] += 1
             return {node.block_id}
 
         completed = set()

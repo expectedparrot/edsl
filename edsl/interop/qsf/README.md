@@ -177,6 +177,29 @@ Numeric row keys use numeric order. Named rows such as `M2` and `M10`
 keep their authored order before any draw. Repeated blocks with missing
 or duplicate flow IDs and references to an unspecified visit require review.
 
+### Refer to one earlier iteration
+
+A later block can use a display condition or a flow branch that names a
+particular source row. For example, `BL_topics,6` with
+`q://6_QID3/QuestionDisplayed` asks whether the participant saw the message
+in row 6, regardless of where it appeared. A SurveyMessage records
+`continued` when the participant advances. An optional input with a blank
+answer cannot establish that it was shown.
+
+The importer also supports a selected choice and supported text or numeric
+entry comparisons on an earlier row. A positive test fails when the row was
+skipped. For a sampled loop with a downstream reference, EDSL saves the
+candidate permutation and records the first eligible row IDs in the answer
+named by `selection_question`. Skip rules keep the remaining rows out of the
+interview. Read that answer to recover the sample.
+
+The block must finish before the decision and have a unique placement.
+The block ID, row ID, question ID and left operand must agree. References
+to a different row during the same loop, ambiguous visits, and aggregate
+`any` or `all` conditions require review.
+
+### Row order and sampling
+
 In a static loop, `${lm://CurrentLoopNumber}` is the one-based position in
 the respondent's drawn order. `${lm://TotalLoops}` is the number of rows
 drawn. For example, row 17 can be shown as 2 of 5 in a five-row sample.

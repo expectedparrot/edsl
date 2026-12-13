@@ -28,7 +28,7 @@ from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
-from .loops import compile_loop, prompt_graphic
+from .loops import compile_loop, prompt_graphic, row_condition, specific_row
 from .logic import boolean_expression, constant_display_condition, question_exposure
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
@@ -591,20 +591,32 @@ class _Compiler:
                 )
         self.loop_aliases = {}
         self.loop_positions = {}
+        self.loop_answers = {}
+        self.loop_specific_sources = set()
         self.loop_references = defaultdict(set)
         if any((b.raw.get("Options") or {}).get("LoopingOptions") for b in parsed.blocks):
-            # Only a question's display condition can bind a choice to its own
-            # iteration. Other incoming references still require an explicit row.
-            def index_references(value, display_owner=None):
-                for target in re.findall(r'q://([^/}"\s]+)', json.dumps(value)):
-                    self.loop_references[target].add(display_owner)
+            # Preserve the existing review gate for unqualified references.
+            # A row-qualified test is checked separately at its destination.
+            def index_references(value, display_owner=None, logic=False):
+                if isinstance(value, list):
+                    for child in value:
+                        index_references(child, display_owner, logic)
+                elif isinstance(value, dict):
+                    if logic and (key := specific_row(value)):
+                        self.loop_specific_sources.add(key[2])
+                        return
+                    for k, child in value.items():
+                        index_references(child, display_owner, logic or k == "BranchLogic")
+                elif isinstance(value, str):
+                    for target in re.findall(r'q://([^/}"\s]+)', value):
+                        self.loop_references[target].add(display_owner)
 
             index_references(parsed.flow.raw)
             for block in parsed.blocks:
                 index_references(block.raw)
             for qid, raw in raw_questions.items():
                 index_references({k: v for k, v in raw.items() if k != "DisplayLogic"})
-                index_references(raw.get("DisplayLogic"), qid)
+                index_references(raw.get("DisplayLogic"), qid, logic=True)
 
         self.block_placements = _block_placements(parsed)
         self.question_placements = Counter()
@@ -1307,12 +1319,12 @@ class _Compiler:
                 self.assignments.append(plan)
         return survey
 
-    def branch_condition(self, logic):
+    def branch_condition(self, logic, *, preceding=()):
         return constant_display_condition(logic, self.raw) or boolean_expression(
-            logic, lambda test: self.condition_test(test, flow_branch=True)
+            logic, lambda test: self.condition_test(test, flow_branch=True, preceding=preceding)
         )
 
-    def condition_test(self, test, *, flow_branch=False, prior_entry=False):
+    def condition_test(self, test, *, flow_branch=False, prior_entry=False, preceding=()):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
             return None
         if flow_branch and test.get("LogicType") == "BooleanValue":
@@ -1362,6 +1374,8 @@ class _Compiler:
             )
         if test.get("LogicType") != "Question":
             return None
+        if test.get("QuestionIsInLoop") == "yes":
+            return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
         operator = test.get("Operator")
@@ -1989,7 +2003,9 @@ class _Compiler:
         if self.quotas and not uncertain and _uses_quota(node.branch_logic):
             expr = self.quotas.branch(self, node, guard)
         else:
-            expr = self.branch_condition(node.branch_logic)
+            expr = self.branch_condition(
+                node.branch_logic, preceding=self.preceding_blocks.get((node.block_id, node.id), ())
+            )
         if not expr and not uncertain and node.branch_logic:
             expr = self.duration_branch(node, guard)
         enclosing = self.branch_domains
@@ -4015,6 +4031,8 @@ class _Compiler:
         local_messages = {}
 
         def display_test(test):
+            if test.get("QuestionIsInLoop") == "yes":
+                return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()))
             # A page break establishes that the answer has been submitted.
             # Same-page reactions require a separate Humanize condition.
             source = test.get("QuestionID")

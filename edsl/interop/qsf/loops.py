@@ -54,6 +54,107 @@ _CELL_ANSWER = re.compile(
 )
 
 
+def specific_row(test):
+    """Validate both QSF locators before resolving a named row in an earlier block."""
+    if (
+        test.get("Type") != "Expression"
+        or test.get("LogicType") != "Question"
+        or test.get("QuestionIsInLoop") != "yes"
+        or test.get("LoopTarget") != "none"
+        or test.get("_HiddenExpression") not in (None, False, "")
+        or test.keys()
+        - {
+            "Type",
+            "LogicType",
+            "QuestionID",
+            "QuestionIDFromLocator",
+            "QuestionIsInLoop",
+            "LoopAndMergeLoops",
+            "LoopTarget",
+            "ChoiceLocator",
+            "LeftOperand",
+            "RightOperand",
+            "Operator",
+            "Description",
+            "IgnoreCase",
+            "Conjunction",
+            "Conjuction",
+            "_HiddenExpression",
+        }
+    ):
+        return None
+    qid = test.get("QuestionID")
+    scope = test.get("LoopAndMergeLoops")
+    if (
+        not isinstance(qid, str)
+        or not qid
+        or test.get("QuestionIDFromLocator", qid) != qid
+        or not isinstance(scope, str)
+        or scope.count(",") != 1
+    ):
+        return None
+    block, row = scope.split(",")
+    if not block or not row or row.lower() in ("all", "any"):
+        return None
+    locator = test.get("ChoiceLocator")
+    prefix = f"q://{qid}/"
+    if not isinstance(locator, str) or not locator.startswith(prefix):
+        return None
+    part = locator[len(prefix) :]
+    op = test.get("Operator")
+    if part == "DisplayableQuestion/1" and op in ("Displayed", "NotDisplayed"):
+        part = "QuestionDisplayed"
+    elif part == "ChoiceTextEntryValue":
+        if op not in (
+            "EqualTo",
+            "Contains",
+            "LessThan",
+            "LessThanOrEqual",
+            "GreaterThan",
+            "GreaterThanOrEqual",
+        ):
+            return None
+    elif not (re.fullmatch(r"SelectableChoice/[^/]+", part) and op == "Selected"):
+        return None
+    if test.get("LeftOperand") != f"q://{row}_{qid}/{part}":
+        return None
+    return block, row, qid
+
+
+def row_condition(compiler, test, preceding):
+    """Read the actual submitted row, including when sampling left it out."""
+    key = specific_row(test)
+    if not key or key[0] not in preceding:
+        return None
+    answer = compiler.loop_answers.get(key)
+    if not answer:
+        return None
+    question, (item,) = answer
+    op = test["Operator"]
+    if op in ("Displayed", "NotDisplayed"):
+        # A message has a positive receipt even though it has no input.
+        # A blank optional input, in contrast, cannot establish visibility.
+        if item.question_type != "survey_message":
+            return None
+        name = item.question_name
+        symbol = "==" if op == "Displayed" else "!="
+        return f"{{{{ {name}.answer if {name} else 'None' }}}} {symbol} 'continued'"
+    locator = test["ChoiceLocator"].replace(f"q://{key[2]}/", f"q://{question.id}/", 1)
+    local = {
+        k: v for k, v in test.items() if k not in ("LoopTarget", "LoopAndMergeLoops")
+    }
+    local.update(
+        QuestionID=question.id,
+        QuestionIDFromLocator=question.id,
+        QuestionIsInLoop="no",
+        ChoiceLocator=locator,
+        LeftOperand=locator,
+    )
+    if op == "Selected":
+        return compiler.answer_test(local, answer, allow_missing=True)
+    return compiler.entry_condition(local, answer)
+
+
 def bind_display(logic, prior, row_key):
     """Point each current-row choice test at the expanded source question."""
     logic = deepcopy(logic)
@@ -555,7 +656,8 @@ def prepare_rows(compiler, block, prior_answers, prefix):
                     raw,
                     table[row_id],
                     prior_answers,
-                    compiler.loop_references[qid],
+                    compiler.loop_references[qid]
+                    or qid in compiler.loop_specific_sources,
                 )
                 prompt = payload.get("QuestionText") or ""
                 if re.search(r"<img\b", prompt, re.I) and (
@@ -646,9 +748,21 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
         key: make_name(f"qsf_loop_row_{key}", node.id, compiler.names) for key in rows
     }
     selection = None
-    if conditions and policy == "Subset":
+    # EDSL cannot read a sampled-out question as a rule dependency.
+    # Keep every candidate in the permutation and skip unselected rows
+    # so a later branch can observe the absence of a response.
+    addressed = any(
+        e.question_id in compiler.loop_specific_sources for e in block.elements
+    )
+    if (conditions or addressed) and policy == "Subset":
         selection = select_eligible_rows(
-            compiler, node, order, names_by_id, conditions, count, guard
+            compiler,
+            node,
+            order,
+            names_by_id,
+            conditions or {key: "true" for key in rows},
+            count,
+            guard,
         )
         plan.update(selection_question=selection, sample_size=count)
     for index, (row_id, payloads) in enumerate(rows.items(), 1):
@@ -706,6 +820,15 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             skip = exclude_when(guard, f"not ({conditions[row_id]})")
         previous = len(compiler.question_plans)
         compiler.block(node, skip, uncertain, arm_guard, row_block=row_block)
+        _, _, _, answers, unresolved, _ = compiler.occurrences[-1]
+        for virtual, answer in answers.items():
+            source = compiler.loop_aliases[virtual][0]
+            if (
+                source in compiler.loop_specific_sources
+                and virtual not in unresolved
+                and len(answer[1]) == 1
+            ):
+                compiler.loop_answers[block.id, row_id, source] = answer
         for draw in compiler.question_plans[previous:]:
             draw["loop_row"] = row_id
         names = [item.question_name for item in compiler.items[start:]]
