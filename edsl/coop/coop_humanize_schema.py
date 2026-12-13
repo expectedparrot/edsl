@@ -1620,7 +1620,15 @@ class YesNoHumanizeSchema(OptionalQuestionHumanizeSchema):
 
 
 class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
-    """Presentation and hook settings for a display-only survey message."""
+    """Humanize marker for a display-only SurveyMessage.
+
+    A message asks nothing, so it exposes no input-oriented configuration: no
+    ``optional``, no comment field, no submitting indicator. The client chooses
+    Continue or Finish from the message's position in the survey.
+
+    A message may run a JavaScript hook or require Turnstile verification
+    before a human respondent can continue past its page.
+    """
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     human_verification: Optional[Literal["turnstile"]] = None
