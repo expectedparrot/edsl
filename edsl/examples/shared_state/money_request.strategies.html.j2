@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>11–20 · Private strategy history</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f4ee;color:#202d35;font:16px system-ui;font-variant-numeric:tabular-nums;margin:0}
+main{max-width:1120px;margin:auto;padding:28px 3vw}small{font:bold 12px monospace;text-transform:uppercase;letter-spacing:.09em}
+h1{font:normal clamp(30px,5vw,46px) Georgia;margin:12px 0}p{margin:8px 0 18px;line-height:1.45}
+nav,header,.panels{display:flex;align-items:center;justify-content:space-between;gap:14px}
+nav{margin:20px 0}input{flex:1;min-width:0;accent-color:#202d35}
+section{flex:1;background:white;border-radius:14px;padding:16px;border-top:5px solid var(--ink);min-width:0}
+h2{color:var(--ink);margin:0;font-size:21px}strong{font-size:14px}
+.grid{display:grid;grid-template-columns:32px repeat(10,1fr);gap:2px;text-align:center;font-size:13px;align-items:center}
+.cell{height:22px;background:color-mix(in srgb,var(--ink) var(--weight),#f4f5f5);display:grid;place-items:center;border-radius:2px}
+.cell.draw:after{content:'';width:8px;height:8px;border-radius:100%;background:#17242a;box-shadow:0 0 0 2px white}
+button{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center;cursor:pointer;color:inherit;font:inherit;border:0;padding:0;background:none}
+button:hover,button[aria-pressed=true]{outline:2px solid #202d35;border-radius:2px;z-index:1}
+.prob{color:var(--ink);font-weight:650;font-size:12px;margin-bottom:6px}
+.detail{font-size:14px;margin:10px 0;color:#394750}
+@media(max-width:800px){.panels{display:block}section{margin-bottom:14px;padding:10px}.grid{grid-template-columns:24px repeat(10,1fr);font-size:12px}.prob{font-size:10px}header{flex-wrap:wrap}}
+</style>
+<main>
+<small>11–20 money request · Private researcher view</small>
+<h1>How did the strategies change?</h1>
+<p>Each row is a round. Darker cells mean higher reported probability, from 0% to <span id="peak"></span> for both players. A dot marks the actual draw. Select a row to compare both players.</p>
+<nav><label for="period" id="label"></label><input type="range" min="1" value="1" id="period"></nav>
+<div class="panels"></div>
+</main>
+<script>
+const {rounds,reports}=__MATCH__;
+const slider=document.querySelector('#period');
+slider.max=rounds.length;
+const labels=Array.from({length:10},(_,i)=>i+11);
+function percent(v){
+  if(v>0 && v<0.0001) return '<0.01%';
+  if(v<1 && v>0.9999) return '>99.99%';
+  return Number((100*v).toFixed(2))+'%';
+}
+const peak=Math.max(...Object.values(reports).flatMap(mixes=>mixes.flatMap(m=>Object.values(m))));
+document.querySelector('#peak').textContent=percent(peak);
+const panels=['A','B'].map((p,j)=>{
+  const mixes=reports[p];
+  const changed=mixes.filter((m,i)=>i && labels.some(k=>m[k]!==mixes[i-1][k])).length;
+  const panel=document.createElement('section');
+  panel.style.setProperty('--ink',j?'#b04420':'#006961');
+  panel.innerHTML='<header><h2>Player '+p+'</h2><strong>'+(changed?'Changed in '+changed+' of '+(rounds.length-1)+' transitions':'Same strategy throughout')+'</strong></header><div class="detail"></div><div class="grid"><small>Rd</small>'+labels.map(k=>'<b>'+k+'</b>').join('')+'<span></span>'+labels.map(()=>'<span class="prob"></span>').join('')+'</div>';
+  document.querySelector('.panels').append(panel);
+  const grid=panel.querySelector('.grid');
+  const buttons=mixes.map((m,i)=>{
+    const button=document.createElement('button');
+    button.setAttribute('aria-label','Player '+p+', round '+(i+1)+', drew '+rounds[i][p]);
+    button.textContent=i+1;
+    for(const k of labels){
+      const cell=document.createElement('span');
+      cell.className='cell'+(rounds[i][p]===k?' draw':'');
+      cell.title='Round '+(i+1)+' · Request '+k+' · '+(100*m[k])+'%';
+      cell.style.setProperty('--weight',100*m[k]/peak+'%');
+      button.append(cell);
+    }
+    button.onclick=()=>select(i);
+    grid.append(button);
+    return button;
+  });
+  return i=>{
+    const row=rounds[i];
+    const mean=labels.reduce((s,k)=>s+k*mixes[i][k],0);
+    panel.querySelector('.detail').textContent='Expected request '+mean.toFixed(2)+' · Drew '+row[p]+' · Earned '+row['payoff_'+p];
+    panel.querySelectorAll('.prob').forEach((span,j)=>{
+      const probability=mixes[i][labels[j]];
+      span.textContent=percent(probability);
+      span.title='Probability '+probability;
+    });
+    buttons.forEach((btn,j)=>btn.setAttribute('aria-pressed',i===j));
+  };
+});
+function select(i){
+  slider.value=i+1;
+  document.querySelector('#label').textContent='Round '+(i+1)+' of '+rounds.length;
+  panels.forEach(render=>render(i));
+}
+slider.oninput=()=>select(+slider.value-1);
+select(0);
+</script>
+</html>

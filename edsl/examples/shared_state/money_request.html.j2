@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>11–20 · Match replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#202d35;font:16px system-ui;font-variant-numeric:tabular-nums}main{max-width:850px;margin:auto;padding:4vh 4vw}header,nav,article,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+small{font:bold 12px monospace;text-transform:uppercase;letter-spacing:.1em}
+h1{font:normal clamp(30px,5vw,50px) Georgia;margin:12px 0}p{line-height:1.5;margin:6px 0 20px}
+section,article{background:white;border-radius:14px;padding:20px}section{margin:16px 0}article{flex:1;border-top:5px solid currentColor;flex-wrap:wrap}
+b{font-size:34px}strong{font-size:21px}article div{width:100%;font-size:15px}button{background:#202d35;color:white;border:0;border-radius:8px;font:inherit;padding:9px 14px;cursor:pointer}button:disabled{opacity:.35}input{width:100%;accent-color:#202d35;cursor:pointer}svg{width:100%;display:block;margin-top:16px}#score{font-weight:600}#cards{align-items:stretch}footer{font-size:14px;margin-top:16px}
+@media(max-width:510px){article,section{padding:12px}nav{gap:5px}button{padding:10px}#score{font-size:14px}}
+</style>
+<main>
+<header><small>Experimental economics</small><small>Match replay</small></header>
+<h1>11–20 money request</h1>
+<p>Each player earns their draw. Asking for exactly one less than the other player earns an extra 20.</p>
+<nav><button id="play">Play</button><input id="round" aria-label="Round" type="range" min="1" value="1"><button id="prev" aria-label="Previous round">←</button><button id="next" aria-label="Next round">→</button></nav>
+<h2 id="label"></h2>
+<div id="cards" class="line" aria-live="polite"></div>
+<section>
+<div class="line"><small>Total earnings</small><span id="score"></span></div>
+<svg viewBox="0 0 660 224" role="img" aria-label="Cumulative earnings by round" id="plot"></svg>
+</section>
+<footer>Both players see the requests and earnings above. Each player’s probabilities remain private.</footer>
+</main>
+<script>
+const rows=__PUBLIC_ROUNDS__;
+const el=id=>document.getElementById(id);
+const players=['A','B'], colors=['#006961','#b04420'];
+const totals=players.map(p=>{
+  const values=[0];
+  for(const row of rows) values.push(values.at(-1)+row['payoff_'+p]);
+  return values;
+});
+const slider=el('round');
+slider.max=rows.length;
+const x=i=>48+592*i/rows.length;
+let timer;
+function draw(n){
+  slider.value=n;
+  el('prev').disabled=n===1;
+  el('next').disabled=n===rows.length;
+  el('label').textContent='Round '+n+' of '+rows.length;
+  const r=rows[n-1];
+  el('cards').innerHTML=players.map((p,j)=>{
+    const pay=r['payoff_'+p];
+    return '<article style="color:'+colors[j]+'"><small>Player '+p+'</small><strong>'+pay+' earned</strong><div>Request</div><b>'+r[p]+'</b><span>'+(pay>r[p]?'+20 bonus':'No bonus')+'</span></article>';
+  }).join('');
+  const d=totals[0][n]-totals[1][n];
+  el('score').textContent=d===0?'Tied':(d>0?'A':'B')+(n===rows.length?' won by ':' leads by ')+Math.abs(d);
+  const top=Math.ceil(Math.max(...totals.map(t=>t[n]))/100)*100;
+  const y=v=>192-166*v/top;
+  let svg='';
+  for(let v=0;v<=top;v+=100){
+    svg+='<path stroke="#deded8" d="M48 '+y(v)+'h592"/><text x="4" y="'+(y(v)+5)+'">'+v+'</text>';
+  }
+  for(let i=0;i<=rows.length;i++){
+    if(i%5===0||i===rows.length) svg+='<text text-anchor="middle" x="'+x(i)+'" y="218">'+i+'</text>';
+  }
+  totals.forEach((t,j)=>{
+    const path=t.slice(0,n+1).map((v,i)=>x(i)+','+y(v)).join(' ');
+    svg+='<polyline points="'+path+'" fill="none" stroke="'+colors[j]+'" stroke-width="4" '+(j?'stroke-dasharray="7 4"':'')+'/>';
+    svg+='<circle cx="'+x(n)+'" cy="'+y(t[n])+'" r="5" fill="'+colors[j]+'"/>';
+  });
+  el('plot').innerHTML=svg;
+  document.querySelectorAll('article').forEach((card,j)=>{
+    const total=document.createElement('div');
+    total.textContent='Total earned · '+totals[j][n];
+    card.append(total);
+  });
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+slider.oninput=()=>{stop();draw(+slider.value)};
+el('prev').onclick=()=>{stop();draw(+slider.value-1)};
+el('next').onclick=()=>{stop();draw(+slider.value+1)};
+el('play').onclick=()=>{
+  if(timer) return stop();
+  if(+slider.value===rows.length) draw(1);
+  el('play').textContent='Pause';
+  timer=setInterval(()=>{
+    draw(+slider.value+1);
+    if(+slider.value===rows.length) stop();
+  },1100);
+};
+draw(rows.length);
+if(rows.length===1) el('play').disabled=true;
+</script>
+</html>
