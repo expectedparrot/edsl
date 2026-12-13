@@ -181,6 +181,12 @@ timing measurements. An unresolved placement has a `reason` and the report's
 companion schema is `None`; resolve the source layout or controls before deployment.
 Unplaced timing definitions do not create a page.
 
+For pages with only conditional prompts, the importer checks whether every
+assignment leaves a prompt visible before attaching an unconditional timer or
+browser metadata capture. For example, four prompts can cover the combinations
+of two binary treatment fields. An uncovered combination stays under review.
+The joint check considers up to 4,096 combinations of known field values.
+
 ### Human verification
 
 When a referenced block contains a Qualtrics CAPTCHA, the import report records the

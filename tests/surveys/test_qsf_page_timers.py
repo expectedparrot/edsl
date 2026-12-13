@@ -1961,3 +1961,87 @@ def test_two_timed_subsets_keep_fixed_prompts_and_page_timers_after_reload(tmp_p
             page = survey.next_group(page["group_name"], **args)
         assert page["is_end"]
     assert seen == {(x, y) for x in pools[0] for y in pools[1]}
+
+
+def factorial_page():
+    from tests.surveys.test_qsf_native_randomization import instrument, randomizer
+
+    names = ["left_a", "right_a", "left_b", "right_b"]
+    data = instrument(groups=[names])
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    block = elements[-2]["Payload"][0]
+    alternatives = [
+        {
+            "Type": "EmbeddedData",
+            "EmbeddedData": [
+                {"Field": "arm", "Value": arm},
+                {"Field": "variant", "Value": variant},
+            ],
+        }
+        for arm in ("left", "right")
+        for variant in ("a", "b")
+    ]
+    flow.insert(0, randomizer(alternatives, SubSet=1))
+    template = assigned_page()["SurveyElements"][0]["Payload"]["DisplayLogic"]
+    for item, name in zip(elements, names):
+        arm, variant = name.split("_")
+        logic = deepcopy(template)
+        group = logic["0"]
+        group["0"]["RightOperand"] = arm
+        group["1"] = dict(
+            group["0"], Conjunction="And", LeftOperand="variant", RightOperand=variant
+        )
+        item["Payload"]["DisplayLogic"] = logic
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QID3"})
+    elements.append({"Element": "SQ", "PrimaryAttribute": "QID3", "Payload": source()[2]})
+    return data
+
+
+@pytest.mark.parametrize("kind", ["Timing", "Meta"])
+def test_two_assignments_cover_each_visible_page_after_reload(kind):
+    data = factorial_page()
+    if kind == "Meta":
+        from tests.surveys.test_qsf_browser_metadata import instrument as capture
+        data["SurveyElements"][-1]["Payload"] = capture()[2]
+    report = import_qsf(data)
+    schema = report.humanize_schema["survey"]
+    if kind == "Timing":
+        group = schema["page_timers"][0]["page"]["group"]
+    else:
+        group = schema["browser_metadata"][0]["page"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert len(report.scenario_list) == 4
+    for row in report.scenario_list:
+        answers = {f"qsf_{k}": row[k] for k in ("arm", "variant")}
+        page = survey.next_group(survey.next_group()["group_name"], answers)
+        assert page["group_name"] == group
+        assert page["question_names"] == [f"{row['arm']}_{row['variant']}"]
+
+
+@pytest.mark.parametrize("missing", ["duplicate", "unknown_field", "unsupported_operator"])
+def test_incomplete_factorial_page_stays_under_review(missing):
+    data = factorial_page()
+    last = data["SurveyElements"][3]["Payload"]["DisplayLogic"]["0"]["1"]
+    if missing == "duplicate":
+        last["RightOperand"] = "a"
+    elif missing == "unknown_field":
+        last["LeftOperand"] = "unknown"
+    else:
+        last["Operator"] = "UnknownOperator"
+    report = import_qsf(data)
+    assert "timer" not in report.page_timers[0]
+
+
+def test_joint_coverage_limits_only_referenced_domains():
+    from edsl.interop.qsf.timing import covers_field_combinations
+
+    guards = [
+        e["Payload"]["DisplayLogic"]
+        for e in factorial_page()["SurveyElements"][:4]
+    ]
+    many = {str(i) for i in range(10000)}
+    domains = {"arm": {"left", "right"}, "variant": {"a", "b"}, "unused": many}
+    assert covers_field_combinations(guards, domains)
+    assert not covers_field_combinations(guards, dict(domains, variant=many))
+    assert not covers_field_combinations(guards, {"arm": domains["arm"]})

@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 from copy import deepcopy
+from itertools import product
+from math import prod
 import re
 
 from ...coop.coop_humanize_schema import (
@@ -9,7 +11,8 @@ from ...coop.coop_humanize_schema import (
     validate_humanize_schema,
 )
 from ...coop.exceptions import HumanizeSchemaValidationError
-from .treatment import field_values_for_logic
+from .logic import boolean_expression
+from .treatment import field_values_for_logic, matching_field_values
 from .questions import source_number
 from .randomization import uses_source_order
 from .skips import skip_statements, source_pages
@@ -321,7 +324,45 @@ def covers_page_conditions(guards, field_domains):
         operators.add(op)
         if any(pair <= operators for pair in COMPLEMENTARY_TESTS):
             return True
-    return False
+    return covers_field_combinations(guards, field_domains)
+
+
+def covers_field_combinations(guards, field_domains):
+    """Prove coverage even when each prompt depends on several assignments."""
+    domains = {}
+
+    def compile_test(test):
+        field = test.get("LeftOperand")
+        if test.get("LogicType") != "EmbeddedField" or not isinstance(field, str):
+            return None
+        domain = field_domains.get(field)
+        if not domain:
+            return None
+        matches = matching_field_values(test, domain)
+        if matches is None:
+            return None
+        domains[field] = domain
+        return lambda row: row[field] in matches
+
+    def combine(op, parts):
+        check = all if op == "and" else any
+        return lambda row: check(part(row) for part in parts)
+
+    predicates = [
+        predicate
+        for guard in guards
+        if (predicate := boolean_expression(guard, compile_test, combine)) is not None
+    ]
+    # Only fields referenced on this page matter. Check a superset of possible
+    # combinations, so correlation can never hide a missing treatment. Keep
+    # large cross products under review rather than sampling a subset.
+    if len(domains) < 2 or not predicates or prod(map(len, domains.values())) > 4096:
+        return False
+    for values in product(*domains.values()):
+        row = dict(zip(domains, values))
+        if not any(predicate(row) for predicate in predicates):
+            return False
+    return True
 
 
 def check_page_visibility(
