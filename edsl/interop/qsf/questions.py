@@ -361,7 +361,8 @@ def convert_item(
         return [nps_scale(q, raw, name, prompt, opts, notes)]
     if qtype == "MC" and not opts and prompt and is_static_choice_message(raw):
         notes.append(
-            "Optional multiple-choice stem with no choices retained as a display step"
+            "Optional multiple-choice stem with no choices retained as a display step. "
+            "Configure carry-forward memory so later model prompts include the passage."
         )
         plain = prompt
         prompt = static_message_text(raw, plain, name, message_css)
