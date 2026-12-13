@@ -101,11 +101,14 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         defaults = {key: entry for key, entry in defaults.items() if entry != []}
         if defaults.keys() - {choice.id for choice in question.choices}:
             return {}
+        # The respondent control starts at min when the entire position map is
+        # absent. A present map missing this row takes a different renderer path.
+        positions = config.get("SliderStartPositions") if config.get("CustomStart") else None
         result, styles = {}, {}
         for choice, item in zip(question.choices, items):
             fmt = base.copy()
-            if config.get("CustomStart"):
-                start = Decimal(str(config["SliderStartPositions"][choice.id]))
+            if positions is not None:
+                start = Decimal(str(positions[choice.id]))
                 position = low + (high - low) * start
                 if not 0 <= start <= 1:
                     return {}
@@ -117,7 +120,7 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 value = Decimal(str(entry["Value"]))
                 if not value.is_finite() or not low <= value <= high or (value - low) % step:
                     return {}
-                if config.get("CustomStart") and abs(position - value) > step / 2:
+                if positions is not None and abs(position - value) > step / 2:
                     return {}
                 fmt["default_value"] = float(value)
             if captions:

@@ -254,3 +254,22 @@ def test_contradictory_disabled_order_keeps_its_review_finding(setting):
     report = import_qsf(data)
     assert not report.slider_settings.get("a")
     assert any(d.source_id == "QID1" and d.feature == "Randomization" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("selector", ["HSLIDER", "HBAR"])
+def test_absent_slider_position_map_starts_unanswered_at_the_scale_minimum(selector):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Selector=selector, Choices={"4": {"Display": "A"}, "2": {"Display": "B"}}, ChoiceOrder=[4, 2])
+    raw["Configuration"].update(CustomStart=True, CSSliderMin=1, CSSliderMax=5)
+    report = import_qsf(data)
+    names = report.questions[0]["edsl_names"]
+    assert len(names) == 2
+    for name in names:
+        fmt = report.humanize_schema["questions"][name]["format"]
+        assert fmt["min"] == 1
+        assert "initial_position" not in fmt and "default_value" not in fmt
+    # If the map is present, keep a missing entry under review. Qualtrics'
+    # visible handle and the underlying range can disagree on that row.
+    raw["Configuration"]["SliderStartPositions"] = {"4": 0.5}
+    assert not set(names).intersection(import_qsf(data).slider_settings)
