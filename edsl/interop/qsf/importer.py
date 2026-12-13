@@ -10,6 +10,7 @@ import warnings
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from ...coop.completion_redirects import static_https_url
@@ -2635,7 +2636,7 @@ class _Compiler:
                     return self.balanced_randomizer(
                         candidate, arms, eligible, rows, conditions
                     )
-                if self.balanced_trailing_fields(
+                if self.balanced_arm_fields(
                     candidate, eligible, writers, conditions
                 ):
                     return True
@@ -3039,32 +3040,53 @@ class _Compiler:
             elif isinstance(value, list):
                 payloads.extend(value)
             elif isinstance(value, str) and "${e://Field/" in value:
-                fields.update(re.findall(r"\$\{e://Field/([^{}]+)\}", value))
+                for key in re.findall(r"\$\{e://Field/([^{}]+)\}", value):
+                    fields.add(key)
+                    fields.add(unquote(key))
         return fields
 
-    def balanced_trailing_fields(self, node, guard, writers, conditions=None):
-        """Reserve an arm at entry and commit its literal writes after its pages."""
+    def balanced_arm_fields(self, node, guard, writers, conditions=None):
+        """Apply literal writes at their source position in the selected arm."""
         if not self.literal_writes or not self.plain_draw(node):
             return False
+        # Groups can include just a field write, or a control can be a plain
+        # block with no write at all. Mixing leading and trailing writes still
+        # needs two update points and is rejected by block_arm_steps.
+        leading = any(
+            arm.type == "group" and arm.children
+            and arm.children[0].type == "embedded_data"
+            for arm in node.children
+        )
         arms, rows, sources = [], [], []
         counts = Counter()
         for group in node.children:
-            if group.type != "group":
-                return False
-            end = len(group.children)
-            while end and group.children[end - 1].type == "embedded_data":
-                end -= 1
-            if not end or end == len(group.children):
-                return False
-            steps = block_arm_steps(
-                replace(group, children=group.children[:end]),
-                self.blocks,
-                self.allocation_scope,
-            )
-            if not steps:
+            if group.type == "group":
+                if group.raw.keys() - {"Type", "FlowID", "Description", "Flow"}:
+                    return False
+                boundary = 0 if leading else len(group.children)
+                if leading:
+                    while boundary < len(group.children) and group.children[boundary].type == "embedded_data":
+                        boundary += 1
+                    writes, body = group.children[:boundary], group.children[boundary:]
+                else:
+                    while boundary and group.children[boundary - 1].type == "embedded_data":
+                        boundary -= 1
+                    body, writes = group.children[:boundary], group.children[boundary:]
+                steps = block_arm_steps(
+                    replace(group, children=body), self.blocks, self.allocation_scope
+                )
+                if not steps and (body or not writes):
+                    return False
+            elif group.type in ("standard", "block"):
+                steps = block_arm_steps(
+                    group, self.blocks, self.allocation_scope, nested=True
+                )
+                if not steps:
+                    return False
+                writes = []
+            else:
                 return False
             row = {}
-            writes = group.children[end:]
             for write in writes:
                 try:
                     values = literal_field_row(write, scenario_rows=False)
@@ -3082,6 +3104,8 @@ class _Compiler:
             arms.append(steps)
             rows.append(row)
             sources.append([write.id for write in writes])
+        if not counts:
+            return False
         spellings = Counter()
         for field, total in writers.items():
             spellings[field.casefold()] += total
@@ -3094,19 +3118,22 @@ class _Compiler:
         retained = {
             key for key in counts if guard or any(key not in row for row in rows)
         }
-        needed = retained | self.arm_field_references(node)
+        needed = retained if leading else retained | self.arm_field_references(node)
         inputs = [key for key in counts if key in needed and key not in self.fields]
         audit = self.allocate_at_entry(node, guard, pool=pool)
         if inputs:
             self.bind_recipient_fields(node, inputs)
-        alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
+        if not leading:
+            alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
         self.bind_selected_fields(node, rows, guard, audit, preserve=retained)
         for key in retained:
             self.guaranteed_field_domains.pop(key, None)
         self.recipient_fields.difference_update(counts.keys() - retained)
+        if leading:
+            alternatives = self.selected_blocks(node, arms, audit["question"], guard, None)
         for alternative, row, ids in zip(alternatives, rows, sources):
             alternative.update(values=row, fields_flow_ids=ids)
-        audit.update(alternatives=alternatives, fields_after_blocks=True)
+        audit.update(alternatives=alternatives, fields_after_blocks=not leading)
         self.assignments.append(audit)
         return True
 
@@ -3143,7 +3170,8 @@ class _Compiler:
                 # a skipped allocation has no answer, and separate Jinja
                 # placeholders do not short-circuit an outer Python expression.
                 self.rules[rules_start:rules_start] = [(q, guard) for q in members]
-            if not members:
+            # An arm containing only validated writes has no pages to visit.
+            if steps and not members:
                 self.report(
                     child.id, "Randomizer", "balanced alternative yielded no questions"
                 )
@@ -3751,6 +3779,13 @@ class _Compiler:
 
             def render_field(match):
                 field = match.group(1)
+                # Qualtrics percent-encodes names in field URLs. Do not
+                # redirect a literal source name to a different declaration.
+                if field not in self.writers and field not in self.fields:
+                    try:
+                        field = unquote(field, errors="strict")
+                    except UnicodeDecodeError:
+                        return match[0]
                 if field in self.positioned_fields:
                     return "{{ " + self.positioned_fields[field] + ".answer }}"
                 if (

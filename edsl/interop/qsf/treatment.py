@@ -220,7 +220,9 @@ def random_integer_fields(node, writers):
         key = field.get("Field")
         if (
             not isinstance(key, str)
-            or not key.isidentifier()
+            # The raw field key is retained in the report. The names of
+            # the random and compute questions are sanitized separately.
+            or not all(word.isidentifier() for word in key.split(" "))
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
             or writers[key] != 1

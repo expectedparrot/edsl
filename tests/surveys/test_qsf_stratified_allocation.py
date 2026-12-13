@@ -1166,3 +1166,77 @@ def test_later_reuse_does_not_erase_earlier_exposure():
     flow.insert(1, flow.pop())
     report = import_qsf(data, allocation_scope="display")
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("trailing", [False, True])
+def test_control_with_no_write_keeps_incoming_value_and_draw_identity(tmp_path, trailing):
+    from edsl import Scenario
+
+    data, groups = field_and_block_source(False)
+    if trailing:
+        groups[0]["Flow"].reverse()
+    groups[1] = groups[1]["Flow"][1]
+    report = import_qsf(data, allocation_scope="sparse_block")
+    assert not report.diagnostics
+    (plan,) = [p for p in report.assignments if p["kind"] == "balanced_allocation"]
+    assert plan["fields_after_blocks"] is trailing
+    assert plan["alternatives"][1]["values"] == {}
+    assert plan["alternatives"][1]["fields_flow_ids"] == []
+    assert plan["alternatives"][1]["block_id"] == "BL_2"
+    path = str(tmp_path / "sparse.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    name = plan["fields"]["code"]
+    for arm in ("control", "treatment"):
+        assert (survey.question_names.index(name) > survey.question_names.index(arm)) == trailing
+        assert (name + ".answer" in survey[arm].question_text) != trailing
+    profiles = [(str(i), "Woman" if i < 4 else "Man", None) for i in range(6)]
+    result = run(survey.by(Scenario({"code": "prior"})), profiles)
+    assert Counter(r.answer.get(plan["question"]) for r in result) == {"0": 2, "1": 2, None: 2}
+    for row in result:
+        selected = row.answer.get(plan["question"])
+        assert row.answer[name] == ("01" if selected == "0" else "prior")
+        assert (row.answer.get("control") == "ok") == (selected == "0")
+        assert (row.answer.get("treatment") == "ok") == (selected == "1")
+
+
+def test_balanced_field_only_groups_bind_encoded_prompt_after_reload(tmp_path):
+    data, groups = field_and_block_source(False)
+    for group in groups:
+        group["Flow"].pop()
+        group["Flow"][0]["EmbeddedData"][0]["Field"] = "Person A"
+    end = next(e["Payload"] for e in data["SurveyElements"] if e.get("PrimaryAttribute") == "QIDend")
+    end["QuestionText"] = "Read about ${e://Field/Person%20A}"
+    report = import_qsf(data, allocation_scope="group_only")
+    assert not report.diagnostics
+    (plan,) = [p for p in report.assignments if p["kind"] == "balanced_allocation"]
+    assert all(a["questions"] == [] for a in plan["alternatives"])
+    path = str(tmp_path / "groups.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    result = run(survey, [(str(i), "Woman", None) for i in range(4)])
+    label = plan["fields"]["Person A"]
+    assert Counter(row.answer[label] for row in result) == {"01": 2, "02": 2}
+    for row in result:
+        text = survey["end"].render({label: {"answer": row.answer[label]}})
+        assert text.question_text == "Read about " + row.answer[label]
+
+
+@pytest.mark.parametrize("bad", ["missing", "flow_only", "dynamic", "extra", "opaque"])
+def test_sparse_control_does_not_hide_an_unsupported_write(bad):
+    data, groups = field_and_block_source(False)
+    groups[1] = groups[1]["Flow"][1]
+    step = groups[0]["Flow"][0]
+    if bad == "missing":
+        groups[1]["ID"] = "BL_missing"
+    elif bad == "flow_only":
+        step["EmbeddedData"][0]["FlowOnly"] = True
+    elif bad == "dynamic":
+        step["EmbeddedData"][0]["Value"] = "${e://Field/from_elsewhere}"
+    elif bad == "extra":
+        groups[0]["Flow"].append(deepcopy(step))
+    else:
+        groups[0]["BranchLogic"] = {"Type": "BooleanExpression"}
+    report = import_qsf(data, allocation_scope="sparse_reject")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)
+    assert not report.survey._state_before_writes

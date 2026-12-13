@@ -286,6 +286,14 @@ allocator. In a two-of-four Humanize survey, each completed respondent's export
 contained the eight page times for their assigned blocks. Leaving at consent
 consumed no reservation.
 
+A balanced draw can mix a group that sets fields with a control block that
+leaves them unchanged. For example, if a treatment group starts by assigning
+`Person A`, its prompts can use `${e://Field/Person%20A}`. An alternative
+without that assignment retains the incoming scenario value. A group can
+also consist entirely of field assignments. It consumes one reservation and
+adds no respondent page. The report preserves the original field names and
+identifies the write steps in `fields_flow_ids`.
+
 A balanced group can also end with one or more literal embedded-data writes.
 EDSL reserves the selected group with the shared-state allocator when the
 respondent reaches the draw. The group's pages read the incoming field values.

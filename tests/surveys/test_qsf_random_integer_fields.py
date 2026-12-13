@@ -109,3 +109,16 @@ def test_large_range_preserves_adjacent_integer_buckets():
             {plan["draw"]: {"answer": sample}}
         )
         assert answer["answer"] == numerator * (high + 1) // 2**53
+
+
+def test_percent_encoded_random_field_uses_generated_name_after_reload():
+    data = with_fields("${rand://int/10000:99999}")
+    data["SurveyElements"][-1]["Payload"]["Flow"][0]["EmbeddedData"][0]["Field"] = "Random ID"
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "ID ${e://Field/Random%20ID}"
+    report = import_qsf(data)
+    (plan,) = report.assignments
+    assert plan["field"] == "Random ID"
+    survey = Survey.from_dict(report.survey.to_dict())
+    code = survey[plan["question"]].answer_question_directly({plan["draw"]: {"answer": 0.5}})
+    assert code["answer"] == 55000
+    assert survey["feedback"].render({plan["question"]: code}).question_text == "ID 55000"
