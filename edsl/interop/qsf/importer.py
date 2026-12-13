@@ -659,6 +659,7 @@ class _Compiler:
         self.pages = []
         self.layout_blocks = set()
         self.display_page_breaks = set()
+        self.submitted_followups = set()
         self.crosswalk = []
         self.diagnostics = []
         self.assignments = []
@@ -883,6 +884,7 @@ class _Compiler:
             {r["qid"] for r in metadata if "capture" in r},
             in_page_conditions=in_page_conditions,
             layout_blocks=self.layout_blocks,
+            submitted_followups=self.submitted_followups,
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -4038,6 +4040,7 @@ class _Compiler:
                     if key.isdigit()
                 )
                 if reads_page_answer:
+                    self.submitted_followups.add(items[0].question_name)
                     self.display_page_breaks.update(
                         (len(self.items), len(self.items) + len(items))
                     )

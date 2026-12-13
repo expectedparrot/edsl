@@ -2231,3 +2231,45 @@ def test_noncontiguous_full_pool_keeps_middle_question_and_timer():
         assert page["group_name"] == timer["page"]["group"]
         orders.add(tuple(page["question_names"]))
     assert orders == {("intro", "a", "b", "outro"), ("intro", "outro", "b", "a")}
+
+
+@pytest.mark.parametrize("answer,visible", [("Oui", True), ("Non", False)])
+def test_leading_timer_stops_before_submitted_choice_followups(answer, visible):
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    other = deepcopy(data["SurveyElements"][0])
+    other["PrimaryAttribute"] = other["Payload"]["QuestionID"] = "QID5"
+    other["Payload"]["DataExportTag"] = "details"
+    data["SurveyElements"].append(other)
+    block["BlockElements"] = [
+        clock, choice, followup, {"Type": "Question", "QuestionID": "QID5"}, closing,
+    ]
+    report = import_qsf(data)
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    page = survey.next_group()
+    assert page["group_name"] == timer["page"]["group"]
+    assert page["question_names"] == ["consent"]
+    answers = {"consent": answer}
+    for name in (["feedback", "details"] if visible else []) + ["closing"]:
+        page = survey.next_group(page["group_name"], answers)
+        assert page["group_name"] != timer["page"]["group"]
+        assert page["question_names"] == [name]
+        answers[name] = "text"
+
+
+def test_leading_and_trailing_clocks_with_optional_followup_stay_unresolved():
+    data, block, timer, _ = conditional_source()
+    del timer["DisplayLogic"]
+    choice, _, followup, clock, _, closing = block["BlockElements"]
+    second = dict(timer, QuestionID="QID5", DataExportTag="SecondTime")
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID5", "Payload": second}
+    )
+    block["BlockElements"] = [
+        clock, choice, followup, closing, {"Type": "Question", "QuestionID": "QID5"},
+    ]
+    report = import_qsf(data)
+    assert len(report.page_timers) == 2
+    assert all("reason" in record for record in report.page_timers)

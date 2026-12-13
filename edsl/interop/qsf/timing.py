@@ -459,6 +459,7 @@ def bind_timers(
     *,
     in_page_conditions=(),
     layout_blocks=(),
+    submitted_followups=(),
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -479,6 +480,15 @@ def bind_timers(
             ]
             if not timed:
                 continue
+            # The importer puts a submit before an ordinary follow-up
+            # that reads a choice on this page. A single leading clock
+            # stops there. A later clock could belong to either stage.
+            if source_order and timed == [page[0]] and submitted_followups:
+                for index, element in enumerate(page):
+                    items = rows.get(element.question_id, (None, []))[1]
+                    if items and items[0].question_name in submitted_followups:
+                        page = page[:index]
+                        break
             members = [
                 e
                 for e in page
