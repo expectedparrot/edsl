@@ -78,31 +78,32 @@ def boolean_expression(logic, compile_test, combine=_format_rule):
     return _join(parts, outer, combine)
 
 
+def question_exposure(test, questions):
+    qid = test.get("QuestionID")
+    operator = test.get("Operator")
+    locator = f"q://{qid}/DisplayableQuestion/1"
+    if (
+        test.keys() - {
+            "Type", "LogicType", "QuestionID", "QuestionIDFromLocator",
+            "QuestionIsInLoop", "ChoiceLocator", "LeftOperand", "Operator",
+            "Description", "Conjuction", "Conjunction",
+        }
+        or test.get("Type") != "Expression"
+        or test.get("LogicType") != "Question"
+        or not isinstance(qid, str)
+        or qid not in questions
+        or test.get("QuestionIsInLoop") not in (None, "no")
+        or test.get("QuestionIDFromLocator", qid) != qid
+        or test.get("ChoiceLocator") != locator
+        or test.get("LeftOperand", locator) not in (locator, f"q://{qid}/QuestionDisplayed")
+        or operator not in ("Displayed", "NotDisplayed")
+    ):
+        return None
+    return qid, operator
+
+
 def constant_display_condition(logic, questions):
     """Resolve a question's complementary exposure tests even before its first use."""
-    def exposure(test):
-        qid = test.get("QuestionID")
-        operator = test.get("Operator")
-        locator = f"q://{qid}/DisplayableQuestion/1"
-        if (
-            test.keys() - {
-                "Type", "LogicType", "QuestionID", "QuestionIDFromLocator",
-                "QuestionIsInLoop", "ChoiceLocator", "LeftOperand", "Operator",
-                "Description", "Conjuction", "Conjunction",
-            }
-            or test.get("Type") != "Expression"
-            or test.get("LogicType") != "Question"
-            or not isinstance(qid, str)
-            or qid not in questions
-            or test.get("QuestionIsInLoop") not in (None, "no")
-            or test.get("QuestionIDFromLocator", qid) != qid
-            or test.get("ChoiceLocator") != locator
-            or test.get("LeftOperand", locator) not in (locator, f"q://{qid}/QuestionDisplayed")
-            or operator not in ("Displayed", "NotDisplayed")
-        ):
-            return None
-        return qid, operator
-
     def complement(op, parts):
         if len(parts) == 2 and all(isinstance(p, tuple) for p in parts):
             (left, a), (right, b) = parts
@@ -110,5 +111,5 @@ def constant_display_condition(logic, questions):
                 return "True" if op == "or" else "False"
         return None
 
-    result = boolean_expression(logic, exposure, complement)
+    result = boolean_expression(logic, lambda test: question_exposure(test, questions), complement)
     return result if isinstance(result, str) else None

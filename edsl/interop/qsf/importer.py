@@ -23,13 +23,13 @@ from ...surveys.in_page_conditions import (
 )
 from ...surveys.qsf_parser import FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
-from .distinct_rounds import compile_distinct_rounds
+from .distinct_rounds import compile_distinct_rounds, compile_display_rounds
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
 from .loops import compile_loop
-from .logic import boolean_expression, constant_display_condition
+from .logic import boolean_expression, constant_display_condition, question_exposure
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
@@ -688,6 +688,7 @@ class _Compiler:
         self.text_entry_guards = {}
         self.block_choice_answers = {}
         self.flow_exposures = {}
+        self.round_exposures = {}
         self.referenced = Counter()
 
     def prior_answer_pipes(self, node):
@@ -1326,6 +1327,9 @@ class _Compiler:
         previous = self.earlier_answers.get(qid)
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
+            if qid in self.round_exposures and question_exposure(test, self.questions):
+                seen = self.round_exposures[qid]
+                return seen if operator == "Displayed" else f"not ({seen})"
             source = self.flow_exposures.get(qid)
             # A later reuse cannot affect a decision made after the first
             # placement. Once two placements have run the locator is ambiguous.
@@ -2183,6 +2187,8 @@ class _Compiler:
         )
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if compile_display_rounds(self, child):
+                continue
             if index + 1 < len(children) and compile_distinct_rounds(
                 self, child, children[index + 1]
             ):

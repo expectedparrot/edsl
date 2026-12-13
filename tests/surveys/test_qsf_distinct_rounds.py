@@ -113,3 +113,84 @@ def test_ambiguous_draws_remain_in_review(error):
     )
     assert not any(p.get("kind") == "distinct_round" for p in report.assignments)
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def display_source():
+    data = instrument([["story_a"], ["story_b"], ["finish"]])
+    elements = data["SurveyElements"]
+    for q in elements[:2]:
+        q["Payload"].update(QuestionType="DB", Selector="TB")
+    flow = elements[-1]["Payload"]["Flow"]
+    draws = []
+    for i in range(2):
+        arms = []
+        for j, q in enumerate(elements[:2]):
+            qid = q["PrimaryAttribute"]
+            gate = dict(
+                Type="Expression",
+                LogicType="Question",
+                QuestionID=qid,
+                Operator="NotDisplayed",
+                ChoiceLocator=f"q://{qid}/DisplayableQuestion/1",
+            )
+            arms.append(
+                dict(
+                    Type="Branch",
+                    FlowID=f"FL_arm_{i}_{j}",
+                    BranchLogic={
+                        "Type": "BooleanExpression",
+                        "0": {"Type": "If", "0": gate},
+                    },
+                    Flow=[dict(flow[j], FlowID=f"FL_show_{i}_{j}")],
+                )
+            )
+        draws.append(
+            randomizer(
+                arms if i else list(reversed(arms)),
+                name=f"FL_draw_{i}",
+                SubSet=1,
+                EvenPresentation=True,
+            )
+        )
+    flow[:] = [randomizer(draws), flow[-1]]
+    return data, flow
+
+
+def test_retire_displayed_stories_in_shuffled_rounds(tmp_path):
+    data, _ = display_source()
+    report = import_qsf(data, allocation_scope=str(tmp_path))
+    rounds = [a for a in report.assignments if a["kind"] == "display_round"]
+    assert len(rounds) == 2
+    survey = Survey.from_dict(report.survey.to_dict())
+    for result in run(survey, ["first", "second"]):
+        seen = set()
+        for draw in rounds:
+            arm = draw["alternatives"][int(result.answer[draw["question"]])]
+            seen.add(arm["displayed_question"])
+            assert arm["unseen_questions"] == [arm["displayed_question"]]
+            assert result.answer[arm["questions"][0]] == "continued"
+        assert seen == {"QIDstory_a", "QIDstory_b"}
+
+
+@pytest.mark.parametrize(
+    "error", ["external", "conditional", "wrong", "positive", "hidden", "missing_scope"]
+)
+def test_unsafe_display_rounds_remain_in_review(error):
+    data, flow = display_source()
+    arm = flow[0]["Flow"][1]["Flow"][0]
+    gate = arm["BranchLogic"]["0"]["0"]
+    if error == "external":
+        flow.append(dict(arm["Flow"][0], FlowID="FL_repeat"))
+    elif error == "conditional":
+        data["SurveyElements"][0]["Payload"]["DisplayLogic"] = arm["BranchLogic"]
+    elif error == "wrong":
+        arm["Flow"][0]["ID"] = "BL_1"
+    elif error == "positive":
+        gate["Operator"] = "Displayed"
+    elif error == "hidden":
+        gate["_HiddenExpression"] = True
+    report = import_qsf(
+        data, allocation_scope=None if error == "missing_scope" else "test"
+    )
+    assert not any(a["kind"] == "display_round" for a in report.assignments)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

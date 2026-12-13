@@ -385,7 +385,11 @@ def single_page_draw(block, layout, raw_questions):
     visible = [q for q in order if q not in timers]
     first = visible.index(members[0])
     if visible[first : first + len(members)] != members:
-        return None
+        # A complete permutation may have fixed prompts between the slots.
+        # A partial sample would shrink the page and move those prompts.
+        if count != len(members):
+            return None
+        return resolved, QuestionDraw(members, count, fixed_page_slots=True)
     return resolved, QuestionDraw(members, count, single_page=True)
 
 

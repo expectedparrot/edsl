@@ -893,3 +893,19 @@ these empty recipient rows when no other part of the file references the
 name. The original source remains in the import report. A declared value,
 custom metadata or a reference to that name keeps the field under review.
 The allocation still uses the original alternatives and balance policy.
+
+### Drawing topics by prior display
+
+A shuffled series of pick-one draws can use the same allocator when every
+round has the same disjoint topic groups. Each branch must require that
+none of its topic's introductory text questions has been displayed, and
+its block must show one of those introductions unconditionally. A topic
+can therefore have different story variants in different rounds. The
+importer rejects ambiguous reuse outside the draw and mixed eligibility
+rules. Later display tests use the saved choices of variant, including
+when a source block occurs in several rounds.
+
+Each `display_round` entry in the import report lists `unseen_questions`
+and `displayed_question` per alternative. When a full question shuffle
+uses separated positions on one page, the native fixed slots keep the
+intervening prompts and the page timer in place.

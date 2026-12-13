@@ -1608,7 +1608,6 @@ def test_advanced_shuffle_uses_authored_slots_and_overrides_manual_breaks():
     [
         "sampled_timer",
         "timer_shuffled_across_fixed_prompt",
-        "noncontiguous",
         "missing_slot",
         "script",
         "unmapped",
@@ -1633,9 +1632,6 @@ def test_unresolved_pool_cannot_activate_the_timer(case):
             "{~Randomized~}",
             "QIDoutro",
         ]
-    elif case == "noncontiguous":
-        layout["RandomizeAll"] = ["QIDa", "QIDoutro"]
-        layout["FixedOrder"][3:] = ["QIDb", "{~Randomized~}"]
     elif case == "missing_slot":
         layout["FixedOrder"].pop()
     elif case == "script":
@@ -2219,3 +2215,19 @@ def test_conflicting_page_controls_keep_all_timers_under_review(change):
     report = import_qsf(data)
     assert all("reason" in t for t in report.page_timers)
     assert report.humanize_schema is None
+
+
+def test_noncontiguous_full_pool_keeps_middle_question_and_timer():
+    data, _, layout = shuffled_prompts_page()
+    layout["RandomizeAll"] = ["QIDa", "QIDoutro"]
+    layout["FixedOrder"][3:] = ["QIDb", "{~Randomized~}"]
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (timer,) = report.humanize_schema["survey"]["page_timers"]
+    orders = set()
+    for seed in range(20):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        page = survey.next_group(order=order)
+        assert page["group_name"] == timer["page"]["group"]
+        orders.add(tuple(page["question_names"]))
+    assert orders == {("intro", "a", "b", "outro"), ("intro", "outro", "b", "a")}
