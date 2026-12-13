@@ -11,6 +11,7 @@ _build/*
 *docx
 *gz
 *json
+!edsl/harnesses/opencode/package.json
 *jsonl
 *log
 *.aux
@@ -84,3 +85,8 @@ artifacts/handbook_games_catalog.html
 artifacts/workflow_gallery_artifacts/
 artifacts/workflow_stress_gallery.html
 artifacts/workflow_human_runs/
+
+# Generated documentation gallery and its maintained HTML template.
+!docs/assets/randomization/*.png
+!docs/assets/randomization/gallery.html
+!docs/examples/randomization_gallery/template.html

@@ -142,6 +142,7 @@ class EditSurvey:
                     question_name_to_index=positions,
                     priority=rule.priority,
                     before_rule=rule.before_rule,
+                    block_exit=rule.block_exit,
                 )
             )
 
@@ -278,6 +279,7 @@ class EditSurvey:
                 question_name_to_index=positions,
                 priority=rule.priority,
                 before_rule=rule.before_rule,
+                block_exit=rule.block_exit,
             ))
         return RuleCollection(num_questions=len(positions), rules=rules, question_name_to_index=positions)
 

@@ -284,6 +284,12 @@ class RuleCollection(UserList):
 
         This rule is applied after the question is answered.
 
+        The question's own rules come first: a block exit rule applies only when none
+        of them does. Within each kind, the highest priority wins. A shuffled block's
+        exit rules are checked after whichever question is shown last, so comparing
+        priorities across the two would let the order shown decide whether a stop
+        rule ends the survey.
+
         :param q_now: The current question index.
         :param answers: The answers to the survey questions so far, including the current question.
 
@@ -295,6 +301,7 @@ class RuleCollection(UserList):
         expressions_evaluating_to_true = 0
         next_q = None
         highest_priority = -2  # start with -2 to 'pick up' the default rule added
+        highest_rank = (False, highest_priority)
         num_rules_found = 0
 
         for rule in self.applicable_rules(q_now, before_rule=False):
@@ -302,9 +309,13 @@ class RuleCollection(UserList):
             try:
                 if rule.evaluate(answers):  # evaluates to True
                     expressions_evaluating_to_true += 1
-                    if rule.priority > highest_priority:  # higher priority
+                    # The default rule (priority -1) ranks below a block exit.
+                    is_own_rule = rule.priority > -1 and not rule.block_exit
+                    rank = (is_own_rule, rule.priority)
+                    if rank > highest_rank:
                         # we have a new champ!
                         next_q, highest_priority = rule.next_q, rule.priority
+                        highest_rank = rank
             except SurveyRuleCannotEvaluateError as e:
                 # Handle undefined variable errors gracefully
                 error_msg = str(e)
