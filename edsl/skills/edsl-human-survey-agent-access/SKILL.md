@@ -4,10 +4,8 @@ description: Configure EDSL human survey access for AI agents, including partici
 tags: [edsl, reference]
 ---
 
-# EDSL human survey agent access
+# Agent participation
 
-EDSL humanized surveys can expose an agent participation route. Use `ep humanize agent-access get <survey_uuid>` to inspect the configuration and `patch` to update participation mode, general instructions, or question-specific instructions. Consult `ep humanize agent-access --help` for all supported options.
+`ep humanize agent-access get UUID` reads the agent participation configuration. Use `ep humanize agent-access patch UUID` for participation mode, general directions or question-specific instructions. Browser chat uses `edsl:edsl-human-survey-assistant`.
 
-This configuration controls agent access to a human survey. It is distinct from browser respondent links and from the AI chat assistant feature. See the [detailed agent-access guide](references/detailed-guide.md) for modes, config fields, answer limitations, and result representation.
-
-Related bundle: `edsl:edsl-human-survey`.
+[Participation modes, supported answers and result fields](references/detailed-guide.md)

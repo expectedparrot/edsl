@@ -6,6 +6,8 @@ harness does not need a second copy of every EDSL skill. Install the small
 EDSL guidance that matches the current task, using the active package's `ep`
 CLI.
 
+See the [Harbor survey-authoring benchmark](vignettes/README.md) for researcher requests, saved-object checks and the current baseline.
+
 For host-rendered clarification surveys, see the [user-input adapter
 contract](user-input.md). It documents `ep ask` and the `ep user-input`
 commands for reading requests and submitting actual user responses. The Pi,

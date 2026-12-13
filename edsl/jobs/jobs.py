@@ -884,6 +884,18 @@ class Jobs(MarkdownPreviewMixin, Base):
                 self, cache=self.run_config.environment.cache
             ).create_interviews()
 
+    def stress_test(self, **kwargs):
+        """Check seeded, interleaved interviews using supplied participants and answers."""
+        from edsl.sharedstate.stress import stress_test
+
+        return stress_test(self, **kwargs)
+
+    def explore(self, **kwargs):
+        """Launch a local shared-state explorer. Return a server with .url and .close()."""
+        from edsl.sharedstate.explorer_server import explore
+
+        return explore(self, **kwargs)
+
     def show_flow(self, filename: Optional[str] = None) -> None:
         """Visualize either the *Job* dependency/post-processing flow **or** the underlying survey flow.
 

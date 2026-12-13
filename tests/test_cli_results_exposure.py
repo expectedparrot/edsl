@@ -166,3 +166,21 @@ def test_sql_and_outcomes_reconcile_display_without_inferring_it_from_answers(tm
     invalid = runner.invoke(app, [*args, "--exposure", "typo", "--query", "SELECT * FROM self", "-o", str(report)])
     assert invalid.exit_code == 5 and "typo" in invalid.output
     assert report.read_text() == "keep"
+
+
+def test_option_audit_distinguishes_missing_and_conflicting_evidence():
+    from edsl.cli_commands.results_exposure import _option_audit
+
+    row = {
+        "question_to_attributes": {"pick": {"question_options": ["A", "B"]}},
+        "answer": {"pick": "B"},
+        "randomization": {"option_orders": {"pick": ["B", "A"]}},
+    }
+    audit = _option_audit(row, "pick")
+    assert audit["displayed"] is None
+    assert audit["order_matches"] is None
+    assert audit["answer_position"] is None
+    row["question_to_attributes"]["pick"]["presentation"] = {"version": 1}
+    audit = _option_audit(row, "pick")
+    assert audit["order_matches"] is False
+    assert audit["answer_position"] == 2

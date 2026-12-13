@@ -1,4 +1,5 @@
 import json
+import shlex
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -19,6 +20,25 @@ def test_skills_index_advertises_package_guide():
     assert envelope["status"] == "ok"
     assert "guide" in envelope["data"]["commands"]
     assert set(envelope["data"]["commands"]) == set(skills_command.commands)
+
+
+def test_skills_index_routes_to_runnable_task_entrypoints():
+    runner = CliRunner()
+    index = json.loads(runner.invoke(skills_command, []).output)["data"]
+    expected = {"edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey", "edsl-results"}
+    found = set()
+    for route in index["tasks"]:
+        ep, group, *args = shlex.split(route["show_command"])
+        assert route["task"] and (ep, group) == ("ep", "skills")
+        result = runner.invoke(skills_command, args)
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["reference"] == "SKILL.md"
+        found.add(data["name"])
+    assert expected <= found
+    fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
+    assert fallback[:2] == ["ep", "skills"]
+    assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
 
 
 def test_html_heading_and_link_fragments_share_a_slug():

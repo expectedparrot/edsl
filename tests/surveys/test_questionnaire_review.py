@@ -216,3 +216,50 @@ def test_review_preserves_templated_matrix_labels():
     finding = review["findings"][0]
     assert finding["before"]["option_labels"] == "{{ labels }}"
     assert finding["after"]["option_labels"] == "{{ labels }}"
+
+
+@pytest.mark.parametrize("options", [[1, 2], "{{ choices }}"])
+@pytest.mark.parametrize("kind", ["matrix", "linear_scale"])
+def test_templated_labels_reach_every_audit_entry_point(
+    tmp_path, monkeypatch, kind, options
+):
+    from edsl import Cache, QuestionLinearScale, QuestionMatrix
+    from edsl.jobs.jobs import Jobs
+
+    fields = dict(
+        question_name="reason",
+        question_text="Rate this",
+        question_options=options,
+        option_labels="{{ labels }}",
+    )
+    question = (
+        QuestionMatrix(question_items=["Service", "Cost"], **fields)
+        if kind == "matrix"
+        else QuestionLinearScale(**fields)
+    )
+    survey = Survey([question])
+    path = tmp_path / "survey.ep"
+    survey.git.save(path, sync_coop=False)
+
+    assert "{{ labels }}" in cli("audit", path)["instrument"]
+    supplied = survey.review_questionnaire(proposals=[proposals()[1]])
+    assert supplied["findings"][0]["after"]["option_labels"] == "{{ labels }}"
+
+    run = Jobs.run
+    prompts = []
+
+    def local_run(self):
+        results = run(
+            self,
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            cache=Cache(),
+            progress_bar=False,
+        )
+        prompts.append(str(results[0]["prompt"]["findings_user_prompt"]))
+        return results
+
+    monkeypatch.setattr(Jobs, "run", local_run)
+    model = Model("test", canned_response=json.dumps([proposals()[1]]))
+    assert survey.review_questionnaire(model=model) == supplied
+    assert "{{ labels }}" in prompts[0]
