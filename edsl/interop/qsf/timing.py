@@ -7,6 +7,8 @@ from math import prod
 import re
 
 from ...coop.coop_humanize_schema import (
+    PageTimer,
+    validate_page_bindings,
     _is_background_question,
     validate_humanize_schema,
 )
@@ -486,6 +488,21 @@ def bind_timers(
                 item for e in members for item in rows.get(e.question_id, (None, []))[1]
             )
             names = tuple(item.question_name for item in native)
+            # Validate the whole set before binding any source. A shared
+            # measurement cannot represent independently conditional timers.
+            shared_error = None
+            if len(timed) > 1:
+                try:
+                    candidates = []
+                    for source in timed:
+                        raw = raw_questions[source.question_id]
+                        if raw.get("DisplayLogic"):
+                            raise ValueError("conditional timer")
+                        config = controls(raw, source)
+                        candidates.append(PageTimer(**config, page={"group": "shared"}))
+                    validate_page_bindings(candidates)
+                except (ValueError, TypeError):
+                    shared_error = "Multiple timers share the source page"
             for element in timed:
                 qid = element.question_id
                 raw = raw_questions[qid]
@@ -499,8 +516,8 @@ def bind_timers(
                 records.append(record)
                 try:
                     timer = controls(raw, element)
-                    if len(timed) != 1:
-                        raise ValueError("Multiple timers share the source page")
+                    if shared_error:
+                        raise ValueError(shared_error)
                     if not source_order and names not in shuffled_pages:
                         raise ValueError(
                             "Randomized questions require a resolved page order"

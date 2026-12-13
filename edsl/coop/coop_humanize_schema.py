@@ -463,6 +463,33 @@ class PageTimer(TimingModel):
         return self
 
 
+def validate_page_bindings(timers: list[PageTimer]) -> None:
+    """One visit may supply several distinct source records with compatible controls."""
+    if len({t.key for t in timers}) != len(timers):
+        raise ValueError("Page timer keys must be unique.")
+    pages = defaultdict(list)
+    for timer in timers:
+        pages[tuple(timer.page.model_dump().items())].append(timer)
+    for group in pages.values():
+        if len(group) == 1:
+            continue
+        if len({t.source.qid for t in group if t.source}) != len(group):
+            raise ValueError("Shared page bindings require unique source QIDs.")
+        for field in ("min_seconds", "auto_advance_seconds", "end_if_submit_before_seconds"):
+            if len({getattr(t, field) for t in group if getattr(t, field)}) > 1:
+                raise ValueError(f"Conflicting page timer settings for {field}.")
+        # A legacy True uses its own deadline, or an elapsed clock without one.
+        clocks = set()
+        for timer in group:
+            clock = timer.show_timer
+            if clock is True:
+                clocks.add(timer.auto_advance_seconds)
+            elif clock:
+                clocks.add(getattr(clock, "start_seconds", None))
+        if len(clocks) > 1:
+            raise ValueError("Conflicting page timer displays.")
+
+
 def timers_with_repeated_tags(timers: list[PageTimer]) -> set[str]:
     """Validate placements and find the timer keys that need a QID-qualified export."""
     by_source = defaultdict(list)
@@ -526,10 +553,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     @field_validator("page_timers")
     @classmethod
     def distinct_timers(cls, timers: list[PageTimer]) -> list[PageTimer]:
-        keys = [timer.key for timer in timers]
-        pages = [tuple(timer.page.model_dump().items()) for timer in timers]
-        if len(keys) != len(set(keys)) or len(pages) != len(set(pages)):
-            raise ValueError("Page timer keys and page bindings must be unique.")
+        validate_page_bindings(timers)
         timers_with_repeated_tags(timers)
         return timers
 

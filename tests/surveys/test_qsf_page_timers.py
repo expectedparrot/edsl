@@ -2179,3 +2179,43 @@ def test_timed_choice_ends_before_untimed_exhaustive_prompts(tmp_path, required)
         assert page["group_name"] != first
     if not required:
         assert survey.next_group(first, {"consent.answer": None})["is_end"]
+
+
+def shared_timer_source():
+    data, block, first = source()
+    first["Configuration"] = {"ShowTimer": True, "Seconds": 60}
+    second = deepcopy(first)
+    second.update(
+        QuestionID="QID4", DataExportTag="Deadline",
+        Configuration={"MinSeconds": 61, "MaxSeconds": 60},
+    )
+    data["SurveyElements"].append(
+        {"Element": "SQ", "PrimaryAttribute": "QID4", "Payload": second}
+    )
+    block["BlockElements"].append({"Type": "Question", "QuestionID": "QID4"})
+    return data, first, second
+
+
+def test_countdown_and_deadline_share_one_visit_and_keep_both_sources():
+    data, _, _ = shared_timer_source()
+    result = import_qsf(data)
+    first, second = result.humanize_schema["survey"]["page_timers"]
+    assert first["page"] == second["page"]
+    assert first["source"]["qid"] == "QID3"
+    assert second["source"]["qid"] == "QID4"
+    assert first["show_timer"] == {"direction": "down", "start_seconds": 60}
+    assert second["min_seconds"] == 61 and second["auto_advance_seconds"] == 60
+    assert result.survey.question_groups[first["page"]["group"]] == (1, 1)
+
+
+@pytest.mark.parametrize("change", [
+    {"MaxSeconds": 10}, {"MinSeconds": 5}, {"ShowTimer": True, "Seconds": 20},
+])
+def test_conflicting_page_controls_keep_all_timers_under_review(change):
+    data, first, second = shared_timer_source()
+    first["Configuration"].update(change)
+    if "ShowTimer" in change:
+        second["Configuration"].update(ShowTimer=True, Seconds=60)
+    report = import_qsf(data)
+    assert all("reason" in t for t in report.page_timers)
+    assert report.humanize_schema is None

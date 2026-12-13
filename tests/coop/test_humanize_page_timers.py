@@ -228,3 +228,26 @@ def test_repeated_placements_share_source_identity_and_metrics():
     timers[1]["source"]["placement"] = "read"
     with pytest.raises(HumanizeSchemaValidationError, match="unique placement"):
         validate_humanize_schema(reading_survey(), schema)
+
+
+def test_shared_timers_require_distinct_sources_and_compatible_page_controls():
+    first = {
+        "key": "clock", "page": {"question": "read"},
+        "source": {"qid": "QID1", "export_tag": "TIME"},
+        "show_timer": {"direction": "down", "start_seconds": 60},
+    }
+    second = {
+        "key": "limit", "page": {"question": "read"},
+        "source": {"qid": "QID2", "export_tag": "TIME"},
+        "show_timer": True, "auto_advance_seconds": 60,
+    }
+    schema = {"survey": {"page_timers": [first, second]}}
+    validate_humanize_schema(reading_survey(), schema)
+    for update in [
+        {"source": first["source"]}, {"source": None}, {"key": "clock"},
+        {"show_timer": {"direction": "up"}}, {"auto_advance_seconds": 20},
+    ]:
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(
+                reading_survey(), {"survey": {"page_timers": [first, second | update]}}
+            )

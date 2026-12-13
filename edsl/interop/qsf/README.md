@@ -332,6 +332,16 @@ timing measurements. An unresolved placement has a `reason` and the report's
 companion schema is `None`; resolve the source layout or controls before deployment.
 Unplaced timing definitions do not create a page.
 
+Several unconditional timing items can measure the same visible page.
+Each keeps its own source QID, export tag, metric list and key. The browser
+uses the first key for a single visit and applies the compatible controls
+from all items. For example, one item can show a countdown and another can
+set the deadline. Coopr checks the submitted visit once and records each
+item's requested metrics under its own key. Repeated source IDs on a page,
+conflicting deadlines or displays, and independently conditional timers
+still require review. This behavior requires a Coopr build that supports
+shared page measurements.
+
 An unconditional timer on a page of conditional prompts runs only when the
 respondent sees the page. For example, two treatment arms can see different
 prompts while a control arm skips the page with no wait and blank timing fields.
