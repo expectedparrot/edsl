@@ -43,13 +43,19 @@ def _row_policy(policy):
 
 def matrix_row_layout(q, raw):
     """Return the visible row IDs in slot order and the IDs fixed in place."""
-    if (
-        q.type != "matrix_single"
-        or raw.get("Selector") != "Likert"
-        or raw.get("SubSelector") not in ("SingleAnswer", "DL")
-    ):
-        return None
-    return static_row_layout(q, raw)
+    if single_response_matrix(q, raw):
+        return static_row_layout(q, raw)
+    return None
+
+
+def single_response_matrix(q, raw):
+    if raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "Bipolar":
+        return raw.get("SubSelector") in (None, "SingleAnswer")
+    return (
+        q.type == "matrix_single"
+        and raw.get("Selector") == "Likert"
+        and raw.get("SubSelector") in ("SingleAnswer", "DL")
+    )
 
 
 def static_row_layout(q, raw):

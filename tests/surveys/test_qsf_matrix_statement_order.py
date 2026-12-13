@@ -162,3 +162,41 @@ def test_authored_hidden_rows_are_absent_from_display_and_answers():
     assert "8" in raw["Choices"]
     with pytest.raises(QuestionAnswerValidationError):
         matrix._validate_answer({"answer": {"Water": "High"}})
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_bipolar_pairs_keep_polarity_scale_and_answer_identity(required):
+    data, raw = pinned_matrix_source()
+    raw["Selector"] = "Bipolar"
+    del raw["SubSelector"]
+    raw["Validation"]["Settings"]["ForceResponse"] = "ON" if required else "OFF"
+    for row, pair in zip(raw["Choices"].values(), ["Cold:Hot", "Bad:Good", "Weak:Strong"]):
+        row["Display"] = pair
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    (matrix,) = Survey.from_dict(report.survey.to_dict()).questions
+    assert matrix.allow_partial is (not required)
+    assert matrix.randomize_items
+    pinned = raw["Choices"]["8"]["Display"]
+    orders = {
+        tuple(shuffle_pinned(matrix.question_items, matrix.items_to_pin, random.Random(seed)))
+        for seed in range(16)
+    }
+    assert len(orders) == 2 and all(order[1] == pinned for order in orders)
+    assert set(matrix.question_items) == {"Cold:Hot", "Bad:Good", "Weak:Strong"}
+    assert matrix.question_options == ["Low", "High"]
+    partial = {"answer": {pinned: "High"}}
+    if required:
+        with pytest.raises(QuestionAnswerValidationError):
+            matrix._validate_answer(partial)
+    else:
+        assert matrix._validate_answer(partial)["answer"] == partial["answer"]
+
+
+def test_bipolar_scale_reversal_still_requires_review():
+    data, raw = pinned_matrix_source()
+    raw.update(Selector="Bipolar", SubSelector=None)
+    raw["Randomization"]["Advanced"]["ScaleReversal"] = ["2"]
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.questions[0].randomize_items

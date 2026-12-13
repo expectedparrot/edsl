@@ -28,7 +28,7 @@ from .static_messages import (
     styled_passage,
     supported_markup,
 )
-from .choices import choice_definitions, flagged, matrix_row_layout
+from .choices import choice_definitions, flagged, matrix_row_layout, single_response_matrix
 from .rankings import fixed_rank_count, rank_choice_fields, shuffles_all_choices
 
 
@@ -568,8 +568,7 @@ def convert_item(
         force_type = validation.get("ForceResponseType")
         request = force == "RequestResponse" or force_type == "RequestResponse"
         allow_partial = (
-            raw.get("Selector") == "Likert"
-            and raw.get("SubSelector") in ("SingleAnswer", "DL")
+            single_response_matrix(q, raw)
             and set(raw.get("Validation") or {}) == {"Settings"}
             and (force == "OFF" or (request and force in ("ON", "RequestResponse")))
             and validation.get("Type") in (None, "None")
