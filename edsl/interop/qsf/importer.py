@@ -1219,9 +1219,18 @@ class _Compiler:
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
             source = self.flow_exposures.get(qid)
+            # A later reuse cannot affect a decision made after the first
+            # placement. Once two placements have run the locator is ambiguous.
             if (
                 source and (flow_branch or source[0] is not None)
-                and self.question_placements[qid] == self.referenced[qid] == 1
+                and self.referenced[qid] == 1
+                and (
+                    self.question_placements[qid] == 1
+                    or (
+                        source[0] is not None
+                        and test.get("ChoiceLocator") == f"q://{qid}/DisplayableQuestion/1"
+                    )
+                )
             ):
                 choice = self.static_choice_display(test, source)
                 if choice is not None:

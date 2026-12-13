@@ -1148,3 +1148,21 @@ def test_displayed_control_is_independent_of_its_answer(tmp_path, even, control)
     result = import_qsf(data, allocation_scope="display")
     assert any(d.source_id == "FL_Displayed" and d.feature == "BranchLogic"
                for d in result.diagnostics)
+
+
+def test_later_reuse_does_not_erase_earlier_exposure():
+    data = display_source(True)
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    repeated = deepcopy(flow[0]["Flow"][0])
+    repeated["FlowID"] = "FL_repeat"
+    flow.append(repeated)
+    report = import_qsf(data, allocation_scope="display")
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    draw = next(p["question"] for p in report.assignments if p["flow_id"] == "FL_order")
+    saved = Survey.from_dict(report.survey.to_dict())
+    for answer, expected in [("0", "shown"), ("1", "hidden")]:
+        route = exposure_route(saved, {draw: answer})
+        assert [n for n in route if n in ("shown", "hidden")] == [expected]
+    flow.insert(1, flow.pop())
+    report = import_qsf(data, allocation_scope="display")
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
