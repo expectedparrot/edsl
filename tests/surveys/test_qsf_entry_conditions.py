@@ -117,3 +117,54 @@ def test_entry_display_needs_a_submitted_page(separate_pages):
                 survey.next_question("entry", {"entry.answer": answer}).question_name
                 == name
             )
+
+
+def nested_source(numeric=False):
+    data = instrument([("gate",), ("entry",), ("matched",), ("everyone",)])
+    elements = data["SurveyElements"]
+    inner = source("LessThan" if numeric else "NotEqualTo", "18", numeric=numeric)[
+        "SurveyElements"
+    ]
+    elements[1] = inner[0]
+    flow = elements[-1]["Payload"]["Flow"]
+    test = inner[-1]["Payload"]["Flow"][1]
+    test["Flow"] = [flow[2]]
+    outer = source("EqualTo", "enter")["SurveyElements"][-1]["Payload"]["Flow"][1]
+    outer["FlowID"] = "FL_outer"
+    condition = outer["BranchLogic"]["0"]["0"]
+    condition["QuestionID"] = "QIDgate"
+    condition["ChoiceLocator"] = condition["LeftOperand"] = "q://QIDgate/ChoiceTextEntryValue"
+    outer["Flow"] = [flow[1], test]
+    flow[1:3] = [outer]
+    return data
+
+
+@pytest.mark.parametrize("numeric,match,miss", [(False, "018", "18"), (True, 17.5, 18)])
+def test_nested_entry_uses_answer_only_inside_its_parent(numeric, match, miss):
+    report = import_qsf(nested_source(numeric))
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for value, target in [(match, "matched"), (miss, "everyone")]:
+        answers = {"gate.answer": "enter", "entry.answer": value}
+        assert survey.next_question("entry", answers).question_name == target
+        answers["gate.answer"] = "decline"
+        assert survey.next_question("gate", answers).question_name == "everyone"
+
+
+@pytest.mark.parametrize("case", ["sibling", "conditional", "repeated"])
+def test_nested_entry_requires_unambiguous_prior_block(case):
+    data = nested_source()
+    elements = data["SurveyElements"]
+    flow = elements[-1]["Payload"]["Flow"]
+    parent = flow[1]
+    if case == "sibling":
+        flow.insert(2, parent["Flow"].pop())
+    elif case == "conditional":
+        elements[1]["Payload"]["DisplayLogic"] = parent["BranchLogic"]
+    else:
+        flow.append(dict(parent["Flow"][0], FlowID="FL_again"))
+    report = import_qsf(data)
+    assert any(
+        d.feature == "BranchLogic" and d.source_id == "FL_test"
+        for d in report.diagnostics
+    )

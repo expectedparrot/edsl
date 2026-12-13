@@ -647,8 +647,8 @@ class _Compiler:
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
         self.message_visits = defaultdict(list)
         self.prior_choice_pages = {}
-        self.choice_branch = None
-        self.branch_choices = {}
+        self.active_answer_branch = None
+        self.branch_answers = {}
         self.preceding_blocks = preceding_flow_blocks(parsed.flow)
         self.block_answer_pipes = {}
         self.text_entry_guards = {}
@@ -1320,18 +1320,22 @@ class _Compiler:
                     + op
                     + " 'continued'"
                 )
-        if (flow_branch or prior_entry) and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue":
-            return self.entry_condition(test, previous)
+        # An earlier direct block of this branch ran whenever the nested
+        # decision is reached. Use only the answer from its latest placement.
+        local = self.branch_answers.get(qid) if flow_branch and previous is None else None
+        branch_answer = local[1] if local and local[0] == self.referenced[qid] else None
+        if (
+            (flow_branch or prior_entry)
+            and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue"
+        ):
+            return self.entry_condition(test, previous or branch_answer)
         if (
             flow_branch and previous is None
             and operator in ("Selected", "NotSelected")
             and test.get("QuestionIDFromLocator", qid) == qid
         ):
-            # A preceding block in this same branch ran whenever this
-            # decision is reached. Each visit has its own native answer name.
-            local = self.branch_choices.get(qid)
-            if local and local[0] == self.referenced[qid]:
-                return self.answer_test(test, local[1], allow_missing=True)
+            if branch_answer:
+                return self.answer_test(test, branch_answer, allow_missing=True)
             # A source on a different path may have been skipped. Only
             # positive tests can be established by a submitted choice alone.
             if operator == "Selected":
@@ -1834,8 +1838,8 @@ class _Compiler:
     def visit_branch(self, node, guard, uncertain):
         expr = self.branch_condition(node.branch_logic)
         enclosing = self.branch_domains
-        outer_branch, outer_choices = self.choice_branch, self.branch_choices
-        self.choice_branch, self.branch_choices = node, {}
+        outer_branch, outer_answers = self.active_answer_branch, self.branch_answers
+        self.active_answer_branch, self.branch_answers = node, {}
         self.branch_domains = enclosing.copy()
         try:
             if expr and self.literal_writes:
@@ -1866,7 +1870,7 @@ class _Compiler:
                 self.visit(child, guard, uncertain)
         finally:
             self.branch_domains = enclosing
-            self.choice_branch, self.branch_choices = outer_branch, outer_choices
+            self.active_answer_branch, self.branch_answers = outer_branch, outer_answers
 
     def conditional_draw_arms(self, node):
         """Read each immediate arm's admission condition before entering its body."""
@@ -4195,8 +4199,8 @@ class _Compiler:
         # Only direct, ordered siblings share the same enclosing decision.
         # A full question permutation preserves membership, a subset does not.
         if (
-            self.choice_branch is not None
-            and any(node is child for child in self.choice_branch.children)
+            self.active_answer_branch is not None
+            and any(node is child for child in self.active_answer_branch.children)
             and row_block is None and known_placement and not self.scripted
             and full_order
             and not any(skip_statements(e) for e in block.elements)
@@ -4204,12 +4208,14 @@ class _Compiler:
             for qid, (question, items) in rows.items():
                 if (
                     len(items) == 1
-                    and items[0].question_type in ("checkbox", "multiple_choice", "linear_scale")
+                    and items[0].question_type in (
+                        "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical"
+                    )
                     and not self.raw[qid].get("DisplayLogic")
                     and not self.raw[qid].get("InPageDisplayLogic")
                     and not self.raw[qid].get("SkipLogic")
                 ):
-                    self.branch_choices[qid] = self.referenced[qid], (question, items)
+                    self.branch_answers[qid] = self.referenced[qid], (question, items)
         # Snapshot the values available at this placement. A later assignment
         # or another placement of the same block can have a different domain.
         domains = {
