@@ -159,3 +159,72 @@ def test_score_sum_requires_all_operands(term):
     report = import_qsf(additive_source("$e{ ${e://Field/points} + " + term + " }"))
     assert all("score" not in p.get("fields", {}) for p in report.assignments)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def optional_scores():
+    from tests.surveys.test_qsf_prior_page_display import local_display_source
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    elements[1]["Payload"]["GradingData"] = [
+        dict(ChoiceID=2, Grades={"SC_opt": "4"})
+    ]
+    flow = elements[-1]["Payload"]["Flow"]
+    later = deepcopy(flow[1])
+    later["FlowID"] = "FL_negative"
+    later["Flow"] = [flow.pop()]
+    test = later["BranchLogic"]["0"]["0"]
+    test.update(
+        QuestionID="QIDchoice", QuestionIDFromLocator="QIDchoice",
+        Operator="NotSelected", ChoiceLocator="q://QIDchoice/SelectableChoice/1",
+        LeftOperand="q://QIDchoice/SelectableChoice/1",
+    )
+    flow.append(later)
+    flow.append(dict(
+        Type="EmbeddedData", FlowID="FL_score",
+        EmbeddedData=[dict(Type="Custom", Field="points", Value="${gr://SC_opt/Score}")],
+    ))
+    return data
+
+
+def test_optional_block_negative_requires_entry_and_skipped_choice_scores_zero():
+    from edsl.invigilators.prompt_constructor import PlaceholderAnswer
+
+    report = import_qsf(optional_scores())
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    (assignment,) = report.assignments
+    score = survey[assignment["fields"]["points"]]
+    for answer, total in [(PlaceholderAnswer(), 0), (None, 0), ("Yes", 0), ("No", 4)]:
+        context = {"choice": {"answer": answer}}
+        assert score.answer_question_directly(context)["answer"] == total
+    assert score.answer_question_directly({})["answer"] == 0
+    (skip,) = survey.rule_collection.applicable_rules(
+        survey.question_names.index("closing"), before_rule=True
+    )
+    for route in ("Yes", "No"):
+        for choice in ("Yes", "No", None):
+            answers = {"route.answer": route, "choice.answer": choice}
+            assert bool(skip.evaluate(answers)) == (route == "No" or choice == "Yes")
+
+
+@pytest.mark.parametrize("upper,compiled", [("3", True), ("2", False), ("3.5", False)])
+def test_add_conditional_points_only_after_exhaustive_integer_thresholds(upper, compiled):
+    data = score_source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    for step, op, threshold, value in (
+        (flow[2], "GreaterThanOrEqual", "4", "1"),
+        (flow[3], "LessThanOrEqual", upper, "0"),
+    ):
+        step["BranchLogic"]["0"]["0"].update(Operator=op, RightOperand=threshold)
+        step["Flow"] = [dict(
+            Type="EmbeddedData", FlowID="FL_set" + value,
+            EmbeddedData=[dict(Type="Custom", Field="bonus", Value=value)],
+        )]
+    flow.append(dict(
+        Type="EmbeddedData", FlowID="FL_total",
+        EmbeddedData=[dict(Type="Custom", Field="total",
+                           Value="$e{ ${e://Field/bonus} + ${gr://SC_a/Score} }")],
+    ))
+    report = import_qsf(data)
+    assert any("total" in p.get("fields", {}) for p in report.assignments) == compiled

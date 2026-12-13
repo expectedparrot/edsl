@@ -60,7 +60,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
-from .scoring import score_expression
+from .scoring import integer_score_condition, score_expression
 from .side_by_side import side_by_side_question
 from .skips import (
     entry_presence,
@@ -636,6 +636,8 @@ class _Compiler:
         self.field_windows = []
         self.positioned_fields = {}
         self.numeric_fields = {}
+        self.integer_scores = set()
+        self.score_write_complements = {}
         self.conditional_fields = set()
         self.rankings = {}
         self.checkboxes = {}
@@ -678,6 +680,7 @@ class _Compiler:
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
         )
         self.earlier_answers = {}
+        self.optional_score_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
         self.message_visits = defaultdict(list)
@@ -1391,8 +1394,15 @@ class _Compiler:
         ):
             if branch_answer:
                 return self.answer_test(test, branch_answer, allow_missing=True)
-            # A source on a different path may have been skipped. Only
-            # positive tests can be established by a submitted choice alone.
+            # A skipped question is not evidence of a negative choice.
+            # A fixed earlier page can prove the respondent reached it.
+            if operator == "NotSelected":
+                source = self.prior_choice_pages.get(qid)
+                if source and source[2] and self.question_placements[qid] == 1:
+                    negative = self.answer_test(test, source[3], allow_missing=True)
+                    if negative:
+                        return f"(not ({source[2]}) and ({negative}))"
+            # A positive choice can also be established by the answer alone.
             if operator == "Selected":
                 source = self.prior_choice_pages.get(qid)
                 if source:
@@ -2595,10 +2605,29 @@ class _Compiler:
                 pipes = self.branch_pipes(child, values)
                 if pipes is not None:
                     self.bind_positioned_literals(child, values, marker, branch.id, pipes)
+                    if not parent_guard and self.integer_scores and not pipes[0]:
+                        self.record_score_writes(branch, values)
                     continue
             self.invalidate_conditional_fields(values)
             self.visit(child, skip)
         return True
+
+    def record_score_writes(self, branch, values):
+        """Drop the empty fallback only when two root writes cover all scores."""
+        for key, value in values.items():
+            if self.writers[key] != 2 or not value:
+                continue
+            previous = self.score_write_complements.get(key)
+            if previous is None:
+                complement = integer_score_condition(
+                    branch.branch_logic, self.integer_scores, negate=True
+                )
+                if complement is not None:
+                    self.score_write_complements[key] = complement
+            elif previous == integer_score_condition(branch.branch_logic, self.integer_scores):
+                name, domain = self.fields[key]
+                self.fields[key] = name, domain - {""}
+                self.guaranteed_field_domains[key] = domain - {""}
 
     def field_key(self, key):
         # A literal source spelling takes precedence over a decoded alias.
@@ -2748,9 +2777,10 @@ class _Compiler:
                 if self.guaranteed_field_domains.get(key) == domain
             }
             expressions = {}
+            scored = self.earlier_answers | self.optional_score_answers
             for key, value in values.items():
                 expression = score_expression(
-                    value, self.raw, self.earlier_answers,
+                    value, self.raw, scored,
                     self.question_placements, self.referenced, fields=inputs,
                 )
                 if not expression:
@@ -2765,6 +2795,8 @@ class _Compiler:
             )
             self.fields[key] = name, set()
             fields[key] = name
+        if kind == "score_field_write":
+            self.integer_scores.update(fields)
         self.numeric_fields.update(fields)
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
@@ -4153,6 +4185,16 @@ class _Compiler:
                 self.earlier_answers[qid] = q, items
             else:
                 self.earlier_answers.pop(qid, None)
+            # Scores count only submitted answers. A unique visit to a
+            # guarded block leaves no answer when skipped, so the score
+            # lookup contributes zero without publishing it for piping.
+            if (
+                guard and fixed_pages and entry_order_known
+                and not (display or reactive or uncertain)
+                and self.question_placements[qid] == 1 and len(items) == 1
+                and raw.get("GradingData")
+            ):
+                self.optional_score_answers[qid] = q, items
             if (
                 source_reachable
                 and not (display or reactive)

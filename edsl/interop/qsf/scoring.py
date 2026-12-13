@@ -88,6 +88,9 @@ def _terms(raw, mapped, grades):
         if matrix:
             guard += f" and {answer} is mapping and {_text(row)} in {answer}"
             answer += f"[{_text(row)}]"
+        # The renderer supplies a placeholder object for a skipped input.
+        # Only submitted choice labels can be keys in the grading table.
+        guard += f" and {answer} is string"
         terms.append(f"({lookup}.get({answer}, 0) if {guard} else 0)")
     return terms
 
@@ -153,3 +156,32 @@ def _category_terms(category, sources, earlier, placements, referenced):
             return None
         terms.extend(contributions)
     return terms
+
+
+def integer_score_condition(logic, score_fields, *, negate=False):
+    """Normalize integer score cutoffs so complementary writes can be proved."""
+    from .logic import boolean_expression
+
+    def cutoff(test):
+        field, value = test.get("LeftOperand"), test.get("RightOperand")
+        op = test.get("Operator")
+        if (
+            test.get("LogicType") != "EmbeddedField"
+            or not isinstance(field, str)
+            or field not in score_fields
+            or not isinstance(value, str)
+            or not re.fullmatch(r"-?[0-9]{1,12}", value)
+            or op not in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual")
+        ):
+            return None
+        # On an integer scale, <= 3 and < 4 have the same boundary.
+        boundary = int(value) + int(op in ("LessThanOrEqual", "GreaterThan"))
+        below = op in ("LessThan", "LessThanOrEqual")
+        return ("below" if below != negate else "at_least", field, boundary)
+
+    def combine(op, terms):
+        if negate:
+            op = "or" if op == "and" else "and"
+        return op, tuple(sorted(terms))
+
+    return boolean_expression(logic, cutoff, combine)
