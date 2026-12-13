@@ -3644,7 +3644,7 @@ class _Compiler:
                 else:
                     self.report(q.id, "RequestResponse", "Humanize cannot request a response for this item")
         defaults = raw.get("DefaultChoices")
-        if defaults:
+        if defaults and raw.get("QuestionType") != "Slider":
             selected = None
             if (
                 isinstance(defaults, dict)
@@ -3762,9 +3762,10 @@ class _Compiler:
             if item.question_name != name:
                 item.question_name = make_name(item.question_name, q.id, self.names)
         if raw.get("QuestionType") == "Slider":
-            self.slider_settings.update(
-                slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
-            )
+            settings = slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
+            self.slider_settings.update(settings)
+            if defaults and not settings:
+                self.report(q.id, "DefaultChoices", "source slider defaults require review")
             if row_pool and len(row_pool) > 1 and len(items) == len(q.choices):
                 pool_ids = set(row_pool)
                 self.question_plans.append(dict(

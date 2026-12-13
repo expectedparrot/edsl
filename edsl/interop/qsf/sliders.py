@@ -50,7 +50,6 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         raw.get("Selector") not in ("HSLIDER", "HBAR")
         or not items
         or len(items) != len(question.choices)
-        or raw.get("DefaultChoices")
         or raw.get("ChoiceDisplayLogic")
         or (
             raw.get("Randomization")
@@ -95,6 +94,13 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         if config.get("ShowValue") is False:
             base["show_value"] = False
         required = bool(question.validation and question.validation.force_response)
+        defaults = raw.get("DefaultChoices") or {}
+        if not isinstance(defaults, dict):
+            return {}
+        # Qualtrics can retain empty arrays even for deleted row IDs.
+        defaults = {key: entry for key, entry in defaults.items() if entry != []}
+        if defaults.keys() - {choice.id for choice in question.choices}:
+            return {}
         result, styles = {}, {}
         for choice, item in zip(question.choices, items):
             fmt = base.copy()
@@ -104,6 +110,16 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
                 if not 0 <= start <= 1:
                     return {}
                 fmt["initial_position"] = float(position)
+            if choice.id in defaults:
+                entry = defaults[choice.id]
+                if not isinstance(entry, dict) or set(entry) != {"Value"}:
+                    return {}
+                value = Decimal(str(entry["Value"]))
+                if not value.is_finite() or not low <= value <= high or (value - low) % step:
+                    return {}
+                if config.get("CustomStart") and abs(position - value) > step / 2:
+                    return {}
+                fmt["default_value"] = float(value)
             if captions:
                 fmt["labels"], rules = slider_labels(captions, item.question_name)
                 if rules:
@@ -111,6 +127,11 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             result[item.question_name] = {"format": fmt, "optional": not required}
         for item in items:
             item.max_decimal_places = decimals
+            value = result[item.question_name]["format"].get("default_value")
+            if value is not None:
+                item.question_presentation = (
+                    str(item.question_presentation) + f"\nThe initially selected value is {value}."
+                )
         message_css.update(styles)
         return result
     except (KeyError, TypeError, ValueError, InvalidOperation):

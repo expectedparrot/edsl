@@ -1381,6 +1381,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
 
     appearance: Literal["slider", "bar"] = "slider"
     initial_position: Optional[float] = None
+    default_value: Optional[float] = Field(default=None, allow_inf_nan=False)
     show_value: bool = True
     grid_intervals: int = Field(default=0, ge=0)
     center_labels: bool = False
@@ -1396,6 +1397,14 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
             raise ValueError("Slider step must not exceed (max - min).")
         if self.initial_position is not None and not self.min <= self.initial_position <= self.max:
             raise ValueError("Slider starting position must lie within its bounds.")
+        if self.default_value is not None:
+            from fractions import Fraction
+
+            if not self.min <= self.default_value <= self.max:
+                raise ValueError("Slider default value must lie within its bounds.")
+            minimum, value, step = (Fraction(str(n)) for n in (self.min, self.default_value, self.step))
+            if (value - minimum) % step:
+                raise ValueError("Slider default value must be selectable at the configured step.")
         return self
 
 

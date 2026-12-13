@@ -180,3 +180,44 @@ def test_rich_slider_captions_keep_per_caption_styles_across_rows(tmp_path):
     result = import_qsf(data)
     assert not result.slider_settings
     assert not result.message_css
+
+
+def test_slider_defaults_are_attached_to_source_row_ids(tmp_path):
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(Choices={str(i): {"Display": f"Row {i}"} for i in (7, 2, 9)}, ChoiceOrder=[9, 7, 2])
+    raw["Configuration"].update(CSSliderMin=-5, CSSliderMax=5, CustomStart=True,
+                                SliderStartPositions={"9": 0, "7": 0.504, "2": 0.25})
+    raw["DefaultChoices"] = {"7": {"Value": "0"}, "2": {"Value": -2.5}, "1": []}
+    report = import_qsf(data)
+    names = next(r["edsl_names"] for r in report.questions if r["qid"] == "QID1")
+    schema = report.humanize_schema
+    path = tmp_path / "defaults.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, schema)
+    assert not any(d.source_id == "QID1" and d.feature == "DefaultChoices" for d in report.diagnostics)
+    assert [schema["questions"][n]["format"].get("default_value") for n in names] == [None, 0, -2.5]
+    assert "initially selected" not in str(survey[names[0]].question_presentation)
+    assert "initially selected value is -2.5" in str(survey[names[2]].question_presentation)
+
+
+@pytest.mark.parametrize("entry", [{"Value": 101}, {"Value": 0.01}, {"Value": "${e://Field/rating}"},
+                                    {"Value": "NaN"}, {"Value": 1, "Unknown": True}])
+def test_invalid_or_dynamic_slider_default_stays_under_review(entry):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["DefaultChoices"] = {"1": entry}
+    report = import_qsf(data)
+    assert "a" not in report.slider_settings
+    assert any(d.source_id == "QID1" and d.feature == "DefaultChoices" for d in report.diagnostics)
+
+
+def test_mismatched_slider_position_and_default_are_reported():
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["DefaultChoices"] = {"1": {"Value": 75}}
+    raw["Configuration"].update(CustomStart=True, SliderStartPositions={"1": 0})
+    assert "a" not in import_qsf(data).slider_settings

@@ -214,7 +214,10 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     color, and alignment rules in the survey’s custom CSS, scoped to the caption.
 
     Set `show_value` to `True` to display the selected number. Endpoints stay
-    visible in either mode. Omitting `initial_position` starts the thumb at the minimum.
+    visible in either mode. Set `default_value` to preselect a numeric answer. For example,
+    with `"default_value": 0`, continuing without moving the slider submits zero.
+    The default must fall on a selectable step within the bounds. Without a default,
+    the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
   </Expandable>
 
   <Expandable title="matrix carousel properties">
