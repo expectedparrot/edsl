@@ -147,3 +147,113 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
         return result
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return {}
+
+
+def numeric_bar(raw, question, name, fields, used):
+    """Translate the integer ticks of a Qualtrics graphic bar rating."""
+    import base64
+    from hashlib import sha256
+
+    from ...questions import QuestionNumerical
+    from ...scenarios import FileStore
+    from .display_graphics import bind_graphic
+
+    choices = raw.get("Choices")
+    config = raw.get("Configuration") or {}
+    validation = raw.get("Validation") or {}
+    settings = validation.get("Settings", {}) if isinstance(validation, dict) else None
+    visibility = raw.get("DataVisibility") or {}
+    if (
+        raw.get("Category") != "Bars"
+        or raw.get("Selector") != "TA"
+        or not isinstance(choices, dict)
+        or len(choices) not in (5, 7, 9)
+        or raw.get("Scale") != f"Bar{len(choices)}"
+        or not isinstance(config, dict)
+        or config.keys() - {"QuestionDescriptionOption"}
+        or not isinstance(settings, dict)
+        or validation.keys() - {"Settings"}
+        or settings.keys() - {"ForceResponse", "ForceResponseType", "Type"}
+        or settings.get("Type") not in (None, "None")
+        or any(
+            settings.get(key) not in (None, "OFF", "ON", "RequestResponse")
+            for key in ("ForceResponse", "ForceResponseType")
+        )
+        or not isinstance(visibility, dict)
+        or any(visibility.values())
+        or any(
+            raw.get(k)
+            for k in (
+                "DefaultChoices",
+                "RecodeValues",
+                "ChoiceOrder",
+                "ChoiceDisplayLogic",
+                "Randomization",
+                "Language",
+                "QuestionJS",
+                "DynamicChoices",
+                "GradingData",
+            )
+        )
+    ):
+        raise ValueError("Graphic scale or scoring requires review")
+    for i in range(1, len(choices) + 1):
+        tick = choices.get(str(i))
+        if (
+            not isinstance(tick, dict)
+            or set(tick) != {"Display"}
+            or str(tick["Display"]) != str(i)
+        ):
+            raise ValueError("Graphic bar must have consecutive numeric ticks")
+
+    prompt = question.raw_text
+    if any(marker in prompt for marker in ("${", "{{", "{%", "{#")):
+        raise ValueError("Dynamic graphic bar prompt requires review")
+
+    # Preserve the media at its authored position. No network access at import.
+    def image(match):
+        source = re.search(r"""\ssrc\s*=\s*(["'])(.*?)\1""", match[0], re.I)
+        if source and source[2].startswith("data:image/png;base64,"):
+            encoded = source[2].split(",", 1)[1]
+            raster = base64.b64decode(encoded, validate=True)
+            if not raster.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("Invalid inline PNG")
+            key = "png_" + sha256(raster).hexdigest()[:16], ""
+            store = FileStore(
+                base64_string=encoded, mime_type="image/png", binary=True, suffix="png"
+            )
+            field = bind_graphic(key, store, fields, used)
+            return "\n\n![]({{ scenario." + field + " }})\n\n"
+        if not source or not re.fullmatch(
+            r"https://[A-Za-z0-9.-]+\.qualtrics\.com/CP/Graphic\.php\?IM=IM_[A-Za-z0-9]+",
+            source[2],
+        ):
+            raise ValueError("Unsupported graphic bar image")
+        return "\n\n![](" + source[2] + ")\n\n"
+
+    if len(re.findall(r"<img\b", prompt, re.I)) > 1:
+        raise ValueError("Multiple graphic bar images require layout review")
+    prompt = re.sub(r"<img\b[^>]*>", image, prompt, flags=re.I)
+    if re.search(r"<(?:img|iframe|video|audio|object|embed)\b", prompt, re.I):
+        raise ValueError("Unsupported graphic bar media")
+    item = QuestionNumerical(
+        question_name=name,
+        question_text=display(prompt),
+        min_value=1,
+        max_value=len(choices),
+        max_decimal_places=0,
+    )
+    fmt = dict(
+        type="slider",
+        min=1,
+        max=len(choices),
+        step=1,
+        grid_intervals=len(choices) - 1,
+        appearance="bar",
+    )
+    return item, {
+        "format": fmt,
+        "optional": not bool(
+            question.validation and question.validation.force_response
+        ),
+    }

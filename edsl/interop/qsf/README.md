@@ -212,6 +212,15 @@ follow-up, the importer separates the decision and the follow-up even if the
 QSF omits the page break. The two stages keep their own timers. A respondent
 who skips an optional choice or dismisses its reminder skips the second stage.
 
+### Graphic rating bars
+
+A Qualtrics SS bar with the prompt above it and consecutive numeric choices
+from 1 through 5, 7 or 9 becomes one integer numerical question. Humanize
+uses the bar slider with a step of one. The importer keeps an inline PNG in
+the scenario attachment and preserves a Qualtrics HTTPS library image as a
+remote Markdown image. Check that the remote image remains accessible before
+fielding. Custom scoring, gauges and nonnumeric scales still need review.
+
 ### Human verification
 
 When a referenced block contains a Qualtrics CAPTCHA, the import report records the

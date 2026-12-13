@@ -52,6 +52,17 @@ def graphic_message(raw, name, graphics, fields, used, css):
         caption = static_message_text(raw, display(text), name, css)
         if caption is None:
             raise ValueError("Graphic caption requires layout translation")
+    field = bind_graphic(key, image, fields, used)
+    alt = re.sub(r"([\\\[\]])", r"\\\1", " ".join(alt.split()))
+    prompt = "![" + alt + "]({{ scenario." + field + " }})"
+    if caption:
+        prompt = caption + "\n\n" + prompt
+    return SurveyMessage(question_name=name, question_text=prompt)
+
+
+def bind_graphic(key, image, fields, used):
+    """Share the same scenario field for repeated instances of a raster."""
+    graphic, _ = key
     if key not in fields:
         base = f"qsf_graphic_{graphic}" + ("_" + key[1] if key[1] else "")
         base = re.sub(r"\W", "_", base)
@@ -63,8 +74,4 @@ def graphic_message(raw, name, graphics, fields, used, css):
         used.add(field)
         fields[key] = field, image
     field, _ = fields[key]
-    alt = re.sub(r"([\\\[\]])", r"\\\1", " ".join(alt.split()))
-    prompt = "![" + alt + "]({{ scenario." + field + " }})"
-    if caption:
-        prompt = caption + "\n\n" + prompt
-    return SurveyMessage(question_name=name, question_text=prompt)
+    return field
