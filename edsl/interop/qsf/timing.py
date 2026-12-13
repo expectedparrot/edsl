@@ -456,6 +456,7 @@ def bind_timers(
     bound_metadata=(),
     *,
     in_page_conditions=(),
+    layout_blocks=(),
 ):
     if not any(q.get("QuestionType") == "Timing" for q in raw_questions.values()):
         return []
@@ -504,7 +505,10 @@ def bind_timers(
                         raise ValueError(
                             "Randomized questions require a resolved page order"
                         )
-                    if survey_options.get("QuestionsPerPage") not in (None, "", "0", 0):
+                    if (
+                        (flow_id, block.id) not in layout_blocks
+                        and survey_options.get("QuestionsPerPage") not in (None, "", "0", 0)
+                    ):
                         raise ValueError(
                             "Survey-wide automatic pagination requires resolving page breaks"
                         )

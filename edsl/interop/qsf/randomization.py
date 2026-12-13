@@ -13,6 +13,7 @@ class QuestionDraw:
     single_page: bool = False
     balanced: bool = False
     fixed_page_slots: bool = False
+    other_pool: list[str] | None = None
 
 
 def selected_single_child(node):
@@ -350,6 +351,15 @@ def single_page_draw(block, layout, raw_questions):
     slots = slots[:last] + [marker] * (len(pool) - count) + slots[last:]
     shuffled = iter(members)
     order = [next(shuffled) if slot == marker else slot for slot in slots]
+    # A timer appended after the order was saved may be absent from the
+    # slots. On a single page its binding is unambiguous. Still require
+    # exact coverage of every other item and never add a hidden timer.
+    if (
+        not page_size and not subset and len(timers) == 1
+        and timers[0] == qids[-1] and timers[0] not in order
+        and all(e.kind == "question" for e in block.elements)
+    ):
+        order.append(timers[0])
     resolved = materialize_slots(block, order, 0)
     if resolved is None:
         return None
@@ -417,6 +427,64 @@ def positioned_page_draw(block, layout, raw_questions):
     if resolved is None:
         return None
     return resolved, QuestionDraw(members, len(members), fixed_page_slots=True)
+
+
+def full_question_pools(block, layout, raw_questions):
+    """Resolve disjoint advanced pools when every candidate has a slot."""
+    if not raw_questions or layout.get("Undisplayed"):
+        return None
+    slots = position_list(layout.get("FixedOrder"))
+    size = str(layout.get("QuestionsPerPage"))
+    if not isinstance(slots, list) or not size.isascii() or not size.isdecimal():
+        return None
+    try:
+        page_size = int(size)
+    except ValueError:
+        return None
+    qids = [e.question_id for e in block.elements if e.kind == "question"]
+    pools = []
+    order = slots.copy()
+    for key, marker in (
+        ("RandomizeAll", "{~Randomized~}"),
+        ("RandomSubSet", "{~SubSet~}"),
+    ):
+        pool = position_list(layout.get(key, []))
+        if (
+            not isinstance(pool, list)
+            or not all(isinstance(q, str) and q in qids for q in pool)
+            or len(set(pool)) != len(pool)
+            or slots.count(marker) != len(pool)
+        ):
+            return None
+        if key == "RandomSubSet" and str(layout.get("TotalRandSubset", 0)) != str(len(pool)):
+            return None
+        if not pool:
+            continue
+        members = [q for q in qids if q in pool]
+        if len(members) != len(pool):
+            return None
+        if len(members) > 1:
+            if any(
+                raw_questions.get(q, {}).get("QuestionType") in (None, "Timing", "Meta")
+                or raw_questions[q].get("DisplayLogic")
+                or raw_questions[q].get("InPageDisplayLogic")
+                for q in members
+            ):
+                return None
+            pools.append(members)
+        drawn = iter(members)
+        order = [next(drawn) if slot == marker else slot for slot in order]
+    if not pools:
+        return None
+    # materialize_slots checks exact block coverage, including duplicate IDs
+    # across the two pools or a pool and a fixed question.
+    resolved = materialize_slots(block, order, page_size)
+    if resolved is None:
+        return None
+    return resolved, QuestionDraw(
+        pools[0], len(pools[0]), fixed_page_slots=True,
+        other_pool=pools[1] if len(pools) == 2 else None,
+    )
 
 
 def compact_question_layout(block, mode, layout):
@@ -496,6 +564,14 @@ def question_layout(block, raw_questions=None, *, allow_balanced=False):
         resolved = fixed_block_layout(block, advanced)
         if resolved is not None:
             return resolved, None
+        # Even presentation balances membership, not slot positions. With
+        # every candidate included there is no allocation decision to make.
+        if mode == "Advanced" and (
+            balanced or (advanced.get("RandomizeAll") and advanced.get("RandomSubSet"))
+        ):
+            full = full_question_pools(block, advanced, raw_questions)
+            if full is not None:
+                return full
     if evenly not in (False, "false"):
         if (
             allow_balanced

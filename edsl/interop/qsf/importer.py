@@ -119,6 +119,14 @@ def _compiler_payload(raw):
         elif isinstance(policy, dict) and (
             policy.get("EvenPresentation") is False
             or policy.get("EvenPresentation") == "false"
+            or (
+                key == "Randomization"
+                and raw.get("QuestionType") == "Matrix"
+                and policy.get("Type") in ("All", "None")
+                and policy.get("Advanced") is None
+                and policy.get("TotalRandSubset") in (None, "")
+                and (policy.get("EvenPresentation") is True or policy.get("EvenPresentation") == "true")
+            )
         ):
             raw = {
                 **raw,
@@ -595,6 +603,7 @@ class _Compiler:
         self.rules = []
         self.occurrences = []
         self.pages = []
+        self.layout_blocks = set()
         self.display_page_breaks = set()
         self.crosswalk = []
         self.diagnostics = []
@@ -801,6 +810,7 @@ class _Compiler:
             },
             {r["qid"] for r in metadata if "capture" in r},
             in_page_conditions=in_page_conditions,
+            layout_blocks=self.layout_blocks,
         )
         cutoffs = {
             (r["flow_id"], r["qid"])
@@ -1131,6 +1141,12 @@ class _Compiler:
                             names,
                             fixed_page_slots=bool(plan.get("slot_pages")),
                         )
+                        # Both shuffles share the candidate so a rejected
+                        # second pool cannot leave a partially active page.
+                        if other := plan.get("other_pool"):
+                            candidate.randomize_question_order(
+                                other["name"], other["questions"], fixed_page_slots=True
+                            )
                         if sample:
                             candidate.sample_questions(names, plan["sample_size"])
                 else:
@@ -3270,6 +3286,7 @@ class _Compiler:
         ):
             return
         draw = None
+        source_block = block
         try:
             block, draw = question_layout(
                 block,
@@ -3280,6 +3297,9 @@ class _Compiler:
         except ValueError as exc:
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
+        else:
+            if draw is not None or block is not source_block:
+                self.layout_blocks.add((node.id, block.id))
         for key in (
             "Looping",
             "LoopingOptions",
@@ -3383,14 +3403,14 @@ class _Compiler:
 
         size = str(self.source.options.raw.get("QuestionsPerPage", ""))
         per_page = int(size) if size.isascii() and size.isdigit() else 0
-        # One visible slot occupies one page even if its candidate bank
-        # exceeds a survey-wide limit. Keep fixed prompts and timers separate.
+        # Randomization supplies its own page breaks. Applying the survey
+        # limit a second time could split a shuffle or isolate its timer.
+        if (node.id, block.id) in self.layout_blocks:
+            per_page = 0
         one_slot = (
             draw is not None and draw.single_page and draw.count == 1
             and len(draw.qids) == sum(e.kind == "question" for e in block.elements)
         )
-        if one_slot:
-            per_page = 0
         for page_number, element in source_page_elements(block, self.raw, per_page):
             qid = element.question_id
             if page_number != current_page:
@@ -3680,6 +3700,11 @@ class _Compiler:
                         q.question_name for q in self.items[block_start:]
                     ]
                 elif draw.fixed_page_slots:
+                    if draw.other_pool:
+                        plan["other_pool"] = {
+                            "name": make_name("qsf_subset", block.id, self.names),
+                            "questions": [rows[qid][1][0].question_name for qid in draw.other_pool],
+                        }
                     plan["slot_pages"] = []
                     for _, page, _ in source_pages(block, self.raw):
                         names = [

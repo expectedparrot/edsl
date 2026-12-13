@@ -250,3 +250,17 @@ def test_unknown_matrix_cell_requires_review(locator):
     test["ChoiceLocator"] = "q://QIDrating/SelectableChoice/" + locator
     report = import_qsf(data)
     assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("mode", ["All", "None"])
+def test_even_presentation_with_all_statements_retains_the_authored_order_mode(mode):
+    data, raw = matrix_source()
+    raw["Randomization"] = {
+        "Type": mode, "EvenPresentation": True, "Advanced": None, "TotalRandSubset": ""
+    }
+    report = import_qsf(data)
+    assert not report.diagnostics
+    matrix = Survey.from_dict(report.survey.to_dict()).questions[0]
+    assert bool(matrix.randomize_items) == (mode == "All")
+    assert matrix.question_options == ["Low", "High"]
+    assert raw["Randomization"]["EvenPresentation"] is True

@@ -168,8 +168,20 @@ can carry separate allocation counters when each allocation is read immediately
 by its own compute question. The runner preserves dependencies on earlier
 answers. A shared counter or another prompt that reads the snapshot still
 requires the original read order.
-An authored timer must occupy a fixed slot. Separated pools, unknown page boundaries,
-and shuffles that cross an answer dependency require review.
+[Question randomization](https://www.qualtrics.com/support/survey-platform/survey-module/block-options/question-randomization/)
+sets the block’s page boundaries even when the survey has a different page limit.
+When every candidate appears, balancing membership requires no counter. EDSL
+shuffles each full pool independently in its own slots. The import report
+records a second pool under `other_pool`. A full matrix statement shuffle also
+keeps every row, even if the editor retained the even-presentation flag.
+Interleaved pools, partial mixed draws and shuffles that cross an answer
+dependency remain under review.
+
+For an unlimited single page with a full shuffle, the importer binds a lone
+trailing timer from the block even if the saved order omits it. This assumes
+the timer was appended after the order was saved. The layout must account
+for every visible item and contain no excluded questions or manual breaks.
+The importer never moves a timer from a page of its own to a different page.
 
 For one question per page, a narrowly defined `Advanced` layout also maps to native APIs:
 the entire block must belong to one `RandomizeAll` or `RandomSubSet` pool,
