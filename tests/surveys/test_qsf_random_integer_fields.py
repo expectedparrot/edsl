@@ -122,3 +122,50 @@ def test_percent_encoded_random_field_uses_generated_name_after_reload():
     code = survey[plan["question"]].answer_question_directly({plan["draw"]: {"answer": 0.5}})
     assert code["answer"] == 55000
     assert survey["feedback"].render({plan["question"]: code}).question_text == "ID 55000"
+
+
+def id_copy_source():
+    data = with_fields("${rand://int/1000000:9999999}")
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[0]["EmbeddedData"][0]["Field"] = "Random ID"
+    copy = deepcopy(flow[0])
+    copy["FlowID"] = "FL_copy"
+    copy["EmbeddedData"][0]["Value"] = "${e://Field/Random%20ID}"
+    flow.insert(1, copy)
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Code CT${e://Field/Random%20ID}"
+    return data, flow
+
+
+def test_integer_self_copy_preserves_the_original_draw():
+    data, flow = id_copy_source()
+    original = deepcopy(flow)
+    report = import_qsf(data)
+    assert flow == original
+    assert not any(d.feature in {"EmbeddedData", "PipedText"} for d in report.diagnostics)
+    plan, = report.assignments
+    assert plan["kind"] == "random_integer" and plan["preserved_by"] == "FL_copy"
+    survey = Survey.from_dict(report.survey.to_dict())
+    for u, code in [(0, "1000000"), (0.5, "5500000"), (1 - 2**-53, "9999999")]:
+        value = survey[plan["question"]].answer_question_directly({plan["draw"]: {"answer": u}})
+        assert survey["feedback"].render({plan["question"]: value}).question_text == "Code CT" + code
+
+
+@pytest.mark.parametrize("case", ["prefix", "another", "before", "type", "flow_only", "third"])
+def test_conflicting_integer_writes_stay_under_review(case):
+    data, flow = id_copy_source()
+    field = flow[1]["EmbeddedData"][0]
+    if case == "prefix":
+        field["Value"] = "CT" + field["Value"]
+    elif case == "another":
+        field["Value"] = "${e://Field/Other}"
+    elif case == "before":
+        flow[0], flow[1] = flow[1], flow[0]
+    elif case == "type":
+        field["VariableType"] = "Nominal"
+    elif case == "flow_only":
+        field["FlowOnly"] = True
+    else:
+        flow.insert(2, dict(flow[1], FlowID="FL_third"))
+    report = import_qsf(data)
+    assert not any(p.get("kind") == "random_integer" for p in report.assignments)
+    assert any(d.feature == "PipedText" for d in report.diagnostics)

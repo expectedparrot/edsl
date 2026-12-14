@@ -731,6 +731,12 @@ combinations across independent draws. A later overwrite breaks the link to
 the original assignment for that field. If a label cannot be verified, the
 source reference stays visible for review.
 
+If a root embedded-data field draws a random integer and later copies
+itself unchanged, the importer keeps a single draw. The `random_integer`
+assignment records the later flow ID in `preserved_by`. Both declarations
+must contain just that field, with matching types and no other writers.
+For a completion code, check that the last page displays the saved value.
+
 A Qualtrics sum such as `$e{ ${e://Field/points} + ${gr://SC_a/Score} }`
 can combine integer values assigned by prior steps with additive category
 scores. Every operand must be mapped, including the default value of any

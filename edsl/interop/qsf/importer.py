@@ -2228,6 +2228,38 @@ class _Compiler:
         # Keep the original groups and IDs for reporting and fallback traversal.
         return replace(node, children=[self.grouped_field_write(c) for c in node.children])
 
+    def random_integer_copies(self, children):
+        """Pair a root integer draw with its only later, unchanged self-copy."""
+        draws, copies = {}, {}
+        if not self.literal_writes:
+            return copies
+        for index, child in enumerate(children):
+            entries = child.raw.get("EmbeddedData")
+            if (
+                child.type != "embedded_data" or not isinstance(entries, list)
+                or len(entries) != 1 or not isinstance(entries[0], dict)
+                or child.raw.get("BranchLogic") or child.children
+            ):
+                continue
+            entry = entries[0]
+            key = entry.get("Field")
+            if not isinstance(key, str) or self.writers[key] != 2:
+                continue
+            # Validate the generator in isolation, then prove its second
+            # declaration simply forwards the same key and type.
+            values = random_integer_fields(child, {key: 1})
+            if values:
+                draws[key] = index, entry.get("VariableType"), values
+            elif (
+                key in draws and entry.get("VariableType") == draws[key][1]
+                and self.supports_positioned_literal(child)
+                and initial_literals(child, branch=True)
+            ):
+                match = BRANCH_PIPE.fullmatch(entry["Value"])
+                if match and match[2] and self.field_key(match[2]) == key:
+                    copies[draws[key][0]] = index, draws[key][2]
+        return copies
+
     def visit_root(self, root):
         # A direct root write replaces incoming values. Guarded arms can leave
         # those values intact, so nested draws still use the full writer count.
@@ -2381,8 +2413,17 @@ class _Compiler:
             if self.literal_writes and self.allocation_scope
             else ({}, {})
         )
+        copies = self.random_integer_copies(children)
+        preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if index in preserved:
+                continue
+            if index in copies:
+                later, values = copies[index]
+                self.bind_random_integer_fields(child, values, preserved_by=children[later].id)
+                preserved.add(later)
+                continue
             if compile_display_rounds(self, child) or compile_unseen_rounds(self, child):
                 continue
             if index + 1 < len(children) and compile_distinct_rounds(
@@ -2958,8 +2999,9 @@ class _Compiler:
             return False
         return all(supported_field_metadata(field) for field in node.raw["EmbeddedData"])
 
-    def bind_random_integer_fields(self, node):
-        values = random_integer_fields(node, self.writers)
+    def bind_random_integer_fields(self, node, values=None, *, preserved_by=None):
+        if values is None:
+            values = random_integer_fields(node, self.writers)
         if values is None:
             return False
         draws, literals, recipients = values
@@ -3002,6 +3044,8 @@ class _Compiler:
                     maximum=high,
                 )
             )
+            if preserved_by:
+                self.assignments[-1]["preserved_by"] = preserved_by
         self.positioned_fields.update(fields)
         if literals:
             literal_node = replace(
