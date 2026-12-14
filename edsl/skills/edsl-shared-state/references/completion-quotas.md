@@ -59,3 +59,62 @@ the last question on the triggering page. Check `exit_question` for
 `exit_records` for those writes. With `CountQuotas=No` the automatic exit
 should have no write. Replay a match below the limit, a match after it
 fills, and a nonmatch. A draft missing a terminal `question` is unresolved.
+
+## Close a survey to new respondents when a quota fills
+
+Stop accepting new shoppers after one East shopper completes the form.
+People who started before the threshold can finish. This differs from
+screening East shoppers after they tell you which store they visited.
+Here the threshold closes the survey to everyone, including West shoppers.
+
+```python
+from edsl import Agent, Model, QuestionCompute, QuestionMultipleChoice, Survey
+from edsl.coop.coop_humanize_schema import validate_humanize_schema
+from edsl.sharedstate import SharedState, SharedStateMap, completion_quota, current
+
+states = SharedStateMap(SharedState(east=completion_quota(1)))
+east = states.by("wave-one").east
+survey = Survey([
+    east.read(),
+    QuestionCompute(question_name="entry", result_type="text",
+                    question_text="{{ 'met' if shared_state.east.met else 'open' }}"),
+    QuestionMultipleChoice(question_name="store", question_text="Which store?",
+                           question_options=["East", "West"]),
+    east.record(respondent_id=current.agent.respondent_id),
+    east.read(),
+    QuestionCompute(question_name="receipt", result_type="text",
+                    question_text="{{ 'counted' if shared_state.east.counted else 'error' }}"),
+])
+survey.add_stop_rule("entry", "{{ entry.answer }} != 'open'")
+survey.add_skip_rule("receipt", "{{ store.answer }} != 'East'")
+schema = {"survey": {"entry_quota": {
+    "question": "entry", "closed_text": "This wave is full. Thank you!"
+}}}
+survey.git.save("wave.ep", sync_coop=False)
+saved = Survey.git.load("wave.ep", sync_coop=False)
+validate_humanize_schema(saved, schema)
+
+def answer(self, question, scenario):
+    return self.traits["shop"]
+
+def visit(rid, shop):
+    person = Agent(traits={"respondent_id": rid, "shop": shop})
+    person.add_direct_question_answering_method(answer)
+    return saved.by(person).by(Model("test")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0].answer
+
+assert visit("1", "West")["store"] == "West"
+assert visit("2", "East")["receipt"] == "counted"
+blocked = visit("3", "West")
+assert blocked["entry"] == "met" and not blocked.get("store")
+```
+
+Keep the schema alongside the saved survey and pass it to Humanize. Coopr
+checks the first read before opening a response. Test with two in-progress
+attempts. Finish one as East, try a fresh link, then reload and finish the
+other attempt. Confirm the fresh visitor saw the closed message and left
+no response. For a QSF import, inspect `data.entry_quota` and
+`data.completion_quotas`. Restore a missing inactive message with the same
+library mapping used for completion text.

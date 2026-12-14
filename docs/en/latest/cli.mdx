@@ -387,6 +387,11 @@ unconditional stop. Look up those IDs in the report's `source.flow` to see
 any nested draws. Use `--include-archived-questions` to inspect unused
 question definitions.
 
+When a QSF closes to new participants, inspect `data.entry_quota.question`
+and `data.entry_quota.has_closed_text` on import. Use `--completion-messages`
+for the inactive survey library text. Keep the Humanize settings in the
+report with the saved survey. [Rehearse the entry check](/en/latest/surveys#close-a-survey-to-new-respondents).
+
 For [completion quotas](/en/latest/surveys#check-when-a-quota-counts), use
 `--allocation-scope` and inspect `data.completion_quotas` in the import
 receipt. For an automatic exit, check the triggering page in `checks[].after`,

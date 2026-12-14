@@ -297,6 +297,12 @@ def import_qsf_command(
     from .surveys import QUOTA_GUIDE, _randomization_guides
 
     if report.quotas:
+        policy = ((report.humanize_schema or {}).get("survey") or {}).get("entry_quota")
+        if policy:
+            summary["entry_quota"] = {
+                "question": policy["question"],
+                "has_closed_text": bool(policy.get("closed_text")),
+            }
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",

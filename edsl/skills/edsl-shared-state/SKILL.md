@@ -6,7 +6,7 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
-To screen respondents using completed interviews, read after the screener and record at the qualifying exit. See the [completion quota recipe](references/completion-quotas.md) for a saved survey and three rehearsals.
+To close new sessions based on completed interviews, check the quota before the first question and configure Humanize `survey.entry_quota`. For a segment-specific screen after a qualifying answer, read after the screener and record at the qualifying exit. See the [completion quota recipe](references/completion-quotas.md) for a saved survey and three rehearsals.
 
 For randomization without repeats across rounds, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See [distinct rounds example](references/distinct-rounds.md).
 

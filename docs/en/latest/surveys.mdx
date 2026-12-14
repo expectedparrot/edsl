@@ -603,6 +603,29 @@ For imported surveys, check the terminal recording question as well as
 the early exit in `data.completion_quotas`. Conditions inside a moving block,
 different exit settings among counters, and response deletion require review.
 
+### Close a survey to new respondents
+
+Suppose a wave closes to all new respondents once 100 East shoppers
+complete the survey. Put a read of `completion_quota(100)` on the first
+compute question, stop when the counter is full and record East shoppers
+at completion. Use a fixed study scope and keep the same backend.
+
+Supply this Humanize setting for a first question named `entry`.
+
+```json
+{"survey": {"entry_quota": {"question": "entry", "closed_text": "This wave is full."}}}
+```
+
+Coopr checks new sessions before assigning a scenario or creating a response.
+People already answering can resume and finish. They can take the count past
+the target. The closed message is plain text and can be omitted.
+Run `ep skills show edsl-shared-state --reference references/completion-quotas.md`
+for a complete build and a local rehearsal.
+
+QSF imports use this design for a supported `DontDisplaySurvey` quota with
+`--allocation-scope`. Check the report for missing inactive text, unsupported
+quota groups and unresolved early exits.
+
 ### Use verified panel data
 
 Suppose a follow-up survey asks participants about a goal they identified

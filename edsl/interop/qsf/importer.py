@@ -73,6 +73,7 @@ from .choices import (
 )
 from .quotas import QuotaPlan
 from .direct_quotas import direct_quota_plan
+from .entry_quotas import EntryQuotaPlan, entry_quota_plan
 from .rankings import RankColumns, shuffles_all_choices
 from .randomization import (
     block_arm_steps,
@@ -517,6 +518,12 @@ class QSFImportResult:
         if schema is None or any("reason" in record for record in self.page_timers):
             return None
 
+        for quota in self.quotas:
+            if quota.get("action") == "DontDisplaySurvey" and quota.get("question"):
+                schema.setdefault("survey", {})["entry_quota"] = {
+                    "question": quota["checks"][0]["question"],
+                    "closed_text": quota.get("closed_text"),
+                }
         messages = {
             step["question"]: step["completion_text"] for step in self.flow_endings if "completion_text" in step
         }
@@ -1025,7 +1032,10 @@ class _Compiler:
         root = self.execution_flow
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
-        self.quotas = QuotaPlan.prepare(self) if _uses_quota(root.raw) else direct_quota_plan(self)
+        if _uses_quota(root.raw):
+            self.quotas = QuotaPlan.prepare(self)
+        else:
+            self.quotas = direct_quota_plan(self) or entry_quota_plan(self)
         for element in self.source.metadata["qsf_misc_elements"]:
             if self.quotas and element.get("Element") in ("QO", "QG"):
                 continue
@@ -1054,6 +1064,8 @@ class _Compiler:
                 if self.default_completion_text is None:
                     self.report(self.source.id, "SurveyCompletion", f"survey-wide {action} requires review")
         if root.type == "root":
+            if isinstance(self.quotas, EntryQuotaPlan):
+                self.quotas.begin(self)
             self.visit_root(root)
             if self.quotas and self.quotas.final is None:
                 self.quotas.finish(self)
@@ -2637,6 +2649,8 @@ class _Compiler:
         marker_text = text is not None or (advanced and self.default_completion_text is not None)
         if self.quotas and node is self.quotas.final:
             self.quotas.finish(self)
+        elif isinstance(self.quotas, EntryQuotaPlan):
+            self.quotas.at_exit(self, node, guard)
         if (
             not self.keep_terminal_marker and not flag and not marker_redirect and not marker_text
             and self.execution_flow.children

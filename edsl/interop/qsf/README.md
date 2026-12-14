@@ -115,6 +115,13 @@ reservation in that example still occupies a place.
 Inspect `report.quotas` and the import diagnostics. A check without a
 corresponding record question is incomplete.
 
+For a single `DontDisplaySurvey` quota, the survey checks the threshold
+before the first question. In Humanize, `survey.entry_quota.question` names
+that read. Coopr closes new sessions before creating a response and preserves
+existing attempts. Restore the inactive message via `completion_messages`
+using `InactiveMessageLibrary` and `InactiveMessage` from the action.
+The action counts matching completions, including enabled early exits.
+
 For `EndCurrentSurvey` without a quota branch, a supported question condition
 triggers a check after its last required page. For example, if an East
 shopper selects delivery, read the East delivery counter before showing the

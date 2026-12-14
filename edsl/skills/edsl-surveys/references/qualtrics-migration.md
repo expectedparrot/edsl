@@ -521,6 +521,8 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 
 ## Verify Loop & Merge and completion quotas
 
+When a quota closes the survey to new respondents (`DontDisplaySurvey`), verify `data.entry_quota` and the first read before opening an attempt. Count qualifying completions only. Test that an existing attempt can finish after closure. Load the construction example with `ep skills show edsl-shared-state --reference references/completion-quotas.md`.
+
 For automatic quota exits, check `EndCurrentSurvey` even when Survey Flow has no explicit branch. Supply `--allocation-scope`, inspect `data.completion_quotas` and run `ep skills show edsl-shared-state --reference references/completion-quotas.md`. Verify the correct last submitted page, the full-counter stop and whether over-quota completions should increment the count.
 
 - For each `loop_rows` assignment, compare source row IDs and fields with the expanded prompts. Identify a response by `flow_id`, `block_id`, `loop_row` and `qid`. Use `edsl_names` to find its columns. The export tag and screen position can each repeat. Check both branch orders, current-row rules and page timers after resume. Missing or duplicate placement IDs on a reused block need review.

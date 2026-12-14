@@ -44,6 +44,7 @@ from .browser_metadata import BrowserMetadataCapture, validate_capture_names
 
 
 from .completion_messages import CompletionMessages
+from .entry_quota import EntryQuota
 from .completion_redirects import CompletionRedirects
 
 
@@ -532,6 +533,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     in_page_conditions: dict[str, ChoiceCondition] = Field(default_factory=dict)
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
+    entry_quota: Optional[EntryQuota] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
     country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -2280,6 +2282,11 @@ def validate_humanize_schema(
                 message += f" Did you mean {matches[0]!r}?"
             warnings.append(message)
     settings = validated_schema.survey
+    if settings and settings.entry_quota:
+        try:
+            settings.entry_quota.read_step(survey)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
     if settings and settings.in_page_conditions:
         try:
             validate_in_page_conditions(survey, settings.in_page_conditions, settings.presentation)

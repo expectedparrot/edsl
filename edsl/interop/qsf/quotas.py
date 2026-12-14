@@ -12,6 +12,10 @@ from .treatment import initial_literals
 def _definitions(elements, action_type):
     """Accept independent counters only. A group's multiple-match rule matters."""
     counters, groups = {}, []
+    extras = {
+        "EndCurrentSurvey": {"EndSurveyOptions", "OverQuotaAction"},
+        "DontDisplaySurvey": {"EndSurveyOptions", "OverQuotaAction", "ActionElement"},
+    }.get(action_type, set())
     for element in elements:
         kind = element.get("Element")
         if kind in ("QT", "Quota", "Quotas"):
@@ -31,11 +35,7 @@ def _definitions(elements, action_type):
             or key in counters
             or element.get("PrimaryAttribute") != key
             or data.keys()
-            - (
-                {"EndSurveyOptions", "OverQuotaAction"}
-                if action_type == "EndCurrentSurvey"
-                else set()
-            )
+            - extras
             - {
                 "ID",
                 "Name",
@@ -58,6 +58,27 @@ def _definitions(elements, action_type):
         ):
             return None
         action = data.get("ActionInfo")
+        if action_type == "DontDisplaySurvey" and action:
+            if not isinstance(action, dict) or not isinstance(action.get("0"), dict):
+                return None
+            info = action["0"].get("0")
+            if not isinstance(info, dict) or info.get("ShowInactiveMessage", 0) not in (
+                0,
+                1,
+            ):
+                return None
+            # Inactive message fields can persist after the checkbox is cleared.
+            info = {
+                k: v
+                for k, v in info.items()
+                if k
+                not in (
+                    "ShowInactiveMessage",
+                    "InactiveMessage",
+                    "InactiveMessageLibrary",
+                )
+            }
+            action = {**action, "0": {**action["0"], "0": info}}
         if action and action != {
             "Type": "BooleanExpression",
             "0": {
@@ -262,7 +283,7 @@ class QuotaPlan:
             self._gate(compiler, key, name, guard, record=True)
             self.audit[key].update(question=name, condition=expr)
 
-    def _gate(self, compiler, key, name, guard, *, record):
+    def _gate(self, compiler, key, name, guard, *, record, stop_if_met=False):
         handle = self.handles[key]
         view = "shared_state." + self.audit[key]["machine"]
         steps = []
@@ -272,7 +293,7 @@ class QuotaPlan:
             allowed = ["counted"]
         else:
             text = "'met' if " + view + ".met else 'open'"
-            allowed = ["met", "open"]
+            allowed = ["open"] if stop_if_met else ["met", "open"]
         compiler.state_prefixes[name] = [*steps, handle.read()]
         compiler.items.append(
             QuestionCompute(
