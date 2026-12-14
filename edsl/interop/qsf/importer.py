@@ -7003,9 +7003,11 @@ class _Compiler:
                         self.question_placements[qid] > 1 and qid not in eligibility
                         and len(items) == 1 and items[0].question_type == "survey_message"
                     ):
-                        self.submitted_messages[qid].append(
-                            ((block.id, node.id), items[0].question_name)
-                        )
+                        # Keep flow-branch bindings, but never publish a
+                        # predecessor for display logic if a jump can
+                        # bypass the source or a row draw can omit it.
+                        visit = (block.id, node.id) if ordered_page else None
+                        self.submitted_messages[qid].append((visit, items[0].question_name))
                     if (
                         known_placement and self.choice_path
                         and self.question_placements[qid] > 1 and qid not in eligibility
