@@ -20,7 +20,9 @@ from .country import (
 )
 from .response_quality import quality_expression, quality_inputs, quality_predicate
 from ...coop.completion_redirects import static_https_url
-from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, SurveyMessage
+from ...questions import (
+    QuestionCheckBox, QuestionCompute, QuestionMultipleChoice, QuestionRandom, QuestionRank, SurveyMessage,
+)
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
@@ -53,7 +55,9 @@ from .timing import (
 from .prompt_content import styled_prompt
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
-from .sliders import graphic_rating, slider_row_pool, slider_settings
+from .sliders import (
+    archived_slider_label, carried_slider_rows, graphic_rating, slider_row_pool, slider_settings,
+)
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SingleRankedChoice, choice_field_values,
     static_choice, write_in_sources, matrix_sources,
@@ -908,6 +912,7 @@ class _Compiler:
             for script in scripts
         )
         self.questions = {q.id: q for q in parsed.questions}
+        self.carried_sliders = {}
         self.blocks = {b.id: b for b in parsed.blocks if b.type != "trash"}
         self.items = []
         self.attach_random_rows = attach_random_rows
@@ -1363,19 +1368,30 @@ class _Compiler:
 
     def archived_carry_forward(self, survey_class, source_id, deleted):
         """Restore a deleted follow-up in isolation with its original source row."""
-        if self.question_placements[source_id] != 1:
+        # A source and its follow-up may both have been discarded. Restore
+        # only a unique source from the same trash block, never an unused
+        # branch or an ambiguous placement.
+        active = self.question_placements[source_id]
+        if active > 1 or source_id == deleted.question_id:
             return None
-        block, source = next(
-            (b, e) for b in self.source.blocks if self.block_placements[b.id]
+        candidates = [
+            (b, e) for b in self.source.blocks
+            if not active or self.block_placements[b.id]
             for e in b.elements if e.kind == "question" and e.question_id == source_id
-        )
+        ]
+        if len(candidates) != 1:
+            return None
+        block, source = candidates[0]
+        if not active and (block.type != "trash" or deleted not in block.elements):
+            return None
         if source_id not in self.questions or set(source.raw) - {"Type", "QuestionID"}:
             return None
         if set(deleted.raw) - {"Type", "QuestionID"}:
             return None
         elements = [source, BlockElement("page_break", None, {"Type": "Page Break"}), deleted]
-        pair = replace(block, elements=elements, raw={
-            **block.raw, "BlockElements": [e.raw for e in elements]
+        pair = replace(block, type="standard" if not active else block.type, elements=elements, raw={
+            **block.raw, **({"Type": "Standard"} if not active else {}),
+            "BlockElements": [e.raw for e in elements]
         })
         qids = (source_id, deleted.question_id)
         standalone = replace(
@@ -1385,7 +1401,8 @@ class _Compiler:
                 FlowNode(id=None, type="block", block_id=block.id)
             ]),
         )
-        result = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics).build(survey_class)
+        compiler = _Compiler(standalone, {q: self.raw[q] for q in qids}, graphics=self.graphics)
+        result = compiler.build(survey_class)
         if (
             result.humanize_schema is None
             or {r["qid"] for r in result.questions} != set(qids)
@@ -1564,9 +1581,15 @@ class _Compiler:
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales)
         slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
+        slider_pages.update(self.carried_sliders)
         if slider_pages or self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
             # An archive normally serves one item at a time. Keep the
             # individual fields of a single numeric prompt on one page.
+            # The archive is already in crosswalk order. Construct the
+            # disjoint page ranges once, avoiding repeated index lookups
+            # and overlap checks on hundreds of single-question pages.
+            groups = {}
+            offset = 0
             for i, row in enumerate(self.crosswalk):
                 names = row["edsl_names"]
                 if not names:
@@ -1577,9 +1600,10 @@ class _Compiler:
                 )
                 pages = [names] if grouped else [[n] for n in names]
                 for j, page in enumerate(pages):
-                    bank.add_question_group(page[0], page[-1], make_name(
-                        f"archive_{i}_{j}", row["qid"], self.names
-                    ))
+                    group = make_name(f"archive_{i}_{j}", row["qid"], self.names)
+                    groups[group] = (offset, offset + len(page) - 1)
+                    offset += len(page)
+            bank.question_groups = groups
             bank = self.install_randomization(bank)
         self.attach_graphics()
         return QSFArchivedQuestions(
@@ -6454,18 +6478,28 @@ class _Compiler:
             source_id = selected_choice_source(raw)
             if (
                 source_id and ordered_page and source_id in rows and source_id not in page_answers
-                and source_id in local_visibility and not local_visibility[source_id]
+                and len(rows[source_id][1]) == 1
+                and source_id in local_visibility and local_visibility[source_id] == show
+                and not display_unknown and not reactive
                 and source_id not in eligibility and self.question_placements[source_id] == 1
             ):
                 previous = rows[source_id][1][0]
-                options = previous.question_options
+                parent_options = getattr(previous, "question_options", None)
                 if (
-                    previous.question_type == "checkbox" and isinstance(options, list)
+                    previous.question_type == "checkbox" and isinstance(parent_options, list)
                     and previous.question_name in self.checkboxes
-                    and all(isinstance(x, str) and "{{" not in x for x in options)
+                    and all(isinstance(x, str) and "{{" not in x and "${" not in x for x in parent_options)
+                    and len(set(parent_options)) == len(parent_options)
+                    and not getattr(previous, "option_labels", None)
                     and not getattr(previous, "write_in_options", None)
+                    and (q.type != "rank" or (
+                        previous.min_selections and previous.min_selections == previous.max_selections
+                        and (not raw.get("RecodeValues") or isinstance(raw["RecodeValues"], dict))
+                    ))
                 ):
                     carry = previous.question_name
+                    if not (rows[source_id][0].validation and rows[source_id][0].validation.force_response):
+                        self.response_reminders.setdefault(carry, False)
                     empty = (
                         "'{{ " + carry + " is defined and " + carry
                         + ".answer is sequence and " + carry
@@ -7110,13 +7144,23 @@ class _Compiler:
 
     def numeric_row_mapping(self, question, items):
         raw = self.raw.get(question.id, {})
+        mapping = {}
+        if items and question.id in self.carried_sliders:
+            source, choices, fields = self.carried_sliders[question.id]
+            question = replace(question, choices=choices)
+            mapping["carried_slider_rows"] = {
+                "source_id": source, "scenario_fields": fields,
+                "rows": {c.id: item.question_name for c, item in zip(choices, items, strict=True)},
+            }
         if raw.get("QuestionType") == "Slider" and len(question.choices) == len(items):
             starts = {
                 c.id: item.question_name for c, item in zip(question.choices, items)
                 if self.slider_settings.get(item.question_name, {}).get("format", {}).get("keyboard_start")
                 == "midpoint"
             }
-            return {"midpoint_keyboard_starts": starts} if starts else {}
+            if starts:
+                mapping["midpoint_keyboard_starts"] = starts
+            return mapping
         if raw.get("Selector") == "CS" and items and items[0].question_type == "budget":
             return {"budget_cells": budget_cells(
                 question, items, vertical=raw.get("SubSelector") == "WVTB"
@@ -7128,6 +7172,18 @@ class _Compiler:
         }}
 
     def question(self, q, raw, *, archived=False, drawn_prompt=None, text_answers=None, flow_id=None, pinned_choices=None, subset=None, carry=None, row_conditions=None):
+        inherited = None
+        if raw.get("QuestionType") == "Slider" and raw.get("DynamicChoices"):
+            inherited = carried_slider_rows(q, raw, self.questions, self.raw, archived=archived)
+            if inherited:
+                _, choices, fields = inherited
+                q = replace(q, choices=choices)
+                raw = {
+                    **raw, "DynamicChoices": None,
+                    "Choices": {c.id: {"Display": c.text} for c in choices},
+                    "ChoiceOrder": [c.id for c in choices],
+                }
+                self.carried_sliders[q.id] = inherited
         if row_conditions:
             # Display conditions are now represented on question_items. Let
             # ordinary row-order handling operate on the remaining settings.
@@ -7173,7 +7229,7 @@ class _Compiler:
             row_pool = [choice.id for choice in q.choices]
         shuffle, sample_size = simple_choice_draw(q, raw)
         if carry:
-            shuffle = True
+            shuffle = simple_order(raw.get("Randomization"), "All")
         for key in (
             "SkipLogic",
             "QuestionJS",
@@ -7186,7 +7242,7 @@ class _Compiler:
             "Language",
             "ChoiceDisplayLogic",
         ):
-            if key == "DynamicChoices" and carry:
+            if carry and key in ("DynamicChoices", "Randomization"):
                 continue
             if key == "Randomization" and (
                 subset is not None
@@ -7263,6 +7319,9 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        if inherited and fields:
+            q = replace(q, choices=[archived_slider_label(c) for c in q.choices])
+            content = " ".join([q.raw_text] + [str(c.text) for c in q.choices])
         if drawn_prompt is not None:
             q = replace(q, raw_text=drawn_prompt)
             content = " ".join([drawn_prompt] + [str(c.text) for c in q.choices + q.scale])
@@ -7442,10 +7501,24 @@ class _Compiler:
         notes = []
         try:
             if carry:
-                items = [QuestionCheckBox(
+                params = dict(
                     question_name=name, question_text=display(q.raw_text),
                     question_options="{{ " + carry + ".answer }}",
-                )]
+                )
+                if q.type == "rank":
+                    parent = next(item for item in self.items if item.question_name == carry)
+                    # Recode tables may include obsolete IDs or omit new ones.
+                    # Rank columns follow the source labels that can be selected.
+                    codes = raw.get("RecodeValues")
+                    if codes and set(codes) != {"x" + cid for cid in self.checkboxes[carry].choices}:
+                        self.report(q.id, "RecodeValues", "Stale rank recodes retained in source metadata")
+                    items = [QuestionRank(**params, num_selections=parent.min_selections)]
+                elif q.type == "single_choice":
+                    items = [QuestionMultipleChoice(**params)]
+                elif q.type == "multi_choice":
+                    items = [QuestionCheckBox(**params)]
+                else:
+                    raise ValueError("Unsupported carry-forward target")
             elif raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
                 self.scenario_field_names.update(self.names)
                 items = [graphic_message(
@@ -7543,6 +7616,8 @@ class _Compiler:
             else:
                 self.report(q.id, "AnswerRandomization", "matrix column order requires review")
         reminder = response_reminder(q.validation.raw) if q.validation else None
+        if carry and reminder is None and not (q.validation and q.validation.force_response):
+            reminder = False
         if raw.get("QuestionType") == "SBS" and len(raw.get("AdditionalQuestions") or {}) == 1:
             column = next(iter(raw["AdditionalQuestions"].values()))
             child = (column.get("Validation") or {}).get("Settings") or {}
@@ -7664,7 +7739,7 @@ class _Compiler:
                     ]
             elif shuffle:
                 self.shuffled_questions.append(item.question_name)
-            if carry:
+            if carry and item.question_type == "checkbox":
                 self.checkboxes[name] = self.checkboxes[carry]
             elif item.question_type in ("checkbox", "checkbox_with_other"):
                 choices = {
@@ -7681,7 +7756,8 @@ class _Compiler:
                 )
             if item.question_type == "rank":
                 self.rankings[name] = RankColumns(
-                    {c.id: label for c, label in zip(q.choices, item.question_options)},
+                    {"x" + cid: label for cid, label in self.checkboxes[carry].choices.items()}
+                    if carry else {c.id: label for c, label in zip(q.choices, item.question_options)},
                     item.num_selections,
                     item.choice_fields,
                     optional_on_interaction=(
@@ -7706,6 +7782,9 @@ class _Compiler:
             })
         if raw.get("QuestionType") == "Slider":
             settings = slider_settings(raw, q, items, self.message_css, row_pool=row_pool)
+            if inherited and not settings:
+                self.report(q.id, "DynamicChoices", "Inherited slider settings require review")
+                return []
             self.slider_settings.update(settings)
             if defaults and not settings:
                 self.report(q.id, "DefaultChoices", "source slider defaults require review")

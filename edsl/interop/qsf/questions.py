@@ -722,6 +722,19 @@ def convert_item(
                 for choice, label in zip(q.choices, opts)
                 if flagged(values.get(choice.id, {}).get("ExclusiveAnswer"))
             ]
+        if (
+            q.type == "multi_choice" and not entry and not option_sample_size
+            and not kwargs["exclusive_options"]
+            and validation.get("ForceResponse") == "ON"
+            and validation.get("Type") == "ChoiceRange"
+            and validation.get("ForceResponseType") in (None, "ON")
+            and not validation.keys() - {"Type", "ForceResponse", "ForceResponseType", "MinChoices", "MaxChoices"}
+        ):
+            limits = [str(validation.get(k)) for k in ("MinChoices", "MaxChoices")]
+            if all(re.fullmatch(r"[0-9]{1,6}", n) for n in limits):
+                low, high = map(int, limits)
+                if 1 <= low <= high <= len(opts):
+                    kwargs.update(min_selections=low, max_selections=high)
         if entry:
             cls = (
                 QuestionMultipleChoiceWithOther

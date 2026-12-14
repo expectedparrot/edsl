@@ -817,7 +817,7 @@ def choice_free_passage():
     return data, raw
 
 
-@pytest.mark.parametrize("policy", [{}, {"TotalRandSubset": ""}])
+@pytest.mark.parametrize("policy", [{}, {"TotalRandSubset": ""}, {"Type": "All"}])
 def test_choice_free_passage_round_trip(tmp_path, policy):
     data, raw = choice_free_passage()
     raw["Randomization"] = policy

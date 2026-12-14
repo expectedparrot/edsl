@@ -97,7 +97,12 @@ def inactive_choice_order(raw):
             ))
         )
     return not choices and not order and (
-        (kind == "DB" and selector == "TB")
+        # The static-passage checks still require an optional, visible
+        # stem with no response slots, logic-supplied choices or scripts.
+        (kind == "MC" and raw.get("Choices") in ([], {}) and selector in (
+            "SAVR", "SAHR", "SACOL", "MAVR", "MAHR", "MACOL"
+        ))
+        or (kind == "DB" and selector == "TB")
         or (kind == "TE" and selector in ("SL", "ML", "ESTB"))
     )
 
@@ -570,11 +575,14 @@ class CheckboxChoices:
 
 
 def selected_choice_source(raw):
-    """A checkbox whose only options are a previous checkbox's selected labels."""
+    """A choice or full ranking fed exclusively by a submitted checkbox."""
+    rank = raw.get("QuestionType") == "RO" and raw.get("Selector") == "DND"
     dynamic = raw.get("DynamicChoices")
     if (
-        raw.get("QuestionType") != "MC"
-        or raw.get("Selector") not in ("MAVR", "MACOL", "MAHR")
+        not (rank or (
+            raw.get("QuestionType") == "MC"
+            and raw.get("Selector") in ("MAVR", "MACOL", "MAHR", "SAVR", "SACOL", "SAHR")
+        ))
         or raw.get("SubSelector") not in (None, "TX")
         or not isinstance(dynamic, dict)
         or dynamic.keys() - {"DynamicType", "Locator", "Type", "Description"}
@@ -584,11 +592,16 @@ def selected_choice_source(raw):
         or any(raw.get(k) for k in (
             "Choices", "ChoiceOrder", "DynamicChoicesData", "DynamicAnswers",
             "DynamicAnswersData", "ChoiceDisplayLogic", "DefaultChoices", "GradingData",
-            "ChoiceRandomization", "QuestionJS", "SkipLogic", "DisplayLogic",
-            "InPageDisplayLogic", "Language", "ChoiceGroups", "RecodeValues",
-            "ExclusiveAnswer", "Answers",
+            "ChoiceRandomization", "QuestionJS", "SkipLogic",
+            "InPageDisplayLogic", "Language", "ChoiceGroups",
+            "ExclusiveAnswer", "Answers", "AnswerOrder",
         ))
-        or not simple_order(raw.get("Randomization"), "All")
+        or (not rank and raw.get("RecodeValues"))
+        or (raw.get("DisplayLogic") and not rank)
+        or (raw.get("Randomization") and not (
+            simple_order(raw["Randomization"], "None")
+            or (not rank and simple_order(raw["Randomization"], "All"))
+        ))
     ):
         return None
     validation = raw.get("Validation") or {}
@@ -599,7 +612,13 @@ def selected_choice_source(raw):
         not isinstance(settings, dict)
         or settings.keys() - {"Type", "ForceResponse", "ForceResponseType"}
         or settings.get("Type") not in (None, "None")
-        or settings.get("ForceResponse") not in (None, "OFF")
+        or settings.get("ForceResponse") not in (None, "OFF", "ON", "RequestResponse")
+        or (settings.get("ForceResponse") in ("ON", "RequestResponse") and settings.get("Type") != "None")
+        or settings.get("ForceResponseType") not in (None, "OFF", "ON", "RequestResponse")
+        or (rank and (
+            settings.get("ForceResponse") != "ON"
+            or settings.get("ForceResponseType") not in (None, "ON")
+        ))
     ):
         return None
     match = re.fullmatch(r"q://([^/{}]+)/ChoiceGroup/SelectedChoices", dynamic["Locator"])

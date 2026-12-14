@@ -555,6 +555,8 @@ If `report.country_code_field` is set, keep the Humanize schema and check the Co
 ## Verify carried choices and text lookups
 
 - For a checkbox that narrows an earlier selection, submit zero, one and several options. Verify that an empty list skips the follow-up. Check shuffled labels on refresh and change the selection on the next loop row to detect leakage.
+- For a single favorite or a required drag ranking, run `ep skills show edsl-surveys --reference references/answer-piping.md`. Reopen the survey and verify the ranking contains exactly the selected labels. Check `x`-prefixed IDs against the source choice bank.
+- For `carried_slider_rows`, compare the complete source list with the target rows. Check each target starting position and supply the listed archive scenario fields.
 - For a deleted follow-up, inspect `report.archived_questions.carry_forward_blocks[qid]` separately. Keep its own survey, scenarios and Humanize settings together. Check that the live flow still omits the deleted QID.
 - Replay a later branch with the source sampled in and out. For a choice, test the target, another option and a visible blank. A skipped question must never satisfy a negative selection test. For a message, verify the saved `continued` acknowledgement after refresh. Check draw and display diagnostics independently of branch translation.
 - When a balanced arm copies a previous rating, give each topic a different answer and verify the topic and rating together. Test both arms, skipped input and resume. Inspect `field_inputs`, check the original choice IDs against `RecodeValues` and preserve leading zeros. Review external services separately even if all branches translate.

@@ -81,6 +81,21 @@ are separate answers. This works for table layouts of `matrix` and
 For a runnable example, use
 `ep skills show edsl-surveys --reference references/matrix-write-ins.md`.
 
+### Rank just the options a respondent picked
+
+Ask for exactly three selections on the first page. On the next page,
+give `QuestionRank` the entire previous answer as its options and set
+`num_selections=3`. Run
+`ep skills show edsl-surveys --reference references/answer-piping.md`
+for a worked example that checks the saved survey.
+
+For a QSF, `ep surveys import-qsf --include-archived-questions` also
+writes standalone pairs under `archived_questions.carry_forward_blocks`
+in the report. Review the pair's scenario inputs and Humanize settings
+before playing it separately. A slider that carries **all** choices
+uses the source labels independently of the respondent's selections.
+Its `carried_slider_rows` mapping identifies the inherited rows.
+
 ### Allocate a separate total for each row or column
 
 Suppose respondents divide five workdays between Home and Office for

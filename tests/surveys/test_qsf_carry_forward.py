@@ -76,3 +76,175 @@ def test_missing_source_placement_cannot_restore_follow_up():
     data["SurveyElements"][-1]["Payload"]["Flow"] = []
     bank = import_qsf(data, include_archived_questions=True).archived_questions
     assert not bank.carry_forward_blocks
+
+
+def plain_pair(*, trash=False):
+    data = choices()
+    follow, first, blocks, flow = [e["Payload"] for e in data["SurveyElements"]]
+    del blocks[0]["Options"]
+    first.update(QuestionText="Which days work?", Choices={
+        "7": {"Display": "Monday"}, "3": {"Display": "Tuesday"},
+        "5": {"Display": "Wednesday"},
+    }, ChoiceOrder=["7", "3", "5"], Randomization={"Type": "All"},
+        Validation={"Settings": {"Type": "None", "ForceResponse": "OFF"}})
+    follow.update(QuestionText="Which is best?", Selector="SAVR",
+                  Validation={"Settings": {"ForceResponse": "ON", "Type": "None"}})
+    del follow["Randomization"]
+    if trash:
+        blocks[0]["Type"] = "Trash"
+        blocks[0]["BlockElements"].pop(1)
+        flow["Flow"] = []
+    return data
+
+
+@pytest.mark.parametrize("selector,kind", [("SAVR", "multiple_choice"), ("MACOL", "checkbox")])
+@pytest.mark.parametrize("trash", [True, False])
+def test_unshuffled_choices_follow_answers_including_one_option(selector, kind, trash):
+    data = plain_pair(trash=trash)
+    data["SurveyElements"][0]["Payload"]["Selector"] = selector
+    result = import_qsf(data, include_archived_questions=True)
+    if trash:
+        assert not result.questions
+        result = result.archived_questions.carry_forward_blocks["QID2"]
+    survey = Survey.from_dict(json.loads(json.dumps(result.survey.to_dict())))
+    assert survey.questions_to_randomize == ["consent"]
+    assert survey["feedback"].question_type == kind
+    assert result.humanize_schema["questions"]["consent"]["optional"]
+    assert not result.humanize_schema["questions"].get("feedback", {}).get("optional")
+    for answer in (["Tuesday"], ["Wednesday", "Monday"]):
+        rendered = survey["feedback"].render({"consent": {"answer": answer}})
+        assert rendered.question_options == answer
+    rule, = survey.rule_collection.non_default_rules
+    assert rule.evaluate({"consent.answer": []})
+    assert not rule.evaluate({"consent.answer": ["Tuesday"]})
+
+
+def rank_pair(trash=False):
+    data = plain_pair(trash=trash)
+    follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
+    first["Validation"]["Settings"].update(
+        Type="ChoiceRange", MinChoices="2", MaxChoices="2", ForceResponse="ON"
+    )
+    follow.update(QuestionType="RO", Selector="DND", RecodeValues={"x7": "2", "x9": "1"})
+    return data
+
+
+@pytest.mark.parametrize("trash", [True, False])
+def test_rank_only_selected_labels_after_a_fixed_size_draw(trash):
+    data = rank_pair(trash)
+    before = json.dumps(data)
+    result = import_qsf(data, include_archived_questions=True)
+    if trash:
+        result = result.archived_questions.carry_forward_blocks["QID2"]
+    assert json.dumps(data) == before
+    survey = Survey.from_dict(json.loads(json.dumps(result.survey.to_dict())))
+    assert survey["consent"].min_selections == survey["consent"].max_selections == 2
+    assert survey["feedback"].question_type == "rank"
+    selected = ["Wednesday", "Monday"]
+    rank = survey["feedback"].render({"consent": {"answer": selected}})
+    assert rank.question_options == selected and rank.num_selections == 2
+    assert result.rankings["feedback"].encode(selected) == {"x7": "2", "x3": "", "x5": "1"}
+    assert result.humanize_schema["questions"]["feedback"] == {
+        "initial_ranking": "empty", "optional": False,
+    }
+    assert any(d.feature == "RecodeValues" for d in result.diagnostics)
+
+
+def test_variable_rank_count_is_not_assumed_and_duplicate_source_is_ambiguous():
+    data = rank_pair(True)
+    data["SurveyElements"][1]["Payload"]["Validation"]["Settings"]["MinChoices"] = "1"
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.carry_forward_blocks
+    data = plain_pair(trash=True)
+    elements = data["SurveyElements"][2]["Payload"][0]["BlockElements"]
+    elements.append(elements[0].copy())
+    assert not import_qsf(data, include_archived_questions=True).archived_questions.carry_forward_blocks
+
+
+def inherited_slider(trash=False):
+    data = plain_pair(trash=trash)
+    follow = data["SurveyElements"][0]["Payload"]
+    follow.update(QuestionType="Slider", Selector="HSLIDER", Configuration={
+        "CSSliderMin": 0, "CSSliderMax": 100, "CustomStart": True,
+        "SliderStartPositions": {"x7": 0.25, "x3": 0.5, "x5": 1},
+    })
+    follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/AllChoices?displayLogic=0"
+    return data
+
+
+@pytest.mark.parametrize("trash", [True, False])
+def test_inherited_slider_uses_definition_order_and_target_positions(trash):
+    data = inherited_slider(trash)
+    if trash:
+        data["SurveyElements"][1]["Payload"]["Choices"]["7"]["Display"] = "${e://Field/day}"
+    before = json.dumps(data)
+    report = import_qsf(data, include_archived_questions=True)
+    bank = report.archived_questions if trash else report
+    assert json.dumps(data) == before
+    target = next(r for r in bank.questions if r["qid"] == "QID2")
+    mapping = target["carried_slider_rows"]
+    assert mapping["scenario_fields"] == (["day"] if trash else [])
+    assert list(mapping["rows"]) == ["x7", "x3", "x5"]
+    survey = Survey.from_dict(bank.survey.to_dict())
+    names = target["edsl_names"]
+    assert [bank.slider_settings[n]["format"]["initial_position"] for n in names] == [25, 50, 100]
+    assert survey[names[1]].question_text.endswith("Tuesday")
+    if trash:
+        assert bank.humanize_schema["survey"]["presentation"] == "group"
+        assert survey[names[0]].render({"scenario": {"day": "Friday"}}).question_text.endswith("Friday")
+
+
+@pytest.mark.parametrize("change", ["filtered", "write_in", "live_field", "malformed"])
+def test_unresolved_row_banks_do_not_invent_answer_slots(change):
+    data = inherited_slider()
+    follow, first = [e["Payload"] for e in data["SurveyElements"][:2]]
+    if change == "filtered":
+        follow["DynamicChoices"]["Locator"] = "q://QID1/ChoiceGroup/AllChoices?displayLogic=1"
+    elif change == "write_in":
+        first["Choices"]["3"]["TextEntry"] = "true"
+    elif change == "live_field":
+        first["Choices"]["3"]["Display"] = "${e://Field/day}"
+    else:
+        first["ChoiceOrder"] = ["7", "5"]
+    result = import_qsf(data)
+    assert not next(r for r in result.questions if r["qid"] == "QID2")["edsl_names"]
+
+
+def test_cli_publishes_restore_pair_and_rehearses_rank_recipe(tmp_path, monkeypatch):
+    import runpy
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    def invoke(*args):
+        reply = runner.invoke(app, args)
+        assert reply.exit_code == 0, reply.output
+        return json.loads(reply.output)["data"]
+
+    data = rank_pair(True)
+    # Include a separate live question so the CLI can publish its package.
+    from tests.surveys.test_qsf_import import instrument
+    live = instrument()
+    question = live["SurveyElements"][0]
+    question["Payload"].update(QuestionID="QID3", DataExportTag="live")
+    question["PrimaryAttribute"] = "QID3"
+    data["SurveyElements"].append(question)
+    data["SurveyElements"][2]["Payload"].append({
+        "Type": "Standard", "ID": "BL_live",
+        "BlockElements": [{"Type": "Question", "QuestionID": "QID3"}],
+    })
+    data["SurveyElements"][3]["Payload"]["Flow"] = [{"Type": "Block", "ID": "BL_live"}]
+    path = tmp_path / "rank.qsf"
+    path.write_text(json.dumps(data))
+    info = invoke("surveys", "import-qsf", str(path), "--include-archived-questions", "--output", "live.ep")
+    archive = json.loads((tmp_path / info["report"]["path"]).read_text())["archived_questions"]
+    pair = archive["carry_forward_blocks"]["QID2"]
+    assert Survey.from_dict(pair["survey"])["feedback"].question_type == "rank"
+    assert Survey.git.load("live.ep", sync_coop=False).question_names == ["live"]
+    assert pair["answer_piping_questions"] == ["feedback"]
+    recipe = invoke(*pair["answer_piping_guide"].split()[1:])["files"][0]["content"]
+    script = tmp_path / "stores.py"
+    script.write_text(recipe.split("## Rank the three")[1].split("```python\n")[1].split("```")[0])
+    runpy.run_path(str(script))
+    assert invoke("surveys", "show", "stores.ep")["answer_piping_questions"] == ["preference"]

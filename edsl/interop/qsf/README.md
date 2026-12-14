@@ -371,22 +371,34 @@ A fixed opening prompt can stay first while the other questions on that
 page shuffle independently for each row. Numbering in unsampled
 answer-driven loops still requires review.
 
-### Carry selected choices into a second checkbox
+### Carry selections into a choice or ranking
 
-For a `ChoiceGroup/SelectedChoices` locator, the source must be a fixed-label
-checkbox on an earlier page of the same ordered block. The follow-up must be
-an optional checkbox with no additional choices and full choice shuffling.
-EDSL uses `question_options="{{ traits.answer }}"` with the source question's
-actual name. An empty selection skips the follow-up. A loop binds both items
-to the same row. Each checkbox retains the original choice IDs for encoding.
+For `ChoiceGroup/SelectedChoices`, put a fixed-label checkbox on an earlier
+page in the same ordered block. A single-choice or checkbox follow-up
+uses `question_options="{{ traits.answer }}"` with the source question's
+actual name. An empty answer skips the follow-up. Shuffle again only
+when the follow-up requests it. A loop binds both items to the same row.
 
-A deleted follow-up has no live placement. Request `include_archived_questions=True`
-and inspect `report.archived_questions.carry_forward_blocks`, keyed by deleted
-QID. Each value is a separate import result with a copy of the original
-source checkbox and its loop settings, then the follow-up on a new page.
-The new page is a restoration choice. The export does not specify the
-deleted item's original position. Ambiguous sources, extra static options
-and additional validation stay under review.
+An exact required `ChoiceRange` can supply a required drag ranking.
+Rank only the submitted labels and start the ranking empty. Use
+`report.rankings[name].encode(answer)` for the rank positions by
+source ID (`x7` for source choice `7`). Check recode diagnostics for
+entries left over from an earlier version of a list.
+
+With `include_archived_questions=True`, inspect
+`report.archived_questions.carry_forward_blocks[qid]` for each deleted
+follow-up. Each value is a separate import result containing a copy
+of its live source or a unique source from the same trash block.
+The new page break is a restoration choice. The original deleted
+placement is unknown. Check scenario inputs under `assignments` before
+replaying shared display conditions. Keep the pair out of live flow.
+
+A horizontal slider using `ChoiceGroup/AllChoices?displayLogic=0` copies
+the complete source list in definition order. The target controls its
+own row shuffle, range, labels and starting positions. Inspect
+`carried_slider_rows` in its question mapping. Supply any listed
+`scenario_fields` when restoring a slider with archived field references.
+A missing locator or a filtered list needs review.
 
 For a branch comparing an embedded string with a piped, single free-text
 answer, `Contains` and `DoesNotContain` require a nonempty answer. Both

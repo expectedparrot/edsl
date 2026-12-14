@@ -463,6 +463,8 @@ def import_qsf_command(
                         **_scenario_attachment(block),
                         "humanize_schema": block.humanize_schema,
                         "questions": block.questions,
+                        "assignments": block.assignments,
+                        **_answer_piping_guidance(block.survey),
                         "side_by_side": block.side_by_side,
                         "page_timers": block.page_timers,
                         "browser_metadata": block.browser_metadata,
@@ -478,6 +480,7 @@ def import_qsf_command(
                 for field, packages in (
                     ("timed_blocks", archive.timed_blocks),
                     ("metadata_blocks", archive.metadata_blocks),
+                    ("carry_forward_blocks", archive.carry_forward_blocks),
                 )
             },
             "humanize_schema": archive.humanize_schema,

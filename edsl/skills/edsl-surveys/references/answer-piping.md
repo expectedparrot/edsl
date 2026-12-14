@@ -69,3 +69,35 @@ explicit code of each selected option.
 For [a card sort](group-rank.md) that permits one placement in total,
 use `{{ priorities.answer | single_ranked_choice | verbatim }}` on the
 next page. Zero or multiple placements render blank.
+
+## Rank the three items selected earlier
+
+Ask for exactly three stores. On the next page show only those stores
+in a drag ranking. Use a separate page so the checkbox answer is available.
+For Humanize, configure `initial_ranking="empty"` on the ranking so the
+respondent actively supplies an order.
+
+```python
+from edsl import QuestionCheckBox, QuestionRank, Survey
+
+survey = Survey([
+    QuestionCheckBox(
+        question_name="stores", question_text="Select three stores you visited.",
+        question_options=["Farm", "Market", "Deli", "Bakery"],
+        min_selections=3, max_selections=3,
+    ),
+    QuestionRank(
+        question_name="preference", question_text="Rank those stores, favorite first.",
+        question_options="{{ stores.answer }}", num_selections=3,
+    ),
+])
+survey.git.save("stores.ep", sync_coop=False)
+saved = Survey.git.load("stores.ep", sync_coop=False)
+for selected in (["Market", "Deli", "Farm"], ["Farm", "Bakery", "Deli"]):
+    rank = saved["preference"].render({"stores": {"answer": selected}})
+    assert rank.question_options == selected and rank.num_selections == 3
+```
+
+To ask for a single favorite, use `QuestionMultipleChoice` with the same
+options template and omit `num_selections`. If the first question is
+optional, skip the follow-up when no labels were selected.
