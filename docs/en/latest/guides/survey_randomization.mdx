@@ -23,6 +23,18 @@ The Python recipes below use the local model runner. The worked choice example r
 
 For diagrams of these policies, nested whole-block orders, and answer-based balanced allocation, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
 
+## Shuffle sections and keep the questions in each section together
+
+If everyone rates food, drinks and service, shuffle the three sections
+and give each section its own shuffle. Omit `sample_size` throughout.
+For two questions per section there are 48 possible orders. The
+worked example checks all 48 and keeps a closing question last.
+
+```sh
+ep surveys randomization-guides --brief "Randomly order three groups, and shuffle questions within each group"
+ep skills show edsl-surveys --reference references/nested-shuffles.md
+```
+
 ## Sample sections within sections
 
 Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
@@ -533,6 +545,7 @@ received a reservation and which questions they actually saw.
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
 | Shuffle only the matrix rows with names entered earlier | `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` |
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
+| Shuffle sections and every question within each section | `ep skills show edsl-surveys --reference references/nested-shuffles.md` |
 | Sample topics and then sample questions inside selected topics | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
 | Shuffle a stop with two optional sections | `ep skills show edsl-surveys --reference references/randomized-endings.md` |
 | Keep a quota check with its shuffled section | `ep skills show edsl-shared-state --reference references/moving-quotas.md` |

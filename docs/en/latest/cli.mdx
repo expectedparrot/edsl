@@ -411,6 +411,11 @@ a `state_id`, `machine` and `scope_group` and have different `round_id` values. 
 `data.balanced_allocations` entry from `ep surveys show`. Both commands
 suggest the distinct rounds example.
 
+To shuffle all sections and the questions in each, run
+`ep skills show edsl-surveys --reference references/nested-shuffles.md`.
+Use `ep surveys show` to verify each inner order's parent. The example
+reopens the package and checks all 48 possible orders.
+
 For balanced topics with a full shuffle inside each, look for the
 `balanced-section-shuffles` guide. Verify the parent skip rule on every
 child question and check that the child block order has no sample limit.

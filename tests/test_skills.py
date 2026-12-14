@@ -447,10 +447,34 @@ def test_nested_sampling_recipe_checks_each_selected_topic(tmp_path):
         assert len(example["samples"]) == 27
         reply = runner.invoke(app, ["surveys", "show", "shopping.ep"])
         assert reply.exit_code == 0, reply.output
-        assert json.loads(reply.output)["data"]["block_order_parents"] == {
+        data = json.loads(reply.output)["data"]
+        assert not any(g.endswith("/nested-shuffles.md") for g in data["randomization_guides"])
+        assert data["block_order_parents"] == {
             f"{topic}_items": {"parent_order": "sections", "parent_block": topic}
             for topic in ("food", "drinks", "service")
         }
+
+
+def test_full_nested_shuffle_rehearses_all_orders(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    reference = "references/nested-shuffles.md"
+    result = runner.invoke(skills_command, ["show", "edsl-surveys", "--reference", reference])
+    assert result.exit_code == 0, result.output
+    content = json.loads(result.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("ratings.py").write_text(code)
+        example = runpy.run_path("ratings.py")
+        assert len(example["orders"]) == 48
+        shown = runner.invoke(app, ["surveys", "show", "ratings.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert data["randomization_guides"][0].endswith(reference)
+        assert len(data["block_order_parents"]) == 3
 
 
 def test_block_sampling_recipes_are_discoverable_from_a_brief():
@@ -825,7 +849,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 23
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 24
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -845,6 +869,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Randomly order three groups, and shuffle questions within each group", "nested-shuffles"),
+    ("Randomize sections and questions within sections", "nested-shuffles"),
+    ("Shuffle blocks and shuffle the items in each block", "nested-shuffles"),
     ("Pick two blocks at random then pick two questions per block", "nested-randomizers"),
     ("Draw two sections at random, then draw two questions per section", "nested-randomizers"),
     ("Randomly select two topics, then randomly select one question from each", "nested-randomizers"),
@@ -903,6 +930,18 @@ def test_full_shuffle_requires_an_inner_permutation(brief):
     from edsl.skills.randomization import guides_for_brief
 
     assert "balanced-section-shuffles" not in {g["design"] for g in guides_for_brief(brief)}
+
+
+@pytest.mark.parametrize("brief", [
+    "Shuffle questions within each section",
+    "Shuffle the answer options for questions in each block",
+    "Pick two topics and shuffle questions within each topic",
+    "Balance sections and shuffle questions within each section",
+])
+def test_full_nested_shuffle_requires_both_levels(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "nested-shuffles" not in {g["design"] for g in guides_for_brief(brief)}
 
 
 def test_unrelated_search_does_not_suggest_randomization():

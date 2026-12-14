@@ -893,6 +893,7 @@ def register(surveys_group: click.Group) -> None:
         only when its parent block is selected. Use --allowed-orders only
         when showing every block. For balanced QSF draws, use import-qsf
         with --allocation-scope. For examples built from scratch, see
+        ep skills show edsl-surveys --reference references/nested-shuffles.md
         ep skills show edsl-surveys --reference references/nested-randomizers.md
         ep skills show edsl-surveys --reference references/shuffled-follow-ups.md
         and ep skills show edsl-shared-state --reference references/balanced-randomizers.md.
@@ -1742,6 +1743,16 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
     ):
         guides.append(_guide_command("shuffled-choice-labels"))
     if survey.question_order.get("block_order"):
+        orders = survey.question_order["block_order"]
+        if len(orders) > 1 and not allocations and all(
+            not order.get("allowed_orders")
+            and order.get("sample_size") in (None, len(order["blocks"]))
+            for order in orders
+        ):
+            from edsl.surveys.block_order import OrderLayout
+
+            if OrderLayout(survey.question_order, survey.question_names).nested_orders():
+                guides.append(_guide_command("nested-shuffles"))
         guides.append(_guide_command("nested-randomizers"))
         moving = {block for order in survey.question_order["block_order"] for block in order["blocks"]}
         if any(

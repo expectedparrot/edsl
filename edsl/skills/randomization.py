@@ -12,6 +12,7 @@ _RANDOMIZATION_GUIDES = {
     "numeric-rows": ("edsl-surveys", "Shuffle numeric rows and show a running total"),
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
+    "nested-shuffles": ("edsl-surveys", "Shuffle sections and the questions inside each section"),
     "nested-randomizers": ("edsl-surveys", "Sample topics and then sample questions inside selected topics"),
     "randomized-endings": ("edsl-surveys", "Shuffle a stop with two optional sections"),
     "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
@@ -40,6 +41,7 @@ _GUIDE_TERMS = {
     "numeric-rows": "numerical number numeric boxes sum total units row input",
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
+    "nested-shuffles": "shuffle random order group block topic section item question",
     "nested-randomizers": "nested inner outer subblock block section within inside level choose drinks products",
     "randomized-endings": "exit ending termination finish random position",
     "moving-quotas": "quota check gate stop limit full shuffled section",
@@ -62,7 +64,7 @@ def _design_terms(query):
 
 
 def _nested_policy(query, terms):
-    """Find evidence of a second draw or a full shuffle after allocation."""
+    """Distinguish nested samples, full shuffles and balanced assignments."""
     def stems(*words):
         return set(map(query.stem, words))
 
@@ -87,6 +89,16 @@ def _nested_policy(query, terms):
             and items.intersection(child)
         ):
             return "nested-randomizers", terms & (sampling | items | outer | inner | {random})
+        # In a full shuffle, the parent and child both keep all members.
+        # Exclude subset requests and shuffles of answer options.
+        containers = outer | stems("group")
+        first_item = next((i for i, w in enumerate(words) if w in items), len(words))
+        if (
+            first_item < len(words) and containers.intersection(words[:first_item])
+            and inner.intersection(words) and terms & stems("shuffle", "random")
+            and not terms & (sampling | stems("choice", "option", "answer", "subset"))
+        ):
+            return "nested-shuffles", terms & (containers | items | inner | stems("shuffle", "random", "order"))
         return None, set()
 
     allocation = max(i for i, w in enumerate(words) if w in balance)
@@ -130,7 +142,7 @@ def guides_for_brief(brief):
     ranked = []
     for guide in guides:
         design = guide["design"]
-        if design in {"mixed-nested-draws", "balanced-section-shuffles"} and design != policy:
+        if design in {"mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles"} and design != policy:
             continue
         extra_terms = policy_terms if design == policy else set()
         example = guide["brief"]

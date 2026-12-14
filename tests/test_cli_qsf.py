@@ -369,28 +369,31 @@ def test_supplied_completion_library_is_written_to_humanize_report(source, tmp_p
     assert messages["by_question"] == {step["question"]: "Submitted.\nThank you."}
 
 
-@pytest.mark.parametrize("outer_balanced, count, inner_balanced, expected", [
-    (True, 2, False, "mixed-nested-draws"),
-    (True, 3, False, "balanced-section-shuffles"),
-    (True, 2, True, None),
-    (False, 2, True, None),
-    (False, 3, False, None),
+@pytest.mark.parametrize("outer_count, outer_balanced, count, inner_balanced, expected", [
+    (2, True, 2, False, "mixed-nested-draws"),
+    (2, True, 3, False, "balanced-section-shuffles"),
+    (2, True, 2, True, None),
+    (2, False, 2, True, None),
+    (2, False, 3, False, None),
+    (3, False, 2, False, None),
+    (3, False, 3, False, "nested-shuffles"),
 ])
 def test_nested_recipes_distinguish_selection_from_order(
-    tmp_path, outer_balanced, count, inner_balanced, expected
+    tmp_path, outer_count, outer_balanced, count, inner_balanced, expected
 ):
     from tests.surveys.test_qsf_block_subsets import nested_source
 
     source = tmp_path / "mixed.qsf"
-    source.write_text(json.dumps(nested_source(2, outer_balanced, count, inner_balanced)))
+    source.write_text(json.dumps(nested_source(outer_count, outer_balanced, count, inner_balanced)))
     destination = tmp_path / "mixed.ep"
     result, envelope = invoke(source, destination, "--allocation-scope", "products", "--strict")
     assert result.exit_code == 0, result.output
     shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
     assert shown.exit_code == 0, shown.output
     for data in [envelope["data"], json.loads(shown.output)["data"]]:
-        for recipe in ("mixed-nested-draws", "balanced-section-shuffles"):
-            command = f"ep skills show edsl-shared-state --reference references/{recipe}.md"
+        for recipe in ("mixed-nested-draws", "balanced-section-shuffles", "nested-shuffles"):
+            skill = "edsl-surveys" if recipe == "nested-shuffles" else "edsl-shared-state"
+            command = f"ep skills show {skill} --reference references/{recipe}.md"
             assert (command in data["randomization_guides"]) == (recipe == expected)
 
 
