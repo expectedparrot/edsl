@@ -173,7 +173,7 @@ def matrix_row_layout(q, raw):
         q.type == "matrix_multi" and raw.get("Selector") == "Likert"
         and raw.get("SubSelector") == "MultipleAnswer"
     ):
-        return static_row_layout(q, raw)
+        return static_row_layout(q, raw, allow_write_in=raw.get("Selector") == "Likert")
     return None
 
 

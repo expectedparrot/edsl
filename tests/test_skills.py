@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 19
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 20
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -861,6 +861,23 @@ def test_unrelated_search_does_not_suggest_randomization():
     result = CliRunner().invoke(skills_command, ["search", "balance my household checkbook"])
     assert result.exit_code == 0, result.output
     assert not json.loads(result.output)["data"]["results"]
+
+
+def test_matrix_write_in_recipe_reopens_and_tests_both_answers(tmp_path):
+    import re
+    import runpy
+
+    runner = CliRunner()
+    reply = runner.invoke(skills_command, [
+        "show", "edsl-surveys", "--reference", "references/matrix-write-ins.md",
+    ])
+    assert reply.exit_code == 0, reply.output
+    recipe = json.loads(reply.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        for code in (build, check):
+            Path("example.py").write_text(code)
+            runpy.run_path("example.py")
 
 
 def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):

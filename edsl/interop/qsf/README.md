@@ -1292,6 +1292,22 @@ the choice order, marks optional budgets in the Humanize settings and retains
 percentage units in the prompt. A positive lower bound or a cap below the
 total can exclude otherwise valid allocations and still requires review.
 
+### Text boxes on Likert rows
+
+For a table with single-answer, dropdown or multiple-answer rows, a row
+with `TextEntry` gets a named free-text answer on the matrix page.
+The report and `ep surveys import-qsf` output (`matrix_row_inputs`) map
+each source row ID to that answer. Humanize uses `row_text_questions`
+to place the control by its row key. A submitted `ChoiceTextEntryValue/8`
+can supply text to later prompts or a branch such as `DoesNotContain`.
+A missing text answer behaves like an empty string in that comparison.
+
+For rows shown by an earlier selection, verify both the grid keys and
+their text questions after changing that answer. A conditional row's
+write-in cannot yet control a later branch. Inputs with separate validation,
+ambiguous row identities and unsupported question draws require review.
+A sequential interview uses the same named answers as separate questions.
+
 ### Piped matrix rows after a shuffle
 
 A completed question shuffle can supply earlier answers to a later block, including individual fields of a shuffled form. Reorder the source forms and check that each reference still uses the same source question and field ID. Keep references between members of the same shuffle under review.

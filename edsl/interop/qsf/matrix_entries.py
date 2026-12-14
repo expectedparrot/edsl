@@ -1,0 +1,145 @@
+"""Bind matrix write-ins to native text answers without changing rating keys."""
+
+from ...questions import QuestionFreeText
+from .choices import flagged
+from .logic import boolean_expression
+from .questions import labels, make_name
+
+
+def entry_choices(q, raw):
+    if raw.get("QuestionType") != "Matrix" or not isinstance(raw.get("Choices"), dict):
+        return {}
+    return {
+        choice.id: row
+        for choice in q.choices
+        if isinstance(row := raw["Choices"].get(choice.id), dict)
+        and flagged(row.get("TextEntry"))
+    }
+
+
+def entry_visibility(compiler, q, raw):
+    """Use the same submitted selection for the grid row and its companion."""
+    rows = {}
+    rules = {}
+    if raw.get("Selector") != "Likert" or raw.get("SubSelector") not in (
+        "DL",
+        "SingleAnswer",
+    ):
+        return rows, rules
+
+    def selection(test, *, template):
+        qid = test.get("QuestionID")
+        if not isinstance(qid, str):
+            return None
+        source = compiler.earlier_answers.get(qid)
+        locator = test.get("ChoiceLocator")
+        if (
+            not source
+            or len(source[1]) != 1
+            or compiler.question_placements[qid] != 1
+            or source[1][0].question_type not in ("checkbox", "multiple_choice")
+            or test.get("LogicType") != "Question"
+            or test.get("Operator") != "Selected"
+            or not isinstance(locator, str)
+            or not locator.startswith(f"q://{qid}/SelectableChoice/")
+            or not compiler.valid_entry_locator(test, qid, locator)
+        ):
+            return None
+        rule = compiler.answer_test(test, source)
+        if not template or not rule:
+            return rule
+        # The rule renderer supplies Python literals. The item template
+        # evaluates the same expression on the raw answer instead.
+        name = source[1][0].question_name
+        token = "{{ " + name + ".answer }}"
+        if rule.count(token) != 1:
+            return None
+        expression = rule.replace(token, name + ".answer")
+        if any(mark in expression for mark in ("{{", "}}", "{%", "{#")):
+            return None
+        return f"({name} is defined and {expression})"
+
+    for choice in q.choices:
+        definition = raw["Choices"].get(choice.id)
+        if not isinstance(definition, dict) or not choice.id.isdigit():
+            return {}, {}
+        logic = definition.get("DisplayLogic")
+        if not logic:
+            continue
+        condition = boolean_expression(logic, lambda t: selection(t, template=True))
+        rule = boolean_expression(logic, lambda t: selection(t, template=False))
+        if not condition or not rule:
+            return {}, {}
+        rows["row_" + choice.id] = condition
+        rules[choice.id] = rule
+    return rows, rules
+
+
+def bind_entries(compiler, q, raw, rows, items, visibility, *, drawn):
+    """Return source ID -> native text question. Leave ambiguous bindings visible for review."""
+    if not rows:
+        return {}
+    if (
+        drawn
+        or len(items) != 1
+        or items[0].question_type not in ("matrix", "checkbox_matrix")
+        or raw.get("Selector") != "Likert"
+        or raw.get("SubSelector") not in ("SingleAnswer", "MultipleAnswer", "DL")
+        or any(
+            raw.get(k)
+            for k in ("DynamicChoices", "DynamicChoicesData", "ChoiceDisplayLogic")
+        )
+        or (
+            not visibility
+            and any(
+                isinstance(c, dict) and c.get("DisplayLogic")
+                for c in raw["Choices"].values()
+            )
+        )
+        or any(
+            flagged(row.get("TextEntryForceResponse"))
+            or row.get("TextEntryValidation") not in (None, "", "None")
+            or row.get("TextEntryType") not in (None, "", "SingleLine")
+            for row in rows.values()
+        )
+    ):
+        compiler.report(q.id, "MatrixTextEntry", "matrix row inputs require review")
+        return {}
+    matrix = items[0]
+    names = labels(q.choices)
+    keys = ["row_" + c.id for c in q.choices] if visibility else names
+    actual = matrix.item_labels if visibility else matrix.question_items
+    if (
+        not isinstance(actual, (list, dict))
+        or set(actual) != set(keys)
+        or len(set(keys)) != len(keys)
+        or len(set(c.id for c in q.choices)) != len(keys)
+        or any(mark in name for name in names for mark in ("{{", "{%", "{#", "${"))
+    ):
+        compiler.report(
+            q.id,
+            "MatrixTextEntry",
+            "could not identify the matrix row for each text input",
+        )
+        return {}
+    inputs = {}
+    mapping = {}
+    for choice, key, label in zip(q.choices, keys, names):
+        if choice.id not in rows:
+            continue
+        name = make_name(
+            f"{matrix.question_name}_text_{choice.id}", q.id, compiler.names
+        )
+        inputs[choice.id] = QuestionFreeText(
+            question_name=name, question_text=f"Text entry for {label}"
+        )
+        mapping[key] = name
+        compiler.matrix_settings[name] = {"optional": True}
+        if choice.id in visibility:
+            compiler.rules.append((name, f"not ({visibility[choice.id]})"))
+    settings = compiler.matrix_settings.setdefault(matrix.question_name, {})
+    settings["row_text_questions"] = mapping
+    if q.validation and (q.validation.raw or {}).get("ForceResponse") == "OFF":
+        settings["optional"] = True
+    compiler.matrix_inputs[matrix.question_name] = inputs
+    return inputs

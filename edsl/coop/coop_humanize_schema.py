@@ -961,6 +961,8 @@ class CheckboxMatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     is answered, and a checkbox row has no single click that finishes it.
     """
 
+    # Exact matrix row key -> a free-text question on this page.
+    row_text_questions: Optional[dict[str, str]] = None
     time_limit: Optional[TimeLimit] = None
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
@@ -1466,6 +1468,8 @@ class MatrixPreselection(HumanizeSchemaBase):
 class MatrixHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the matrix question type."""
 
+    # Exact matrix row key -> a free-text question on this page.
+    row_text_questions: Optional[dict[str, str]] = None
     time_limit: Optional[TimeLimit] = None
     format: MatrixFormatSchema = Field(default_factory=MatrixFormatTableSchema)
     # Cells filled in before the respondent arrives. None means an empty grid —
@@ -1849,6 +1853,46 @@ def resolve_review_answer(sources, answers, options):
     if isinstance(answer, str) and isinstance(options, list) and options.count(answer) == 1:
         return answer
     return None
+
+
+def validate_matrix_row_text_questions(questions, groups, configs, presentation):
+    """Check paired questions against the complete survey in EDSL and Coopr."""
+    items = {q["question_name"]: (i, q) for i, q in enumerate(questions)
+             if isinstance(q, dict) and q.get("question_name")}
+    paired = set()
+    for name, config in configs.items():
+        if not isinstance(config, dict) or config.get("row_text_questions") is None:
+            continue
+        rows = config["row_text_questions"]
+        if name not in items or not rows or presentation != "group":
+            raise ValueError(f"Matrix {name!r} needs row inputs and group presentation.")
+        index, matrix = items[name]
+        if (
+            matrix.get("question_type") not in ("matrix", "checkbox_matrix")
+            or (config.get("format") or {}).get("type", "table") != "table"
+        ):
+            raise ValueError(f"Matrix {name!r} needs a table for row text questions.")
+        keys = matrix.get("question_items")
+        if isinstance(keys, str):
+            keys = matrix.get("item_labels")
+        pages = [bounds for bounds in groups.values() if bounds[0] <= index <= bounds[1]]
+        if len(pages) != 1 or not isinstance(keys, (list, dict)):
+            raise ValueError(f"Matrix {name!r} needs a single page and stable row keys.")
+        for key, target in rows.items():
+            if key not in keys or isinstance(keys, list) and keys.count(key) != 1:
+                raise ValueError(f"Unknown or ambiguous row {key!r} in matrix {name!r}.")
+            other, question = items.get(target, (-1, {}))
+            if (
+                target in paired or question.get("question_type") != "free_text"
+                or not index < other <= pages[0][1]
+            ):
+                raise ValueError(
+                    f"Row {key!r} needs its own free_text question after {name!r} on the same page."
+                )
+            settings = configs.get(target) or {}
+            if any(settings.get(k) for k in ("comment", "javascript", "time_limit", "submitting_indicator")):
+                raise ValueError(f"Row text question {target!r} has standalone-only settings.")
+            paired.add(target)
 
 
 def validate_preselection_sources(name, sources, questions):
@@ -2360,6 +2404,15 @@ def validate_humanize_schema(
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
+
+    if any(isinstance(v, dict) and v.get("row_text_questions") is not None for v in raw_questions.values()):
+        try:
+            validate_matrix_row_text_questions(
+                (q.to_dict() for q in survey.questions), survey.question_groups, raw_questions,
+                settings.presentation if settings else None,
+            )
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(str(exc)) from exc
 
     # Paging by group is a claim about the survey's structure, not about any one
     # question, so it is checked once at the end with the whole survey in hand.

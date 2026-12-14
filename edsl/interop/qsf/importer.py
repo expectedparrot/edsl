@@ -35,6 +35,7 @@ from .distinct_rounds import (
 )
 from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
+from .matrix_entries import bind_entries, entry_choices, entry_visibility
 from .display_graphics import graphic_message
 from .treatment_prompts import treatment_prompts, bind_treatment_prompts, fixed_sheet
 from .heat_maps import heat_map
@@ -558,8 +559,10 @@ class QSFImportResult:
             schema.setdefault("survey", {})["response_quality_fields"] = self.response_quality_fields
         if self.country_code_field:
             schema.setdefault("survey", {})["country_code_field"] = self.country_code_field
-        if any(self.response_reminders.values()):
-            # All optional items on a source page share one decision to continue.
+        if any(self.response_reminders.values()) or any(
+            "row_text_questions" in v for v in self.matrix_settings.values()
+        ):
+            # A reminder or an inline row input needs the complete source page.
             covered = {i for start, end in self.survey.question_groups.values() for i in range(start, end + 1)}
             if covered == set(range(len(self.survey.questions))):
                 schema.setdefault("survey", {})["presentation"] = "group"
@@ -930,6 +933,7 @@ class _Compiler:
         self.preselected_choices = {}
         self.slider_settings = {}
         self.matrix_settings = {}
+        self.matrix_inputs = {}
         self.response_reminders = {}
         self.optional_budgets = []
         self.file_uploads = {}
@@ -1174,6 +1178,18 @@ class _Compiler:
         for window in self.field_windows:
             group = make_name("qsf_scenario_fields", "fields", self.names)
             survey.question_groups[group] = window
+        if self.matrix_inputs:
+            # A page with internal dependencies normally falls back to
+            # sequential presentation. Keep each grid and its text inputs
+            # together even when another item needs its own page.
+            covered = {i for a, b in survey.question_groups.values() for i in range(a, b + 1)}
+            for i, name in enumerate(survey.question_names):
+                if i in covered:
+                    continue
+                end = i + len(self.matrix_inputs.get(name, {}))
+                group = make_name(f"{name}_page", name, self.names)
+                survey.question_groups[group] = (i, end)
+                covered.update(range(i, end + 1))
         survey = self.install_randomization(survey)
         in_page_conditions = {}
         for qid, names, test in self.pending_in_page_conditions:
@@ -2086,15 +2102,25 @@ class _Compiler:
             return self.entry_condition(test, previous or branch_answer)
         locator = test.get("ChoiceLocator")
         if (
-            flow_branch and isinstance(locator, str)
+            (flow_branch or (prior_entry and raw.get("QuestionType") == "Matrix"))
+            and isinstance(locator, str)
             and locator.startswith(f"q://{qid}/ChoiceTextEntryValue/")
-            and operator in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+            and (
+                operator in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+                or raw.get("QuestionType") == "Matrix" and operator in ("Empty", "NotEmpty")
+            )
         ):
             source = previous or branch_answer
             if (
                 not source or len(source[1]) != 1 or self.question_placements[qid] != 1
                 or not self.valid_entry_locator(test, qid, locator)
             ):
+                return None
+            if raw.get("QuestionType") == "Matrix":
+                choice = locator[len(f"q://{qid}/ChoiceTextEntryValue/"):]
+                entries = self.matrix_inputs.get(source[1][0].question_name, {})
+                if choice in entries and not raw["Choices"][choice].get("DisplayLogic"):
+                    return entry_comparison(entries[choice], test)
                 return None
             return write_in_comparison(test, source[0], source[1][0], self.raw[qid])
         if (
@@ -6390,6 +6416,12 @@ class _Compiler:
             # sees only the eligible labels, even when a branch uses a hidden ID.
             submitted_answers = (text_answers | page_text_answers) if submitted else text_answers
             row_conditions, empty = self.matrix_entry_rows(q, raw, submitted_answers) or (None, None)
+            entry_rows = entry_choices(q, raw)
+            visibility = {}
+            if entry_rows and not row_conditions and draw is None and not subset:
+                row_conditions, visibility = entry_visibility(self, q, raw)
+                if visibility and len(visibility) == len(q.choices):
+                    empty = "not (" + " or ".join(f"({rule})" for rule in visibility.values()) + ")"
             if empty:
                 # Skip the entire grid if every authored row is hidden.
                 current_guard = f"({current_guard}) or ({empty})" if current_guard else empty
@@ -6402,7 +6434,10 @@ class _Compiler:
                     pinned_choices=pins, subset=subset, carry=carry
                 )
             )
-            rendered_items = items
+            companions = bind_entries(
+                self, q, raw, entry_rows, items, visibility, drawn=draw is not None or bool(subset)
+            )
+            rendered_items = [*items, *companions.values()] if companions else items
             if (page_number, qid) in standalone:
                 # Keep the page in the native order and under the block guard.
                 # The message is navigational. Only the timer exports data.
@@ -6421,20 +6456,20 @@ class _Compiler:
                         live = boolean_expression(submitted_logic, visible_selection)
                         if live:
                             live_visibility[qid] = live
-                    self.pending_in_page_conditions.append((qid, [item.question_name for item in items], page_test))
+                    self.pending_in_page_conditions.append((qid, [item.question_name for item in rendered_items], page_test))
                 else:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
             if extends_followup and items:
                 self.display_page_breaks.remove(len(self.items))
-                self.display_page_breaks.add(len(self.items) + len(items))
-                followup_page.update(item.question_name for item in items)
+                self.display_page_breaks.add(len(self.items) + len(rendered_items))
+                followup_page.update(item.question_name for item in rendered_items)
             if items and submitted:
                 implicit_submissions.update(page_answers)
-                followup_page.update(item.question_name for item in items)
+                followup_page.update(item.question_name for item in rendered_items)
                 followup_guard = current_guard
                 self.submitted_followups.add(items[0].question_name)
                 self.display_page_breaks.update(
-                    (len(self.items), len(self.items) + len(items))
+                    (len(self.items), len(self.items) + len(rendered_items))
                 )
                 text_answers.update(page_text_answers)
             # A repeated block gives each visit its own native answer. The
@@ -6471,6 +6506,10 @@ class _Compiler:
                     )
                 elif raw.get("QuestionType") == "Matrix":
                     fields = matrix_sources(q, items, raw)
+                    fields.update({
+                        (qid, "ChoiceTextEntryValue", cid): entry.question_name
+                        for cid, entry in companions.items() if cid not in visibility
+                    })
                 elif raw.get("QuestionType") == "Slider" and all(
                     item.question_name in self.slider_settings and not item.not_applicable_label
                     for item in items
@@ -6650,6 +6689,8 @@ class _Compiler:
                     qid=qid,
                     export_tag=q.export_tag,
                     edsl_names=[item.question_name for item in items],
+                    **({"row_text_questions": {cid: entry.question_name for cid, entry in companions.items()}}
+                       if companions else {}),
                 )
             )
         windows.append((page_start, len(self.items)))

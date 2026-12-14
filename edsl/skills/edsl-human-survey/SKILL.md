@@ -8,6 +8,8 @@ tags: [edsl, reference]
 
 `Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.
 
+For an inline text box in a matrix or checkbox matrix, set `row_text_questions` on the table. Map each row key to a separate free-text question later on the same group page. Use `ep skills show edsl-surveys --reference references/matrix-write-ins.md` for a saved example and a follow-up rule.
+
 To reveal a follow-up while someone types, put both questions on the same page in group presentation. Set `in_page_conditions` to `{"detail": {"source": "city", "operator": "text_not_empty"}}` for a free-text field named `city`. Test blank, filled and cleared values. Confirm the hidden detail is absent on submission. For comparisons with a particular string, submit the page first and use a routing rule.
 
 When the brief offers a numerical rating or “No opinion”, create a numerical question with `--param 'not_applicable_label=No opinion'` and check `ep surveys show`. The checkbox saves `"NA"`. Give the question a slider format if requested. Allow a separate blank only if the brief makes the question optional.

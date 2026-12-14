@@ -316,6 +316,13 @@ def import_qsf_command(
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"
     summary.update(_answer_piping_guidance(report.survey))
+    entries = [
+        {key: record[key] for key in ("qid", "flow_id", "edsl_names", "row_text_questions")}
+        for record in report.questions if record.get("row_text_questions")
+    ]
+    if entries:
+        summary["matrix_row_inputs"] = entries
+        summary["matrix_row_guide"] = "ep skills show edsl-surveys --reference references/matrix-write-ins.md"
     loops = [a for a in report.assignments if a.get("kind") == "loop_rows"]
     if loops:
         summary["loop_rows"] = [

@@ -72,6 +72,15 @@ after shuffling. For a text-entry matrix, the two IDs following
 `ChoiceTextEntryValue` identify a row and column. Each cell becomes a
 separate free-text answer.
 
+A rating row can also have a text box. Put a free-text question named
+`other_name` after the grid on the same page. Set group presentation and
+`"row_text_questions": {"Other": "other_name"}` on the grid's Humanize
+settings. The box follows the row when shuffled. The rating and name
+are separate answers. This works for table layouts of `matrix` and
+`checkbox_matrix`. Set `optional` separately on the text question.
+For a runnable example, use
+`ep skills show edsl-surveys --reference references/matrix-write-ins.md`.
+
 For a total, use `{{ [cost.answer, tax.answer] | answer_sum }}`.
 The importer translates [Qualtrics math operations](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/math-operations/)
 that add submitted text entries or explicit single-choice recodes. Use
