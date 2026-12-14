@@ -637,6 +637,11 @@ The following check fails if the note is missing or the ID appears in either pro
 ep surveys preview-prompt revised.ep comparison --answers '{"first_note":"floral","panel_id":"PRIVATE_390"}' --expect-text floral --forbid-text PRIVATE_390
 ```
 
+For write-ins, lists of matrix rows and answer totals, `ep surveys show`
+and `ep surveys import-qsf` list matching prompts in
+`data.answer_piping_questions`. Follow `data.answer_piping_guide` to
+build a survey and test ordinary choices and entered text.
+
 To check several respondents at once, save named cases in a JSON file. Each case
 can include `scenario`, `traits`, and the full `answers` history. Only earlier
 answers are visible at each question in the survey's saved order.

@@ -1629,6 +1629,24 @@ def _guide_command(name):
     return f"ep skills show {skill} --reference references/{name}.md"
 
 
+def _answer_piping_guidance(survey):
+    """Offer a worked example when prompts use structured answer filters."""
+    import re
+    questions = [
+        q.question_name for q in survey.questions
+        if isinstance(q.question_text, str) and re.search(
+            r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|selected_choice|write_in_text|answer_sum)\b",
+            q.question_text, re.S,
+        )
+    ]
+    if not questions:
+        return {}
+    return {
+        "answer_piping_questions": questions,
+        "answer_piping_guide": "ep skills show edsl-surveys --reference references/answer-piping.md",
+    }
+
+
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
     """Return runnable help commands for the design features we can identify."""
     guides = []
@@ -1715,6 +1733,7 @@ def _survey_summary(survey, saved: dict | None = None) -> dict:
         allocations = list(_balanced_allocations(survey))
         if allocations:
             data["balanced_allocations"] = allocations
+    data.update(_answer_piping_guidance(survey))
     guides = _randomization_guides(survey, data.get("balanced_allocations"))
     if guides:
         data["randomization_guides"] = guides

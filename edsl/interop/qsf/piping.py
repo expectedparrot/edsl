@@ -11,7 +11,7 @@ from .questions import display, labels
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices|UnselectedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices(?:TextEntry|ForAnswer)?|DisplayedChoices|UnselectedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+(?:/[0-9]+)?))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
@@ -194,6 +194,19 @@ class WriteInText:
     label: str
 
 
+@dataclass(frozen=True)
+class SelectedWriteIn:
+    name: str
+    labels: tuple[str, ...]
+
+    def expression(self, use_text):
+        labels = json.dumps(self.labels, ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
+        return (
+            text_answer_expression(self.name)
+            + " | selected_choice(" + labels + ", " + str(use_text) + ")"
+        )
+
+
 def write_in_sources(question, item, raw):
     """Bind source IDs only when each written answer identifies one label."""
     from .choices import flagged
@@ -203,7 +216,7 @@ def write_in_sources(question, item, raw):
         _write_in(question, item, raw)
     except ValueError:
         return {}
-    return {
+    sources = {
         (question.id, "ChoiceTextEntryValue", choice.id): WriteInText(item.question_name, label)
         for choice, label in zip(question.choices, item.question_options, strict=True)
         if flagged(raw["Choices"].get(choice.id, {}).get("TextEntry"))
@@ -212,6 +225,109 @@ def write_in_sources(question, item, raw):
             opt != label and opt.startswith(label + ":") for opt in item.question_options
         )
     }
+    # Group-level pipes need an unambiguous mapping for every write-in.
+    # Keep checkbox list ordering and separators under review.
+    if item.question_type == "multiple_choice_with_other" and sources:
+        entries = getattr(item, "write_in_options", None) or {item.other_option_text}
+        labels = tuple(source.label for source in sources.values())
+        if set(labels) == set(entries):
+            selected = SelectedWriteIn(item.question_name, labels)
+            for locator in ("SelectedChoices", "SelectedChoicesTextEntry"):
+                sources[question.id, "ChoiceGroup/" + locator, None] = selected
+    return sources
+
+
+@dataclass(frozen=True)
+class MatrixSelection:
+    name: str
+    rows: tuple[str, ...]
+    column: str
+
+    def expression(self):
+        args = json.dumps([self.column, self.rows], ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
+        return (
+            "(" + self.name + ".answer if " + self.name + " is defined else none)"
+            + " | matrix_rows_for(" + args[1:-1] + ")"
+        )
+
+
+def matrix_sources(question, items, raw):
+    """Bind stable cell IDs or a submitted column's rows to later prompts."""
+    if any(raw.get(k) for k in (
+        "ChoiceDisplayLogic", "AnswerDisplayLogic", "DynamicChoices", "DynamicAnswers",
+        "DynamicChoicesData", "DynamicAnswersData", "CarryForwardChoices",
+    )):
+        return {}
+    if raw.get("Selector") == "TE":
+        cells = [(row.id, col.id) for row in question.choices for col in question.scale]
+        if len(cells) != len(items) or any(
+            item.question_type != "free_text" or not item.question_name.endswith(f"_{row}_{col}")
+            for (row, col), item in zip(cells, items)
+        ):
+            return {}
+        return {
+            (question.id, "ChoiceTextEntryValue", f"{row}/{col}"): item.question_name
+            for (row, col), item in zip(cells, items)
+        }
+    if raw.get("Selector") != "Likert" or len(items) != 1:
+        return {}
+    item = items[0]
+    if item.question_type not in ("matrix", "checkbox_matrix"):
+        return {}
+    if any(not isinstance(c.text, str) for c in (*question.choices, *question.scale)):
+        return {}
+    rows = tuple(display(c.text) for c in question.choices)
+    cols = [display(c.text) for c in question.scale]
+    if (
+        sorted(rows) != sorted(item.question_items) or cols != item.question_options
+        or len(set(rows)) != len(rows) or len(set(cols)) != len(cols)
+        or any(not v or re.search(r"[{}<>]", v) for v in (*rows, *cols))
+        or any(
+            not isinstance(raw.get(key), dict) or any(
+                not isinstance(v, dict) or v.get("TextEntry") or v.get("DisplayLogic")
+                for v in raw[key].values()
+            )
+            for key in ("Choices", "Answers")
+        )
+    ):
+        return {}
+    return {
+        (question.id, "ChoiceGroup/SelectedChoicesForAnswer", col.id):
+            MatrixSelection(item.question_name, rows, label)
+        for col, label in zip(question.scale, cols)
+    }
+
+
+_SUM = re.compile(r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$e\{([^{}]+)\}""", re.S)
+_SUM_OPERAND = re.compile(r"q://([^/{}\s]+)/(ChoiceTextEntryValue|SelectedChoicesRecode)(?:/([0-9]+))?")
+
+
+def pipe_answer_sums(text, answers):
+    """Translate only complete sums of known submitted values in prompt text."""
+    def substitute(match):
+        if not match[1]:
+            return match[0]
+        terms = match[1].split("+")
+        if len(terms) > 128:
+            return match[0]
+        values = []
+        for term in terms:
+            operand = _SUM_OPERAND.fullmatch(term.strip())
+            if not operand:
+                return match[0]
+            source = answers.get(operand.groups())
+            if isinstance(source, ChoiceRecode):
+                values.append(source.expression())
+            elif isinstance(source, NumericalEntry):
+                name = source.name
+                values.append(f"({name}.answer if {name} is defined else none)")
+            elif isinstance(source, str):
+                values.append(text_answer_expression(source))
+            else:
+                return match[0]
+        return "{{ [" + ", ".join(values) + "] | answer_sum }}"
+
+    return _SUM.sub(substitute, text)
 
 
 def pipe_text(text, answers, *, prompt=False):
@@ -224,6 +340,15 @@ def pipe_text(text, answers, *, prompt=False):
             return match[0]
         # Text for an individual write-in or the complementary choice is
         # display content. It cannot safely become another option's key.
+        if isinstance(name, MatrixSelection):
+            if not prompt:
+                return match[0]
+            return "{{ " + name.expression() + " | verbatim }}"
+        if isinstance(name, SelectedWriteIn):
+            if not prompt:
+                return match[0]
+            expression = name.expression(match[2] == "ChoiceGroup/SelectedChoicesTextEntry")
+            return "{{ " + expression + " | verbatim }}"
         if isinstance(name, WriteInText):
             if not prompt:
                 return match[0]

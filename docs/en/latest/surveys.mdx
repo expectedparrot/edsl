@@ -39,6 +39,31 @@ The filter reads a single selection or a checkbox list. An absent answer,
 a different selection or a bare label gives empty text. The verbatim filter
 keeps braces typed by a respondent literal.
 
+### Repeat choices and summarize submitted answers
+
+For a single selection recorded as `Other: Hill Road`, use
+`{{ store.answer | selected_choice(["Other"]) | verbatim }}` for the label
+and `{{ store.answer | selected_choice(["Other"], true) | verbatim }}` for
+Hill Road. An ordinary selection such as West gives West in both modes.
+A missing selection gives empty text. See the [Qualtrics example of the
+two selected-choice pipes](https://community.qualtrics.com/survey-platform-54/piped-text-from-multiple-choice-option-text-entry-25917).
+
+To list services marked Yes on a submitted matrix, use
+`{{ used.answer | matrix_rows_for("Yes", ["Delivery", "Pickup"]) | verbatim }}`.
+The row list sets the order. Skipped rows contribute nothing. On import,
+`SelectedChoicesForAnswer/8` identifies a column by its source ID, even
+after shuffling. For a text-entry matrix, the two IDs following
+`ChoiceTextEntryValue` identify a row and column. Each cell becomes a
+separate free-text answer.
+
+For a total, use `{{ [cost.answer, tax.answer] | answer_sum }}`.
+The importer translates [Qualtrics math operations](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/piped-text/math-operations/)
+that add submitted text entries or explicit single-choice recodes. Use
+plain decimal numbers. An incomplete or nonnumeric sum displays as blank.
+Other operators, missing source IDs and references to an unsubmitted page
+require review. To build and rehearse the examples, run
+`ep skills show edsl-surveys --reference references/answer-piping.md`.
+
 Use the CLI to save a draft and a companion conversion report:
 
 ```bash

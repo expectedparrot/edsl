@@ -302,7 +302,9 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
-    from .surveys import QUOTA_GUIDE, _guide_command, _randomization_guides
+    from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _guide_command, _randomization_guides
+
+    summary.update(_answer_piping_guidance(report.survey))
 
     if report.quotas:
         policy = ((report.humanize_schema or {}).get("survey") or {}).get("entry_quota")

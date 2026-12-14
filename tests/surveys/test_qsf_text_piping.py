@@ -615,3 +615,168 @@ def test_hosted_write_in_filter_keeps_external_environment_unchanged():
     )
     assert rendered.question_text == "Region [{{ raw }}]"
     assert env.filters == original
+
+
+def test_selected_choice_with_write_in_uses_the_requested_part_after_reload(tmp_path):
+    data = recoded_choice()
+    follow, source, _, _ = data["SurveyElements"]
+    source["Payload"].pop("Randomization")
+    source["Payload"]["Choices"]["7"].update(Display="L'été &amp; thé:", TextEntry="true")
+    follow["Payload"]["QuestionText"] = (
+        "Label [${q://QID1/ChoiceGroup/SelectedChoices}] "
+        "Value [${q://QID1/ChoiceGroup/SelectedChoicesTextEntry}]"
+    )
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    path = tmp_path / "written.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    label = "L'été & thé:"
+    for answer, chosen, text in [
+        ("Non", "Non", "Non"), (label, label, label), (None, "", ""),
+        (label + ": test: {{ x }}", label, "test: {{ x }}"),
+    ]:
+        context = {"consent": {"answer": answer}, "x": "bad"} if answer else {}
+        assert survey["feedback"].render(context).question_text == f"Label [{chosen}] Value [{text}]"
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_selected_text_from_two_named_write_ins_is_single_choice_only(multiple):
+    data = recoded_choice()
+    follow, source, _, _ = data["SurveyElements"]
+    source["Payload"].pop("Randomization")
+    if multiple:
+        source["Payload"]["Selector"] = "MAVR"
+    for option in source["Payload"]["Choices"].values():
+        option["TextEntry"] = "true"
+    follow["Payload"]["QuestionText"] = "Value [${q://QID1/ChoiceGroup/SelectedChoicesTextEntry}]"
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" for d in report.diagnostics) == multiple
+    if not multiple:
+        for label in ["Oui", "Non"]:
+            context = {"consent": {"answer": label + ": text"}}
+            assert report.survey["feedback"].render(context).question_text == "Value [text]"
+
+
+def matrix_followup(selector="Likert", multiple=False):
+    data, block, follow = source()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(
+        QuestionType="Matrix", Selector=selector,
+        SubSelector=("MultipleAnswer" if multiple else "SingleAnswer") if selector == "Likert" else "Long",
+        ChoiceOrder=["4", "2", "6"],
+        Choices={"2": {"Display": "Tea"}, "4": {"Display": "Coffee"}, "6": {"Display": "Juice"}},
+        AnswerOrder=["8", "3"], Answers={"3": {"Display": "No"}, "8": {"Display": "Yes"}},
+    )
+    return data, block, follow
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_matrix_selected_rows_use_column_id_and_ignore_submission_order(multiple):
+    data, _, follow = matrix_followup(multiple=multiple)
+    follow["QuestionText"] = "Liked [${q://QID1/ChoiceGroup/SelectedChoicesForAnswer/8}]"
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    matrix, question = survey.questions
+    for answers, expected in [
+        ({"Juice": "Yes", "Coffee": "Yes", "Tea": "No"}, "Coffee, Juice"),
+        ({"Tea": "Yes"}, "Tea"), ({"Tea": "No"}, ""), ({}, ""),
+    ]:
+        if multiple:
+            answers = {k: [v] for k, v in answers.items()}
+        context = {matrix.question_name: {"answer": answers}} if answers else {}
+        assert question.render(context).question_text == f"Liked [{expected}]"
+
+
+def test_expanded_matrix_cell_pipe_uses_both_authored_ids():
+    data, _, follow = matrix_followup("TE")
+    follow["QuestionText"] = "Entry [${q://QID1/ChoiceTextEntryValue/2/8}]"
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    cells = survey.questions[:-1]
+    answers = {q.question_name: {"answer": q.question_name} for q in cells}
+    assert len(cells) == 6
+    assert cells[2].question_name.endswith("_2_8")
+    answers[cells[2].question_name]["answer"] = "{{ untouched }}"
+    assert survey["feedback"].render(answers).question_text == "Entry [{{ untouched }}]"
+    assert survey["feedback"].render({}).question_text == "Entry []"
+
+
+@pytest.mark.parametrize("variant", ["missing_column", "same_page", "conditional", "bad_cell"])
+def test_unresolved_matrix_pipes_remain_visible(variant):
+    data, block, follow = matrix_followup("TE" if variant == "bad_cell" else "Likert")
+    token = "ChoiceGroup/SelectedChoicesForAnswer/8"
+    if variant == "same_page":
+        block["BlockElements"].pop(1)
+    elif variant == "conditional":
+        data["SurveyElements"][1]["Payload"]["Choices"]["4"]["DisplayLogic"] = {"custom": True}
+    elif variant == "bad_cell":
+        token = "ChoiceTextEntryValue/8/2"
+    else:
+        token = "ChoiceGroup/SelectedChoicesForAnswer/1"
+    follow["QuestionText"] = "Check [${q://QID1/" + token + "}]"
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def test_cli_piping_recipe_is_discoverable_and_rehearses_saved_prompts(tmp_path, monkeypatch):
+    import json
+    import runpy
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    monkeypatch.chdir(tmp_path)
+
+    def invoke(*args):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)["data"]
+
+    data, _, follow = matrix_followup()
+    follow["QuestionText"] = "Liked [${q://QID1/ChoiceGroup/SelectedChoicesForAnswer/8}]"
+    (tmp_path / "matrix.qsf").write_text(json.dumps(data))
+    receipt = invoke("surveys", "import-qsf", "matrix.qsf", "--output", "matrix.ep")
+    assert receipt["answer_piping_questions"] == ["feedback"]
+    command = receipt["answer_piping_guide"]
+    hits = invoke("skills", "search", "pipe a write-in answer and list matching matrix rows", "--snippets")
+    assert hits["results"][0]["snippet"]["show_command"] == command
+    recipe = invoke(*command.split()[1:])["files"][0]["content"]
+    for lang, file in [("python", "build.py"), ("json", "visits.json")]:
+        (tmp_path / file).write_text(recipe.split("```" + lang + "\n")[1].split("```")[0])
+    runpy.run_path("build.py")
+    shown = invoke("surveys", "show", "visits.ep")
+    assert shown["answer_piping_guide"] == command
+    assert shown["answer_piping_questions"] == ["followup"]
+    results = invoke("surveys", "check-prompts", "visits.ep", "--cases", "visits.json")
+    assert len(results["checks"]) == 2 and all(c["passed"] for c in results["checks"])
+
+
+def test_prompt_sums_use_only_complete_decimal_entries():
+    data, _, follow = source()
+    raw = data["SurveyElements"][1]["Payload"]
+    raw.update(Selector="FORM", Choices={"2": {"Display": "Tax"}, "7": {"Display": "Price"}},
+               ChoiceOrder=["7", "2"])
+    follow["QuestionText"] = "Total $$e{q://QID1/ChoiceTextEntryValue/2 + q://QID1/ChoiceTextEntryValue/7}"
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    first, second, question = Survey.from_dict(report.survey.to_dict()).questions
+    for a, b, total in [(".10", "0.20", "0.3"), ("0", "0", "0"), ("12.50", "-2.50", "10"),
+                        ("bad", "5", ""), ("{{ user }}", "1", ""), ("1", "", "")]:
+        context = {first.question_name: {"answer": a}, second.question_name: {"answer": b}}
+        assert question.render(context).question_text == "Total $" + total
+    assert question.render({}).question_text == "Total $"
+
+
+def test_prompt_sum_uses_recode_values_and_never_evaluates_arbitrary_math():
+    data = recoded_choice()
+    follow = data["SurveyElements"][0]["Payload"]
+    follow["QuestionText"] = "Twice $e{q://QID1/SelectedChoicesRecode + q://QID1/SelectedChoicesRecode}"
+    report = import_qsf(data)
+    question = report.survey["feedback"]
+    assert question.render({"consent": {"answer": "Oui"}}).question_text == "Twice 14"
+    assert question.render({"consent": {"answer": "Non"}}).question_text == "Twice -24"
+    for other in ["unknown()", "q://missing/SelectedChoicesRecode", "q://QID1/SelectedChoices", "1 * 2"]:
+        follow["QuestionText"] = "No $e{q://QID1/SelectedChoicesRecode + " + other + "}"
+        assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)

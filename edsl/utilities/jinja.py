@@ -23,7 +23,60 @@ def write_in_text(answer, label):
     return ""
 
 
-_TEXT_FILTERS = {"verbatim": verbatim, "write_in_text": write_in_text}
+def selected_choice(answer, write_ins, use_text=False):
+    """Render a single selection, optionally substituting its entered detail."""
+    if not isinstance(answer, str) or not isinstance(write_ins, (tuple, list)):
+        return ""
+    for label in write_ins:
+        if isinstance(label, str) and label and answer.startswith(label + ":"):
+            detail = write_in_text(answer, label)
+            return detail if use_text and detail else label
+    return answer
+
+
+def matrix_rows_for(answer, column, rows):
+    """List matching rows in the supplied order, including partial checkbox answers."""
+    if not isinstance(answer, dict) or not isinstance(column, str) or not isinstance(rows, (tuple, list)):
+        return ""
+    matched = []
+    for row in rows:
+        if not isinstance(row, str):
+            continue
+        cell = answer.get(row)
+        if cell == column or (isinstance(cell, list) and column in cell):
+            matched.append(row)
+    return ", ".join(matched)
+
+
+def answer_sum(values):
+    """Display a decimal sum only if every submitted operand is numeric."""
+    from decimal import Decimal, localcontext
+    import re
+
+    if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 128:
+        return ""
+    with localcontext() as context:
+        # Up to 64 digits on either side and three carry digits for 128 terms.
+        context.prec = 132
+        total = Decimal(0)
+        for value in values:
+            if type(value) not in (str, int, float):
+                return ""
+            text = str(value).strip()
+            if len(text) > 64 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
+                return ""
+            total += Decimal(text)
+        result = format(total, "f")
+        return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+_TEXT_FILTERS = {
+    "verbatim": verbatim,
+    "write_in_text": write_in_text,
+    "selected_choice": selected_choice,
+    "matrix_rows_for": matrix_rows_for,
+    "answer_sum": answer_sum,
+}
 _MISSING_TRAIT = object()
 
 

@@ -53,8 +53,8 @@ from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, choice_field_values,
-    static_choice, write_in_sources,
-    pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
+    static_choice, write_in_sources, matrix_sources,
+    pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
 from .choices import (
@@ -6302,6 +6302,8 @@ class _Compiler:
                     and len(items) == 1 and items[0].question_type == "numerical"
                 ):
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
+                elif raw.get("QuestionType") == "Matrix":
+                    fields = matrix_sources(q, items, raw)
                 elif raw.get("QuestionType") == "Slider" and all(
                     item.question_name in self.slider_settings and not item.not_applicable_label
                     for item in items
@@ -6945,11 +6947,14 @@ class _Compiler:
         stable_matrix_rows = False
         choice_labels = None
         original_choices = q.choices
-        if text_answers and "${q://" in content:
-            q = replace(q, raw_text=pipe_text(q.raw_text, text_answers, prompt=True))
+        if text_answers and ("${q://" in content or "$e{" in q.raw_text):
+            text = pipe_answer_sums(q.raw_text, text_answers) if "$e{" in q.raw_text else q.raw_text
+            q = replace(q, raw_text=pipe_text(text, text_answers, prompt=True))
             # Field names remain stable when a slider or form expands into
             # separate questions. MC answers and matrix rows are keyed by label.
-            expanded = q.type == "slider" or raw.get("Selector") == "FORM"
+            expanded = q.type == "slider" or raw.get("Selector") == "FORM" or (
+                raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "TE"
+            )
             keyed = (
                 q.type in ("single_choice", "multi_choice", "matrix_single")
                 and q.id not in self.choice_logic_targets
