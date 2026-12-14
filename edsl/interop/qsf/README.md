@@ -606,6 +606,20 @@ A timer placed immediately after the choice measures only the decision.
 Live follow-ups that change on the same page keep the original page timer. A respondent
 who skips an optional choice or dismisses its reminder skips the second stage.
 
+### Reusing a question stem across randomized blocks
+
+`${q://QID7/QuestionText}` names the definition of QID7. EDSL expands a
+unique, static stem in prompt text without creating a dependency on an
+answer. The original export remains in `report.source`. The importer leaves
+references in attributes and comments alone. Nested pipes, dynamic source
+text, ambiguous IDs and missing images still require review.
+
+For a source stem with a raster, supply `graphics={url: file_store}` to
+`import_qsf` using the exact URL. A Qualtrics library image can also use
+its image ID. EDSL attaches the same file to the original and copied prompt
+through the returned ScenarioList. Supported styled messages use Humanize
+prompt content. Check the native Markdown layout when media and prose mix.
+
 ### Graphic rating bars and gauges
 
 A Qualtrics SS bar with the prompt above it and consecutive numeric choices

@@ -31,18 +31,19 @@ from .drill_down import drill_down_question
 from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
-from .loops import compile_loop, prompt_graphic, row_condition, loop_reference
+from .loops import compile_loop, has_graphic, prompt_graphic, row_condition, loop_reference
 from .logic import (
     boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
 )
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template, standalone_timer_pages
+from .prompt_content import styled_prompt
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
 from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
     SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text,
-    text_answer_expression,
+    text_answer_expression, expand_prompt, prompt_sources, static_prompt,
 )
 from .choices import (
     CheckboxChoices,
@@ -615,6 +616,20 @@ class _Compiler:
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
         self.source = parsed
         self.raw = dict(raw_questions)
+        # Consult the original bank, including static definitions from an
+        # earlier or later shuffled block. An answer is never read here.
+        referenced_prompts = set()
+        for question in parsed.questions:
+            referenced_prompts.update(prompt_sources(question.raw_text))
+        self.static_prompts = {}
+        if referenced_prompts:
+            counts = Counter(question.id for question in parsed.questions)
+            for qid in referenced_prompts:
+                if counts[qid] != 1:
+                    continue
+                text = static_prompt(self.raw.get(qid, {}))
+                if text and (not re.search(r"<img\b", text, re.I) or has_graphic(self.graphics, text)):
+                    self.static_prompts[qid] = text
         # Choice-based routing compares against the source label. Keep those
         # labels for review until the predicate can use the served value.
         self.choice_logic_targets = set()
@@ -5182,6 +5197,22 @@ class _Compiler:
                 "source text contains EDSL template delimiters; item omitted",
             )
             return []
+        has_static_prompt = False
+        if self.static_prompts and q.id not in self.loop_positions:
+            text = q.raw_text
+            if "/QuestionText}" in text:
+                text = expand_prompt(text, self.static_prompts)
+            # Both the original and every copy use the same scenario file.
+            has_static_prompt = q.id in self.static_prompts or text != q.raw_text
+            if has_static_prompt:
+                if re.search(r"<img\b", text, re.I):
+                    if has_graphic(self.graphics, text):
+                        text = prompt_graphic(self, text)
+                    else:
+                        text = q.raw_text
+                q = replace(q, raw_text=text)
+                raw = {**raw, "QuestionText": text}
+                content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if q.id in self.loop_positions:
             ordinal, count = self.loop_positions[q.id]
             text = q.raw_text.replace("${lm://CurrentLoopNumber}", ordinal).replace(
@@ -5313,6 +5344,18 @@ class _Compiler:
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
             )
             return []
+        if (
+            has_static_prompt and raw.get("Selector") == "TB" and len(items) == 1
+            and items[0].question_type == "survey_message"
+            and "<" in q.raw_text
+        ):
+            try:
+                nodes, css = styled_prompt(q.raw_text, name)
+            except ValueError:
+                pass  # Mixed media and unsupported markup use the native prompt.
+            else:
+                self.message_prompts[name] = nodes
+                self.message_css[name] = css
         reminder = response_reminder(q.validation.raw) if q.validation else None
         if raw.get("QuestionType") == "SBS" and len(raw.get("AdditionalQuestions") or {}) == 1:
             column = next(iter(raw["AdditionalQuestions"].values()))

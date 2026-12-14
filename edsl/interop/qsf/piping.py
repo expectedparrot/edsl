@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, replace
+from html import unescape
 from itertools import combinations
 
 from .questions import display
@@ -13,6 +14,48 @@ _TEXT = re.compile(
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
+
+
+_PROMPT = re.compile(
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/QuestionText\}""", re.S,
+)
+_ACTIVE = re.compile(
+    r"<(?:script|style|iframe|video|audio|object|embed|form|input|svg|a)\b"
+    r"|\son[a-z]+\s*=|\burl\s*\(", re.I,
+)
+
+
+def prompt_sources(text):
+    """Static question text is a definition reference, independent of visit order."""
+    if isinstance(text, str) and "/QuestionText}" in text:
+        return {m[1] for m in _PROMPT.finditer(text) if m[1]}
+    return set()
+
+
+def expand_prompt(text, sources):
+    """Only substitute whole tokens in text nodes. Never evaluate the result again."""
+    if _ACTIVE.search(text):
+        return text
+    expanded = _PROMPT.sub(lambda m: sources.get(m[1], m[0]) if m[1] else m[0], text)
+    # Substitution can join two otherwise harmless braces.
+    if any(tag in display(expanded) for tag in ("{{", "{%", "{#")):
+        return text
+    return expanded
+
+
+def static_prompt(raw):
+    """Return passive source markup, leaving images for the file resolver."""
+    text = raw.get("QuestionText")
+    if (
+        not isinstance(text, str) or not text.strip()
+        or raw.get("QuestionJS") or raw.get("Language")
+        or _ACTIVE.search(unescape(text))
+        or any(tag in value for value in (unescape(text), display(text))
+               for tag in ("${", "$e{", "{{", "{%", "{#"))
+        or not display(text)
+    ):
+        return None
+    return text
 
 
 @dataclass(frozen=True)

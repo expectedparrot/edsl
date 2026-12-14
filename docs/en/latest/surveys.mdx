@@ -85,6 +85,11 @@ In the Humanize slider format set `min` to 0, `max` to 10, `step` to 1 and
 scales from the ordered values in the export. A blank optional response
 remains distinct from selecting zero.
 
+A prompt such as `Read this again: ${q://QID7/QuestionText}` quotes the
+authored stem of QID7. Static text can be reused even if shuffling puts
+the copy first. An answer reference still needs a submitted response.
+Supply any referenced images as files when importing the survey.
+
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
 A display condition that first submits the answer also gives the follow-up access to it. For example, a feedback message can quote `${q://QID1/ChoiceGroup/SelectedChoices}` after the respondent chooses an option. Check that the answer and feedback stay together when you shuffle blocks. A live condition on the same open page cannot supply that submitted answer.

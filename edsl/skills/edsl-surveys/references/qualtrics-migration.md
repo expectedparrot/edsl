@@ -62,6 +62,15 @@ A subsequent shuffle of branches can use their field predicates when exactly
 the requested number are eligible for every respondent. Check the import
 report for unresolved predicates and other subset shapes.
 
+## Verify references to question text
+
+Search the QSF for `/QuestionText}`. Check a shuffled copy before and after
+its source. Both must show the source stem, even when the question has no
+answer. For image prompts, pass a `graphics` mapping of exact URL or library
+ID to raster FileStore. Check that the returned ScenarioList travels with
+the saved survey, and that both prompts use the same file. Inspect unresolved
+dynamic references instead of assuming the value of an earlier answer.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds
