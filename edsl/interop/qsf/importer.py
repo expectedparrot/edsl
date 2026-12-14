@@ -3522,8 +3522,7 @@ class _Compiler:
                 if gated:
                     candidate, conditions = gated
                     if len(set(conditions)) == 1:
-                        if conditions[0] != "True":
-                            eligible = exclude_when(guard, f"not ({conditions[0]})")
+                        eligible = exclude_when(guard, f"not ({conditions[0]})")
                         conditions = None
                 grouped = self.treatment_group_arms(candidate, writers, target="balanced")
                 if grouped:
