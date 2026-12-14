@@ -6878,7 +6878,11 @@ class _Compiler:
             and isinstance(raw.get("Choices"), dict)
             and any(isinstance(c, dict) and c.get("DisplayLogic") for c in raw["Choices"].values())
         ):
-            self.report(q.id, "DisplayLogic", "matrix row visibility requires review")
+            # Eligibility of a row does not change the containing block draw.
+            self.report(
+                q.id, "DisplayLogic", "matrix row visibility requires review",
+                category="question_content",
+            )
         if raw.get("QuestionType") == "Captcha":
             supported = (
                 raw.get("Selector") in {"V2", "Captcha"}
