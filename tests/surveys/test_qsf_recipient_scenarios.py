@@ -293,3 +293,82 @@ def test_ambiguous_conditional_integer_keeps_review(change):
     result = import_qsf(data)
     assert not any(a["kind"] == "random_integer" for a in result.assignments)
     assert any(d.feature == "DisplayLogic" for d in result.diagnostics)
+
+
+def recipient_with_prompt():
+    data, _, _ = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    entry = flow[1]
+    question = data["SurveyElements"][0]
+    question["PrimaryAttribute"] = question["Payload"]["QuestionID"] = "QID1"
+    blocks = data["SurveyElements"][-2]["Payload"]
+    blocks[0]["BlockElements"][0]["QuestionID"] = "QID1"
+    test = {
+        "Type": "Expression", "LogicType": "EmbeddedField",
+        "LeftOperand": "site", "Operator": "Empty",
+    }
+    write = {
+        "Type": "EmbeddedData", "FlowID": "FL_copy",
+        "EmbeddedData": [{
+            "Type": "Custom", "Field": "site",
+            "Value": "${q://QID1/ChoiceTextEntryValue}",
+        }],
+    }
+    flow[1] = {
+        "Type": "Branch", "FlowID": "FL_default", "Flow": [entry, write],
+        "BranchLogic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+    }
+    data["SurveyElements"][2]["Payload"]["QuestionText"] = "Site ${e://Field/site}"
+    return data
+
+
+def test_prompt_for_missing_recipient_value_preserves_incoming_text():
+    data = recipient_with_prompt()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    (write,) = [a for a in report.assignments if a.get("kind") == "conditional_piped_write"]
+    name = write["fields"]["site"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    rows = [{"site": "001"}, {"site": "excluded"}, {"site": ""}, {}, {"site": "{{ raw }}"}]
+    results = (
+        survey.by(ScenarioList([Scenario(row) for row in rows]))
+        .by(Model("test", canned_response="excluded"))
+        .run(cache=False, disable_remote_inference=True, disable_remote_cache=True,
+             progress_bar=False, stop_on_exceptions=True)
+    )
+    assert sorted((r.answer[name], bool(r.answer.get("entry")), bool(r.answer.get("followup")))
+                  for r in results) == [
+        ("001", False, True), ("excluded", False, False), ("excluded", True, False),
+        ("excluded", True, False), ("{{ raw }}", False, True),
+    ]
+
+
+@pytest.mark.parametrize("case", [
+    "late", "script", "repeat", "wrong_target", "gated", "numeric", "other_guard", "third_write",
+])
+def test_unproven_recipient_defaults_do_not_bind_the_input(case):
+    from copy import deepcopy
+
+    data = recipient_with_prompt()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    prompt, write = flow[1]["Flow"]
+    question = data["SurveyElements"][0]["Payload"]
+    if case == "late":
+        flow[0], flow[1] = flow[1], flow[0]
+    elif case == "script":
+        question["QuestionJS"] = "alert('change');"
+    elif case == "repeat":
+        flow.append(dict(prompt, FlowID="FL_again"))
+    elif case == "wrong_target":
+        write["EmbeddedData"][0]["Value"] = "${q://QID2/ChoiceTextEntryValue}"
+    elif case == "gated":
+        question["DisplayLogic"] = {"Type": "BooleanExpression"}
+    elif case == "numeric":
+        question["Validation"] = {"Settings": {"Type": "ValidNumber"}}
+    elif case == "other_guard":
+        flow[1]["BranchLogic"]["0"]["0"]["Operator"] = "NotEmpty"
+    else:
+        flow.append(dict(deepcopy(write), FlowID="FL_again"))
+    report = import_qsf(data)
+    assert report.diagnostics
+    assert not any(a.get("kind") == "recipient_scenario_input" for a in report.assignments)

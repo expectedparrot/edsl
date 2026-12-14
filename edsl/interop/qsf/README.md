@@ -122,6 +122,15 @@ field named in `report.elapsed_seconds_field` or the survey stops there.
 
 ## Country conditions
 
+When a branch reads a field assigned from `${loc://CountryName}` or
+`${loc://CountryCode}`, check `country_branch_fields` in the import receipt.
+It maps each supported field to its original location operand. For example,
+a branch testing whether `residence` differs from “United States” uses the
+country provider if an earlier top-level assignment copies the country name
+to `residence` exactly once. Supply the two-letter code in `country_code_field`
+for a simulation. Check any `EmbeddedData` findings for exports or other uses
+of the raw location value separately.
+
 Survey Flow GeoIP comparisons support `EqualTo` and `NotEqualTo` on two-letter ISO country codes, explicit blank values and the exact country names `United States` and `France`. Other names, placeholder operands and map regions remain in review. The generated skip rules use `report.country_code_field`. Supply this field in a scenario for a synthetic run. For a browser attempt, publish the companion Humanize schema and configure the trusted country provider in Coopr. Unknown country data matches an explicit blank check and cannot satisfy a named-country inequality.
 
 ## Choice follow-ups
@@ -933,6 +942,21 @@ reads the incoming `site` scenario value when this is its only declaration
 and a branch tests it. A reference to another field or a later rewrite
 requires separate handling. If the import already provides scenario rows
 for images, retain those columns when adding recipient values.
+
+### Ask for a missing recipient value
+
+A contact record may already contain a site code. If the field is empty,
+the survey can ask for the code in a single text box, then copy the answer
+into the same field. Look for `recipient_scenario_input` and
+`conditional_piped_write` in the import report's `assignments`.
+The latter's `condition_question` records entry into the branch.
+Use the question named in its `fields` mapping to check the final value.
+
+Reopen the survey and try a scenario with `site` set to `"001"` and one
+without `site`. The first should bypass the prompt and retain all three
+digits. The second should ask once and use the typed code for subsequent
+routing and piping. Review any additional writers, validation or conditions
+on the prompt separately.
 
 ### Display conditions that read embedded fields
 

@@ -248,6 +248,21 @@ multiples of ten from 10 through 90. The importer recognizes literal integer
 bounds and simple integer scaling in prompt text. Review other formulas,
 randomized option labels and draws inside HTML attributes separately.
 
+### Ask for a missing recipient value
+
+A contact record may already contain a site code. If the field is empty,
+the survey can ask for the code in a single text box, then copy the answer
+into the same field. Look for `recipient_scenario_input` and
+`conditional_piped_write` in the import report's `assignments`.
+The latter's `condition_question` records entry into the branch.
+Use the question named in its `fields` mapping to check the final value.
+
+Reopen the survey and try a scenario with `site` set to `"001"` and one
+without `site`. The first should bypass the prompt and retain all three
+digits. The second should ask once and use the typed code for subsequent
+routing and piping. Review any additional writers, validation or conditions
+on the prompt separately.
+
 ### Display conditions that read embedded fields
 
 If a participant's site controls a question directly, look for a
@@ -357,6 +372,15 @@ An unused graphic template can have a text box (`GRB` with `WTXB`) and no image 
 Verify the source prompts in archived blocks separately from live pages.
 
 ## Verify country screening
+
+When a branch reads a field assigned from `${loc://CountryName}` or
+`${loc://CountryCode}`, check `country_branch_fields` in the import receipt.
+It maps each supported field to its original location operand. For example,
+a branch testing whether `residence` differs from “United States” uses the
+country provider if an earlier top-level assignment copies the country name
+to `residence` exactly once. Supply the two-letter code in `country_code_field`
+for a simulation. Check any `EmbeddedData` findings for exports or other uses
+of the raw location value separately.
 
 If `report.country_code_field` is set, keep the Humanize schema and check the Coopr country provider before collecting responses. Replay the branch with the expected two-letter code, another code and a blank value in that scenario field. Check both the first page and resume. Unknown country data should never trigger a foreign-country exclusion by itself. Review region maps and untranslated names separately.
 

@@ -48,3 +48,43 @@ def country_condition(name, operator, code):
     else:
         match = f"not ({known})" if operator == "EqualTo" else known
     return f"'{{{{ {match} }}}}' == 'True'"
+
+
+def country_aliases(node, routing, spellings):
+    """Direct root assignments that preserve the provider's operand exactly."""
+    from .treatment import supported_field_metadata
+
+    if (
+        node.type != "embedded_data" or node.children
+        or node.raw.keys() - {"Type", "FlowID", "EmbeddedData", "Description"}
+        or not isinstance(node.raw.get("EmbeddedData"), list)
+    ):
+        return
+    for entry in node.raw["EmbeddedData"]:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("Field")
+        value = entry.get("Value")
+        if (
+            isinstance(key, str) and key in routing and key.strip() == key and key
+            and not key.startswith(("_", "Q_")) and spellings[key.casefold()] == 1
+            and entry.get("Type") == "Custom"
+            and value in ("${loc://CountryName}", "${loc://CountryCode}")
+            and entry.get("VariableType") in (None, "String", "Nominal")
+            and not entry.get("DataVisibility")
+            and entry.get("AnalyzeText") in (None, False)
+            and supported_field_metadata(entry)
+        ):
+            yield key, value[2:-1]
+
+
+def country_alias_test(test, aliases):
+    """Reuse GeoIP comparisons only for aliases already assigned on this route."""
+    key = test.get("LeftOperand")
+    if not isinstance(key, str) or key not in aliases:
+        return None
+    if test.get("_HiddenExpression", False) is not False:
+        return None
+    result = dict(test, LogicType="GeoIP", LeftOperand=aliases[key])
+    result.pop("_HiddenExpression", None)
+    return result

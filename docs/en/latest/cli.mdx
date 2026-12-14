@@ -305,6 +305,13 @@ With `--strict`, findings return exit code 5 and only the report is saved.
 The default report path is `OUTPUT.qsf-report.json`. Existing files are not
 replaced. See [QSF import and limitations](/en/latest/surveys#import-a-qualtrics-survey-file).
 
+For country screening, `data.country_code_field` names the scenario column
+to supply in simulations. `data.country_branch_fields` identifies embedded
+fields that route on the country provider. Check the report for remaining
+location export diagnostics. For recipient codes collected only when
+missing, compare the `recipient_scenario_input` and `conditional_piped_write`
+entries in the report's `assignments`.
+
 `--allocation-scope` enables shared-state allocation for supported “Evenly
 Present Elements” draws, including nested blocks and subsets.
 It requires stable, nonempty text `respondent_id` agent traits and a persistent

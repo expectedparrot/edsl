@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
-from .country import country_condition, country_operand
+from .country import country_alias_test, country_aliases, country_condition, country_operand
 from .response_quality import quality_expression, quality_inputs, quality_predicate
 from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, SurveyMessage
@@ -432,6 +432,7 @@ class QSFImportResult:
 
     device_types_field: str | None = None
     country_code_field: str | None = None
+    country_branch_fields: dict[str, str] = field(default_factory=dict)
     response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
     browser_metadata: list[dict] = field(default_factory=list)
@@ -666,6 +667,8 @@ class _Compiler:
         self.stimulus_fields = {}
         self.device_types_field = None
         self.country_code_field = None
+        self.country_aliases = {}
+        self.country_branch_fields = {}
         self.quality_bindings = {}
         self.elapsed_seconds_field = None
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
@@ -1137,6 +1140,7 @@ class _Compiler:
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
             country_code_field=self.country_code_field,
+            country_branch_fields=self.country_branch_fields,
             response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
             optional_budgets=self.optional_budgets,
@@ -1677,10 +1681,15 @@ class _Compiler:
             if isinstance(value, bool) or value in ("True", "False"):
                 return str(value)
             return None
-        if flow_branch and test.get("LogicType") == "GeoIP":
-            code = country_operand(test)
+        alias = None
+        if flow_branch and test.get("LogicType") == "EmbeddedField":
+            alias = country_alias_test(test, self.country_aliases)
+        if flow_branch and (alias or test.get("LogicType") == "GeoIP"):
+            code = country_operand(alias or test)
             if code is None:
                 return None
+            if alias:
+                self.country_branch_fields[test["LeftOperand"]] = alias["LeftOperand"]
             if self.country_code_field is None:
                 self.country_code_field = make_name("qsf_country_code", "country", self.scenario_field_names)
             return country_condition(self.country_code_field, test["Operator"], code)
@@ -2797,12 +2806,13 @@ class _Compiler:
             if key.isidentifier() and not key.startswith(("_", "Q_"))
         }
         spellings = self.writer_spellings
+        fallback_keys = self.recipient_answer_defaults(root_children, inputs, spellings)
 
         def routed_inputs(node):
             return [
                 key
                 for key in recipient_inputs(node, include_self_pipes=True)
-                if key in inputs and spellings[key.casefold()] == 1
+                if key in inputs and (spellings[key.casefold()] == 1 or key in fallback_keys)
             ]
 
         for node, values in prefix:
@@ -2851,6 +2861,7 @@ class _Compiler:
             children = children[1:]
         if self.literal_writes:
             self.conditional_fields = self.conditional_literal_fields(children, spellings)
+            self.conditional_fields.update(fallback_keys)
             self.routing_inputs = {
                 key for key in routing if self.writers[key] == spellings[key.casefold()] == 1
             }
@@ -2894,6 +2905,11 @@ class _Compiler:
             if index in subsets:
                 self.bind_subset_writes(child, subsets[index])
                 continue
+            # Recognizing an alias for branching does not translate other
+            # uses (e.g. exporting a location name). Retain the source write
+            # and its diagnostics for the ordinary embedded-data pass.
+            if routing and child.type == "embedded_data":
+                self.country_aliases.update(country_aliases(child, routing, spellings))
             quality = list(quality_inputs(child, routing, spellings))
             if quality:
                 self.bind_quality_inputs(child, quality)
@@ -2952,6 +2968,68 @@ class _Compiler:
                 self.visit(child, root_writers=writers)
             if not self.scripted:
                 writers.subtract(recipient_inputs(child))
+
+    def recipient_answer_defaults(self, children, inputs, spellings):
+        """Recognize a declared scenario value filled in by an empty-field branch."""
+        declared, defaults = set(), set()
+        for node in children:
+            if node.type == "embedded_data":
+                declared.update(recipient_inputs(node))
+                continue
+            if (
+                node.type != "branch" or len(node.children) != 2
+                or node.raw.keys() - {"Type", "FlowID", "Description", "BranchLogic", "Flow"}
+            ):
+                continue
+            block, write = node.children
+            values = initial_literals(write, branch=True)
+            if (
+                block.type not in ("standard", "block") or not values or len(values) != 1
+                or not self.supports_positioned_literal(write)
+                or len(write.raw["EmbeddedData"]) != 1
+            ):
+                continue
+            key, value = next(iter(values.items()))
+            if key not in declared or key not in inputs or spellings[key.casefold()] != 2:
+                continue
+            pipe = BRANCH_PIPE.fullmatch(value)
+            if not pipe or not pipe[1] or not self.single_text_prompt(block, pipe[1]):
+                continue
+
+            def is_empty(test):
+                if (
+                    test.get("Type") == "Expression" and test.get("LogicType") == "EmbeddedField"
+                    and test.get("LeftOperand") == key and test.get("Operator") == "Empty"
+                    and test.get("RightOperand") in (None, "")
+                    and test.get("_HiddenExpression") in (None, False)
+                    and not test.keys() - {"LogicType", "Type", "LeftOperand", "RightOperand",
+                                           "Operator", "Description", "_HiddenExpression"}
+                ):
+                    return "empty"
+
+            if boolean_expression(node.branch_logic, is_empty) == "empty":
+                defaults.add(key)
+        return defaults
+
+    def single_text_prompt(self, node, qid):
+        """The branch must unconditionally ask the exact value it copies."""
+        block = self.blocks.get(node.block_id)
+        question = self.raw.get(qid) or {}
+        if not block or self.question_placements[qid] != 1 or len(block.elements) != 1:
+            return False
+        element = block.elements[0]
+        options = block.raw.get("Options") or {}
+        validation = (question.get("Validation") or {}).get("Settings") or {}
+        return (
+            element.question_id == qid and not skip_statements(element)
+            and not node.raw.get("Autofill")
+            and options.get("RandomizeQuestions") in (None, False, "false")
+            and options.get("Looping") in (None, False, "false", "None")
+            and not options.get("LoopingOptions")
+            and question.get("QuestionType") == "TE" and question.get("Selector") == "SL"
+            and validation.get("Type") in (None, "None")
+            and not any(question.get(k) for k in ("DisplayLogic", "InPageDisplayLogic", "SkipLogic"))
+        )
 
     def visit_default_treatment(self, branch, writers):
         """Draw a tuple only when its incoming condition field is empty."""
@@ -3531,6 +3609,11 @@ class _Compiler:
                 qid, key = match.groups()
                 if qid:
                     previous = self.earlier_answers.get(qid)
+                    # An earlier direct block runs under this same branch guard.
+                    # A skipped branch forwards the input without reading it.
+                    local = self.branch_answers.get(qid)
+                    if local and local[0] == self.referenced[qid]:
+                        previous = local[1]
                     if not previous or self.question_placements[qid] != 1:
                         return None
                     _, items = previous

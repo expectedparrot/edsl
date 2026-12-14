@@ -483,3 +483,16 @@ def test_response_quality_requires_provider_review_in_summary_and_report(tmp_pat
     strict = tmp_path / "strict.ep"
     result, _ = invoke(source, strict, "--strict")
     assert result.exit_code and not strict.exists()
+
+
+def test_country_alias_receipt_matches_humanize_provider(tmp_path):
+    from tests.surveys.test_qsf_country import country_alias
+
+    path = tmp_path / "alias.qsf"
+    path.write_text(json.dumps(country_alias()))
+    result, envelope = invoke(path, tmp_path / "country.ep")
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "country.ep.qsf-report.json").read_text())
+    for obj in (envelope["data"], report):
+        assert obj["country_code_field"] == report["humanize_schema"]["survey"]["country_code_field"]
+        assert obj["country_branch_fields"] == {"residence": "loc://CountryName"}

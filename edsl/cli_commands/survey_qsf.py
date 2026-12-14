@@ -211,6 +211,8 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],
         "response_quality_fields": report.response_quality_fields,
+        "country_code_field": report.country_code_field,
+        "country_branch_fields": report.country_branch_fields,
         "allocations": [
             a
             for a in report.assignments
@@ -246,6 +248,8 @@ def import_qsf_command(
         "inactive_choices": report.inactive_choices,
         "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
+        "country_code_field": report.country_code_field,
+        "country_branch_fields": report.country_branch_fields,
     }
     if report.archived_questions is not None:
         archive = report.archived_questions
