@@ -366,3 +366,23 @@ def test_supplied_completion_library_is_written_to_humanize_report(source, tmp_p
     (step,) = report["flow_endings"]
     messages = report["humanize_schema"]["survey"]["completion_messages"]
     assert messages["by_question"] == {step["question"]: "Submitted.\nThank you."}
+
+
+def test_nested_block_samples_report_both_reservations_and_reopen(tmp_path):
+    from tests.surveys.test_qsf_block_subsets import nested_source
+
+    source = tmp_path / "nested.qsf"
+    source.write_text(json.dumps(nested_source(2, True, 2, True)))
+    destination = tmp_path / "nested.ep"
+    result, envelope = invoke(source, destination, "--allocation-scope", "products", "--strict")
+    assert result.exit_code == 0, result.output
+    draws = {a["flow_id"]: a for a in envelope["data"]["allocations"]}
+    assert set(draws) == {"FL_outer", "FL_inner"}
+    assert draws["FL_inner"]["eligibility"] and not draws["FL_outer"]["eligibility"]
+    survey = load_any_object(str(destination), expected_object_type="Survey")
+    assert len(survey.question_order["block_order"]) == 2
+    for spec in draws.values():
+        assert spec["scope"] == "products" and spec["sample_size"] == 2
+        assert spec["kind"] == "balanced_block_subset"
+        gate, = survey._state_before_writes[spec["question"]]
+        assert gate.state_id == spec["state_id"]

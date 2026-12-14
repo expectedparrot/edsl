@@ -1,0 +1,70 @@
+# Nested randomizers and block sampling
+
+## Build a survey from a brief
+
+Ask for feedback on two of three topics in random order. If products is
+selected, ask about two of three products in random order. Keep both
+product questions together. Everyone sees the final question.
+
+The topic draw has three equally likely pairs. Each product is shown with
+probability 2/3 × 2/3 = 4/9. Drawing directly from five questions changes
+those probabilities and can split the product questions.
+
+Start in a fresh directory. Use the question names as stable answer keys.
+List the blocks in the same order as their questions in the saved survey.
+
+```sh
+ep surveys create --question-type free_text --question-name tea --question-text "How was the tea?" --output feedback.ep
+ep surveys add-question feedback.ep --question-type free_text --question-name coffee --question-text "How was the coffee?"
+ep surveys add-question feedback.ep --question-type free_text --question-name juice --question-text "How was the juice?"
+ep surveys add-question feedback.ep --question-type free_text --question-name service --question-text "How was the service?"
+ep surveys add-question feedback.ep --question-type free_text --question-name price --question-text "How were the prices?"
+ep surveys add-question feedback.ep --question-type free_text --question-name finish --question-text "What else should we know?"
+ep surveys set-block-order feedback.ep --name topics --sample-size 2 --blocks '{"products":["tea","coffee","juice"],"staff":["service"],"cost":["price"]}'
+ep surveys set-block-order feedback.ep --name drinks --sample-size 2 --blocks '{"T":["tea"],"C":["coffee"],"J":["juice"]}'
+ep surveys show feedback.ep
+```
+
+Check both entries under `question_order.block_order`. Each should have
+`sample_size` equal to 2. This is a uniform draw without replacement.
+Omit `--sample-size` to show every block. To restrict the possible sequences
+when showing all blocks, use `--allowed-orders`.
+
+## Verify both paths
+
+Save these cases as `paths.json`. When the parent omits products, leave out
+the drinks order. The child has no draw in that interview.
+
+```json
+{"cases":[
+  {"name":"products selected","block_order":{"topics":["staff","products"],"drinks":["J","T"]},"expected_path":["service","juice","tea","finish"]},
+  {"name":"products omitted","block_order":{"topics":["cost","staff"]},"expected_path":["price","service","finish"]}
+]}
+```
+
+```sh
+ep surveys check-paths feedback.ep --cases paths.json
+```
+
+Inspect `randomization.planned_block_order` in a test run. Compare the plan
+with `randomization.exposure_order` to catch early exits. A blank answer
+alone cannot establish which pages were shown.
+
+## Import balanced samples from Qualtrics
+
+When the study requests even presentation, use the original QSF and a
+persistent shared-state backend. Have each participant supply a stable
+`agent.respondent_id`. For a source that balances both draws, run
+
+```sh
+ep surveys import-qsf feedback.qsf --allocation-scope feedback-study --strict --output balanced.ep
+```
+
+Inspect `data.allocations` for two `balanced_block_subset` records. Check
+their distinct `flow_id` and `state_id` values, `sample_size`, and the
+child's `eligibility`. Verify that a skipped child creates no reservation.
+A repeated visit with the same respondent ID must reuse the original
+reservation. Keep the saved package and its backend when resuming.
+`set-block-order --sample-size` draws independently and does not balance
+counts across participants. See [QSF migration](qualtrics-migration.md)
+for the full audit, including eligibility checks and external inputs.

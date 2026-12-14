@@ -851,6 +851,10 @@ def register(surveys_group: click.Group) -> None:
         help="JSON object mapping block names to questions in authored order.",
     )
     @click.option(
+        "--sample-size", type=click.IntRange(min=1),
+        help="Draw this many whole blocks uniformly without replacement. Omit to show all.",
+    )
+    @click.option(
         "--allowed-orders",
         help="JSON list of permitted block sequences. Defaults to all permutations.",
     )
@@ -863,24 +867,33 @@ def register(surveys_group: click.Group) -> None:
         "--clear", is_flag=True, help="Restore the authored order of whole blocks."
     )
     def set_block_order(
-        survey_path, order_name, blocks, allowed_orders, output_path, clear
+        survey_path, order_name, blocks, allowed_orders, sample_size, output_path, clear
     ):
-        """Shuffle whole blocks while keeping all of their questions in one interview.
+        """Shuffle whole blocks or sample a fixed number of blocks.
 
         A survey can have several named block orders. A second order must sit
-        inside one block of the first, or apart from it:
+        inside one block of the first or apart from it. An inner sample runs
+        only when its parent block is selected. Use --allowed-orders only
+        when showing every block. For balanced QSF draws, use import-qsf
+        with --allocation-scope.
 
         
         ep surveys set-block-order survey.ep --name sections --blocks '{"a":["a1","a2"],"b":["b1"]}'
-        ep surveys set-block-order survey.ep --name pages --blocks '{"p1":["a1"],"p2":["a2"]}'
+        ep surveys set-block-order survey.ep --name pages --sample-size 1 --blocks '{"p1":["a1"],"p2":["a2"]}'
         ep surveys set-block-order survey.ep --clear --name pages
         """
+        if sample_size is not None and (clear or allowed_orders is not None):
+            error(
+                "USAGE_ERROR",
+                "--sample-size cannot be combined with --clear or --allowed-orders.",
+                exit_code=EXIT_USAGE,
+            )
         if (clear and (blocks is not None or allowed_orders is not None)) or (
             not clear and (blocks is None or order_name is None)
         ):
             error(
                 "USAGE_ERROR",
-                "Supply --name and --blocks with optional --allowed-orders, or "
+                "Supply --name and --blocks with optional --sample-size or --allowed-orders, or "
                 "--clear with optional --name.",
                 exit_code=EXIT_USAGE,
             )
@@ -892,6 +905,7 @@ def register(surveys_group: click.Group) -> None:
                 survey.randomize_block_order(
                     order_name,
                     load_json_object(blocks),
+                    sample_size=sample_size,
                     allowed_orders=(
                         json.loads(read_text_or_value(allowed_orders))
                         if allowed_orders
@@ -905,7 +919,11 @@ def register(surveys_group: click.Group) -> None:
             error(
                 "SURVEYS_BLOCK_ORDER_ERROR",
                 str(e),
-                suggestion="List adjacent blocks in declared survey order and include every block once in each allowed order.",
+                suggestion=(
+                    "List adjacent blocks in authored order. The sample size cannot exceed the block count."
+                    if sample_size is not None else
+                    "List adjacent blocks in declared survey order and include every block once in each allowed order."
+                ),
                 exit_code=EXIT_VALIDATION,
             )
 

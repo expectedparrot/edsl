@@ -391,3 +391,28 @@ def test_show_accepts_qualified_bundle_names_and_returns_canonical_names():
         missing = runner.invoke(skills_command, ["show", name])
         assert missing.exit_code == 3
         assert name in json.loads(missing.output)["error"]["message"]
+
+
+def test_nested_randomizers_recipe_is_discoverable_and_executable(tmp_path):
+    import re
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(skills_command, ["search", "nested randomizers", "--snippets"])
+    assert search.exit_code == 0
+    assert "edsl-surveys" in [r["name"] for r in json.loads(search.output)["data"]["results"]]
+    ref = runner.invoke(
+        skills_command,
+        ["show", "edsl-surveys", "--reference", "references/nested-randomizers.md"],
+    )
+    assert ref.exit_code == 0, ref.output
+    content = json.loads(ref.output)["data"]["files"][0]["content"]
+    recipe = content.split("## Import balanced samples")[0]
+    cases = re.search(r"```json\n(.*?)\n```", recipe, re.DOTALL).group(1)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("paths.json").write_text(cases)
+        for command in re.findall(r"^ep surveys .*", recipe, re.MULTILINE):
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
+        assert len(json.loads(reply.output)["data"]["cases"]) == 2

@@ -147,6 +147,25 @@ def _routes(survey, case):
         for order_name, sequence in named.items():
             check_sequence(order_name, sequence)
 
+    # A fixed parent sample can remove a whole nested order. It then
+    # contributes no permutations and should have no draw in the receipt.
+    omitted = {
+        question
+        for key, sequence in named.items()
+        for block in policies[key]["blocks"] if block not in sequence
+        for question in members_of[block]
+    }
+    if omitted:
+        for key, policy in list(policies.items()):
+            if all(q in omitted for b in policy["blocks"] for q in members_of[b]):
+                if key in named:
+                    raise _CaseError(
+                        f"Case {case.name!r} draws {key!r} inside an omitted block.",
+                        "Remove the inner draw or include its parent in block_order.",
+                    )
+                del policies[key]
+        shuffled_blocks = [b for b in shuffled_blocks if not omitted.issuperset(b["questions"])]
+
     if case.question_order is not None:
         order = list(case.question_order)
         samples_blocks = any("sample_size" in p for p in policies.values())
@@ -166,15 +185,11 @@ def _routes(survey, case):
             )
             for order_name, policy in policies.items()
         }
-        for order_name, sequence in drawn.items():
-            if not sequence and samples_blocks:
-                policy = policies[order_name]
-                drawn[order_name] = named.get(
-                    order_name,
-                    (policy["allowed_orders"] or [policy["blocks"]])[0][
-                        : policy.get("sample_size")
-                    ],
-                )
+        for order_name, sequence in list(drawn.items()):
+            if not sequence and samples_blocks and order_name not in named:
+                # arrange() below still checks that the enclosing sample
+                # actually removes these questions.
+                del drawn[order_name]
                 continue
             check_sequence(order_name, sequence)
             if order_name in named and named[order_name] != sequence:

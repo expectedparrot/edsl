@@ -478,3 +478,58 @@ def test_case_selecting_a_whole_block(tmp_path, given):
         [{"name": "row A", "expected_path": ["intro", "a1", "a2", "debrief"], **given}],
     )
     assert code == 0, result
+
+
+def test_cli_build_and_replay_nested_block_samples(tmp_path):
+    path = tmp_path / "survey.ep"
+    questionnaire("intro", "a", "b", "c", "d", "e", "finish").git.save(path, sync_coop=False)
+    runner = CliRunner()
+    for name, blocks in [
+        ("sections", {"products": ["a", "b", "c"], "other": ["d"], "final": ["e"]}),
+        ("items", {"A": ["a"], "B": ["b"], "C": ["c"]}),
+    ]:
+        result = runner.invoke(app, [
+            "surveys", "set-block-order", str(path), "--name", name,
+            "--blocks", json.dumps(blocks), "--sample-size", "2",
+        ])
+        assert result.exit_code == 0, result.output
+        stored = json.loads(result.output)["data"]["question_order"]["block_order"][-1]
+        assert stored["name"] == name and stored["sample_size"] == 2
+
+    cases = [
+        {"name": "nested", "block_order": {"sections": ["other", "products"], "items": ["C", "A"]},
+         "expected_path": ["intro", "d", "c", "a", "finish"]},
+        {"name": "omitted", "block_order": {"sections": ["other", "final"]},
+         "expected_path": ["intro", "d", "e", "finish"]},
+        {"name": "written", "question_order": ["intro", "d", "e", "finish"],
+         "expected_path": ["intro", "d", "e", "finish"]},
+    ]
+    def replay():
+        source = tmp_path / "paths.json"
+        source.write_text(json.dumps({"cases": cases}))
+        return runner.invoke(app, ["surveys", "check-paths", str(path), "--cases", str(source)])
+
+    result = replay()
+    assert result.exit_code == 0, result.output
+    checked = json.loads(result.output)["data"]["cases"]
+    assert len(checked) == 3
+    assert all(row["block_order"] == {"sections": ["other", "final"]} for row in checked[1:])
+    cases[1]["block_order"]["items"] = ["B", "A"]
+    assert replay().exit_code == 2
+
+
+@pytest.mark.parametrize("args", [
+    ["--sample-size", "0"], ["--sample-size", "3"],
+    ["--sample-size", "1", "--allowed-orders", '[["A","B"]]'],
+    ["--sample-size", "1", "--clear"],
+])
+def test_invalid_block_sample_leaves_saved_survey_intact(tmp_path, args):
+    path = tmp_path / "survey.ep"
+    questionnaire(*NAMES).git.save(path, sync_coop=False)
+    runner = CliRunner()
+    result = runner.invoke(app, [
+        "surveys", "set-block-order", str(path), "--name", "rows",
+        "--blocks", json.dumps(BLOCKS), *args,
+    ])
+    assert result.exit_code != 0
+    assert "block_order" not in Survey.git.load(path, sync_coop=False).question_order

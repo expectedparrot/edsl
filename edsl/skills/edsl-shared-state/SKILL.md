@@ -6,6 +6,8 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
+For nested randomizers, reserve a balanced sample only on entry to its own section. Inspect the saved assignment separately from the pages served. Run `ep skills show edsl-surveys --reference references/nested-randomizers.md` for a worked example with skipped sections.
+
 Use shared state when multiple interviews need to read or update durable, typed
 state through explicit transitions. Keep the machine definition, its scope, and
 its storage backend conceptually separate:

@@ -54,7 +54,7 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--allocation-scope",
-    help="Opt into shared-state balanced one-of-N block allocation for this study. Requires stable agent.respondent_id traits; counts reservations, starting at zero.",
+    help="Enable shared-state balancing for pick-one and subset draws, including nested blocks. Supply stable agent.respondent_id values. Counts start at zero and increase on entry.",
 )
 @click.option(
     "--include-archived-questions",
@@ -200,8 +200,7 @@ def import_qsf_command(
         "allocations": [
             a
             for a in report.assignments
-            if a.get("kind")
-            in {"balanced_allocation", "balanced_subset_writes", "balanced_page_sample"}
+            if "state_id" in a and "respondent_id_field" in a
         ],
         "report": {"path": str(report_path), "format": "json"},
     }

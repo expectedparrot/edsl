@@ -736,6 +736,17 @@ ep run --survey survey.ep --model_list test-model.ep --local --n 6 --output pilo
 ep results select --file pilot.ep --column randomization.planned_block_order --column answer.rating_a
 ```
 
+To sample two of the three concepts without replacement, add `--sample-size 2` to the first command. Each selected rating travels with its follow-up. Use `--allowed-orders` only for a complete permutation.
+
+For nested sampling, suppose your questions in authored order are tea, coffee, juice, service, price and finish. Draw two topics. When products is selected, draw two drinks within it. The last question stays outside both draws.
+
+```bash
+ep surveys set-block-order feedback.ep --name topics --sample-size 2 --blocks '{"products":["tea","coffee","juice"],"staff":["service"],"cost":["price"]}'
+ep surveys set-block-order feedback.ep --name drinks --sample-size 2 --blocks '{"T":["tea"],"C":["coffee"],"J":["juice"]}'
+```
+
+Use `ep skills show edsl-surveys --reference references/nested-randomizers.md` for a runnable example and two `check-paths` cases. The uniform draws above have no shared counts. For a QSF with even presentation, `ep surveys import-qsf` with `--allocation-scope` reports the reservations in `data.allocations`.
+
 Run `ep surveys set-block-order survey.ep --clear` to restore the authored block positions, or add `--name concepts` to clear only that order.
 
 List the blocks and their questions in the authored survey order. They must form one continuous region, with instructions outside it. A fixed-order block can pipe a prior answer into a follow-up. Cross-block dependencies must hold in every permitted sequence. For example, if a shared-state write after A must finish before B starts, EDSL rejects any sequence that puts B first. To shuffle independent questions inside a block too, use `survey.randomize_question_order("A", blocks["A"])`. Skip, stop, and jump rules are checked as described in [Rules in randomized surveys](#rules-in-randomized-surveys). This release supports local EDSL model jobs. Humanize and full remote job offload reject the policy.
