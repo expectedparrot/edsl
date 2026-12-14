@@ -875,7 +875,9 @@ def register(surveys_group: click.Group) -> None:
         inside one block of the first or apart from it. An inner sample runs
         only when its parent block is selected. Use --allowed-orders only
         when showing every block. For balanced QSF draws, use import-qsf
-        with --allocation-scope.
+        with --allocation-scope. For examples built from scratch, see
+        ep skills show edsl-surveys --reference references/nested-randomizers.md
+        and ep skills show edsl-shared-state --reference references/balanced-randomizers.md.
 
         
         ep surveys set-block-order survey.ep --name sections --blocks '{"a":["a1","a2"],"b":["b1"]}'

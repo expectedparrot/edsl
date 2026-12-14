@@ -79,12 +79,14 @@ the skip condition. A scripted path alone cannot verify counter updates.
 
 ## Rehearse nine respondents locally
 
-Run this second Python block after building the survey. It reopens the saved
-file and uses scripted answers. No model credentials are needed.
+Run this block in the directory containing `balanced.ep`. It works in a fresh
+Python session and uses scripted answers. No model credentials are needed.
 
 ```python
 from collections import Counter
 from edsl import Agent, AgentList, Model, Survey
+
+drinks = ["tea", "coffee", "juice"]
 
 def answer(self, question, scenario):
     return "ok"

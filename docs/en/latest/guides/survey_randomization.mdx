@@ -13,6 +13,8 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 | Whether a scale runs low-to-high or high-to-low | `survey.randomize_scale_direction(...)` | `randomization.scale_directions` and `randomization.option_orders` |
 | Which questions each respondent gets | `survey.sample_questions(...)` | `randomization.sampled_questions` and `randomization.unselected_questions` |
 | Order of questions everyone reaching a section should answer | `survey.randomize_question_order(...)` | `randomization.planned_question_order` and actual exposure |
+| Which whole sections appear, including a sample inside another sample | `survey.randomize_block_order(..., sample_size=k)` at each level | `randomization.planned_block_order` and `randomization.exposure_order` |
+| Which sections appear when counts must balance across respondents | One `balanced_allocator(..., sample_size=k)` per draw and skip rules for unselected sections | Reservations in `results.shared_state` and actual exposure |
 | Which path a respondent follows by chance | `QuestionRandom` followed by a routing rule | The draw in `answer.<name>` and the branch answers |
 | Which treatment or questionnaire version a respondent gets | `jobs.set_treatment_assignment(...)` with a saved schedule | `randomization.treatment_assignment` and `randomization.treatment_exposure` |
 | Exactly how often a concept appears first, second, or third | Build counterbalanced forms as scenarios and assign the forms | Form ID and stimulus at each position in `scenario.*` |
@@ -20,6 +22,17 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 The Python recipes below use the local model runner. The worked choice example runs without a provider key. For web respondents, see [assigning versions to human participants](#assign-versions-to-human-participants).
 
 For diagrams of these policies, nested whole-block orders, and answer-based balanced allocation, see [Randomization, illustrated](/en/latest/guides/randomization_visual_tutorial).
+
+## Sample sections within sections
+
+Suppose everyone rates two of three topics. People assigned products also rate two of three drinks. With independent uniform draws, each drink appears with probability 4/9. With balanced draws, each drink's count depends on how many people reach products.
+
+For [uniform samples](/en/latest/surveys#randomize-whole-blocks-in-one-survey), run `ep surveys set-block-order` once per level. For [balanced samples](/en/latest/shared-state/balanced-assignment#balance-two-nested-samples), let each allocator select the sample and use block order only to shuffle it. The first recipe checks two paths. The second checks reservation counts and responses after reopening the saved survey.
+
+```sh
+ep skills show edsl-surveys --reference references/nested-randomizers.md
+ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+```
 
 ## Shuffle all choices, or show only a few
 
@@ -314,4 +327,4 @@ For a web rating scale, use the same `survey.randomize_scale_direction("satisfac
 
 The native question-bank sample, shuffled question blocks and their exit rules, sampled answer choices, and Jobs treatment schedules above are model-run features. For assignments that depend on **previous participants**, such as allocating the next arrival to an underrepresented arm, see the separate [shared-state balanced assignment example](/en/latest/shared-state/balanced-assignment).
 
-If you are starting from a QSF, check the import diagnostics before running your pilot. The importer recognizes simple static single-choice shuffles and subsets. Source block permutations still require review. [QSF import](/en/latest/surveys#import-a-qualtrics-survey-file)
+For a [Qualtrics import](/en/latest/surveys#import-a-qualtrics-survey-file), inspect the diagnostics for each draw. Supported whole-block permutations and nested samples transfer directly. For “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` and check each draw in `data.allocations`. Verify that a respondent who skips a parent block makes no reservation in its child draw.

@@ -443,7 +443,7 @@ def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
     with runner.isolated_filesystem(temp_dir=tmp_path):
         Path("build.py").write_text(build)
         Path("rehearse.py").write_text(rehearse)
-        context = runpy.run_path("build.py")
+        runpy.run_path("build.py")
         response = runner.invoke(app, ["surveys", "show", "balanced.ep"])
         assert response.exit_code == 0, response.output
         data = json.loads(response.output)["data"]
@@ -454,4 +454,4 @@ def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
         assert all("seed" not in d for d in draws)
         products = next(b for b in data["question_order"]["blocks"] if b["name"] == "products")
         assert products["questions"] == ["beverages", "tea", "coffee", "juice"]
-        runpy.run_path("rehearse.py", init_globals={"drinks": context["drinks"]})
+        runpy.run_path("rehearse.py")
