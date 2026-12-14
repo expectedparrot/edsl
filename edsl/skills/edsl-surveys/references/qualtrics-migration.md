@@ -109,6 +109,11 @@ initial draw of literal field rows, check the ScenarioList attachment. A
 uniform `--sample-size` limits how many blocks each person sees and keeps
 no shared counts.
 
+For a grouped draw ending in conditional literal field writes, check
+`alternatives[].write_branches` in the CLI receipt. Follow the
+[nested randomizers example](nested-randomizers.md#check-values-recorded-after-a-nested-draw)
+to verify each possible value and the skipped group.
+
 For a supported balanced one-of-N block randomizer, explicitly opt into
 the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply
 stable, nonempty text `respondent_id` agent traits. The machine allocates at entry,

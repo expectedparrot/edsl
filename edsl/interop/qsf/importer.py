@@ -2229,6 +2229,7 @@ class _Compiler:
                 guard,
                 uncertain,
                 self.writers if root_writers is None else root_writers,
+                arm_guard=arm_guard,
             ):
                 return
             # An unresolved draw can overwrite its field. Later branches cannot
@@ -2272,7 +2273,10 @@ class _Compiler:
             )
             uncertain = uncertain or "Untranslated enclosing flow action"
         for child in node.children:
-            self.visit(child, guard, uncertain)
+            self.visit(
+                child, guard, uncertain,
+                arm_guard=arm_guard if node.type == "group" else None,
+            )
 
     def inherits_survey_ending(self, root):
         """Can a respondent complete via the survey-wide setting?"""
@@ -4148,7 +4152,50 @@ class _Compiler:
             else:
                 audit.setdefault("arms", []).append(details)
 
-    def randomizer(self, node, guard, uncertain, writers):
+    def arm_write_suffixes(self, node):
+        """Split terminal, conditional literal writes from pick-one block groups."""
+        if not any(
+            c.type == "group" and c.children and c.children[-1].type == "branch"
+            for c in node.children
+        ):
+            return None
+        arms, suffixes = [], []
+        fields = set()
+        for child in node.children:
+            end = len(child.children)
+            if child.type == "group":
+                while end:
+                    branch = child.children[end - 1]
+                    if branch.type != "branch" or not branch.branch_logic or not branch.children:
+                        break
+                    if not all(c.type == "embedded_data" for c in branch.children):
+                        break
+                    for action in branch.children:
+                        values = initial_literals(action, branch=True)
+                        if (
+                            not values or len(values) != len(action.raw["EmbeddedData"])
+                            or any("{" in value for value in values.values())
+                        ):
+                            return None
+                        fields.update(values)
+                    end -= 1
+            suffixes.append(child.children[end:])
+            steps = self.selected_arm_steps(replace(child, children=child.children[:end]))
+            if not steps:
+                return None
+            arms.append(steps)
+        if not fields or any(
+            key.startswith("Q_") or self.writers[key] != self.writer_spellings[key.casefold()]
+            for key in fields
+        ):
+            return None
+        branches = [branch for tail in suffixes for branch in tail]
+        if fields != self.conditional_literal_fields(branches, self.writer_spellings):
+            return None
+        self.conditional_fields.update(fields)
+        return arms, suffixes
+
+    def randomizer(self, node, guard, uncertain, writers, *, arm_guard=None):
         policy = node.randomizer
         if empty_flow_draw(node):
             return True
@@ -4200,6 +4247,11 @@ class _Compiler:
                     candidate, eligible, writers, conditions
                 ):
                     return True
+                if candidate is node and not guard and self.literal_writes and self.plain_draw(node):
+                    grouped = self.arm_write_suffixes(node)
+                    if grouped:
+                        arms, suffixes = grouped
+                        return self.balanced_randomizer(node, arms, suffixes=suffixes)
                 arms = [self.selected_arm_steps(child) for child in candidate.children]
                 # Keep a blank alternative in the allocator. It consumes an
                 # assignment like every other arm but has no question pages.
@@ -4270,7 +4322,11 @@ class _Compiler:
                 or self.full_draw_with_conditional_arms(node)
             )
         ):
-            return self.shuffle_flow_blocks(node, guard)
+            # A full permutation changes order, but every child is still
+            # reached exactly when its enclosing alternative is reached.
+            return self.shuffle_flow_blocks(
+                node, guard, arm_guard=arm_guard if full_block_shuffle(node) else None
+            )
         if (
             not uncertain and not self.scripted and policy.evenly is False
             and 1 < (policy.present or 0) < len(node.children)
@@ -4375,7 +4431,8 @@ class _Compiler:
         )
 
     def shuffle_flow_blocks(
-        self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None
+        self, node, guard, *, sample_size=None, visit_round=None, uniform_sample=None,
+        arm_guard=None,
     ):
         allocation = uniform_sample
         if sample_size and node.randomizer.evenly:
@@ -4396,7 +4453,7 @@ class _Compiler:
             if visit_round:
                 visit_round(index)
             else:
-                self.visit(child, child_guard)
+                self.visit(child, child_guard, arm_guard=arm_guard)
             if sample_size and not allocation:
                 # A later predicate cannot assume an answer from an omitted block.
                 for _, _, _, rows, _, _ in self.occurrences[before_arm:]:
@@ -4775,7 +4832,9 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
-    def balanced_randomizer(self, node, arms, guard=None, rows=None, conditions=None):
+    def balanced_randomizer(
+        self, node, arms, guard=None, rows=None, conditions=None, *, suffixes=None
+    ):
         pool, guard = self.eligible_pool(node, conditions, guard)
         audit = self.allocate_at_entry(node, guard, pool=pool)
         if rows:
@@ -4783,6 +4842,17 @@ class _Compiler:
         audit["alternatives"] = self.selected_blocks(
             node, arms, audit["question"], guard, rows
         )
+        if suffixes:
+            # Only one prefix runs. Evaluate its writes before the next page.
+            # Gate the branch marker, never the value computation: an inactive
+            # alternative must carry the previous value forward.
+            for alternative, tail in zip(audit["alternatives"], suffixes):
+                if not tail:
+                    continue
+                skip = "{{ " + audit["question"] + ".answer }} != " + repr(alternative["alternative"])
+                alternative["write_branches"] = [branch.id for branch in tail]
+                for branch in tail:
+                    self.visit_branch(branch, skip, uncertain=False)
         self.assignments.append(audit)
         return True
 

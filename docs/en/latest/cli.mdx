@@ -279,6 +279,13 @@ Supported conditional branches retain their predicates and independent allocatio
 ledgers, so an earlier answer can determine which stratum's randomizer is reached.
 The receipt records each randomizer's `eligibility`; false branches do not allocate.
 
+When a balanced pick-one group ends with conditional literal field writes,
+`data.allocations[].alternatives[].write_branches` lists their branch IDs in
+source order. Find each `branch_flow_id` in the report's `assignments`.
+For a `conditional_literal_write`, `condition_question` records whether the
+branch ran. The last entry for each field in `fields` names its final value
+question. Use that answer when checking the next page.
+
 ### Edit a saved survey locally
 
 Use `ep surveys` to revise a local file from the terminal. Each successful in-place edit to a `.ep` package records a revision when its contents change. Pass `--output` to write a separate file. These edits work offline.

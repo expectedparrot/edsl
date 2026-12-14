@@ -58,7 +58,9 @@ def _scenario_attachment(package):
         'Enable shared-state balancing for Qualtrics “Evenly Present Elements” '
         'on supported pick-one and subset draws, including nested blocks. '
         'Supply stable agent.respondent_id values and a persistent backend. '
-        'Counts start at zero and increase on entry. Inspect data.allocations.'
+        'Counts start at zero and increase on entry. Inspect data.allocations. '
+        'For grouped arms, match alternatives[].write_branches to '
+        'branch_flow_id in the report to audit conditional field values.'
     ),
 )
 @click.option(

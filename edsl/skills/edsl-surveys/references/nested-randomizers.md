@@ -75,3 +75,19 @@ reservation. Keep the saved package and its backend when resuming.
 `set-block-order --sample-size` draws independently and does not balance
 counts across participants. See [QSF migration](qualtrics-migration.md)
 for the full audit, including eligibility checks and external inputs.
+
+## Check values recorded after a nested draw
+
+For a balanced pick-one group ending in conditional literal writes, match
+`data.allocations[].alternatives[].write_branches` to `branch_flow_id` in
+the import report's `assignments`. For each `conditional_literal_write`,
+inspect the answer to `condition_question`. A skipped marker must leave
+the previous field value intact. The last assignment for a field names
+its final answer in `fields`.
+
+For example, one group draws a red or blue message, shuffles both ratings
+blocks, then records the color. The control group skips the draw. Rehearse
+all three paths after saving and reopening the survey. Check that both
+ratings appear for either color, that control reserves no color, and that
+a “red was not displayed” write inside the color group never runs for
+control. Review interleaved writes separately.
