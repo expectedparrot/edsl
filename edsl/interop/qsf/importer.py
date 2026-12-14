@@ -4847,6 +4847,19 @@ class _Compiler:
                     return None
             else:
                 answer = preceding_choices.get(source)
+                # A direct earlier block in this arm has submitted its answers.
+                # When the same blocks occur on other routes, use only this
+                # visit and never borrow an old answer for a later local item.
+                local = self.branch_answers.get(source)
+                if (
+                    local and test["Operator"] == "Selected"
+                    and local[0] == self.referenced[source]
+                    and self.active_answer_branch is not None
+                    and any(node is child for child in self.active_answer_branch.children)
+                    and row_block is None
+                    and all(e.question_id != source for e in block.elements)
+                ):
+                    answer = local[1]
             if test["Operator"] != "Selected":
                 if not answer or len(answer[1]) != 1:
                     return None

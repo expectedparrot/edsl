@@ -378,3 +378,47 @@ def test_mixed_branch_can_execute_without_proving_exclusivity():
     )
     report = import_qsf(data)
     assert [d.source_id for d in report.diagnostics if d.feature == "BranchLogic"] == ["FL_gate"]
+
+
+def repeated_followup():
+    data, flow = repeated_choice()
+    elements = data["SurveyElements"]
+    follow = flow[4]["Flow"][0]
+    elements[3]["Payload"]["DisplayLogic"] = flow[4]["BranchLogic"]
+    flow[1]["Flow"].append(follow)
+    flow[2]["Flow"].append(dict(follow, FlowID="FL_again_follow"))
+    del flow[4]
+    return data, flow
+
+
+def test_display_after_a_repeated_block_uses_only_the_current_branch_answer():
+    from edsl import Survey
+
+    data, _ = repeated_followup()
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    for route, asked, answer, stale, expected in [
+        ("A", "color", "Red", "Blue", "follow"),
+        ("A", "color", "Blue", "Red", "checkpoint"),
+        ("B", "color_2", "Red", "Blue", "follow_2"),
+        ("B", "color_2", "Blue", "Red", "checkpoint"),
+        ("B", "color_2", None, "Red", "checkpoint"),
+    ]:
+        values = {"route": route, "color": stale, "color_2": stale}
+        values[asked] = answer
+        assert survey.next_question(asked, values).question_name == expected
+
+
+@pytest.mark.parametrize("problem", ["later", "sibling", "conditional"])
+def test_display_does_not_borrow_a_choice_from_another_branch(problem):
+    data, flow = repeated_followup()
+    if problem == "later":
+        flow[2]["Flow"].reverse()
+    elif problem == "sibling":
+        other = flow[2]["Flow"].pop(0)
+        flow.insert(2, branch("QIDroute", 3, [other], "FL_third"))
+    else:
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = flow[1]["BranchLogic"]
+    result = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" and d.source_id == "QIDfollow" for d in result.diagnostics)

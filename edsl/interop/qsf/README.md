@@ -844,6 +844,13 @@ test either `Selected` or `NotSelected` after an earlier block that presents
 every question. Reusing the block in another branch reads that visit's own
 answers. A skipped source outside the branch cannot establish a negative test.
 
+For ordinary display logic inside a branch or selected group, a positive
+`Selected` test can use a choice from a directly preceding sibling block.
+The source must be unconditional within the arm and its block must submit
+all questions. A later copy of the same pair of blocks reads its own
+answer. A skipped arm cannot supply an answer to a sibling. Same-page
+conditions, negative tests and sampled controllers need separate evidence.
+
 Multiple-choice labels and matrix rows can combine fields assigned together.
 For example, two treatments can swap the labels "red" and "blue". The importer
 checks each actual assignment for blank or duplicate labels. It checks all

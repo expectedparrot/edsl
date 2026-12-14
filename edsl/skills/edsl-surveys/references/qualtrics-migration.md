@@ -26,6 +26,13 @@ For a drag-and-drop Likert matrix, use `QuestionMatrix` and Humanize `format={"t
 
 For a display condition after a sampled block, check the source and follow-up cannot swap order. Save and reload three routes with the choice selected, left blank and omitted from the sample. For a message, confirm that only continuing past it counts as `Displayed`. Check `NotDisplayed` on the omitted route.
 
+For a repeated choice block followed by a conditional question in each
+arm, inspect the flow IDs and native names in the crosswalk. In
+`ep surveys check-paths`, cover both answers in each arm. For example,
+with a follow-up shown for Red, check A → Red → follow-up A and
+B → Blue → next common page. Also test changing from A to B with the
+old Red answer retained. Only the current arm should control visibility.
+
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
