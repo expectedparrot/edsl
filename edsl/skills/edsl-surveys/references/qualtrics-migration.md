@@ -55,6 +55,16 @@ When a completion page quotes a random identifier, inspect `random_integer` and 
 
 For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. Keep repeated graded questions and unknown operands under review. Verify any score shown in a prompt separately from the branch decision.
 
+Inspect `data.response_quality_fields` before deploying. If present, keep
+the `ResponseQuality` finding open until the host can supply these exact
+inputs. Use real booleans for repeat and duplicate flags and numbers for
+scores. For local rehearsals, attach a ScenarioList with one row per case.
+Test both sides and equality at the threshold, then omit one input and check
+that a computed -1 stops the run. On Coopr, require a trusted server provider
+and verify that missing inputs prevent opening and a refresh reuses the
+same signals. URL parameters, sampled rows and Turnstile success cannot
+substitute for a provider score.
+
 Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.
 
 For a Qualtrics drill-down (`DD/DL`), the importer creates one multiple-choice question. Each option records a path, such as `East ~ Center`. The Humanize format uses the ordered level labels to show linked menus and preserves the source export column and code for each level. Required items allow terminal paths. Optional items also allow partial paths and leave later export columns blank. If the answer tree is missing or inconsistent, inspect the import report before fielding the survey. [Linked dropdown example](../../../../docs/en/latest/humanize_schema.mdx#show-linked-dropdowns-for-one-multiple-choice-answer)

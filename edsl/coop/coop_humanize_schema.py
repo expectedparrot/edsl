@@ -6,6 +6,8 @@ from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Annotated, Any, Dict, Literal, Optional, Type, Union
 from uuid import UUID
 
+from edsl.coop.response_quality import ResponseQualityField
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -531,6 +533,7 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
     completion_redirects: Optional[CompletionRedirects] = None
     completion_messages: Optional[CompletionMessages] = None
     device_types_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    response_quality_fields: list[ResponseQualityField] = Field(default_factory=list)
     country_code_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     # Whole seconds since the server created the attempt, including time away.
     elapsed_seconds_field: Optional[str] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -542,6 +545,10 @@ class SurveyHumanizeSchema(HumanizeSchemaBase):
         ):
             raise ValueError("Country routing needs its own scenario field")
         reserved = {self.device_types_field, self.country_code_field, self.elapsed_seconds_field}
+        for key in self.response_quality_fields:
+            if key in reserved:
+                raise ValueError("Each response-quality input needs its own scenario field")
+            reserved.add(key)
         for timer in self.page_timers:
             name = timer.page_submit_field
             if name:

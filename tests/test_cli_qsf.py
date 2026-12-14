@@ -465,3 +465,21 @@ def test_report_lists_absent_choices_in_live_display_conditions(tmp_path):
     assert summary["inactive_choices"] == saved["inactive_choices"] == [
         {"flow_id": "FL_next", "qid": "QID1", "choice_id": "2", "display_qid": "QID2"}
     ]
+
+
+def test_response_quality_requires_provider_review_in_summary_and_report(tmp_path):
+    from tests.surveys.test_qsf_response_quality import VALID, screen
+
+    source = tmp_path / "screen.qsf"
+    source.write_text(json.dumps(screen()))
+    destination = tmp_path / "screen.ep"
+    result, envelope = invoke(source, destination)
+    assert result.exit_code == 0, result.output
+    assert envelope["data"]["requires_review"]
+    assert envelope["data"]["response_quality_fields"] == list(VALID)
+    report = json.loads((tmp_path / "screen.ep.qsf-report.json").read_text())
+    assert report["response_quality_fields"] == list(VALID)
+    assert report["humanize_schema"]["survey"]["response_quality_fields"] == list(VALID)
+    strict = tmp_path / "strict.ep"
+    result, _ = invoke(source, strict, "--strict")
+    assert result.exit_code and not strict.exists()

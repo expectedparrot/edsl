@@ -15,6 +15,7 @@ from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 from .country import country_condition, country_operand
+from .response_quality import quality_expression, quality_inputs, quality_predicate
 from ...coop.completion_redirects import static_https_url
 from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, SurveyMessage
 from ...questions.exceptions import QuestionErrors
@@ -430,6 +431,7 @@ class QSFImportResult:
 
     device_types_field: str | None = None
     country_code_field: str | None = None
+    response_quality_fields: list[str] = field(default_factory=list)
     elapsed_seconds_field: str | None = None
     browser_metadata: list[dict] = field(default_factory=list)
 
@@ -497,6 +499,8 @@ class QSFImportResult:
             schema.setdefault("survey", {})["elapsed_seconds_field"] = self.elapsed_seconds_field
         if self.device_types_field:
             schema.setdefault("survey", {})["device_types_field"] = self.device_types_field
+        if self.response_quality_fields:
+            schema.setdefault("survey", {})["response_quality_fields"] = self.response_quality_fields
         if self.country_code_field:
             schema.setdefault("survey", {})["country_code_field"] = self.country_code_field
         if any(self.response_reminders.values()):
@@ -638,6 +642,7 @@ class _Compiler:
         self.stimulus_fields = {}
         self.device_types_field = None
         self.country_code_field = None
+        self.quality_bindings = {}
         self.elapsed_seconds_field = None
         self.scenario_field_names = {f.name for f in parsed.embedded_data}
         self.scenario_field_names.update(q.export_tag for q in parsed.questions)
@@ -1104,6 +1109,7 @@ class _Compiler:
             browser_metadata=metadata,
             device_types_field=self.device_types_field,
             country_code_field=self.country_code_field,
+            response_quality_fields=list(self.quality_bindings),
             elapsed_seconds_field=self.elapsed_seconds_field,
             optional_budgets=self.optional_budgets,
             group_ranks=self.group_ranks,
@@ -1676,6 +1682,8 @@ class _Compiler:
             return f"'{{{{ {known} and \"{device.lower()}\" {op} {field} }}}}' == 'True'"
         if test.get("LogicType") == "EmbeddedField":
             field = test.get("LeftOperand")
+            if isinstance(field, str) and field in self.quality_bindings:
+                return quality_predicate(test, self.quality_bindings[field])
             if isinstance(field, str) and field in self.numeric_fields:
                 return numeric_field_predicate(test, self.numeric_fields[field])
             if flow_branch and test.get("Operator") in ("Contains", "DoesNotContain"):
@@ -2752,12 +2760,14 @@ class _Compiler:
         for node, values in prefix:
             if values:
                 self.bind_scenario_fields(node, [values])
+            quality = list(quality_inputs(node, routing, spellings))
+            if quality:
+                self.bind_quality_inputs(node, quality)
             recipients = routed_inputs(node)
             if recipients:
                 self.bind_recipient_fields(node, recipients)
-            if (not values and not recipients) or len(values) + len(recipients) != len(
-                node.raw["EmbeddedData"]
-            ):
+            bound = len(values) + len(recipients) + len(quality)
+            if not bound or bound != len(node.raw["EmbeddedData"]):
                 self.report(
                     node.id, "EmbeddedData", "recipient fields require external inputs"
                 )
@@ -2836,6 +2846,16 @@ class _Compiler:
             if index in subsets:
                 self.bind_subset_writes(child, subsets[index])
                 continue
+            quality = list(quality_inputs(child, routing, spellings))
+            if quality:
+                self.bind_quality_inputs(child, quality)
+                remaining = [
+                    entry for entry in child.raw["EmbeddedData"]
+                    if not isinstance(entry, dict) or entry.get("Field") not in quality
+                ]
+                if not remaining:
+                    continue
+                child = replace(child, raw={**child.raw, "EmbeddedData": remaining})
             recipients = routed_inputs(child) if inputs else []
             if recipients and random_integer_fields(child, self.writers) is None:
                 # Bind these inputs when the declaration executes. Its other
@@ -3771,6 +3791,20 @@ class _Compiler:
                         if ref:
                             fields.add(ref[1])
         return fields
+
+    def bind_quality_inputs(self, node, keys):
+        mapping = {}
+        for key in keys:
+            name = make_name(f"qsf_{key}", node.id, self.names)
+            self.items.append(QuestionCompute(
+                question_name=name, question_text=quality_expression(key)
+            ))
+            self.allocation_gates.append((name, "{{ " + name + ".answer }} < 0"))
+            self.quality_bindings[key] = mapping[key] = name
+        self.assignments.append(dict(
+            kind="response_quality_input", flow_id=node.id, fields=mapping
+        ))
+        self.report(node.id, "ResponseQuality", "A trusted provider must supply the declared flags and scores at survey entry")
 
     def bind_recipient_fields(self, node, keys):
         start = len(self.items)

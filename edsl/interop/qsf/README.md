@@ -927,6 +927,31 @@ and a branch tests it. A reference to another field or a later rewrite
 requires separate handling. If the import already provides scenario rows
 for images, retain those columns when adding recipient values.
 
+### Response-quality branches
+
+Some Qualtrics surveys screen respondents using signals produced by the
+collection platform. A single visible root Recipient declaration and a
+supported comparison map to a background compute question and a branch.
+The `response_quality_input` assignment maps source fields to answer names.
+The import keeps a `ResponseQuality` review finding. Deploy only with a
+provider that supplies the original signals for the person opening the survey.
+
+| Declared field | Scenario value | Supported branch |
+| --- | --- | --- |
+| `Q_BallotBoxStuffing`, `Q_RelevantIDDuplicate` | Boolean | EqualTo or NotEqualTo with True or False |
+| `Q_RecaptchaScore` | Number from 0 through 1 | Numeric equality and ordered comparisons |
+| `Q_RelevantIDDuplicateScore`, `Q_RelevantIDFraudScore` | Finite nonnegative number | Numeric equality and ordered comparisons |
+
+The CLI summary and sidecar list required keys under `response_quality_fields`.
+Humanize stores them under `survey.response_quality_fields`. Coopr asks the
+server provider before opening a new attempt and pins those values on resume.
+Configure the provider separately. Turnstile cannot reconstruct these scores.
+When running locally, attach the required keys to each scenario. The generated
+questions store flags as 0 or 1. An invalid or missing input records -1 and
+stops the local run at that question. Never interpret that as a source screen-out.
+A colliding field name, a later rewrite, a private field or an unsupported
+operator leaves the branch under review.
+
 ### Answer-based strata in conditional branches
 
 The same `--allocation-scope` option supports balanced randomizers inside
