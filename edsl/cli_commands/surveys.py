@@ -9,6 +9,8 @@ import webbrowser
 
 import click
 
+from edsl.skills.randomization import guide_command as _guide_command, guides_for_brief
+
 from .local_edit import LocalEditCommand
 from .matrix_rows import matrix_row_warnings
 from .schema import question_constructor_parameters
@@ -956,7 +958,7 @@ def register(surveys_group: click.Group) -> None:
         Without --brief, list all examples. Matches are keyword suggestions
         and may cover only part of a design.
         """
-        guides = _guides_for_brief(brief)
+        guides = guides_for_brief(brief)
         output({"guides": guides})
 
     @surveys_group.command("show")
@@ -1610,80 +1612,6 @@ def _has_block_follow_up(survey, allocations):
     return False
 
 
-_RANDOMIZATION_GUIDES = {
-    "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
-    "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
-    "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
-    "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
-    "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
-    "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
-    "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
-    "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
-    "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
-    "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
-    "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
-    "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
-    "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
-    "eligible-by-group": ("edsl-shared-state", "Balance eligible services separately within each store"),
-    "assigned-block-fields": ("edsl-surveys", "Pick one block and save its code after the questions"),
-    "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
-}
-
-
-# Additional search terms for concepts that have several common names.
-_GUIDE_TERMS = {
-    "shuffled-choice-labels": "duplicate identical option wording label",
-    "page-slots": "fixed position page slot anchor",
-    "shuffled-follow-ups": "paired dependent followup together screener linked",
-    "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
-    "group-rank": "card sort placement pile drag drop ranking",
-    "conditional-matrix-rows": "conditional visible entered previously named roster",
-    "matrix-rows": "matrix row grid fixed position pin",
-    "nested-randomizers": "nested inner outer subblock block section within inside level",
-    "moving-quotas": "quota check gate stop limit full shuffled section",
-    "balanced-randomizers": "balanced evenly present equal exposure allocation",
-    "distinct-rounds": "without replacement distinct repeat round unique",
-    "stratified-randomizers": "stratified stratum site city region group subgroup treatment separately",
-    "eligible-randomizers": "screen eligible used selected",
-    "eligible-by-group": "eligible stratified group subgroup site city region separately",
-    "assigned-block-fields": "record assigned embedded data save block code",
-    "field-shuffles": "embedded field assignment before conditional draw",
-}
-
-
-def _guides_for_brief(brief):
-    """Use the skill searcher's word forms, allowing partial matches."""
-    guides = [
-        {"design": name, "brief": example, "show_command": _guide_command(name)}
-        for name, (_, example) in _RANDOMIZATION_GUIDES.items()
-    ]
-    if brief is None:
-        return guides
-
-    from edsl.skills.cli import _SearchQuery, _words
-
-    query = _SearchQuery(brief)
-    # Counts and connective words should not outrank a design term like "cards".
-    ignored = set("one two both each within up on then when only before after keep show".split())
-    terms = {query.stem(w) for w in query.keywords - ignored}
-    ranked = []
-    for guide in guides:
-        example = guide["brief"]
-        words = _words(example + " " + _GUIDE_TERMS[guide["design"]])
-        hits = terms.intersection(map(query.stem, words))
-        if hits:
-            guide["matched_terms"] = sorted(w for w in query.keywords if query.stem(w) in hits)
-            specific = hits.intersection(map(query.stem, _words(_GUIDE_TERMS[guide["design"]])))
-            ranked.append((query.text == example.casefold(), len(hits), len(specific), guide))
-    ranked.sort(key=lambda row: row[:-1], reverse=True)
-    return [row[-1] for row in ranked]
-
-
-def _guide_command(name):
-    skill, _ = _RANDOMIZATION_GUIDES[name]
-    return f"ep skills show {skill} --reference references/{name}.md"
-
-
 def _answer_piping_guidance(survey):
     """Offer a worked example when prompts use structured answer filters."""
     import re
@@ -1700,6 +1628,34 @@ def _answer_piping_guidance(survey):
         "answer_piping_questions": questions,
         "answer_piping_guide": "ep skills show edsl-surveys --reference references/answer-piping.md",
     }
+
+
+def _has_balanced_parent_sample(survey, allocations):
+    """Suggest a recipe when a reservation guards a nested uniform sample."""
+    from edsl.surveys.block_order import OrderLayout
+
+    order = survey.question_order
+    samples = {
+        draw["name"]: draw["blocks"] for draw in order.get("block_order", ())
+        if draw.get("sample_size") and draw["sample_size"] < len(draw["blocks"])
+    }
+    if not samples or len(order["block_order"]) < 2:
+        return False
+    names = survey.question_names
+    parents = OrderLayout(order, names).nested_orders()
+    blocks = {block["name"]: block["questions"] for block in order["blocks"]}
+    guarded = {}
+    reservations = {a["question"] for a in allocations}
+    for rule in _non_default_rules(survey):
+        if rule.before_rule and rule.current_q in range(len(names)):
+            for i in rule.named_questions_by_index:
+                if 0 <= i < rule.current_q and names[i] in reservations:
+                    guarded.setdefault(names[i], set()).add(names[rule.current_q])
+    for sample in samples.keys() & parents.keys():
+        members = {q for block in samples[sample] for q in blocks[block]}
+        if any(members <= targets for targets in guarded.values()):
+            return True
+    return False
 
 
 def _randomization_guides(survey, allocations, *, field_shuffles=()):
@@ -1746,6 +1702,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("field-shuffles"))
     if allocations:
         guides.append(_guide_command("balanced-randomizers"))
+        if _has_balanced_parent_sample(survey, allocations):
+            guides.append(_guide_command("mixed-nested-draws"))
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append(_guide_command("eligible-randomizers"))
         if any("round_id" in a for a in allocations):

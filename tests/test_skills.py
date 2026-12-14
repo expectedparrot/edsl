@@ -801,12 +801,15 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 16
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 17
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
         command = guide["show_command"]
         assert f"`{command}`" in documented, guide
+        ranked = runner.invoke(app, ["surveys", "randomization-guides", "--brief", guide["brief"]])
+        assert ranked.exit_code == 0, ranked.output
+        assert json.loads(ranked.output)["data"]["guides"][0]["show_command"] == command
         hit = runner.invoke(app, ["skills", "search", guide["brief"], "--snippets"])
         assert hit.exit_code == 0, hit.output
         matches = json.loads(hit.output)["data"]["results"]
@@ -815,6 +818,60 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
         assert recipe.exit_code == 0, recipe.output
         content = json.loads(recipe.output)["data"]["files"][0]["content"]
         assert "```python" in content or "ep surveys " in content
+
+
+@pytest.mark.parametrize("brief, recipe", [
+    ("Balance the outer draw and use a uniform sample within each selected section", "mixed-nested-draws"),
+    ("Balance topics and take a uniform sample of drinks inside products", "mixed-nested-draws"),
+    ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
+    ("Balance eligible products separately in each city", "eligible-by-group"),
+    ("Loop and merge with a live follow up on the same page", "live-loop-rows"),
+])
+def test_skill_search_partial_match_agrees_with_survey_brief(brief, recipe):
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    catalog = runner.invoke(app, ["surveys", "randomization-guides", "--brief", brief])
+    assert catalog.exit_code == 0, catalog.output
+    guide = json.loads(catalog.output)["data"]["guides"][0]
+    assert guide["design"] == recipe
+    search = runner.invoke(app, ["skills", "search", brief, "--snippets"])
+    assert search.exit_code == 0, search.output
+    match = json.loads(search.output)["data"]["results"][0]
+    assert match["match"] == "partial"
+    assert match["matched_terms"] == guide["matched_terms"]
+    assert match["snippet"]["show_command"] == match["show_command"] == guide["show_command"]
+
+
+def test_unrelated_search_does_not_suggest_randomization():
+    result = CliRunner().invoke(skills_command, ["search", "balance my household checkbook"])
+    assert result.exit_code == 0, result.output
+    assert not json.loads(result.output)["data"]["results"]
+
+
+def test_mixed_nested_draws_recipe_checks_plans_and_served_items(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-shared-state --reference references/mixed-nested-draws.md"
+    response = runner.invoke(app, command.split()[1:])
+    assert response.exit_code == 0, response.output
+    recipe = json.loads(response.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("check.py").write_text(check)
+        runpy.run_path("build.py")
+        result = runner.invoke(app, ["surveys", "show", "mixed.ep"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert command in data["randomization_guides"]
+        assert [a["question"] for a in data["balanced_allocations"]] == ["topics"]
+        assert data["block_order_parents"]["items"]["parent_block"] == "products"
+        assert [d.get("sample_size") for d in data["question_order"]["block_order"]] == [None, 2]
+        runpy.run_path("check.py")
 
 
 def test_uniform_block_field_recipe_reopens_and_rehearses_both_arms(tmp_path):

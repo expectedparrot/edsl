@@ -310,7 +310,8 @@ def import_qsf_command(
         ],
         "report": {"path": str(report_path), "format": "json"},
     }
-    from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _guide_command, _randomization_guides
+    from edsl.skills.randomization import guide_command as _guide_command
+    from .surveys import QUOTA_GUIDE, _answer_piping_guidance, _randomization_guides
 
     if summary["score_fields"] or summary["redirects_to_review"]:
         summary["score_exit_guide"] = "ep skills show edsl-surveys --reference references/score-based-exits.md"

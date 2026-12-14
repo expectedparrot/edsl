@@ -540,6 +540,12 @@ each `block_order` and any `balanced_block_subset` to the original
 private result travels with its compute question. An additional question
 reading the same shared snapshot can make the order unsafe.
 
+If only the parent uses `EvenPresentation`, verify its reservation and
+the uniform sample size on the child separately. Compare the saved
+rules with `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md`.
+An inner order can be planned even when its parent is skipped. Use
+submitted answers to check which items were shown in a scripted run.
+
 Basic block settings can shuffle all questions (`RandomWithXPerPage`) or draw a
 specified number without replacement (`RandomWithOnlyX`). The importer uses the
 same question pool and page-size rules as the corresponding Advanced layout.

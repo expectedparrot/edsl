@@ -369,6 +369,22 @@ def test_supplied_completion_library_is_written_to_humanize_report(source, tmp_p
     assert messages["by_question"] == {step["question"]: "Submitted.\nThank you."}
 
 
+@pytest.mark.parametrize("outer_balanced", [True, False])
+def test_mixed_recipe_requires_a_balanced_parent_and_uniform_child(tmp_path, outer_balanced):
+    from tests.surveys.test_qsf_block_subsets import nested_source
+
+    source = tmp_path / "mixed.qsf"
+    source.write_text(json.dumps(nested_source(2, outer_balanced, 2, not outer_balanced)))
+    destination = tmp_path / "mixed.ep"
+    result, envelope = invoke(source, destination, "--allocation-scope", "products", "--strict")
+    assert result.exit_code == 0, result.output
+    shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
+    assert shown.exit_code == 0, shown.output
+    for data in [envelope["data"], json.loads(shown.output)["data"]]:
+        command = "ep skills show edsl-shared-state --reference references/mixed-nested-draws.md"
+        assert (command in data["randomization_guides"]) == outer_balanced
+
+
 def test_nested_block_samples_report_both_reservations_and_reopen(tmp_path):
     from tests.surveys.test_qsf_block_subsets import nested_source
 

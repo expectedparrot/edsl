@@ -337,6 +337,12 @@ to rank examples by matching words. Inspect `data.guides[].matched_terms` and
 run the relevant `show_command`. A partial match can omit constraints.
 If the list is empty, omit `--brief` to browse the catalog.
 
+Try `ep surveys randomization-guides --brief "Balance topic assignments, then take a uniform sample within products"`.
+The mixed example combines a shared reservation with a uniform child sample.
+When a direct skill search misses, `ep skills search` can return a
+randomization example with `match` set to `partial`. Compare its
+`matched_terms` and the recipe with the full brief before building.
+
 For a new design, run `ep surveys randomization-guides` before creating a
 file. Choose the closest brief in `data.guides` and run its `show_command`.
 You can also search by describing the draw in a few words.
@@ -398,6 +404,12 @@ a `state_id`, `machine` and `scope_group` and have different `round_id` values. 
 `data.balanced_allocations` entry from `ep surveys show`. Both commands
 suggest the distinct rounds example.
 
+When a shared reservation guards every question in a nested uniform
+sample, `ep surveys import-qsf` and `ep surveys show` suggest the mixed
+example. Check the parent assignment in `data.balanced_allocations` and
+the child sample size in `data.question_order.block_order` on the saved
+survey. Use the skip rules to verify which parent choice opens the child.
+
 When two or more independent allocators have skip rules, both
 `ep surveys show` and `ep surveys import-qsf` suggest the stratified
 randomization example. Check the rules and the counts within each group.
@@ -410,6 +422,7 @@ ep skills show edsl-surveys --reference references/group-rank.md
 ep skills show edsl-surveys --reference references/conditional-matrix-rows.md
 ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md
+ep skills show edsl-shared-state --reference references/mixed-nested-draws.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
 ep skills show edsl-shared-state --reference references/distinct-rounds.md
 ep skills show edsl-shared-state --reference references/stratified-randomizers.md

@@ -62,6 +62,8 @@ For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRA
 
 For a saved randomized survey, run `ep surveys show study.ep` and follow the commands in `data.randomization_guides` when present. For a QSF, check the same field in the import response for examples that depend on source metadata. Write down expected paths, assignments and counts from the brief before rehearsing the saved survey.
 
+When a design balances topics across people and samples items uniformly within a topic, run `ep skills show edsl-shared-state --reference references/mixed-nested-draws.md`. Use one allocator and put the block sample size only on the inner draw.
+
 For randomization without repeats across rounds, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See `ep skills show edsl-shared-state --reference references/distinct-rounds.md`.
 
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See `ep skills show edsl-shared-state --reference references/stratified-randomizers.md`.

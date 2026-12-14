@@ -1,0 +1,107 @@
+"""Shared catalog for ep surveys randomization-guides and ep skills search."""
+
+_RANDOMIZATION_GUIDES = {
+    "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
+    "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
+    "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
+    "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
+    "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
+    "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
+    "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
+    "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
+    "mixed-nested-draws": ("edsl-shared-state", "Balance the outer draw and take a uniform sample inside one section"),
+    "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
+    "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
+    "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
+    "eligible-randomizers": ("edsl-shared-state", "Balance reviews only among services each shopper used"),
+    "eligible-by-group": ("edsl-shared-state", "Balance eligible services separately within each store"),
+    "assigned-block-fields": ("edsl-surveys", "Pick one block and save its code after the questions"),
+    "field-shuffles": ("edsl-surveys", "Shuffle two assignments before deciding whether to draw an upgrade"),
+}
+
+
+# Additional search terms for concepts that have several common names.
+_GUIDE_TERMS = {
+    "shuffled-choice-labels": "duplicate identical option wording label",
+    "page-slots": "fixed position page slot anchor instruction",
+    "shuffled-follow-ups": "paired dependent followup together screener linked",
+    "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
+    "group-rank": "card sort placement pile drag drop ranking",
+    "conditional-matrix-rows": "conditional visible entered previously named roster",
+    "matrix-rows": "matrix row grid fixed position pin",
+    "nested-randomizers": "nested inner outer subblock block section within inside level choose",
+    "moving-quotas": "quota check gate stop limit full shuffled section",
+    "mixed-nested-draws": "mixed nested inner outer uniform uniformly independently topic drink product",
+    "balanced-randomizers": "balanced evenly present equal exposure allocation",
+    "distinct-rounds": "without replacement distinct repeat round unique",
+    "stratified-randomizers": "stratified stratum site city region group subgroup treatment separately",
+    "eligible-randomizers": "screen eligible used selected",
+    "eligible-by-group": "eligible stratified group subgroup site city region separately",
+    "assigned-block-fields": "record assigned embedded data save block code",
+    "field-shuffles": "embedded field assignment before conditional draw",
+}
+
+
+def _design_terms(query):
+    # Counts and connective words should not outrank a design term like "cards".
+    ignored = set("one two both each within up on then when only before after keep show".split())
+    return {query.stem(w) for w in query.keywords - ignored}
+
+
+def guides_for_brief(brief):
+    """Use the skill searcher's word forms, allowing partial matches."""
+    guides = [
+        {"design": name, "brief": example, "show_command": guide_command(name)}
+        for name, (_, example) in _RANDOMIZATION_GUIDES.items()
+    ]
+    if brief is None:
+        return guides
+
+    from edsl.skills.cli import _SearchQuery, _words
+
+    query = _SearchQuery(brief)
+    terms = _design_terms(query)
+    ranked = []
+    for guide in guides:
+        # A mixed design needs evidence of both policies. Otherwise
+        # ordinary nested samples and fully balanced draws are better fits.
+        if guide["design"] == "mixed-nested-draws" and not (
+            terms & {query.stem("balanced"), query.stem("evenly")}
+            and terms & {query.stem("uniform"), query.stem("uniformly"), query.stem("mixed")}
+        ):
+            continue
+        example = guide["brief"]
+        words = _words(example + " " + _GUIDE_TERMS[guide["design"]])
+        hits = terms.intersection(map(query.stem, words))
+        if hits:
+            guide["matched_terms"] = sorted(w for w in query.keywords if query.stem(w) in hits)
+            specific = hits.intersection(map(query.stem, _words(_GUIDE_TERMS[guide["design"]])))
+            ranked.append((query.text == example.casefold(), len(hits), len(specific), guide))
+    ranked.sort(key=lambda row: row[:-1], reverse=True)
+    return [row[-1] for row in ranked]
+
+
+def guide_command(name):
+    skill = guide_skill(name)
+    return f"ep skills show {skill} --reference references/{name}.md"
+
+
+def guide_skill(name):
+    return _RANDOMIZATION_GUIDES[name][0]
+
+
+def suggested_guide(search):
+    """Use a stricter threshold outside the dedicated randomization catalog."""
+    triggers = ("balance", "shuffle", "randomize", "randomly", "randomizer",
+                "draw", "sample", "quota", "loop", "counterbalance")
+    if not any(search.stem(word) in search.stems for word in triggers):
+        return None
+    guides = guides_for_brief(search.text)
+    if not guides:
+        return None
+    best = guides[0]
+    matched = {search.stem(term) for term in best["matched_terms"]}
+    if len(matched) >= 3 and len(matched) * 2 >= len(_design_terms(search)):
+        return best
+    return None
