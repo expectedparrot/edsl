@@ -102,3 +102,43 @@ def test_archived_caption_never_replaces_a_missing_asset_or_dynamic_content():
     del raw["Graphics"], raw["GraphicsDescription"], raw["GraphicVersion"]
     report = import_qsf(data, include_archived_questions=True)
     assert report.questions[-1]["edsl_names"] == []
+
+
+def test_formatted_caption_keeps_scenario_image_and_humanize_content(tmp_path):
+    from PIL import Image
+    from edsl import Survey
+    from edsl.coop.coop_humanize_schema import SurveyMessageHumanizeSchema
+
+    path = tmp_path / "map.png"
+    Image.new("RGB", (3, 2), "red").save(path)
+    files = {("IM_abc", "2"): FileStore(str(path))}
+    data = graphic_source()
+    q = data["SurveyElements"][0]["Payload"]
+    q.update(QuestionText='Look <span style="font-size: 16px">here</span>.',
+             Configuration={"NumColumns": 3}, Choices={}, ChoiceOrder=[])
+    archived = dict(q, QuestionID="QID3", DataExportTag="copy_map")
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=archived))
+    report = import_qsf(data, graphics=files, include_archived_questions=True)
+    for package, name in [(report, "feedback"), (report.archived_questions, "copy_map")]:
+        text = Survey.from_dict(package.survey.to_dict())[name].question_text
+        assert text == "Look here.\n\n" + r"![Map \[A\]]({{ scenario.qsf_graphic_IM_abc_2 }})"
+        schema = package.humanize_schema
+        assert "font-size: 16px" in schema["survey"]["custom_css"]
+        presentation = SurveyMessageHumanizeSchema(**schema["questions"][name])
+        assert presentation.show_prompt_image is True
+        assert presentation.prompt_content[1].children == ["here"]
+        assert package.scenario_list[0]["qsf_graphic_IM_abc_2"].base64_string == files["IM_abc", "2"].base64_string
+
+    assert not import_qsf(data).questions[-1]["edsl_names"]
+    for change in [
+        dict(QuestionText='<span onclick="go()">Go</span>'),
+        dict(QuestionText='<span>${e://Field/city}</span>'),
+        dict(QuestionText='<img src="other.png">Second'),
+        dict(Choices={"1": {"Display": "Another"}}),
+        dict(Configuration={"NumColumns": 0}),
+        dict(Configuration={"IncludeDescription": "OFF"}),
+    ]:
+        data["SurveyElements"][0]["Payload"] = dict(q, **change)
+        result = import_qsf(data, graphics=files)
+        assert result.questions[-1]["edsl_names"] == []
+        assert result.scenario_list is None

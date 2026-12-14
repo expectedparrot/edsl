@@ -9,7 +9,9 @@ from .prompt_content import styled_prompt
 from .questions import _static_message_content, display, static_message_text
 
 
-def graphic_message(raw, name, graphics, fields, used, css, *, archived=False, prompts=None):
+def graphic_message(
+    raw, name, graphics, fields, used, css, *, archived=False, prompts=None, graphic_captions=None,
+):
     """Build the display-only message and bind its raster under a reusable field."""
     config = raw.get("Configuration") or {}
     visibility = raw.get("DataVisibility") or {}
@@ -17,7 +19,12 @@ def graphic_message(raw, name, graphics, fields, used, css, *, archived=False, p
         raw.get("SubSelector") not in ("WTXB", "WOTXB")
         or not isinstance(config, dict)
         or not isinstance(visibility, dict)
-        or config.keys() - {"QuestionDescriptionOption", "IncludeDescription"}
+        or config.keys() - {"QuestionDescriptionOption", "IncludeDescription", "NumColumns"}
+        # A single display image has no choice grid to lay out in columns.
+        or ("NumColumns" in config and (
+            not raw.get("Graphics") or raw.get("Choices") or raw.get("ChoiceOrder")
+            or type(config["NumColumns"]) is not int or config["NumColumns"] < 1
+        ))
         or config.get("IncludeDescription") not in (None, "ON", "OFF")
         or raw.get("Language")
         or raw.get("QuestionJS")
@@ -71,7 +78,15 @@ def graphic_message(raw, name, graphics, fields, used, css, *, archived=False, p
             raise ValueError("Graphic with text has an ambiguous description setting")
         caption = static_message_text(raw, display(text), name, css)
         if caption is None:
-            raise ValueError("Graphic caption requires layout translation")
+            if prompts is None or graphic_captions is None:
+                raise ValueError("Graphic caption requires layout translation")
+            nodes, rules = styled_prompt(text, name)
+            caption = display(text)
+            if any(mark in caption for mark in ("${", "{{", "{%", "{#")):
+                raise ValueError("Graphic caption contains a dynamic expression")
+            prompts[name] = nodes
+            css[name] = rules
+            graphic_captions.add(name)
     field = bind_graphic(key, image, fields, used)
     alt = re.sub(r"([\\\[\]])", r"\\\1", " ".join(alt.split()))
     prompt = "![" + alt + "]({{ scenario." + field + " }})"

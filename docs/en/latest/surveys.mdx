@@ -197,6 +197,14 @@ The Humanize `balanced` scenario method draws each row once per randomized cycle
 
 To keep unused source definitions for analysis, call `import_qsf(path, include_archived_questions=True)` or pass `--include-archived-questions` to `ep surveys import-qsf`. The live survey still follows its source flow. The report's `archived_questions.survey` is a separate EDSL question bank that you can save as its own `.ep` file. Its crosswalk records the original question ID, export tag, native names, and locations in unused blocks or trash. An unplaced definition has no block ID. The CLI includes this bank and its conversion findings under `archived_questions` in the JSON report. Supported archived CAPTCHA steps have their own `archived_questions.humanize_schema`. Use that companion when publishing the archive on its own. An archived page timer still needs a known page placement.
 
+For a standalone library graphic with a formatted caption, supply the raster
+as a `FileStore` keyed by the image ID and version, for example
+`graphics={("IM_abc", "2"): image}`. Keep the returned ScenarioList and Humanize
+schema with the survey. When the caption needs structured formatting, the
+schema pairs `prompt_content` with `show_prompt_image=True`. Check that the
+caption appears once above the correct image, including after a refresh.
+The native message retains plain text and the scenario image reference.
+
 An unused graphic template can have a text box (`GRB` with `WTXB`) and no image reference. The archive keeps that caption as a `SurveyMessage`, including editor placeholder text. Check its source location and any Humanize styling before reusing it. A configured graphic still needs the source file. This archive rule never turns a live image into a text-only question.
 
 If several randomized arms contain the same message, a subsequent “was displayed” branch matches when any visit recorded `continued`. Test a draw that displays the first copy, one that displays a later copy and one that displays neither.

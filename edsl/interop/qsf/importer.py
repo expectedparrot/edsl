@@ -295,12 +295,14 @@ def completion_url(options):
 
 
 def _question_schema(
-    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, choice_settings, response_reminders
+    questions, protected, optional_budgets, rankings, uploads, message_css, preselected_choices, prompts, graphic_captions, choice_settings, response_reminders
 ):
     if any(row["qid"] in protected and not row["edsl_names"] for row in questions):
         return None
     entries = {name: {"optional": True} for name in optional_budgets}
     entries.update({name: {"prompt_content": content} for name, content in prompts.items()})
+    for name in graphic_captions:
+        entries[name]["show_prompt_image"] = True
     entries.update(choice_settings)
     entries.update(uploads)
     entries.update(preselected_choices)
@@ -345,6 +347,7 @@ class QSFArchivedQuestions:
 
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
+    graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
@@ -381,6 +384,7 @@ class QSFArchivedQuestions:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
+            self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
             self.response_reminders,
         )
@@ -407,6 +411,7 @@ class QSFImportResult:
     archived_questions: QSFArchivedQuestions | None = None
     map_prompts: dict[str, list] = field(default_factory=dict)
     message_prompts: dict[str, list] = field(default_factory=dict)
+    graphic_captions: set[str] = field(default_factory=set)
     preselected_choices: dict[str, dict] = field(default_factory=dict)
     slider_settings: dict[str, dict] = field(default_factory=dict)
     matrix_settings: dict[str, dict] = field(default_factory=dict)
@@ -455,6 +460,7 @@ class QSFImportResult:
             self.message_css,
             self.preselected_choices,
             self.map_prompts | self.message_prompts,
+            self.graphic_captions,
             self.group_rank_settings | self.drill_down_settings | self.slider_settings | self.matrix_settings,
             self.response_reminders,
         )
@@ -756,6 +762,7 @@ class _Compiler:
         self.drill_down_settings = {}
         self.map_prompts = {}
         self.message_prompts = {}
+        self.graphic_captions = set()
         self.preselected_choices = {}
         self.slider_settings = {}
         self.matrix_settings = {}
@@ -1081,6 +1088,7 @@ class _Compiler:
             drill_down_settings=self.drill_down_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
+            graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
             matrix_settings=self.matrix_settings,
@@ -1307,6 +1315,7 @@ class _Compiler:
             drill_down_settings=self.drill_down_settings,
             map_prompts=self.map_prompts,
             message_prompts=self.message_prompts,
+            graphic_captions=self.graphic_captions,
             preselected_choices=self.preselected_choices,
             slider_settings=self.slider_settings,
             matrix_settings=self.matrix_settings,
@@ -5762,6 +5771,7 @@ class _Compiler:
                 items = [graphic_message(
                     raw, name, self.graphics, self.graphic_fields, self.scenario_field_names,
                     self.message_css, archived=archived, prompts=self.message_prompts,
+                    graphic_captions=self.graphic_captions,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
             elif raw.get("QuestionType") == "HeatMap":

@@ -715,6 +715,15 @@ Ensure your humanize schema matches the parameters above for each question type 
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
 
+### Show a formatted caption above a scenario image
+
+For a `SurveyMessage` ending in `![Map]({{ scenario.map }})`, attach a scenario
+with a raster `FileStore` in `map`. Set the message's Humanize options to
+`{"prompt_content": ["Locate the city."], "show_prompt_image": True}`.
+Coopr displays this caption and the final image with its alternative text.
+With a structured prompt the image is opt-in. Without a structured prompt the
+message uses its usual text and file blocks.
+
 ### Require human verification on a survey page
 
 Attach Cloudflare Turnstile to a named `SurveyMessage` in the Humanize schema.

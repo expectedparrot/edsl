@@ -1663,6 +1663,7 @@ class SurveyMessageHumanizeSchema(QuestionHumanizeSchemaBase):
     """
 
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    show_prompt_image: Optional[bool] = None
     human_verification: Optional[Literal["turnstile"]] = None
     javascript: Optional[QuestionJavaScript] = None
 
