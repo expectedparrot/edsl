@@ -39,6 +39,15 @@ pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
 `randomization.exposure_order`; do not assume hosted execution supports them.
 
+A pick-one randomizer can select an ordered group that asks a question
+and then branches on its answer. For example, draw one product, ask whether
+the respondent has used it, then show the follow-up only for a Yes answer.
+Keep the branch inside the group. A direct branch under the randomizer
+instead determines eligibility before selection. Both answers count toward
+the assigned product when balancing. If groups reuse a question, check
+that the follow-up reads its own visit and that an early exit in an
+unselected group cannot end the interview.
+
 For a supported balanced one-of-N block randomizer, explicitly opt into
 the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply
 stable, nonempty text `respondent_id` agent traits. The machine allocates at entry,

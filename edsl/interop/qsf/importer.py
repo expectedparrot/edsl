@@ -2251,6 +2251,46 @@ class _Compiler:
             return result[0], result[1][0]
         return None
 
+    def selected_arm_steps(self, node, *, nested=False, inside_group=False):
+        """Check an ordered arm without promoting its internal decisions to eligibility."""
+        if node.type == "end_survey" and inside_group and not node.children:
+            return [node]
+        decision = inside_group and node.type == "branch"
+        if node.type != "group" and not decision:
+            return block_arm_steps(
+                node, self.blocks, self.allocation_scope, nested=nested,
+                branch_draw=self.common_branch_draw,
+            )
+        allowed = {"Type", "FlowID", "Description", "Flow"}
+        if decision:
+            if not node.branch_logic:
+                return []
+            allowed.add("BranchLogic")
+        if not node.children or node.raw.keys() - allowed:
+            return []
+        steps = []
+        for child in node.children:
+            members = self.selected_arm_steps(child, nested=True, inside_group=True)
+            if not members or (steps and steps[-1].type == "end_survey"):
+                return []
+            steps.extend(members)
+        # Keep the branch intact so visit_branch evaluates it at its actual
+        # position, after the preceding blocks in this alternative.
+        return [node] if decision else steps
+
+    def visit_selected_steps(self, arm, steps, guard, exposure_skip, plans=None):
+        """Limit repeated answer bindings to this arm of a pick-one draw."""
+        outer, answers = self.active_answer_branch, self.branch_answers
+        self.active_answer_branch, self.branch_answers = replace(arm, children=steps), {}
+        try:
+            for step in steps:
+                if plans and step.id in plans and step is plans[step.id][0]:
+                    self.emit_treatment_draw(step, guard, plans)
+                else:
+                    self.visit(step, guard, arm_guard=exposure_skip)
+        finally:
+            self.active_answer_branch, self.branch_answers = outer, answers
+
     def treatment_group_arms(self, node, writers, *, target):
         """Recognize one literal row at the beginning of each ordered block arm."""
         if len(node.children) < 2 or node.randomizer.present != 1 or self.scripted:
@@ -2264,9 +2304,7 @@ class _Compiler:
             ):
                 return None
             field, *children = group.children
-            blocks = block_arm_steps(
-                replace(group, children=children), self.blocks, self.allocation_scope
-            )
+            blocks = self.selected_arm_steps(replace(group, children=children))
             if not blocks:
                 return None
             fields.append(field)
@@ -3598,7 +3636,9 @@ class _Compiler:
                 fields.append(group.children[0])
                 steps = []
                 for child in group.children[1:]:
-                    plain = block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                    if steps and steps[-1].type == "end_survey":
+                        return False
+                    plain = self.selected_arm_steps(child, nested=True, inside_group=True)
                     if plain:
                         steps.extend(plain)
                     elif child.type == "randomizer" and prepare(child):
@@ -3657,11 +3697,7 @@ class _Compiler:
                 answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
                 skip = f"not ({i/len(arms)!r} <= {answer} and {answer} < {(i+1)/len(arms)!r})"
             inactive = exclude_when(guard, skip)
-            for step in steps:
-                if step.id in plans and step is plans[step.id][0]:
-                    self.emit_treatment_draw(step, inactive, plans)
-                else:
-                    self.visit(step, inactive, arm_guard=inactive)
+            self.visit_selected_steps(arm, steps, inactive, inactive, plans)
             members = [q.question_name for q in self.items[start:]]
             if not members:
                 self.report(arm.id, "Randomizer", "treatment alternative yielded no questions")
@@ -3723,15 +3759,7 @@ class _Compiler:
                     candidate, eligible, writers, conditions
                 ):
                     return True
-                arms = [
-                    block_arm_steps(
-                        child,
-                        self.blocks,
-                        self.allocation_scope,
-                        branch_draw=self.common_branch_draw,
-                    )
-                    for child in candidate.children
-                ]
+                arms = [self.selected_arm_steps(child) for child in candidate.children]
                 if all(arms):
                     return self.balanced_randomizer(
                         candidate, arms, eligible, conditions=conditions
@@ -3805,7 +3833,7 @@ class _Compiler:
             not uncertain
             and self.plain_draw(node)
             and all(
-                block_arm_steps(child, self.blocks, self.allocation_scope, nested=True)
+                self.selected_arm_steps(child, nested=True)
                 for child in node.children
             )
         ):
@@ -3827,12 +3855,11 @@ class _Compiler:
             for i, child in enumerate(node.children):
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
-                self.visit(
-                    child,
-                    exclude_when(guard, skip),
-                    uncertain,
-                    arm_guard=skip,
-                )
+                if child.type == "group":
+                    steps = self.selected_arm_steps(child, nested=True)
+                    self.visit_selected_steps(child, steps, exclude_when(guard, skip), skip)
+                else:
+                    self.visit(child, exclude_when(guard, skip), uncertain, arm_guard=skip)
             return True
         try:
             if uncertain:
@@ -4183,9 +4210,7 @@ class _Compiler:
                     while boundary and group.children[boundary - 1].type == "embedded_data":
                         boundary -= 1
                     body, writes = group.children[:boundary], group.children[boundary:]
-                steps = block_arm_steps(
-                    replace(group, children=body), self.blocks, self.allocation_scope
-                )
+                steps = self.selected_arm_steps(replace(group, children=body))
                 if not steps and (body or not writes):
                     return False
             elif group.type in ("standard", "block"):
@@ -4276,8 +4301,7 @@ class _Compiler:
                 "{{ " + name + ".answer if " + name + " else 'None' }} != " + repr(alternative)
                 if guard else skip
             )
-            for step in steps:
-                self.visit(step, skip, arm_guard=exposure_skip)
+            self.visit_selected_steps(child, steps, skip, exposure_skip)
             members = [q.question_name for q in self.items[start:]]
             if guard:
                 # Evaluate branch eligibility before any rule reading the draw:

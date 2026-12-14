@@ -154,6 +154,15 @@ For group presentation, each balanced allocation occupies a background compute g
 The QSF branch structure supplies the strata, with no additional trait list.
 Unmatched answers do not allocate, and overlapping branches remain overlapping.
 
+A pick-one randomizer can select an ordered group that asks a question
+and then branches on its answer. For example, draw one product, ask whether
+the respondent has used it, then show the follow-up only for a Yes answer.
+Keep the branch inside the group. A direct branch under the randomizer
+instead determines eligibility before selection. Both answers count toward
+the assigned product when balancing. If groups reuse a question, check
+that the follow-up reads its own visit and that an early exit in an
+unselected group cannot end the interview.
+
 For a balanced draw of two out of four topics, each alternative can set its
 own embedded field to "1". Unselected fields retain an earlier literal default
 or stay blank when the draw is the only writer. Check `blank_defaults` in the

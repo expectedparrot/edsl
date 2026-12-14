@@ -413,6 +413,15 @@ quantifier. Patterns and codes are limited to 128 characters. Open-ended
 inputs, unsupported syntax and matches that depend on case sensitivity
 require review.
 
+A pick-one randomizer can select an ordered group that asks a question
+and then branches on its answer. For example, draw one product, ask whether
+the respondent has used it, then show the follow-up only for a Yes answer.
+Keep the branch inside the group. A direct branch under the randomizer
+instead determines eligibility before selection. Both answers count toward
+the assigned product when balancing. If groups reuse a question, check
+that the follow-up reads its own visit and that an early exit in an
+unselected group cannot end the interview.
+
 A pick-one treatment can assign a literal row and then run another pick-one
 draw. Each level keeps its own policy. Even draws use independent shared-state
 allocators and uniform draws use saved random questions. Only a reached
