@@ -74,6 +74,7 @@ from .scoring import integer_score_condition, score_expression
 from .side_by_side import side_by_side_question
 from .skips import (
     entry_presence,
+    write_in_comparison,
     skip_predicate,
     install_block_skips,
     predicate,
@@ -1602,6 +1603,19 @@ class _Compiler:
             and test.get("ChoiceLocator") == f"q://{qid}/ChoiceTextEntryValue"
         ):
             return self.entry_condition(test, previous or branch_answer)
+        locator = test.get("ChoiceLocator")
+        if (
+            flow_branch and isinstance(locator, str)
+            and locator.startswith(f"q://{qid}/ChoiceTextEntryValue/")
+            and operator in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+        ):
+            source = previous or branch_answer
+            if (
+                not source or len(source[1]) != 1 or self.question_placements[qid] != 1
+                or not self.valid_entry_locator(test, qid, locator)
+            ):
+                return None
+            return write_in_comparison(test, source[0], source[1][0], self.raw[qid])
         if (
             flow_branch and previous is None
             and operator in ("Selected", "NotSelected")

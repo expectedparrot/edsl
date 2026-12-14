@@ -200,34 +200,87 @@ def _write_in(question, item, raw):
     return other
 
 
-def _write_in_test(question, item, locator, condition, rule):
-    """Test the text part of one validated single-choice write-in.
-
-    Ordinary choices, an omitted answer and the bare Other label all
-    have empty text.
-    """
+def _write_in_label(question, item, locator):
     labels = getattr(item, "write_in_options", None) or {item.other_option_text}
     label = next((
         text for choice, text in zip(question.choices, item.question_options, strict=True)
         if locator == f"q://{question.id}/ChoiceTextEntryValue/{choice.id}"
     ), None)
+    if label not in labels:
+        raise ValueError("unsupported write-in locator")
+    return label
+
+
+def write_in_comparison(test, question, item, raw):
+    """Compare typed text on a previously served single-choice question."""
+    if item.question_type != "multiple_choice_with_other":
+        return None
+    op, value = test.get("Operator"), test.get("RightOperand")
+    if (
+        op not in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+        or not isinstance(value, str) or not value.strip()
+        or any(marker in value for marker in ("${", "{{", "{%", "{#"))
+    ):
+        return None
+    try:
+        _write_in(question, item, raw)
+        label = _write_in_label(question, item, test["ChoiceLocator"])
+    except ValueError:
+        return None
+
+    # Operate on the parsed string. Respondent input never becomes rule syntax.
+    name = item.question_name
+    answer = f"({{{{ {name}.answer if {name} and {name}.answer else 'None' }}}} or '')"
+    if getattr(item, "write_in_options", None):
+        length = len(label) + 2
+        prefix = _literal(label + ": ")
+        selected = f"{answer}[:{length}] == {prefix}"
+        text = f"{answer}[{length}:]"
+    else:
+        suffix = f"{answer}[{len(label)}:].strip()"
+        selected = (
+            f"{answer}[:{len(label)}].lower() == {_literal(label.lower())} "
+            f"and {suffix}[:1] == ':'"
+        )
+        text = f"{suffix}[1:].strip()"
+    if test.get("IgnoreCase"):
+        text += ".lower()"
+        value = value.lower()
+    symbol = "==" if op in ("EqualTo", "NotEqualTo") else "in"
+    match = f"({selected} and {_literal(value)} {symbol} {text})"
+    # An unselected or bare option has empty text and cannot match a
+    # nonempty literal. Negate the whole test for negative comparisons.
+    return f"not {match}" if op in ("NotEqualTo", "DoesNotContain") else match
+
+
+def _literal(value):
+    return repr(value).replace("{", r"\x7b").replace("}", r"\x7d")
+
+
+def _write_in_test(question, item, locator, condition, rule):
+    """Test the text part of one validated write-in.
+
+    Ordinary choices, an omitted answer and the bare Other label all
+    have empty text.
+    """
+    label = _write_in_label(question, item, locator)
     if (
         (item.question_type != "multiple_choice_with_other"
-         and not getattr(item, "write_in_options", None))
+         and not getattr(item, "write_in_options", None)
+         and not getattr(item, "inline_other", None))
         or rule.get("RightOperand") not in (None, "")
-        or label not in labels
     ):
         raise ValueError("unsupported write-in locator")
     name = item.question_name
     if item.question_type == "checkbox_with_other":
         filled = checkbox_write_in_test(name, label, include_bare=False, allow_missing=True)
         return (f"not ({filled})" if condition == "Empty" else filled), None
-    literal = repr(label.lower()).replace("{", r"\x7b").replace("}", r"\x7d")
+    literal = _literal(label.lower())
     # Rule rendering quotes strings as Python literals. Inspect the decoded
     # value so quotes and template characters in the typed text stay data.
     answer = f"({{{{ {name}.answer if {name} and {name}.answer else 'None' }}}} or '')"
     if getattr(item, "write_in_options", None):
-        prefix = repr(label + ": ").replace("{", r"\x7b").replace("}", r"\x7d")
+        prefix = _literal(label + ": ")
         n = len(label) + 2
         filled = f"({answer}[:{n}] == {prefix} and {answer}[{n}:].strip() != '')"
         return (f"not {filled}" if condition == "Empty" else filled), None
@@ -350,7 +403,7 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
             )
             return (selected if condition == "Selected" else f"not ({selected})"), label
         # A bare optional choice and a labeled write-in have the same source ID.
-        prefix = repr(label + ": ").replace("{", r"\x7b").replace("}", r"\x7d")
+        prefix = _literal(label + ": ")
         selected = f"({answer} == {literal} or ({answer} or '')[:{len(label)+2}] == {prefix})"
         return (selected if condition == "Selected" else "not " + selected), label
     if other is not None and label == other:

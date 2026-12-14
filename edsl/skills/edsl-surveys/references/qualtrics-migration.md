@@ -97,6 +97,15 @@ Use `write_in_not_selected` for its inverse on a source that stays visible.
 Ordinary choices on the same question still use the usual choice conditions.
 Check both changing the selection and editing its text.
 
+A later flow branch can compare the text typed into a single-choice option.
+For example, if the answer is **Other: Denver**, a comparison of
+`ChoiceTextEntryValue/5` with **Denver** succeeds when option 5 is **Other**.
+The importer supports equality and substring tests, their inverses and the
+source setting for ignoring case. Check a different option, a bare label
+and a blank answer. All three have empty text for this comparison. For an
+inline checkbox write-in, test whether the text is empty or filled. Review
+dynamic comparison values and references to repeated questions separately.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds

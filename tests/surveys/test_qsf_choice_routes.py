@@ -214,3 +214,59 @@ def test_repeated_exit_before_a_shuffle_resumes_at_the_drawn_block():
             second_target = survey.next_question_with_instructions("color_2", answers, order=order)
             assert second_target.question_name == expected
     assert starts == {"other", "another"}
+
+
+def write_in_branch(operator, value, **kwargs):
+    data = source(operator=operator)
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    locator = "q://QIDcolor/ChoiceTextEntryValue/13"
+    test.update(ChoiceLocator=locator, LeftOperand=locator, RightOperand=value)
+    test.update(kwargs)
+    return data
+
+
+@pytest.mark.parametrize("operator", ["EqualTo", "NotEqualTo", "Contains", "DoesNotContain"])
+@pytest.mark.parametrize("named", [False, True])
+def test_flow_compares_typed_text_only(operator, named):
+    literal = "O'Brien + {blue}"
+    data = write_in_branch(operator, literal, IgnoreCase=1)
+    if named:
+        data["SurveyElements"][0]["Payload"]["Choices"]["8"]["TextEntry"] = True
+    inverse = operator in ("NotEqualTo", "DoesNotContain")
+    cases = [
+        (None, False), ("", False), ("Red", False), ("Specify", False),
+        ("Specify: " + literal.upper(), True),
+        ("Specify: x " + literal, "Contain" in operator),
+        ("Specify: ' or True or '{{ color.answer }}", False),
+    ]
+    if named:
+        cases.append(("Red: " + literal, False))
+    check(data, [(value, match != inverse) for value, match in cases])
+
+
+def test_flow_write_in_does_not_compare_label():
+    check(write_in_branch("Contains", "Specify"), [
+        ("Specify: specify", False), ("Specify: red", False),
+        ("Specify: Specify", True), ("Red", False),
+    ])
+
+
+@pytest.mark.parametrize("extra", [
+    {"ChoiceLocator": "q://QIDcolor/ChoiceTextEntryValue/8"},
+    {"QuestionIDFromLocator": "QIDother"}, {"IgnoreCase": "false"},
+    {"RightOperand": "${e://Field/code}"}, {"RightOperand": ""},
+    {"RightOperand": "{{ hidden }}"}, {"_HiddenExpression": True},
+])
+def test_unbound_or_dynamic_write_in_comparisons_remain_visible(extra):
+    data = write_in_branch("EqualTo", "text", **extra)
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("operator", ["Empty", "NotEmpty"])
+def test_inline_checkbox_text_presence(operator):
+    data = source("MAVR", operator=operator)
+    test = data["SurveyElements"][-1]["Payload"]["Flow"][1]["BranchLogic"]["0"]["0"]
+    test["ChoiceLocator"] = "q://QIDcolor/ChoiceTextEntryValue/13"
+    cases = [([], False), (["Red"], False), (["Specify"], False),
+             (["Red", "Specify: a"], True)]
+    check(data, [(v, filled == (operator == "NotEmpty")) for v, filled in cases])
