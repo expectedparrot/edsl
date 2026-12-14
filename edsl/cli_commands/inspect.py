@@ -148,7 +148,7 @@ def register(app: click.Group) -> None:
                     output({**archive_record(path, data), "validated_against_html": False,
                             "dry_run_template": preview})
                     return
-                obj = deserialize_openable_json(data, preview=markdown)
+                obj = deserialize_openable_json(data, preview=markdown or object_type == "agent")
             elif ref is None:
                 obj = load_any_object(
                     target, expected_object_type=object_type, preview=markdown or object_type == "agent"
