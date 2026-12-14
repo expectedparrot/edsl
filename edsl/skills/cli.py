@@ -438,7 +438,7 @@ def matching_skills(search: _SearchQuery, limit: int, *, snippets: bool = False)
                 row = {"name": skill["name"], "description": skill["description"],
                        "match": "section", "show_command": command}
                 if snippets:
-                    row["snippet"] = section
+                    row["snippet"] = {**section, "show_command": command}
                 results.append(row)
                 if len(results) == limit:
                     break

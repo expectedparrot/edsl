@@ -315,6 +315,7 @@ def test_search_matches_parent_heading_and_text_in_one_section(tmp_path, monkeyp
     hit, = json.loads(runner.invoke(skills_command, [*args, "--snippets"]).output)["data"]["results"]
     assert hit["snippet"]["line"] == 4
     assert hit["snippet"]["path"] == "procedures.md"
+    assert hit["snippet"]["show_command"] == hit["show_command"]
     assert not json.loads(runner.invoke(skills_command, ["search", "screening payments"]).output)["data"]["results"]
 
 
@@ -636,6 +637,9 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(
 
 
 @pytest.mark.parametrize("brief, skill, recipe", [
+    ("nested randomizers sample drinks", "edsl-surveys", "nested-randomizers"),
+    ("sample two topics and sample drinks within products", "edsl-surveys", "nested-randomizers"),
+    ("balance eligible services by store", "edsl-shared-state", "eligible-by-group"),
     ("sample one prompt and shuffle the rest", "edsl-surveys", "page-slots"),
     ("balance offers within each store", "edsl-shared-state", "stratified-randomizers"),
     ("randomize blocks without repeats", "edsl-shared-state", "distinct-rounds"),
@@ -655,7 +659,9 @@ def test_randomization_brief_finds_runnable_recipe(brief, skill, recipe):
     assert command == f"ep skills show {skill} --reference references/{recipe}.md"
     guide = runner.invoke(skills_command, command.split()[2:])
     assert guide.exit_code == 0, guide.output
-    assert "```python" in json.loads(guide.output)["data"]["files"][0]["content"]
+    content = json.loads(guide.output)["data"]["files"][0]["content"]
+    expected = "ep surveys create " if recipe == "nested-randomizers" else "```python"
+    assert expected in content
 
 
 def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):

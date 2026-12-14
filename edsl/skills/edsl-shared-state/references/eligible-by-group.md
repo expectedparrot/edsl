@@ -1,6 +1,6 @@
 # Balance eligible services separately within each store
 
-A shopper visits one store and reviews one service they used. Give East and West independent counts. Randomize among eligible services within each group. If a shopper used neither service, ask only for closing comments after the screener.
+A shopper visits one store and reviews one service they used. To balance eligible services by store, give East and West independent counts. Randomize among eligible services within each group. If a shopper used neither service, ask only for closing comments after the screener.
 
 The store determines **whose counts** guide a draw. The services determine **what can be drawn**. A separate counter for every combination of services would lose the contribution of shoppers who had only one choice.
 

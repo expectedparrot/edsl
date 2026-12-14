@@ -2,11 +2,12 @@
 
 ## Show two topics and sample drinks only inside the products topic
 
-Ask for feedback on two of three topics in random order. If products is
-selected, ask about two of three products in random order. Keep both
-product questions together. Everyone sees the final question.
+Use two draws to sample topics and then sample drinks within products.
+Pick two of three topics in random order. Only when products is selected,
+ask about two of three drinks in random order. Keep both drink questions
+together. Everyone sees the final question.
 
-The topic draw has three equally likely pairs. Each product is shown with
+The topic draw has three equally likely pairs. Each drink is shown with
 probability 2/3 × 2/3 = 4/9. Drawing directly from five questions changes
 those probabilities and can split the product questions.
 

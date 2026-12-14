@@ -309,9 +309,21 @@ any other conditions that can still show the follow-up.
 
 ### Sample or balance whole blocks
 
-When a saved design includes block orders or built-in balanced draws,
-For a new design, run `ep surveys randomization-guides` before creating a file. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
+For a new design, run `ep surveys randomization-guides` before creating a
+file. Choose the closest brief in `data.guides` and run its `show_command`.
+You can also search by describing the draw in a few words.
 
+```bash
+ep skills search "sample two topics and sample drinks within products" --snippets
+ep skills search "balance eligible services by store" --snippets
+```
+
+Follow `data.results[0].snippet.show_command` for the matching example.
+Identify what moves, which items are eligible, and whether counts must
+balance across people. Rehearse the saved design and compare the assigned
+items with those actually shown.
+
+When a saved design includes block orders or built-in balanced draws,
 `ep surveys show` includes `data.randomization_guides`. Each entry is a
 complete `ep skills show` command with an example you can build and test.
 `ep surveys import-qsf` also points to the field assignment guide when
