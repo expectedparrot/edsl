@@ -990,7 +990,9 @@ class _Compiler:
             self.report(
                 record["qid"],
                 "Meta",
-                record.get("reason", "Requires Humanize browser metadata capture"),
+                "Inactive browser metadata on a page without a displayed question"
+                if "inactive_template" in record
+                else record.get("reason", "Requires Humanize browser metadata capture"),
             )
         timers = bind_timers(
             survey,

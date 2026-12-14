@@ -117,6 +117,12 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options):
                     for e in page:
                         if e.question_id in eligibility:
                             raise ValueError(eligibility[e.question_id])
+                    # A Meta item samples the browser only when its page is
+                    # displayed. An isolated item cannot cause a page visit.
+                    # Check the source, never the number of converted prompts.
+                    if len(page) == 1 and not raw.get("DisplayLogic"):
+                        record["inactive_template"] = _template(raw, qid, fields, ids)
+                        continue
                     if any(not rows.get(e.question_id, (None, []))[1] for e in members):
                         raise ValueError("Source page has an unmapped member")
                     items = [item for e in members for item in rows[e.question_id][1]]
@@ -138,8 +144,9 @@ def bind_browser_metadata(survey, occurrences, raw_questions, options):
                     record["reason"] = str(exc)
     counts = Counter(r["export_tag"] for r in records)
     for r in records:
-        if "capture" in r and counts[r["export_tag"]] > 1:
-            del r["capture"]
+        if ("capture" in r or "inactive_template" in r) and counts[r["export_tag"]] > 1:
+            r.pop("capture", None)
+            r.pop("inactive_template", None)
             r["reason"] = "Export tag or source placement is repeated"
     captures = [r["capture"] for r in records if "capture" in r]
     if captures:
@@ -159,7 +166,10 @@ def deleted_metadata_template(raw, element):
     if raw.get("DisplayLogic"):
         raise ValueError("Deleted metadata has a page-dependent display condition")
     fields, ids = metadata_fields(raw, element)
-    qid = element.question_id
+    return _template(raw, element.question_id, fields, ids)
+
+
+def _template(raw, qid, fields, ids):
     return dict(
         qid=qid,
         key="qsf_" + qid,
@@ -170,7 +180,7 @@ def deleted_metadata_template(raw, element):
 
 
 def bind_metadata_to_page(template, page):
-    """Restore a discarded metadata item on an explicitly chosen Humanize page."""
+    """Activate an inactive metadata item on an explicitly chosen Humanize page."""
     from ...coop.browser_metadata import BrowserMetadataCapture
 
     capture = BrowserMetadataCapture(
