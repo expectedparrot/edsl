@@ -282,9 +282,9 @@ class Survey(Base):
         self._editor = EditSurvey(self)
 
         if not _internal_copy:
-            # Validate survey structure (e.g., check for forward piping references)
-            # This will raise SurveyPipingReferenceError if questions are in wrong order
-            self.dag()
+            from .dag import ConstructDAG
+
+            ConstructDAG(self).validate()
 
     def to_meta_survey(
         self,

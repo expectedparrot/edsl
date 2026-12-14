@@ -11,6 +11,22 @@ class ConstructDAG:
         self.parameters_by_question = self.survey.parameters_by_question
         self.question_name_to_index = self.survey.question_name_to_index
 
+    def validate(self) -> None:
+        """Validate dependency order without expanding every skip-rule edge.
+
+        When every parent precedes its child, question order itself proves
+        acyclicity. Fall back to the full graph for nonstandard memory links
+        or self references, which may form cycles across dependency types.
+        """
+        for children, parents in self.survey.rule_collection.dependency_ranges():
+            if children and parents and parents[-1] >= children[0]:
+                self.dag()
+                return
+        for graph in (self.survey.memory_plan.dag, self.piping_dag):
+            if any(parent >= child for child, parents in graph.items() for parent in parents):
+                self.dag()
+                return
+
     def dag(self, textify: bool = False) -> DAG:
         return self._dag(self.survey.rule_collection.dag, textify)
 

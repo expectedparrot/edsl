@@ -34,3 +34,32 @@ def test_get_all_children_nested_children():
     dag = DAG(data)
     children = dag.get_all_children("a")
     assert children == set({})
+
+
+def test_restore_validates_without_expanding_all_skip_dependencies(monkeypatch):
+    from edsl import Survey
+    from edsl.surveys.rules.rule_collection import RuleCollection
+
+    survey = Survey.example().add_skip_rule("q2", "q0 == 'yes'")
+    expected = survey.dag()
+
+    def unexpected_expansion(self):
+        raise AssertionError("loading should not expand every edge")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(RuleCollection, "dag", property(unexpected_expansion))
+        loaded = Survey.from_dict(survey.to_dict())
+    assert loaded.dag() == expected
+    assert loaded.dag()[2] == {0, 1}
+
+
+def test_restore_rejects_cycle_between_memory_and_skip_rule():
+    import pytest
+    from edsl import Survey
+    from edsl.surveys.memory.memory import Memory
+
+    survey = Survey.example().add_skip_rule("q2", "q0 == 'yes'")
+    survey.memory_plan["q0"] = Memory(["q2"])
+    with pytest.raises(ValueError, match="Cycles detected"):
+        Survey(survey.questions, memory_plan=survey.memory_plan,
+               rule_collection=survey.rule_collection)
