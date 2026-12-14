@@ -425,6 +425,13 @@ without a survey file. Choose the closest `data.guides[].brief` and run its
 `data.results[0].snippet.show_command`. The examples include both CLI edits
 and Python for custom allocation logic.
 
+For example, try `ep surveys randomization-guides --brief "Balance eligible products separately in each city"`.
+The `eligible-by-group` recipe first filters the pool for each respondent
+and keeps separate assignment counts for each group. If every option
+is eligible, try `--brief "Balance assignments within groups"` for the
+simpler stratified design. Inspect `matched_terms` to see why the CLI
+suggested each recipe.
+
 If you already have a survey, run `ep surveys show study.ep`. Look for
 `data.randomization_guides` and run the commands there to retrieve
 the matching construction and rehearsal examples. A survey that balances

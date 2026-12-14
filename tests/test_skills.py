@@ -651,12 +651,17 @@ def test_eligible_randomizer_recipe_reopens_and_runs_all_screening_paths(
     ("randomly assign a block and set embedded data", "edsl-surveys", "assigned-block-fields"),
 ])
 def test_randomization_brief_finds_runnable_recipe(brief, skill, recipe):
+    from edsl.__main__ import app
+
     runner = CliRunner()
     reply = runner.invoke(skills_command, ["search", brief, "--snippets"])
     assert reply.exit_code == 0, reply.output
     result = json.loads(reply.output)["data"]["results"][0]
     command = result["snippet"]["show_command"]
     assert command == f"ep skills show {skill} --reference references/{recipe}.md"
+    catalog = runner.invoke(app, ["surveys", "randomization-guides", "--brief", brief])
+    assert catalog.exit_code == 0, catalog.output
+    assert json.loads(catalog.output)["data"]["guides"][0]["show_command"] == command
     guide = runner.invoke(skills_command, command.split()[2:])
     assert guide.exit_code == 0, guide.output
     content = json.loads(guide.output)["data"]["files"][0]["content"]
@@ -874,6 +879,7 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
     ("Balance treatments separately for each city", "stratified-randomizers"),
     ("Balance eligible products within each site", "eligible-by-group"),
+    ("Balance eligible products separately in each city", "eligible-by-group"),
     ("Draw without replacement across rounds", "distinct-rounds"),
     ("Stop at the quota limit even when sections are shuffled", "moving-quotas"),
     ("Collect an email address", None),
