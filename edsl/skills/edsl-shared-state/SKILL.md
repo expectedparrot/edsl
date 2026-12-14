@@ -1,12 +1,12 @@
 ---
 name: edsl-shared-state
-description: Design, validate, run, and inspect EDSL shared-state machines for durable state shared across interviews. Use when responses update common state, adaptive mechanisms, quotas, or scoped group state are required.
+description: Design, validate, run, and inspect EDSL shared-state machines for durable state shared across interviews. Use when responses update common state, adaptive mechanisms, balanced randomizers, quotas, or scoped group state are required.
 tags: [edsl, shared-state, state-machine]
 ---
 
 # EDSL shared state
 
-For nested randomizers, reserve a balanced sample only on entry to its own section. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
+For nested randomizers with balanced assignment (Qualtrics “Evenly Present Elements”), reserve a sample only on entry to its own section. Inspect the saved assignment separately from the pages served. Use the [balanced nested randomizers example](references/balanced-randomizers.md) to build both draws from a brief and rehearse nine respondents. Inspect `data.balanced_allocations` with `ep surveys show`. For uniform sampling or QSF import, run `ep skills show edsl-surveys --reference references/nested-randomizers.md`.
 
 Use shared state when multiple interviews need to read or update durable, typed
 state through explicit transitions. Keep the machine definition, its scope, and

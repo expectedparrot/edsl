@@ -1,6 +1,6 @@
 ---
 name: edsl-surveys
-description: Build EDSL surveys with question types, routing, piping, memory, and whole-block randomization. For follow-ups explaining a decision, use set-memory --target FOLLOWUP=PRIOR to include the earlier question and answer.
+description: Build EDSL surveys with question types, routing, piping, memory, nested randomizers, and whole-block randomization. For follow-ups explaining a decision, use set-memory --target FOLLOWUP=PRIOR to include the earlier question and answer.
 tags: [edsl, surveys]
 ---
 
@@ -42,7 +42,7 @@ For a web rating scale that should run forward or backward, use `ep surveys set-
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
-For nested randomizers, use `ep surveys set-block-order` once per level. Add `--sample-size 2` to draw two whole blocks uniformly without replacement. With a QSF that requests even presentation, use `ep surveys import-qsf --allocation-scope` and verify each reached reservation in `data.allocations`. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
+For nested randomizers, use `ep surveys set-block-order` once per level. Add `--sample-size 2` to draw two whole blocks uniformly without replacement. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 When every respondent should see every block in a random sequence, use one survey. Run `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"],"C":["c1"]}'`. List adjacent blocks in authored order. Optionally add `--allowed-orders '[["A","B","C"],["B","C","A"]]'`. To also shuffle pages inside one block, add a second named order whose blocks all sit inside that block. Run with `ep run --local` and inspect `randomization.planned_block_order`, a mapping from order name to blocks shown, alongside named answer columns. Assignment is independent per agent/scenario/iteration and shared across its model variants.
 

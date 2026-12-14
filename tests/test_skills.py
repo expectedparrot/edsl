@@ -418,6 +418,15 @@ def test_nested_randomizers_recipe_is_discoverable_and_executable(tmp_path):
         assert len(json.loads(reply.output)["data"]["cases"]) == 2
 
 
+def test_qualtrics_even_presentation_finds_import_and_construction_skills():
+    result = CliRunner().invoke(
+        skills_command, ["search", "Evenly Present Elements", "--snippets"]
+    )
+    assert result.exit_code == 0, result.output
+    matches = {item["name"] for item in json.loads(result.output)["data"]["results"]}
+    assert {"edsl-surveys", "edsl-shared-state"} <= matches
+
+
 def test_balanced_randomizers_recipe_runs_from_saved_survey(tmp_path):
     import re
     import runpy

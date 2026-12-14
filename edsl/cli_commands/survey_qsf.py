@@ -54,7 +54,12 @@ def _scenario_attachment(package):
 )
 @click.option(
     "--allocation-scope",
-    help="Enable shared-state balancing for pick-one and subset draws, including nested blocks. Supply stable agent.respondent_id values. Counts start at zero and increase on entry.",
+    help=(
+        'Enable shared-state balancing for Qualtrics “Evenly Present Elements” '
+        'on supported pick-one and subset draws, including nested blocks. '
+        'Supply stable agent.respondent_id values and a persistent backend. '
+        'Counts start at zero and increase on entry. Inspect data.allocations.'
+    ),
 )
 @click.option(
     "--include-archived-questions",

@@ -93,6 +93,12 @@ The `uniform_eligible_subset` receipt identifies the eligible pool and sample.
 If two products qualify, both appear. If none qualify, the survey continues
 past the draw. Balanced sampling from a changing pool still needs review.
 
+If the brief says “Evenly Present Elements”, first identify the unit being
+balanced. For nested blocks, inspect both draws in `data.allocations`. For an
+initial draw of literal field rows, check the ScenarioList attachment. A
+uniform `--sample-size` limits how many blocks each person sees and keeps
+no shared counts.
+
 For a supported balanced one-of-N block randomizer, explicitly opt into
 the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply
 stable, nonempty text `respondent_id` agent traits. The machine allocates at entry,
