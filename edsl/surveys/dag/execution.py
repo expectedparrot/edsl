@@ -107,8 +107,8 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
     """Return the prerequisite question names for each dependent question.
 
     A skip rule makes its question wait only for the questions its condition
-    reads. A stop or jump rule decides whether questions after it are asked, so
-    with ``written_order`` those later questions wait for it.
+    reads. In written order, a stop or jump waits for any earlier answers it
+    reads, and later questions wait for its decision.
 
     Pass ``written_order=False`` when each respondent's own order is fixed
     separately, as for a survey with question-order blocks. Its runner asks
@@ -146,6 +146,12 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
     if written_order:
         for rule in getattr(rules, "non_default_rules", ()) or ():
             if rule.current_q in by_index and not skips_only_itself(rule):
+                # A fast compute can finish before a concurrent screener.
+                # Its post-answer rule runs immediately, even when both
+                # questions could be rendered together on a browser page.
+                for parent in rule.named_questions_by_index:
+                    if parent in by_index and parent < rule.current_q:
+                        dag.setdefault(names[rule.current_q], set()).add(names[parent])
                 for later in names[rule.current_q + 1 :]:
                     dag.setdefault(later, set()).add(names[rule.current_q])
 

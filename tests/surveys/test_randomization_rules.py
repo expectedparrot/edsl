@@ -267,6 +267,25 @@ def test_a_stop_rule_still_holds_up_later_questions_when_the_order_is_fixed():
     assert "first" in deps["third"]
 
 
+@pytest.mark.parametrize("target", [EndOfSurvey, "exit_survey"])
+def test_post_answer_decision_waits_for_earlier_inputs_only_in_concurrent_runs(target):
+    from edsl import QuestionCompute
+
+    survey = questionnaire("store", "unrelated")
+    survey.add_question(QuestionCompute(
+        question_name="status", question_text="full", result_type="text",
+    ))
+    for question in questionnaire("review", "exit_survey").questions:
+        survey.add_question(question)
+    survey.add_rule("status", "{{ store.answer }} == 'East' and {{ status.answer }} == 'full'", target)
+
+    deps = execution_dependencies(survey)
+    assert deps["status"] == {"store"}
+    assert "status" in deps["review"]
+    assert 0 not in survey.rendering_dag().get(2, ())
+    assert "status" not in execution_dependencies(survey, written_order=False)
+
+
 def test_pages_with_follow_up_skip_rules_can_be_shuffled_into_every_order():
     survey = followup_survey().randomize_block_order("blocks", PAGES)
     orders = drawn_orders(survey)
