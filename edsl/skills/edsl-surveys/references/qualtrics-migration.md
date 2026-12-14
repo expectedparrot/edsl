@@ -73,7 +73,7 @@ For shuffled blocks, test at least two block orders and check the answer shown b
 
 When a completion page quotes a random identifier, inspect `random_integer` and `preserved_by` in the report. Confirm that the displayed code uses the saved draw after refresh.
 
-For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. Keep repeated graded questions and unknown operands under review. Verify any score shown in a prompt separately from the branch decision.
+For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. For a repeated graded block, check `data.score_visits` in `ep surveys import-qsf`. Each entry identifies a block visit (`visit_flow_id`), the questions graded on that visit (`score_inputs`), and the stored totals (`fields`). Replay a first-pass success, a correction, and a final failure. Confirm that only submitted choices from the current attempt contribute to its total. Humanize uses `preselect_from` to carry an editable answer into a retry. The saved survey retains separate answer columns for each attempt. Review unbound scores, unknown operands and categories spanning several repeated blocks. Verify any score shown in a prompt separately from the branch decision.
 
 Inspect `data.response_quality_fields` before deploying. If present, keep
 the `ResponseQuality` finding open until the host can supply these exact

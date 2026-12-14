@@ -115,6 +115,16 @@ def validate_local_schema(survey_path, schema_path, *, answers=None, expect_page
             error("USAGE_ERROR", "--wording-csv requires --wording-cases.", exit_code=EXIT_USAGE)
         samples = load_json_object(answers) if answers is not None else None
         context, warnings = describe_survey_context(survey, humanize_schema_data, samples)
+        if samples is not None:
+            from edsl.coop.coop_humanize_schema import resolve_review_answer
+
+            reviews = {
+                name: resolve_review_answer(entry["preselect_from"], samples, survey[name].question_options)
+                for name, entry in (humanize_schema_data.get("questions") or {}).items()
+                if isinstance(entry, dict) and entry.get("preselect_from") and name in survey.question_names
+            }
+            if reviews:
+                context["review_answers"] = reviews
         layout = describe_humanize_layout(survey, humanize_schema_data)
         _check_expected_pages(layout, expect_page_count, page_specs)
         if assistant_pages:
@@ -854,7 +864,7 @@ def register(humanize: click.Group) -> None:
     @humanize_schema.command("validate")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", required=True, type=click.Path(exists=True), help="Humanize schema JSON.")
-    @click.option("--answers", help="Sample answers as JSON or a file. Render local question wording and interview guides for all branches. Use surveys check-paths for routing.")
+    @click.option("--answers", help="Sample answers as JSON or a file. Preview review answers, question wording and interview guides for all branches. Use surveys check-paths for routing.")
     @click.option("--expect-page-count", type=click.IntRange(min=0), help="Require this many configured pages before routing.")
     @click.option("--expect-page", "page_specs", multiple=True, metavar="Q1,Q2",
                   help="Require these question names in order. Repeat once for every page. Use '' for an instruction-only page.")

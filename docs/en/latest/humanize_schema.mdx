@@ -321,6 +321,18 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   </Expandable>
 </ParamField>
 
+<ParamField path="preselect_from" type="list of question names" required={false}>
+  Let a respondent review an earlier multiple-choice answer. Give each attempt a distinct question name and the same fixed string options in the same authored order. The display order can be shuffled. List earlier questions in priority order, usually newest first.
+
+  ```json
+  {"questions":{"third_try":{"preselect_from":["second_try","first_try"]}}}
+  ```
+
+  Coopr uses the first submitted answer in this list. If the respondent skipped the second try, the first try supplies the starting choice. With no submission the question starts empty. The respondent may change the answer or submit it unchanged. Each attempt keeps its own answer. Do not combine this setting with a fixed `preselected_option`.
+
+  Use `ep humanize schema validate --survey quiz.ep --schema web.json --answers '{"first_try":"East"}'` to inspect `data.review_answers`. Check the route separately with `ep surveys check-paths`. This setting applies to human respondents.
+</ParamField>
+
 <ParamField path="preselection" type="dict" required={false}>
   **Matrix only** (`matrix`). Cells checked before the respondent touches the grid. Omit or set to `null` for an empty grid, which is what matrices render by default.
 

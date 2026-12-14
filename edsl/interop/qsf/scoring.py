@@ -187,3 +187,103 @@ def integer_score_condition(logic, score_fields, *, negate=False):
         return op, tuple(sorted(terms))
 
     return boolean_expression(logic, cutoff, combine)
+
+
+def scored_visits(root):
+    """Index writes immediately after a block, within the same ordered flow."""
+    result = {}
+    pending = [root]
+    while pending:
+        parent = pending.pop()
+        if parent.type not in ("root", "branch"):
+            continue
+        pending.extend(parent.children)
+        for before, after in zip(parent.children, parent.children[1:]):
+            if before.type in ("block", "standard") and after.type == "embedded_data":
+                result[id(after)] = before
+    return result
+
+
+def visit_scores(compiler, node, values):
+    """Score only the latest complete visit to a repeated quiz.
+
+    Single-choice questions are required. Conditional items may be hidden by
+    a stable treatment. A hidden item has no submitted answer and scores zero.
+    A future or unrelated block must never supply part of this attempt.
+    """
+    before = compiler.score_predecessors.get(id(node))
+    if not before or not compiler.occurrences:
+        return None
+    block, fid, end, rows, issues, domains = compiler.occurrences[-1]
+    visits = compiler.block_placements[block.id]
+    if (visits < 2 or before.id != fid or before.block_id != block.id
+            or end != len(compiler.items) or issues or (fid, block.id) in compiler.layout_blocks):
+        return None
+    categories = {key: _SCORE.fullmatch(value) for key, value in values.items()}
+    if not all(categories.values()):
+        return None
+    names = {match[1] for match in categories.values()}
+    inputs = {}
+    for qid, raw in compiler.raw.items():
+        if not compiler.referenced[qid] or not raw.get("GradingData"):
+            continue
+        cells = raw["GradingData"]
+        if not isinstance(cells, list) or not all(
+            isinstance(c, dict) and (isinstance(c.get("Grades"), dict) or c.get("Grades") == [])
+            for c in cells
+        ):
+            return None
+        if not any(names.intersection(c["Grades"]) for c in cells):
+            continue
+        if qid not in rows or compiler.question_placements[qid] != visits:
+            return None
+        question, items = rows[qid]
+        if (len(items) != 1 or items[0].question_type != "multiple_choice"
+                or not question.validation or question.validation.force_response is not True
+                or raw.get("DefaultChoices") or raw.get("SkipLogic")
+                or question.validation.raw.get("ForceResponseType") not in (None, "ON")):
+            return None
+        if raw.get("DisplayLogic"):
+            # Retry only when the same assignment controls every visit.
+            from .logic import boolean_expression
+
+            def stable(test):
+                key = test.get("LeftOperand")
+                if (test.get("LogicType") == "EmbeddedField" and isinstance(key, str)
+                        and key in domains and compiler.writer_spellings[key.casefold()] == compiler.writers[key]
+                        and key not in compiler.stratified_fields and key not in compiler.conditional_fields
+                        and compiler.condition_test(test) is not None):
+                    return "known"
+                return None
+
+            if not boolean_expression(raw["DisplayLogic"], stable):
+                return None
+        inputs[qid] = items[0].question_name
+    if not inputs:
+        return None
+    # The placement check above proves one placement per visit. Reuse the
+    # ordinary grading rules on precisely the rows of this visit.
+    expressions = {}
+    for key, value in values.items():
+        expression = score_expression(
+            value, compiler.raw, rows, {qid: 1 for qid in inputs}, compiler.referenced,
+        )
+        if not expression:
+            return None
+        expressions[key] = expression
+    defaults = {}
+    for qid, name in inputs.items():
+        previous = []
+        for earlier, _, _, prior_rows, _, _ in reversed(compiler.occurrences[:-1]):
+            if earlier.id != block.id:
+                continue
+            if qid not in prior_rows or len(prior_rows[qid][1]) != 1:
+                return None
+            source = prior_rows[qid][1][0]
+            if (source.question_type != "multiple_choice"
+                    or source.question_options != rows[qid][1][0].question_options):
+                return None
+            previous.append(source.question_name)
+        if previous:
+            defaults[name] = {"preselect_from": previous}
+    return expressions, dict(visit_flow_id=fid, score_inputs=inputs), defaults

@@ -104,6 +104,7 @@ def import_qsf_command(
     unconditional root stop appear in data.after_end_flow_ids.
     For panel lookups, data.panel_lookups lists the external verification
     flag and recipient columns used for routing, question text and choices.
+    Check data.score_visits for quiz attempts and their source questions.
     Inspect data.choice_keys for source choice IDs mapped to stable answer keys.
     Existing output files are never replaced.
     """
@@ -226,6 +227,9 @@ def import_qsf_command(
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "country_branch_fields": report.country_branch_fields,
+        "score_visits": [
+            a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
+        ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
         "allocations": [

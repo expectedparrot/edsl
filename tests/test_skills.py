@@ -493,3 +493,27 @@ def test_shuffled_choice_recipe_is_discoverable_and_runs(tmp_path):
         assert shown["option_order_check"]["verified_fixed_shuffles"][0]["pinned_slots"] == [
             {"value": "neither", "position": 3}
         ]
+
+
+def test_answer_review_recipe_is_discoverable_and_executable(tmp_path):
+    import re
+    import shlex
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(skills_command, ["search", "retry a quiz", "--snippets"])
+    assert search.exit_code == 0
+    assert "edsl-human-survey" in [item["name"] for item in json.loads(search.output)["data"]["results"]]
+    ref = runner.invoke(skills_command, [
+        "show", "edsl-human-survey", "--reference", "references/humanize-schema.md",
+    ])
+    assert ref.exit_code == 0, ref.output
+    recipe = json.loads(ref.output)["data"]["files"][0]["content"].split(
+        "### Review an earlier answer"
+    )[1].split("### Matrix preselection")[0]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("review.json").write_text(re.search(r"```json\n(.*?)\n```", recipe, re.DOTALL).group(1))
+        for command in re.findall(r"^ep .*", recipe, re.MULTILINE):
+            reply = runner.invoke(app, shlex.split(command)[1:])
+            assert reply.exit_code == 0, reply.output
+        assert json.loads(reply.output)["data"]["review_answers"] == {"review": "East"}

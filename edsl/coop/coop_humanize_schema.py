@@ -1533,6 +1533,10 @@ class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
     preselected_option: Optional[str] = Field(
         default=None, description="Answer label initially selected for the respondent."
     )
+    preselect_from: Optional[list[str]] = Field(
+        default=None, min_length=1,
+        description="Earlier multiple-choice answers to offer for review, most recent first.",
+    )
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
     time_limit: Optional[TimeLimit] = None
     format: Union[MCSubclassFormatSchema, DrillDownFormat] = Field(default_factory=MCSubclassFormatSchema)
@@ -1540,6 +1544,12 @@ class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
+
+    @model_validator(mode="after")
+    def one_preselection_source(self):
+        if self.preselect_from is not None and self.preselected_option is not None:
+            raise ValueError("Choose preselect_from or preselected_option, not both")
+        return self
 
 
 class MultipleChoiceWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
@@ -1827,6 +1837,39 @@ def _validate_attention_check_sampling(
         raise HumanizeSchemaValidationError(
             attention_check_sampling_error(question_name)
         )
+
+
+def resolve_review_answer(sources, answers, options):
+    """Find the most recent submitted answer, even if a later visit was skipped."""
+    answer = next((answers[name] for name in sources if name in answers), None)
+    if isinstance(answer, str) and isinstance(options, list) and options.count(answer) == 1:
+        return answer
+    return None
+
+
+def validate_preselection_sources(name, sources, questions):
+    """Check the declared order and choice inventories before enabling answer review."""
+    if len(set(sources)) != len(sources):
+        raise ValueError(f"{name}: preselect_from repeats a question")
+    earlier = {}
+    for question in questions:
+        if question.get("question_name") == name:
+            options = question.get("question_options")
+            if (not isinstance(options, list) or not options
+                    or not all(isinstance(key, str) and "{" not in key and "}" not in key
+                               for key in options)
+                    or question.get("option_sample_size")):
+                raise ValueError(f"{name}: preselect_from requires fixed choices")
+            for source in sources:
+                prior = earlier.get(source, {})
+                if (prior.get("question_type") != "multiple_choice"
+                        or prior.get("question_options") != options
+                        or prior.get("option_labels") != question.get("option_labels")
+                        or prior.get("option_sample_size")):
+                    raise ValueError(f"{name}: {source!r} must be an earlier multiple-choice question with matching options")
+            return
+        earlier[question.get("question_name")] = question
+    raise ValueError(f"Missing preselection target {name!r}")
 
 
 def _validate_preselection_targets(
@@ -2296,6 +2339,14 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        if isinstance(validated_entry, MultipleChoiceHumanizeSchema) and validated_entry.preselect_from:
+            try:
+                validate_preselection_sources(
+                    question_name, validated_entry.preselect_from,
+                    (item.to_dict() for item in survey.questions),
+                )
+            except ValueError as exc:
+                raise HumanizeSchemaValidationError(str(exc)) from exc
         _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):

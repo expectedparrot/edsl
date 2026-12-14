@@ -81,7 +81,7 @@ from .randomization import (
     uses_source_order,
 )
 from .conditional_math import compile_calculations, formula
-from .scoring import integer_score_condition, score_expression
+from .scoring import integer_score_condition, score_expression, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
     entry_presence,
@@ -313,7 +313,8 @@ def _question_schema(
         entries[name]["show_prompt_image"] = True
     entries.update(choice_settings)
     entries.update(uploads)
-    entries.update(preselected_choices)
+    for name, defaults in preselected_choices.items():
+        entries.setdefault(name, {}).update(defaults)
     entries.update(
         {
             name: {"initial_ranking": "empty", "optional": rank.optional_on_interaction}
@@ -951,6 +952,7 @@ class _Compiler:
         self.submitted_blocks = {}
         self.page_submit_fields = {}
         self.optional_score_answers = {}
+        self.score_predecessors = scored_visits(self.execution_flow)
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
         self.message_visits = defaultdict(list)
@@ -2577,7 +2579,7 @@ class _Compiler:
                             other_tests_match=True,
                         )
             if self.conditional_fields and self.visit_literal_branch(
-                node, expr if not uncertain else None, guard
+                node, expr if not uncertain else None, guard, local_draws
             ):
                 return
             if expr:
@@ -3581,7 +3583,7 @@ class _Compiler:
             self.positioned_fields.pop(field, None)
             self.guaranteed_field_domains.pop(field, None)
 
-    def visit_literal_branch(self, branch, condition, parent_guard):
+    def visit_literal_branch(self, branch, condition, parent_guard, local_draws):
         writes = []
         for child in branch.children:
             row = initial_literals(child, branch=True, calculations=True) or {}
@@ -3614,6 +3616,10 @@ class _Compiler:
         self.rules.append((marker, skip))
         self.field_windows.append((index, index))
         for child, values in zip(branch.children, writes):
+            if id(child) in self.score_predecessors and self.bind_computed_fields(
+                child, guard=skip, local_draws=local_draws
+            ):
+                continue
             if values and self.conditional_fields.issuperset(values):
                 compiled = self.branch_values(child, values)
                 if compiled is not None:
@@ -3726,7 +3732,7 @@ class _Compiler:
         """Keep an independent draw and all of its readers under the branch gate."""
         values = random_integer_fields(node, self.writers)
         if not values:
-            return False
+            return self.bind_computed_fields(node, guard=guard, local_draws=local_draws)
         draws, literals, recipients = values
         if literals or recipients or draws.keys() & self.fields.keys():
             return False
@@ -3860,7 +3866,7 @@ class _Compiler:
         ))
         return True
 
-    def bind_computed_fields(self, node):
+    def bind_computed_fields(self, node, *, guard=None, local_draws=None):
         if (
             not isinstance(node.raw.get("EmbeddedData"), list)
             or not all(isinstance(field, dict) for field in node.raw["EmbeddedData"])
@@ -3870,29 +3876,39 @@ class _Compiler:
         values = numeric_field_values(node, self.writers)
         if not values:
             return False
-        if self.bind_selected_choices(node, values):
-            return True
-        kind = "slider_field_write"
-        expressions = slider_field_expressions(
-            values, self.raw, self.earlier_answers, self.question_placements
-        )
-        if not expressions:
+        visit = visit_scores(self, node, values) if self.has_repeats else None
+        extra = {}
+        if visit:
             kind = "score_field_write"
-            inputs = {
-                key: (name, domain)
-                for key, (name, domain) in self.fields.items()
-                if self.guaranteed_field_domains.get(key) == domain
-            }
-            expressions = {}
-            scored = self.earlier_answers | self.optional_score_answers
-            for key, value in values.items():
-                expression = score_expression(
-                    value, self.raw, scored,
-                    self.question_placements, self.referenced, fields=inputs,
-                )
-                if not expression:
-                    return False
-                expressions[key] = expression
+            expressions, extra, defaults = visit
+            self.preselected_choices.update(defaults)
+        elif guard:
+            # A conditional score is local to its enclosing branch.
+            return False
+        else:
+            if self.bind_selected_choices(node, values):
+                return True
+            kind = "slider_field_write"
+            expressions = slider_field_expressions(
+                values, self.raw, self.earlier_answers, self.question_placements
+            )
+            if not expressions:
+                kind = "score_field_write"
+                inputs = {
+                    key: (name, domain)
+                    for key, (name, domain) in self.fields.items()
+                    if self.guaranteed_field_domains.get(key) == domain
+                }
+                expressions = {}
+                scored = self.earlier_answers | self.optional_score_answers
+                for key, value in values.items():
+                    expression = score_expression(
+                        value, self.raw, scored,
+                        self.question_placements, self.referenced, fields=inputs,
+                    )
+                    if not expression:
+                        return False
+                    expressions[key] = expression
         start = len(self.items)
         fields = {}
         for key, expression in expressions.items():
@@ -3900,15 +3916,19 @@ class _Compiler:
             self.items.append(
                 QuestionCompute(question_name=name, question_text=expression)
             )
+            if guard:
+                self.rules.append((name, guard))
+                local_draws.add(key)
+                self.branch_integers.add(key)
             self.fields[key] = name, set()
             fields[key] = name
-        if kind == "score_field_write":
+        if kind == "score_field_write" and not guard:
             self.integer_scores.update(fields)
         self.numeric_fields.update(fields)
         self.positioned_fields.update(fields)
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
-            dict(kind=kind, flow_id=node.id, fields=fields)
+            dict(kind=kind, flow_id=node.id, fields=fields, **extra)
         )
         return True
 

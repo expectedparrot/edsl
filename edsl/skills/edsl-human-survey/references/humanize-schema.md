@@ -4,6 +4,7 @@
 
 - [Making questions optional](#making-questions-optional)
 - [Format options by question type](#format-options-by-question-type)
+- [Review an earlier answer](#review-an-earlier-answer)
 - [Matrix preselection](#matrix-preselection)
 - [Survey progress](#survey-progress)
 - [Requiring Expected Parrot login](#requiring-expected-parrot-login)
@@ -138,6 +139,28 @@ set it to `False` when respondents are likely to review and revise answers.
 ### Check numerical slider answers
 
 Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+
+### Review an earlier answer
+
+Suppose someone choosing East should see their answer again and be able to change it. Give the review its own question name and the same choices.
+
+```sh
+ep surveys create --question-type multiple_choice --question-name route --question-text 'Which route?' --option East --option West --output routes.ep
+ep surveys add-question routes.ep --question-type multiple_choice --question-name review --question-text 'Review the route' --option East --option West
+ep surveys add-skip-rule routes.ep --question review --expression "{{ route.answer }} != 'East'"
+```
+
+Save this as `review.json`.
+
+```json
+{"questions":{"review":{"preselect_from":["route"]}}}
+```
+
+```sh
+ep humanize schema validate --survey routes.ep --schema review.json --answers '{"route":"East"}'
+```
+
+Expect `data.review_answers.review` to equal `East`. This checks the initial selection. Use `ep surveys check-paths` separately to check that West skips review. Submit a changed answer and verify that the first answer is still available. For several retries, list the earlier questions newest first. A skipped attempt supplies no answer. A preselected option can be submitted unchanged.
 
 ### Matrix preselection
 

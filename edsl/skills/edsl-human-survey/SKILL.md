@@ -10,6 +10,8 @@ tags: [edsl, reference]
 
 When the brief offers a numerical rating or “No opinion”, create a numerical question with `--param 'not_applicable_label=No opinion'` and check `ep surveys show`. The checkbox saves `"NA"`. Give the question a slider format if requested. Allow a separate blank only if the brief makes the question optional.
 
+To let a respondent retry a quiz or review an earlier multiple-choice answer, use `preselect_from`. The [answer review recipe](references/humanize-schema.md#review-an-earlier-answer) builds a conditional retry and checks the editable starting value with `ep humanize schema validate --answers`.
+
 Before fielding, run `ep humanize schema validate --survey survey.ep --schema humanize.json`. Compare `data.layout.pages` with the page boundaries the researcher requested and inspect `data.layout.pages[].assistant` for page-wide chat and later context, and `data.layout.assistant` for survey-wide answer filling. If the brief specifies the questions on each screen, assert them with `--expect-page consent --expect-page flavor,texture --expect-page comments`. For a total alone, use `--expect-page-count 3`. A mismatch returns the observed layout and exits with code 5. Use `runway check survey.ep --schema humanize.json --json` for local preview coverage.
 
 To revise a local web configuration, use `ep humanize schema create --survey survey.ep --base-schema current.json --output revised.json` with the desired controls. Use `ep surveys questions survey.ep` to match the question wording to its saved name.
