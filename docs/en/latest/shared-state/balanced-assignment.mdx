@@ -37,6 +37,38 @@ each topic receives six reservations. Only those six people assigned
 products enter the drink draw, so each drink receives four reservations.
 The example checks both counts and the questions answered.
 
+## Draw distinct items across rounds
+
+Ask a listener to rate one show and suggest a headline for a different
+show. Balance the ratings across shows and draw the headline show uniformly
+from those remaining.
+
+```python
+from edsl.sharedstate import balanced_allocator
+
+shows = balanced_allocator(
+    ["music", "sports", "travel"],
+    rounds=["rating", "headline"], uniform_rounds=["headline"],
+)
+```
+
+Pass the same respondent ID and a different `round_id` to each
+`allocate` call on the same machine and state. Read the chosen show from
+`shared_state.shows.alternatives['rating']` or
+`shared_state.shows.alternatives['headline']` when the machine is named
+`shows`. Each round tracks its own counts. Uniform rounds ignore those
+counts during selection. The draw excludes shows already assigned to this
+listener in any other round, even if the presentation order changes.
+A retry returns the original selection.
+
+This mode takes one item per round, with at most one round per available
+item. Eligibility comes from prior reservations. Use the following example
+to save a survey, inspect both draws and verify the rendered prompts.
+
+```sh
+ep skills show edsl-shared-state --reference references/distinct-rounds.md
+```
+
 ## Balance among eligible alternatives
 
 When eligibility varies by respondent, create the allocator with

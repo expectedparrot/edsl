@@ -444,11 +444,19 @@ def test_show_distinguishes_uniform_and_balanced_rounds(tmp_path):
     path = tmp_path / "rounds.qsf"
     path.write_text(json.dumps(raw))
     destination = tmp_path / "rounds.ep"
-    result, _ = invoke(path, destination, "--allocation-scope", "study", "--strict")
+    result, envelope = invoke(path, destination, "--allocation-scope", "study", "--strict")
     assert result.exit_code == 0, result.output
     shown = CliRunner().invoke(app, ["surveys", "show", str(destination)])
     assert shown.exit_code == 0, shown.output
-    steps = json.loads(shown.output)["data"]["balanced_allocations"]
+    guide = "ep skills show edsl-shared-state --reference references/distinct-rounds.md"
+    imported = envelope["data"]
+    saved = json.loads(shown.output)["data"]
+    assert guide in imported["randomization_guides"]
+    assert guide in saved["randomization_guides"]
+    steps = saved["balanced_allocations"]
+    assert {d["round_id"]: d["uniform"] for d in steps} == {
+        a["round_id"]: not a["evenly"] for a in imported["allocations"]
+    }
     assert len(steps) == 3 and len({d["state_id"] for d in steps}) == 1
     assert len({d["round_id"] for d in steps}) == 3
     assert sum(d["uniform"] for d in steps) == 1

@@ -987,6 +987,8 @@ def register(surveys_group: click.Group) -> None:
         For nested draws, block_order_parents maps inner orders to their
         enclosing blocks. Inspect question_order for sampling and presentation
         and balanced_allocations for built-in shared-state reservations.
+        For distinct draws, compare round_id and uniform across reservations
+        on the same state_id and machine.
         For a draw filtered by a question answer, eligible_question names
         the source of the candidate list. Use Results for actual assignments.
         Run the commands in randomization_guides for matching build and
@@ -1547,6 +1549,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append("ep skills show edsl-shared-state --reference references/balanced-randomizers.md")
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append("ep skills show edsl-shared-state --reference references/eligible-randomizers.md")
+        if any("round_id" in a for a in allocations):
+            guides.append("ep skills show edsl-shared-state --reference references/distinct-rounds.md")
         # Separate guarded draws can balance within strata. The predicates
         # need not be mutually exclusive, so suggest a guide without labeling the design.
         guarded = {

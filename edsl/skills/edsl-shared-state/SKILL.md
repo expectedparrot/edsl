@@ -6,6 +6,8 @@ tags: [edsl, shared-state, state-machine]
 
 # EDSL shared state
 
+For randomization without repeats across rounds, use one allocator with separate round IDs. The shared history prevents repeats even when some rounds are uniform and others balanced. See [distinct rounds example](references/distinct-rounds.md).
+
 For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See the [stratified randomizers example](references/stratified-randomizers.md).
 
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Follow the [eligible randomizers example](references/eligible-randomizers.md) and check `eligible_question` with `ep surveys show`.

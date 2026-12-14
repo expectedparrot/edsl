@@ -492,6 +492,8 @@ for step in report.assignments:
 
 After a saved attempt resumes, check that each paper appears at most once and that only the chosen papers have the marker. Partially overlapping lists require review.
 
+To [build this design from a brief](/en/latest/shared-state/balanced-assignment#draw-distinct-items-across-rounds), run `ep skills show edsl-shared-state --reference references/distinct-rounds.md`. Both `ep surveys import-qsf` and `ep surveys show` include the command in `data.randomization_guides` when they identify round IDs.
+
 ### Check imported loop rows
 
 Suppose two branches show the same Qualtrics Loop & Merge tasting block in different parts of a survey. In both branches the row for tea has ID `M2` and the source question has export tag `M2_tried`. Each placement needs its own answer, draw and page timer. Use the flow ID to distinguish the placements. Keep the row ID even if tea comes last on screen.

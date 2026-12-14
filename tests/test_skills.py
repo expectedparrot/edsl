@@ -689,3 +689,36 @@ def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
         assert {draw["question"] for draw in draws} == {"east", "west"}
         assert len({draw["state_id"] for draw in draws}) == 2
         runpy.run_path("rehearse.py")
+
+
+def test_distinct_rounds_recipe_reopens_and_renders_different_shows(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(
+        skills_command, ["search", "randomization without repeats across rounds", "--snippets"]
+    )
+    assert search.exit_code == 0, search.output
+    matches = {item["name"] for item in json.loads(search.output)["data"]["results"]}
+    assert {"edsl-surveys", "edsl-shared-state"} <= matches
+    command = "ep skills show edsl-shared-state --reference references/distinct-rounds.md"
+    guide = runner.invoke(app, command.split()[1:])
+    assert guide.exit_code == 0, guide.output
+    content = json.loads(guide.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("rehearse.py").write_text(rehearse)
+        runpy.run_path("build.py")
+        shown = runner.invoke(app, ["surveys", "show", "shows.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert command in data["randomization_guides"]
+        draws = data["balanced_allocations"]
+        assert len({(d["state_id"], d["machine"]) for d in draws}) == 1
+        assert {d["round_id"]: d["uniform"] for d in draws} == {
+            "rating": False, "headline": True,
+        }
+        runpy.run_path("rehearse.py")
