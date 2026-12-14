@@ -20,10 +20,6 @@ class SaveLoadFail(Warning):
 class TestBaseModels:
     def test_register_subclasses_meta(self):
         expected_classes = [
-            "BaseMacro",
-            "Macro",
-            "MacroRunOutput",
-            "CompositeMacro",
             "Result",
             "Results",
             "Survey",
@@ -68,7 +64,7 @@ class TestBaseModels:
             # as well as temporary classes created within test methods
             if ("Test" in key or
                 "Testing" in key or
-                key in ["NoDefault", "TestMacro1", "TestMacro2", "BadMacro", "MacroForTesting"]):
+                key in ["NoDefault"]):
                 continue
             assert key in expected_classes
 
@@ -189,7 +185,7 @@ def create_file_operations_test(child_class):
 for child_class_name, child_class in RegisterSubclassesMeta._registry.items():
 
     # Skip testing abstract base classes and test classes
-    if child_class_name in ["CoopObjects", "BaseMacro"] or "Test" in child_class_name or "Testing" in child_class_name:
+    if child_class_name in ["CoopObjects"] or "Test" in child_class_name or "Testing" in child_class_name:
         continue
 
     base_test_method_name = f"test_Base_{child_class_name}"
