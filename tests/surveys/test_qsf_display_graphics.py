@@ -54,3 +54,51 @@ def test_unconfigured_graphic_only_slot_keeps_its_position():
     assert report.scenario_list is None
     q["QuestionText"] = '<img src="https://example.org/map.png">'
     assert import_qsf(data).questions[-1]["edsl_names"] == []
+
+
+def archived_caption(**settings):
+    data = instrument()
+    raw = dict(
+        QuestionType="DB", Selector="GRB", SubSelector="WTXB",
+        QuestionID="QID3", DataExportTag="caption", QuestionText="Click to write the question text",
+    )
+    raw.update(settings)
+    data["SurveyElements"].append(dict(Element="SQ", PrimaryAttribute="QID3", Payload=raw))
+    return data
+
+
+def test_archived_graphic_template_without_file_preserves_its_text(tmp_path):
+    from edsl import Survey
+
+    for text in ("Click to write the question text", "Look at the next page."):
+        data = archived_caption(QuestionText=text)
+        report = import_qsf(data, include_archived_questions=True)
+        assert report.survey.to_dict() == import_qsf(instrument()).survey.to_dict()
+        bank = report.archived_questions
+        assert bank.questions[0]["edsl_names"] == ["caption"]
+        assert bank.scenario_list is None
+        assert Survey.from_dict(bank.survey.to_dict())["caption"].question_text == text
+
+    data = archived_caption(QuestionText='Look <span style="font-size: 16px">here</span>.')
+    bank = import_qsf(data, include_archived_questions=True).archived_questions
+    path = tmp_path / "archive.ep"
+    bank.survey.git.save(path)
+    assert Survey.git.load(path, sync_coop=False)["caption"].question_text == "Look here."
+    assert bank.humanize_schema["questions"]["caption"]["prompt_content"][1]["children"] == ["here"]
+    assert "font-size: 16px" in bank.humanize_schema["survey"]["custom_css"]
+
+
+def test_archived_caption_never_replaces_a_missing_asset_or_dynamic_content():
+    for change in [
+        dict(Graphics="IM_missing"), dict(GraphicVersion=2),
+        dict(GraphicsDescription="Map"), dict(Files="F_missing"), dict(FilesDescription="Example"),
+        dict(QuestionText='<img src="map.png">'), dict(QuestionText="${e://Field/city}"),
+        dict(QuestionText_Unsafe='<img src="map.png">'), dict(QuestionText=""),
+    ]:
+        report = import_qsf(archived_caption(**change), include_archived_questions=True)
+        assert report.archived_questions.questions[0]["edsl_names"] == []
+    data = graphic_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    del raw["Graphics"], raw["GraphicsDescription"], raw["GraphicVersion"]
+    report = import_qsf(data, include_archived_questions=True)
+    assert report.questions[-1]["edsl_names"] == []

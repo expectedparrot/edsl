@@ -5,10 +5,11 @@ import re
 
 from ...questions import SurveyMessage
 from ...scenarios import FileStore
-from .questions import display, static_message_text
+from .prompt_content import styled_prompt
+from .questions import _static_message_content, display, static_message_text
 
 
-def graphic_message(raw, name, graphics, fields, used, css):
+def graphic_message(raw, name, graphics, fields, used, css, *, archived=False, prompts=None):
     """Build the display-only message and bind its raster under a reusable field."""
     config = raw.get("Configuration") or {}
     visibility = raw.get("DataVisibility") or {}
@@ -25,6 +26,25 @@ def graphic_message(raw, name, graphics, fields, used, css):
     ):
         raise ValueError("Graphic layout, file or visibility settings require review")
     graphic = raw.get("Graphics")
+    # Unused graphic templates can have an authored text box without ever
+    # having an image. Keep its exact caption in the separate question bank.
+    # A live graphic or any evidence of a file still requires the real asset.
+    if (
+        archived and raw["SubSelector"] == "WTXB" and not graphic
+        and not raw.get("Choices") and not raw.get("DisplayLogic")
+        and "GraphicVersion" not in raw and _static_message_content(raw, allow_styled=True)
+    ):
+        text = raw.get("QuestionText") or ""
+        caption = display(text)
+        if not caption or any(token in caption for token in ("${", "{{", "{%", "{#")):
+            raise ValueError("Archived graphic needs a static caption or an image")
+        if "<" in text:
+            if prompts is None:
+                raise ValueError("Archived caption needs Humanize content")
+            nodes, rules = styled_prompt(text, name)
+            prompts[name] = nodes
+            css[name] = rules
+        return SurveyMessage(question_name=name, question_text=caption)
     # An unconfigured graphic-only element still occupies a survey position.
     # Qualtrics stores editor text even when the respondent text box is disabled.
     if (

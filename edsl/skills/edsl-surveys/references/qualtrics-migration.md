@@ -169,6 +169,8 @@ surrounding stimulus, scale captions and initial position in group mode.
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.
+An unused graphic template can have a text box (`GRB` with `WTXB`) and no image reference. The archive keeps that caption as a `SurveyMessage`, including editor placeholder text. Check its source location and any Humanize styling before reusing it. A configured graphic still needs the source file. This archive rule never turns a live image into a text-only question.
+
 Verify the source prompts in archived blocks separately from live pages.
 
 ## Verify country screening

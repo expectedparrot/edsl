@@ -5651,7 +5651,8 @@ class _Compiler:
             elif raw.get("QuestionType") == "DB" and raw.get("Selector") == "GRB":
                 self.scenario_field_names.update(self.names)
                 items = [graphic_message(
-                    raw, name, self.graphics, self.graphic_fields, self.scenario_field_names, self.message_css
+                    raw, name, self.graphics, self.graphic_fields, self.scenario_field_names,
+                    self.message_css, archived=archived, prompts=self.message_prompts,
                 )]
                 self.names.update(field for field, _ in self.graphic_fields.values())
             elif raw.get("QuestionType") == "HeatMap":
