@@ -4,6 +4,11 @@ Give every shopper two of three topics. Keep topic counts balanced across
 shoppers. When products appears, ask about two of three drinks chosen
 uniformly without replacement. Everyone gets a final comment box.
 
+Check what “randomly” means in the brief. This recipe assumes an equal chance
+for each item on each visit. For even exposure across people at both levels,
+use [two balanced draws](balanced-randomizers.md). To shuffle every item
+within a topic, omit the inner `sample_size`.
+
 Decide who selects each sample before building the survey. Shared state
 reserves topics. The outer block order shuffles all three candidates and
 skip rules hide the unassigned one. Sampling again at that level could

@@ -307,8 +307,14 @@ selected the named choice. After a loop this works with shuffled and
 sampled rows. Inside a fixed loop it checks through the current row.
 A copied one-row block can retain a different loop block ID. For that case
 only, the importer uses the earlier local question if its ID has exactly
-one active placement. Conditions over all rows, ambiguous visits and
-within-loop aggregate tests in shuffled blocks require review.
+one active placement.
+
+After a complete static loop, `evaluateAllInArrayFunction` can test a
+single slider against the same numeric value in every row. Fixed and
+shuffled orders use the same answer IDs. A zero counts as an answer.
+One missing or different value makes the test false. Sampled rows,
+conditional visits, mismatched slider IDs and tests inside the loop
+require review for this operator.
 
 ### Row order and sampling
 

@@ -5,6 +5,7 @@ _RANDOMIZATION_GUIDES = {
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
     "live-loop-rows": ("edsl-surveys", "Shuffle repeated pages and reveal a follow-up on the same page"),
+    "all-loop-ratings": ("edsl-surveys", "Shuffle rating pages and follow up only if every score is zero"),
     "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
@@ -28,6 +29,7 @@ _GUIDE_TERMS = {
     "page-slots": "fixed position page slot anchor instruction",
     "shuffled-follow-ups": "paired dependent followup together screener linked",
     "live-loop-rows": "loop merge current iteration same page live immediate reactive reveal",
+    "all-loop-ratings": "loop merge all slider rating score equal every match zero",
     "group-rank": "card sort placement pile drag drop ranking",
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "matrix-rows": "matrix row grid fixed position pin",
@@ -51,6 +53,33 @@ def _design_terms(query):
     return {query.stem(w) for w in query.keywords - ignored}
 
 
+def _mixed_draw_terms(query, terms):
+    """Recognize a second random sample, keeping random ordering separate."""
+    balance = {query.stem("balance"), query.stem("evenly")}
+    if not terms & balance:
+        return None
+    if terms.intersection(map(query.stem, ("uniform", "uniformly", "mixed"))):
+        return terms.intersection(map(query.stem, ("evenly", "present")))
+    # Require an outer allocation followed by a sampling verb and an
+    # indication of nesting. A single balanced draw can also be random.
+    words = [query.stem(w) for w in query.words]
+    outer = set(map(query.stem, ("block", "section", "topic", "outer")))
+    inner = set(map(query.stem, ("within", "inside", "each", "inner", "per")))
+    sampling = set(map(query.stem, ("sample", "select", "choose", "draw", "pick")))
+    for i, word in enumerate(words[:-1]):
+        if (
+            word in {query.stem("randomly"), query.stem("random")}
+            and words[i + 1] in sampling
+            and outer.intersection(words[:i])
+            and inner.intersection(words[i + 2:])
+            and balance.isdisjoint(words[i:])
+        ):
+            return terms.intersection(
+                {word, words[i + 1], *outer, *inner, *balance, query.stem("present")}
+            )
+    return None
+
+
 def guides_for_brief(brief):
     """Use the skill searcher's word forms, allowing partial matches."""
     guides = [
@@ -68,14 +97,14 @@ def guides_for_brief(brief):
     for guide in guides:
         # A mixed design needs evidence of both policies. Otherwise
         # ordinary nested samples and fully balanced draws are better fits.
-        if guide["design"] == "mixed-nested-draws" and not (
-            terms & {query.stem("balanced"), query.stem("evenly")}
-            and terms & {query.stem("uniform"), query.stem("uniformly"), query.stem("mixed")}
-        ):
-            continue
+        extra_terms = set()
+        if guide["design"] == "mixed-nested-draws":
+            extra_terms = _mixed_draw_terms(query, terms)
+            if extra_terms is None:
+                continue
         example = guide["brief"]
         words = _words(example + " " + _GUIDE_TERMS[guide["design"]])
-        hits = terms.intersection(map(query.stem, words))
+        hits = terms.intersection(map(query.stem, words)) | extra_terms
         if hits:
             guide["matched_terms"] = sorted(w for w in query.keywords if query.stem(w) in hits)
             specific = hits.intersection(map(query.stem, _words(_GUIDE_TERMS[guide["design"]])))

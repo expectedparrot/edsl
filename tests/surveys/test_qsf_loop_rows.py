@@ -1187,3 +1187,69 @@ def test_loop_same_row_selection_requires_the_controller_to_remain_visible():
     assert not rule.evaluate(answers)
     answers["campus.answer"] = "Non"
     assert rule.evaluate(answers)
+
+
+def slider_loop(policy="All", *, branch=True):
+    data, test = specific_followup(branch=branch, policy=policy)
+    data["SurveyElements"][1]["Payload"].update(
+        QuestionType="Slider",
+        Selector="HSLIDER",
+        Choices={"8": {"Display": "Rating"}},
+        ChoiceOrder=["8"],
+        Configuration={"CSSliderMin": 0, "CSSliderMax": 100, "NumDecimals": 1},
+    )
+    locator = "q://QID1/ChoiceNumericEntryValue/8"
+    test.update(
+        LoopAndMergeLoops="BL_1,all",
+        LoopTarget="evaluateAllInArrayFunction",
+        FunctionName="evaluateAllInArrayFunction",
+        ChoiceLocator=locator,
+        LeftOperand=locator,
+        Operator="EqualTo",
+        RightOperand="0",
+    )
+    return data, test
+
+
+@pytest.mark.parametrize("branch", [False, True])
+@pytest.mark.parametrize("policy", ["None", "All"])
+def test_all_slider_rows_must_match_even_after_shuffling(policy, branch):
+    data, _ = slider_loop(policy, branch=branch)
+    report = import_qsf(data)
+    assert not [
+        d for d in report.diagnostics
+        if d.feature in ("Looping", "DisplayLogic", "BranchLogic")
+    ]
+    survey = Survey.from_dict(report.survey.to_dict())
+    (rule,) = [
+        r for r in survey.rule_collection
+        if r.before_rule and r.current_q == survey.question_name_to_index["detail"]
+    ]
+    a, b = "loop_2_consent.answer", "loop_10_consent.answer"
+    assert not rule.evaluate({a: 0, b: 0})
+    for answers in ({}, {a: 0}, {a: 0, b: None}, {a: 1, b: 0}, {a: 0, b: 1}):
+        assert rule.evaluate(answers)
+
+
+@pytest.mark.parametrize("case", [
+    "Subset", "wrong_scope", "missing_question", "wrong_slider",
+    "wrong_function", "wrong_operand", "bad_value", "display_logic",
+])
+def test_all_slider_rows_require_a_complete_unambiguous_loop(case):
+    data, test = slider_loop("Subset" if case == "Subset" else "All")
+    if case == "wrong_scope":
+        test["LoopAndMergeLoops"] = "BL_unknown,all"
+    elif case == "missing_question":
+        test.update(QuestionID="QID99", QuestionIDFromLocator="QID99")
+        test["ChoiceLocator"] = test["LeftOperand"] = "q://QID99/ChoiceNumericEntryValue/8"
+    elif case == "wrong_slider":
+        test["ChoiceLocator"] = test["LeftOperand"] = "q://QID1/ChoiceNumericEntryValue/7"
+    elif case == "wrong_function":
+        test["FunctionName"] = "evaluateAnyInArrayFunction"
+    elif case == "wrong_operand":
+        test["LeftOperand"] = "q://QID1/ChoiceNumericEntryValue/1"
+    elif case == "bad_value":
+        test["RightOperand"] = "unknown"
+    elif case == "display_logic":
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = current_row_condition()
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)

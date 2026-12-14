@@ -34,6 +34,8 @@ For directions on a grouped browser page, use `ep surveys add-instruction survey
 
 For [a stop at a random position](references/randomized-endings.md), shuffle a hidden compute marker with the optional sections. Verify the served prefix for every possible stop position. For a pick-one exit, check which marker actually received an answer and which alternatives were skipped.
 
+For a follow-up after every shuffled rating matches a target, use [a rule across all rows](references/all-loop-ratings.md). Check both orders, a missing answer and a mismatch in either position.
+
 For a live follow-up inside Loop & Merge, use [shuffled pages with same-page follow-ups](references/live-loop-rows.md). Verify separate answer names per row, paired Humanize conditions and skip rules, and both orders after reopening the survey.
 
 For a natural-language brief involving repeated blocks, Loop & Merge, sampling or quotas, use [Repeated survey blocks and eligibility](references/repeated-blocks.md). Identify the unit of a draw, when eligibility is learned and which answers must remain separate.

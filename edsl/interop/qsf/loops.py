@@ -102,7 +102,7 @@ def loop_reference(test):
     ):
         return None
     block, row = scope.split(",")
-    if not block or not row or row.lower() == "all":
+    if not block or not row:
         return None
     locator = test.get("ChoiceLocator")
     prefix = f"q://{qid}/"
@@ -110,6 +110,18 @@ def loop_reference(test):
         return None
     part = locator[len(prefix) :]
     op = test.get("Operator")
+    if row.lower() == "all":
+        if (
+            row != "all"
+            or op != "EqualTo"
+            or test.get("LoopTarget") != "evaluateAllInArrayFunction"
+            or test.get("FunctionName") != "evaluateAllInArrayFunction"
+            or test.get("LeftOperand") != locator
+            or test.get("IgnoreCase")
+            or not re.fullmatch(r"ChoiceNumericEntryValue/[1-9][0-9]*", part)
+        ):
+            return None
+        return block, row, qid
     if part == "DisplayableQuestion/1" and op in ("Displayed", "NotDisplayed"):
         part = "QuestionDisplayed"
     elif part == "ChoiceTextEntryValue":
@@ -141,13 +153,15 @@ def loop_reference(test):
 
 
 def row_condition(compiler, test, preceding, *, current=None):
-    """Read one earlier row or any submitted row in a qualified selection test."""
+    """Read one earlier row, any selection, or equality across a full slider loop."""
     key = loop_reference(test)
     if not key:
         return None
     block, row, qid = key
-    if row == "any":
+    if row in ("any", "all"):
         if current is not None:
+            if row == "all":
+                return None
             # A fixed loop can only have observed answers up to this point.
             block, answer = current
             answers = [
@@ -168,11 +182,26 @@ def row_condition(compiler, test, preceding, *, current=None):
             )
             if not plan:
                 return None
+            if row == "all":
+                # Require a full population. A sample or conditional visit
+                # cannot establish equality across every authored row.
+                raw = compiler.raw.get(qid, {})
+                if (
+                    compiler.block_placements[block] != 1
+                    or plan["policy"] not in ("None", "All")
+                    or plan.get("eligibility")
+                    or plan.get("guarded")
+                    or raw.get("QuestionType") != "Slider"
+                    or raw.get("DisplayLogic")
+                    or raw.get("InPageDisplayLogic")
+                ):
+                    return None
             answers = [compiler.loop_answers.get((block, k, qid)) for k in plan["rows"]]
         terms = [row_test(compiler, test, answer) for answer in answers]
         if not terms or not all(terms):
             return None
-        return " or ".join(f"({term})" for term in terms)
+        joiner = " and " if row == "all" else " or "
+        return joiner.join(f"({term})" for term in terms)
     if block not in preceding:
         return None
     return row_test(compiler, test, compiler.loop_answers.get(key))
@@ -183,6 +212,17 @@ def row_test(compiler, test, answer):
         return None
     question, (item,) = answer
     op = test["Operator"]
+    if test.get("LoopTarget") == "evaluateAllInArrayFunction":
+        from .skips import entry_comparison
+
+        row = test["ChoiceLocator"].rsplit("/", 1)[1]
+        if (
+            item.question_type != "numerical"
+            or len(question.choices) != 1
+            or question.choices[0].id != row
+        ):
+            return None
+        return entry_comparison(item, test)
     if op in ("Displayed", "NotDisplayed"):
         # A message has a positive receipt even though it has no input.
         # A blank optional input, in contrast, cannot establish visibility.
@@ -943,6 +983,8 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
     plan = dict(
         kind="loop_rows", block_id=block.id, flow_id=node.id, policy=policy, rows={}
     )
+    if guard:
+        plan["guarded"] = True
     if conditions:
         plan["eligibility"] = conditions
     blocks = {}

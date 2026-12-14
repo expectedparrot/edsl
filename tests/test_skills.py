@@ -801,7 +801,7 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
     result = runner.invoke(app, ["surveys", "randomization-guides"])
     assert result.exit_code == 0, result.output
     guides = json.loads(result.output)["data"]["guides"]
-    assert len({g["show_command"] for g in guides}) == len(guides) >= 18
+    assert len({g["show_command"] for g in guides}) == len(guides) >= 19
     docs = Path(__file__).resolve().parents[1] / "docs/en/latest/guides/survey_randomization.mdx"
     documented = docs.read_text(encoding="utf-8")
     for guide in guides:
@@ -821,6 +821,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Balance topics across respondents and randomly sample items within each topic", "mixed-nested-draws"),
+    ("Evenly present two of three blocks and randomly select two questions in each", "mixed-nested-draws"),
+    ("Loop and merge and follow up when all slider ratings match", "all-loop-ratings"),
     ("Balance the outer draw and use a uniform sample within each selected section", "mixed-nested-draws"),
     ("Balance topics and take a uniform sample of drinks inside products", "mixed-nested-draws"),
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
@@ -843,10 +846,43 @@ def test_skill_search_partial_match_agrees_with_survey_brief(brief, recipe):
     assert match["snippet"]["show_command"] == match["show_command"] == guide["show_command"]
 
 
+@pytest.mark.parametrize("brief", [
+    "Balance topics across respondents and randomly order the items inside each topic",
+    "Randomly select balanced topics within each region",
+    "Balance topic assignments and randomly sample items within each topic evenly",
+])
+def test_single_balanced_draw_does_not_suggest_uniform_inner_sampling(brief):
+    from edsl.skills.randomization import guides_for_brief
+
+    assert "mixed-nested-draws" not in {g["design"] for g in guides_for_brief(brief)}
+
+
 def test_unrelated_search_does_not_suggest_randomization():
     result = CliRunner().invoke(skills_command, ["search", "balance my household checkbook"])
     assert result.exit_code == 0, result.output
     assert not json.loads(result.output)["data"]["results"]
+
+
+def test_all_loop_ratings_recipe_checks_plans_and_served_items(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    command = "ep skills show edsl-surveys --reference references/all-loop-ratings.md"
+    response = runner.invoke(app, command.split()[1:])
+    assert response.exit_code == 0, response.output
+    recipe = json.loads(response.output)["data"]["files"][0]["content"]
+    build, check = re.findall(r"```python\n(.*?)\n```", recipe, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("check.py").write_text(check)
+        runpy.run_path("build.py")
+        result = runner.invoke(app, ["surveys", "show", "waits.ep"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert command in data["randomization_guides"]
+        runpy.run_path("check.py")
 
 
 def test_mixed_nested_draws_recipe_checks_plans_and_served_items(tmp_path):

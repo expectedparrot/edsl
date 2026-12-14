@@ -1588,6 +1588,27 @@ def _balanced_allocations(survey):
             yield step
 
 
+def _has_cross_block_ratings(survey):
+    """Suggest an example when a later skip reads ratings from every shuffled block."""
+    order = survey.question_order
+    indices = survey.question_name_to_index
+    numeric = {i for i, q in enumerate(survey.questions) if q.question_type == "numerical"}
+    if len(numeric) < 2:
+        return False
+    blocks = {b["name"]: {indices[q] for q in b["questions"]} for b in order["blocks"]}
+    for draw in order["block_order"]:
+        if draw.get("sample_size") or len(draw["blocks"]) < 2:
+            continue
+        members = [blocks[name] for name in draw["blocks"]]
+        last = max(set.union(*members), default=-1)
+        for rule in _non_default_rules(survey):
+            if rule.before_rule and rule.current_q > last:
+                sources = numeric.intersection(rule.named_questions_by_index)
+                if all(sources & block for block in members):
+                    return True
+    return False
+
+
 def _has_block_follow_up(survey, allocations):
     """Find a skip based on an earlier answer in the same moving block."""
     order = survey.question_order
@@ -1709,6 +1730,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             if name not in survey._state_before_writes
         ):
             guides.append(_guide_command("moving-quotas"))
+        if _has_cross_block_ratings(survey):
+            guides.append(_guide_command("all-loop-ratings"))
         if _has_block_follow_up(survey, allocations):
             guides.append(_guide_command("shuffled-follow-ups"))
             # A package stores groups and skip rules. The live form

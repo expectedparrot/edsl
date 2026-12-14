@@ -36,6 +36,16 @@ ep skills show edsl-shared-state --reference references/balanced-randomizers.md
 
 ### Balance topics and sample items uniformly
 
+Try a design brief in the CLI and open the returned `show_command`.
+
+```sh
+ep surveys randomization-guides --brief "Balance topics across respondents and randomly sample items within each topic"
+```
+
+The mixed example assumes each item in a selected topic has the same chance of appearing.
+If the item counts must also balance across people, use the two-allocator example above.
+If everyone sees every item in a different order, omit the inner sample size.
+
 Suppose every shopper rates two of three topics. Balance the topic
 assignments across shoppers. Only shoppers assigned products rate two
 random drinks. Use one allocator for topics and a skip rule on every
@@ -470,6 +480,7 @@ received a reservation and which questions they actually saw.
 | Shuffle choices with repeating labels | `ep skills show edsl-surveys --reference references/shuffled-choice-labels.md` |
 | Sample one prompt between two shuffled ratings | `ep skills show edsl-surveys --reference references/page-slots.md` |
 | Keep each follow-up with its screener as the blocks move | `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` |
+| Ask a follow-up when every shuffled rating equals zero | `ep skills show edsl-surveys --reference references/all-loop-ratings.md` |
 | Shuffle repeated pages and reveal a follow-up on the same page | `ep skills show edsl-surveys --reference references/live-loop-rows.md` |
 | Shuffle cards then rank them within named groups | `ep skills show edsl-surveys --reference references/group-rank.md` |
 | Shuffle only the matrix rows with names entered earlier | `ep skills show edsl-surveys --reference references/conditional-matrix-rows.md` |
