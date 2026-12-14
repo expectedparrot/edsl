@@ -131,3 +131,115 @@ def test_unresolved_condition_cannot_enable_balanced_draw(tests):
     report = import_qsf(gated(*tests), allocation_scope="study")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
     assert not report.assignments
+
+
+def _inactive_gate():
+    from tests.surveys.test_qsf_import import instrument
+
+    data = instrument()
+    elements = data["SurveyElements"]
+    block = elements[2]["Payload"][0]
+    block["BlockElements"] = [{"Type": "Question", "QuestionID": "QID1"}]
+    elements[2]["Payload"].append({
+        "ID": "BL_next", "BlockElements": [{"Type": "Question", "QuestionID": "QID2"}],
+    })
+    test = dict(
+        displayed("QID99", "Selected"),
+        ChoiceLocator="q://QID99/SelectableChoice/3",
+        LeftOperand="q://QID99/SelectableChoice/3",
+    )
+    group = {"Type": "If", "0": test}
+    elements[3]["Payload"]["Flow"].extend([
+        {
+            "Type": "Branch", "FlowID": "FL_gate",
+            "BranchLogic": {"Type": "BooleanExpression", "0": group},
+            "Flow": [{"Type": "EndSurvey", "FlowID": "FL_end"}],
+        },
+        {"Type": "Standard", "ID": "BL_next", "FlowID": "FL_next"},
+    ])
+    return data, group
+
+
+@pytest.mark.parametrize("archived", [False, True])
+@pytest.mark.parametrize("operator", ["Displayed", "Selected"])
+def test_positive_test_without_a_live_source_keeps_the_exit_guarded(archived, operator):
+    data, group = _inactive_gate()
+    if operator == "Displayed":
+        group["0"] = displayed("QID99")
+    if archived:
+        elements = data["SurveyElements"]
+        elements[2]["Payload"].append({
+            "Type": "Trash", "ID": "BL_trash",
+            "BlockElements": [{"Type": "Question", "QuestionID": "QID99"}],
+        })
+        deleted = deepcopy(elements[1])
+        deleted["PrimaryAttribute"] = deleted["Payload"]["QuestionID"] = "QID99"
+        elements.append(deleted)
+    original = deepcopy(data)
+    report = import_qsf(data, include_archived_questions=True)
+    assert data == original
+    assert report.inactive_branch_sources == [
+        dict(flow_id="FL_gate", qid="QID99", operator=operator, definition_present=archived)
+    ]
+    assert report.flow_endings[0]["flow_id"] == "FL_end"
+    assert not report.diagnostics
+    for answer in ("Oui", "Non"):
+        session = Survey.from_dict(report.survey.to_dict()).start_session()
+        session.answer("consent", answer)
+        session.forward()
+        assert session.current_name == "feedback"
+
+
+def test_inactive_choice_does_not_mask_the_other_side_of_or():
+    data, group = _inactive_gate()
+    group["1"] = dict(
+        group["0"], QuestionID="QID1", QuestionIDFromLocator="QID1",
+        ChoiceLocator="q://QID1/SelectableChoice/3", LeftOperand="q://QID1/SelectableChoice/3",
+        Conjunction="Or",
+    )
+    report = import_qsf(data)
+    assert not report.diagnostics
+    for answer, expected in [("Oui", "feedback"), ("Non", None)]:
+        session = report.survey.start_session()
+        session.answer("consent", answer)
+        session.forward()
+        if expected is None:
+            marker = report.flow_endings[0]["question"]
+            assert session.current_name == marker
+            session.answer(marker, "end")
+            session.forward()
+        assert session.current_name == expected
+
+
+@pytest.mark.parametrize("case", [
+    "negative", "locator", "later", "missing_block", "external", "reference",
+    "loop", "script", "unsupported_sibling", "missing_definition",
+])
+def test_incomplete_inventory_or_ambiguous_reference_stays_under_review(case):
+    data, group = _inactive_gate()
+    elements = data["SurveyElements"]
+    flow = elements[3]["Payload"]["Flow"]
+    if case == "negative":
+        group["0"]["Operator"] = "NotSelected"
+    elif case == "locator":
+        group["0"]["ChoiceLocator"] = "q://QID1/SelectableChoice/3"
+    elif case == "later":
+        elements[0]["PrimaryAttribute"] = elements[0]["Payload"]["QuestionID"] = "QID99"
+        elements[2]["Payload"][1]["BlockElements"][0]["QuestionID"] = "QID99"
+    elif case == "missing_definition":
+        elements[2]["Payload"][1]["BlockElements"].append({"Type": "Question", "QuestionID": "QID99"})
+    elif case == "missing_block":
+        flow.append({"Type": "Block", "ID": "BL_absent", "FlowID": "FL_missing"})
+    elif case == "reference":
+        elements[2]["Payload"][0]["ReferencedBlockID"] = "BL_other"
+    elif case == "external":
+        flow.append({"Type": "ReferenceSurvey", "FlowID": "FL_more"})
+    elif case == "loop":
+        group["0"]["QuestionIsInLoop"] = "yes"
+    elif case == "script":
+        elements[1]["Payload"]["QuestionJS"] = "custom()"
+    else:
+        group["1"] = dict(group["0"], Operator="NotSelected", Conjunction="Or")
+    report = import_qsf(data)
+    assert not report.inactive_branch_sources
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)

@@ -1,5 +1,7 @@
 """Compile grouped display and branch conditions from a Qualtrics BooleanExpression."""
 
+import re
+
 
 def _numbered(node, metadata):
     if not isinstance(node, dict):
@@ -113,3 +115,37 @@ def constant_display_condition(logic, questions):
 
     result = boolean_expression(logic, lambda test: question_exposure(test, questions), complement)
     return result if isinstance(result, str) else None
+
+
+def inactive_question_test(test):
+    """Return the referenced ID only for an unambiguous positive question test."""
+    qid = test.get("QuestionID")
+    if (
+        test.get("Type") != "Expression"
+        or test.get("LogicType") != "Question"
+        or not isinstance(qid, str)
+        or not re.fullmatch(r"QID[0-9]+", qid)
+        or test.get("QuestionIDFromLocator") != qid
+        or test.get("QuestionIsInLoop") not in (None, "no")
+        or test.get("_HiddenExpression", False) is not False
+        or test.keys() - {
+            "Type", "LogicType", "QuestionID", "QuestionIDFromLocator", "QuestionIsInLoop",
+            "Operator", "ChoiceLocator", "LeftOperand", "Description", "Conjunction",
+            "Conjuction", "_HiddenExpression",
+        }
+    ):
+        return None
+    locator = test.get("ChoiceLocator")
+    if test.get("Operator") == "Selected":
+        if (
+            isinstance(locator, str) and test.get("LeftOperand") == locator
+            and re.fullmatch(rf"q://{qid}/SelectableChoice/[0-9]+", locator)
+        ):
+            return qid
+    if (
+        test.get("Operator") == "Displayed"
+        and locator == f"q://{qid}/DisplayableQuestion/1"
+        and test.get("LeftOperand") in (locator, f"q://{qid}/QuestionDisplayed")
+    ):
+        return qid
+    return None

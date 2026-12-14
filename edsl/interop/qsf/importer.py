@@ -32,7 +32,9 @@ from .group_rank import GroupRankColumns, group_rank_question
 from .display_graphics import graphic_message
 from .heat_maps import heat_map
 from .loops import compile_loop, prompt_graphic, row_condition, loop_reference
-from .logic import boolean_expression, constant_display_condition, question_exposure
+from .logic import (
+    boolean_expression, constant_display_condition, inactive_question_test, question_exposure,
+)
 from .browser_metadata import bind_browser_metadata, deleted_metadata_template
 from .timing import bind_timers, deleted_timer_template, standalone_timer_pages
 from .questions import convert_item, display, has_numeric_validation, labels, make_name
@@ -167,6 +169,27 @@ def _compiler_payload(raw):
     ):
         return {key: value for key, value in raw.items() if key != "QuestionJS"}
     return raw
+
+
+def _closed_question_inventory(source):
+    """Every block that can supply answers must be present in this export."""
+    blocks = {b.id: b for b in source.blocks if b.type != "trash"}
+    if not source.flow.raw or not blocks or len(blocks) != sum(b.type != "trash" for b in source.blocks):
+        return False
+    pending = [source.flow.raw]
+    while pending:
+        node = pending.pop()
+        kind = node.get("Type")
+        if kind in ("Block", "Standard"):
+            block = blocks.get(node.get("ID"))
+            if block is None or block.raw.get("ReferencedBlockID"):
+                return False
+            if any(e.kind not in ("question", "page_break") for e in block.elements):
+                return False
+        elif kind not in ("Root", "Group", "BlockRandomizer", "Branch", "EmbeddedData", "EndSurvey"):
+            return False
+        pending.extend(node.get("Flow") or [])
+    return True
 
 
 def _block_placements(source):
@@ -390,6 +413,7 @@ class QSFImportResult:
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+    inactive_branch_sources: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
     default_completion_text: str | None = None
 
@@ -682,6 +706,8 @@ class _Compiler:
         self.state_prefixes = {}
         self.allocation_gates = []
         self.flow_endings = []
+        self.inactive_branch_sources = []
+        self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
         self.scenario_list = None
         self.scenario_list_method = None
         self.field_windows = []
@@ -998,6 +1024,7 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             flow_endings=self.flow_endings,
+            inactive_branch_sources=self.inactive_branch_sources,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
             default_completion_text=self.default_completion_text,
             browser_metadata=metadata,
@@ -1396,10 +1423,27 @@ class _Compiler:
                 self.assignments.append(plan)
         return survey
 
-    def branch_condition(self, logic, *, preceding=()):
-        return constant_display_condition(logic, self.raw) or boolean_expression(
-            logic, lambda test: self.condition_test(test, flow_branch=True, preceding=preceding)
-        )
+    def branch_condition(self, logic, *, preceding=(), branch_id=None):
+        inactive = set()
+
+        def compile_test(test):
+            # Check the entire source flow, including later blocks and every
+            # randomizer arm. A failed conversion is never evidence of absence.
+            if branch_id and self.closed_inventory:
+                qid = inactive_question_test(test)
+                if qid and not self.question_placements[qid]:
+                    inactive.add((qid, test["Operator"]))
+                    return "False"
+            return self.condition_test(test, flow_branch=True, preceding=preceding)
+
+        expr = constant_display_condition(logic, self.raw) or boolean_expression(logic, compile_test)
+        if expr:
+            for qid, operator in sorted(inactive):
+                self.inactive_branch_sources.append(dict(
+                    flow_id=branch_id, qid=qid, operator=operator,
+                    definition_present=qid in self.raw,
+                ))
+        return expr
 
     def condition_test(self, test, *, flow_branch=False, prior_entry=False, preceding=()):
         if not isinstance(test, dict) or test.get("Type") != "Expression":
@@ -2088,7 +2132,8 @@ class _Compiler:
             expr = self.quotas.branch(self, node, guard)
         else:
             expr = self.branch_condition(
-                node.branch_logic, preceding=self.preceding_blocks.get((node.block_id, node.id), ())
+                node.branch_logic, branch_id=node.id,
+                preceding=self.preceding_blocks.get((node.block_id, node.id), ()),
             )
         if not expr and not uncertain and node.branch_logic:
             expr = self.duration_branch(node, guard)

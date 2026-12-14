@@ -49,6 +49,15 @@ piped message templates require separate handling.
 ### Recorded screening outcomes
 
 For a supported ending with a `Screened` or `QuotaMet` response flag,
+Check `report.inactive_branch_sources` before launch. A positive `Selected`
+or `Displayed` test cannot match a question with no placement anywhere in
+a self-contained survey flow. This can happen after removing a screener.
+EDSL substitutes false for that test only. It keeps the other terms and
+the guarded exit or block. The report gives the flow ID, question ID,
+operator and whether the export still includes a definition. Check that
+the missing placement was intentional. Negative tests, conflicting IDs,
+loop references and incomplete block inventories still require review.
+
 `report.flow_endings` identifies the hidden compute question and its
 `response_flag`. The question records that value only when the exit is
 reached. Use the question name in the report to find it in results. This
