@@ -429,6 +429,30 @@ def test_block_randomizer_recipe_is_discoverable_and_executable(tmp_path, topic,
         assert len(json.loads(reply.output)["data"]["cases"]) == count
 
 
+def test_nested_sampling_recipe_checks_each_selected_topic(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    reply = runner.invoke(skills_command, [
+        "show", "edsl-surveys", "--reference", "references/nested-randomizers.md",
+    ])
+    assert reply.exit_code == 0, reply.output
+    content = json.loads(reply.output)["data"]["files"][0]["content"]
+    code, = re.findall(r"```python\n(.*?)\n```", content, re.S)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("shopping.py").write_text(code)
+        example = runpy.run_path("shopping.py")
+        assert len(example["samples"]) == 27
+        reply = runner.invoke(app, ["surveys", "show", "shopping.ep"])
+        assert reply.exit_code == 0, reply.output
+        assert json.loads(reply.output)["data"]["block_order_parents"] == {
+            f"{topic}_items": {"parent_order": "sections", "parent_block": topic}
+            for topic in ("food", "drinks", "service")
+        }
+
+
 def test_block_sampling_recipes_are_discoverable_from_a_brief():
     for brief, skill in [
         ("show two of three blocks", "edsl-surveys"),
@@ -821,6 +845,9 @@ def test_randomization_catalog_routes_each_brief_to_a_fetchable_example():
 
 
 @pytest.mark.parametrize("brief, recipe", [
+    ("Pick two blocks at random then pick two questions per block", "nested-randomizers"),
+    ("Draw two sections at random, then draw two questions per section", "nested-randomizers"),
+    ("Randomly select two topics, then randomly select one question from each", "nested-randomizers"),
     ("Sample pages and ask a follow up if any repeated notice was displayed", "message-exposure"),
     ("Shuffle numeric rows within a commuting questionnaire and display the running total", "numeric-rows"),
     ("Balance topics and shuffle a random sample of questions", "mixed-nested-draws"),
@@ -1039,6 +1066,7 @@ def test_card_sort_recipe_reopens_and_checks_both_routes(tmp_path):
 
 
 @pytest.mark.parametrize("brief,design", [
+    ("Pick one block and record its code for each question", "assigned-block-fields"),
     ("Randomize the order of cards and follow up based on where the participant put one", "group-rank"),
     ("Randomly choose two sections and then two blocks within each section", "nested-randomizers"),
     ("Balance treatments separately for each city", "stratified-randomizers"),

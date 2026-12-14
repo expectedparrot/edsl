@@ -1,5 +1,9 @@
 # Nested randomizers and block sampling
 
+Sample topics and then sample questions inside selected topics.
+The CLI example gives one topic an inner draw. The Python example gives
+every topic its own inner draw.
+
 ## Show two topics and sample drinks only inside the products topic
 
 Use two draws to sample topics and then sample drinks within products.
@@ -54,6 +58,64 @@ ep surveys check-paths feedback.ep --cases paths.json
 Inspect `randomization.planned_block_order` in a test run. Compare the plan
 with `randomization.exposure_order` to catch early exits. A blank answer
 alone cannot establish which pages were shown.
+
+## Sample questions inside every selected topic
+
+Suppose shoppers get two of three topics at random and answer two of
+three questions in each selected topic. Keep the four questions in
+two adjacent pairs. Give each topic its own inner order with a unique
+name. In the CLI, repeat `ep surveys set-block-order` for each topic
+using only that topic's items. Here is the same construction in Python.
+
+Run in a fresh directory. Reopen the saved file and check that only
+the two chosen topics have inner draws. Set both seeds to replay the
+selection and presentation order.
+
+```python
+from edsl import QuestionFreeText, Survey
+
+topics = {"food": ["soup", "salad", "toast"],
+          "drinks": ["tea", "coffee", "juice"],
+          "service": ["greeting", "wait", "checkout"]}
+survey = Survey([
+    QuestionFreeText(question_name=item, question_text=f"How was the {item}?")
+    for items in topics.values() for item in items
+])
+survey.randomize_block_order("sections", topics, sample_size=2)
+for topic, items in topics.items():
+    survey.randomize_block_order(
+        f"{topic}_items", {item: [item] for item in items}, sample_size=2
+    )
+survey.git.save("shopping.ep", sync_coop=False)
+
+saved = Survey.git.load("shopping.ep", sync_coop=False)
+samples = set()
+for seed in range(256):
+    plan = saved.draw_question_plan(sampling_seed=seed, order_seed=seed)
+    draws = plan["block_order"]
+    chosen = draws["sections"]
+    assert len(set(chosen)) == len(chosen) == 2
+    assert set(draws) == {"sections", *(f"{topic}_items" for topic in chosen)}
+    expected = []
+    for topic in chosen:
+        pair = draws[f"{topic}_items"]
+        assert len(set(pair)) == len(pair) == 2
+        assert set(pair) <= set(topics[topic])
+        expected.extend(pair)
+    assert plan["order"] == expected
+    samples.add(frozenset(expected))
+assert len(samples) == 27
+```
+
+There are three possible pairs of topics and three pairs of questions
+per topic. The rehearsal covers all 3 × 3 × 3 = 27 sets of four
+questions, ignoring order when counting sets. It checks the order
+separately for every plan. These are planned questions. If you add
+skip rules, check which questions respondents actually reach too.
+
+Run `ep surveys show shopping.ep` and look for three entries under
+`data.block_order_parents`. Each should identify `sections` as its
+parent order and its own topic as the parent block.
 
 ## Build balanced samples without a QSF
 

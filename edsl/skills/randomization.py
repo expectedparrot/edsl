@@ -12,7 +12,7 @@ _RANDOMIZATION_GUIDES = {
     "numeric-rows": ("edsl-surveys", "Shuffle numeric rows and show a running total"),
     "matrix-write-ins": ("edsl-surveys", "Shuffle rating rows with a write-in beside Other"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
-    "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
+    "nested-randomizers": ("edsl-surveys", "Sample topics and then sample questions inside selected topics"),
     "randomized-endings": ("edsl-surveys", "Shuffle a stop with two optional sections"),
     "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
     "balanced-section-shuffles": ("edsl-shared-state", "Balance topics and shuffle all questions within each topic"),
@@ -40,7 +40,7 @@ _GUIDE_TERMS = {
     "numeric-rows": "numerical number numeric boxes sum total units row input",
     "matrix-write-ins": "matrix writein write text box field other row",
     "matrix-rows": "matrix row grid fixed position pin",
-    "nested-randomizers": "nested inner outer subblock block section within inside level choose",
+    "nested-randomizers": "nested inner outer subblock block section within inside level choose drinks products",
     "randomized-endings": "exit ending termination finish random position",
     "moving-quotas": "quota check gate stop limit full shuffled section",
     "balanced-section-shuffles": "shuffle order every all item question",
@@ -67,8 +67,6 @@ def _nested_policy(query, terms):
         return set(map(query.stem, words))
 
     balance = stems("balance", "evenly")
-    if not terms & balance:
-        return None, set()
     words = [query.stem(w) for w in query.words]
     outer = stems("block", "section", "topic", "outer")
     inner = stems("within", "inside", "each", "inner", "per")
@@ -78,6 +76,19 @@ def _nested_policy(query, terms):
     # Look for a second operation after the outer allocation. "Randomly
     # select balanced topics within each region" has only one draw.
     topic = next((i for i, w in enumerate(words) if w in outer), len(words))
+    if not terms & balance:
+        # "Pick two blocks, then pick two questions per block" has two
+        # selections. A single pick followed by saving its code does not.
+        child = words[topic + 1:]
+        if (
+            sampling.intersection(words[:topic])
+            and sampling.intersection(child)
+            and inner.intersection(child)
+            and items.intersection(child)
+        ):
+            return "nested-randomizers", terms & (sampling | items | outer | inner | {random})
+        return None, set()
+
     allocation = max(i for i, w in enumerate(words) if w in balance)
     child = words[max(topic, allocation) + 1:]
     context = terms & (balance | outer | inner | items | stems("present"))

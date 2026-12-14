@@ -67,7 +67,7 @@ from edsl import Agent, AgentList, Model, Survey
 
 saved = Survey.git.load("mixed.ep", sync_coop=False)
 drinks = {"tea", "coffee", "juice"}
-pairs = {frozenset(saved.draw_question_plan(order_seed=i)["order"]) & drinks
+pairs = {frozenset(saved.draw_question_plan(sampling_seed=i, order_seed=i)["order"]) & drinks
          for i in range(40)}
 assert pairs == {frozenset(drinks - {d}) for d in drinks}
 

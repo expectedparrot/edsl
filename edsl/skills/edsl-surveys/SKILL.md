@@ -90,6 +90,8 @@ For a quota check that travels with a section, run `ep skills show edsl-shared-s
 
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
+If every selected section gets its own random subset of questions, give each section a separate inner order. The [nested randomizers recipe](references/nested-randomizers.md) checks all 27 possible sets for two of three topics with two of three items per topic. Reuse both seeds to replay a plan.
+
 For a uniform draw with embedded data, [assign a block and record its code](references/assigned-block-fields.md). Use one decision for the questions and field values. Rehearse each alternative and the case where the draw is skipped.
 
 For [contact list fields](references/contact-inputs.md), build the routing rule with a scenario column. Inspect `data.contact_inputs` when an imported survey reads fields without a Survey Flow declaration.
