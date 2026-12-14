@@ -74,6 +74,8 @@ When the flow visits the same block twice, a question on a later page of that bl
 
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
+A display condition that first submits the answer also gives the follow-up access to it. For example, a feedback message can quote `${q://QID1/ChoiceGroup/SelectedChoices}` after the respondent chooses an option. Check that the answer and feedback stay together when you shuffle blocks. A live condition on the same open page cannot supply that submitted answer.
+
 Check the import report for `PipedText` findings. A choice consisting entirely of a piped answer could become blank, and two different choices could render as the same label. The importer also flags a piped choice used by routing and references whose source page may still be open. Test the receiving question with an answer and with the source skipped.
 
 For a running total in a branch, inspect `conditional_calculated_write` in the import report. EDSL can multiply a score from earlier graded choices by a positive integer and add a known decimal amount or a prior numeric field. For example, an update of `0.1` by `0.2` gives `0.3`. Skipping the update keeps `0.1`. Test both routes and verify the next question at the exact threshold.

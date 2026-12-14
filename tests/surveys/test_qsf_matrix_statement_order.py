@@ -323,3 +323,15 @@ def test_matrix_condition_requires_a_real_row(row):
     test = ChoiceGroup(operator="any", terms=[term])
     with pytest.raises(ValueError, match="Unknown choice"):
         validate_in_page_conditions(survey, {"follow": test}, "group")
+
+
+def test_consistency_flag_on_inactive_scale_does_not_disable_statement_shuffle():
+    data, raw = matrix_source()
+    raw["Randomization"] = {"Type": "All", "ConsistentScaleReversal": True}
+    raw["AnswerRandomization"] = {"Type": "None", "ConsistentScaleReversal": True}
+    report = import_qsf(data)
+    assert not report.diagnostics
+    matrix = Survey.from_dict(report.survey.to_dict()).questions[0]
+    assert matrix.randomize_items and matrix.question_options == ["Low", "High"]
+    raw["AnswerRandomization"]["Type"] = "ScaleReversal"
+    assert any(d.feature == "Randomization" for d in import_qsf(data).diagnostics)

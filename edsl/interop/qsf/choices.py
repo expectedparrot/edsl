@@ -31,6 +31,27 @@ def _row_policy(policy):
     }
 
 
+def effective_choice_order(raw, key):
+    """Ignore reversal consistency only when the selected mode cannot flip choices."""
+    policy = raw.get(key)
+    if (
+        raw.get("QuestionType") not in ("Matrix", "MC")
+        or not isinstance(policy, dict)
+        or policy.get("ConsistentScaleReversal") not in (True, "true")
+    ):
+        return policy
+    kind, layout = policy.get("Type"), policy.get("Advanced")
+    # Qualtrics can retain the checkbox after switching the ordering mode.
+    # For advanced layouts require an explicitly empty reversal pool. Slot,
+    # subset and even-presentation checks still apply to the remaining policy.
+    if (
+        (kind in ("All", "None") and layout is None)
+        or (kind == "Advanced" and isinstance(layout, dict) and layout.get("ScaleReversal") == [])
+    ):
+        return {k: v for k, v in policy.items() if k != "ConsistentScaleReversal"}
+    return policy
+
+
 def simple_order(policy, kind):
     """The QSF editor can retain an explicit no-op or full-order policy."""
     if kind == "None":
@@ -47,6 +68,13 @@ def simple_order(policy, kind):
 def inactive_choice_order(raw):
     """Recognize editor remnants without dropping real draws or hidden rows."""
     policy = raw.get("Randomization")
+    if (
+        raw.get("QuestionType") in ("DB", "TE")
+        and policy in ("All", "None")
+    ):
+        # Older exports spell the no-op as a string. Apply the same checks
+        # for row definitions, ordering and dynamic sources as for an object.
+        policy = {"Type": "All"}
     if policy == {"TotalRandSubset": ""}:
         return True
     if not simple_order(_row_policy(policy), "All"):

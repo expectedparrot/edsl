@@ -14,6 +14,8 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.
 3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
 
+For shuffled blocks, test at least two block orders and check the answer shown by each follow-up after a refresh. A display condition may force a submit even without an explicit page break. In a repeated block, check the answer from each visit. For a matrix, verify statement order separately from scale order. A stored consistency checkbox alone does not request scale reversal.
+
 For running totals, find `conditional_calculated_write` in the report and use its `fields` mapping to inspect the saved answers. Replay the first award, an increment, a skipped update and an exact threshold. Check the total again after refresh. Keep repeated graded questions and unknown operands under review. Verify any score shown in a prompt separately from the branch decision.
 
 Record any differences in routing, validation, randomization, embedded data or browser behavior. Distinguish checks made against an export from behavior witnessed in the original survey.

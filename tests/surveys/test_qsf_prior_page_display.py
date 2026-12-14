@@ -490,3 +490,39 @@ def test_cross_branch_choice_requires_the_conditional_question_to_be_shown(opera
         result = survey.next_group(page["group_name"], answers)
         match = route == "Yes" and ((choice == "Yes") == (operator == "Selected"))
         assert result["is_end"] == (not match)
+
+
+def test_implicit_submit_pipes_only_the_current_block_visit(tmp_path):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    data["SurveyElements"][2]["Payload"]["QuestionText"] = (
+        "You chose ${q://QIDchoice/ChoiceGroup/SelectedChoices}."
+    )
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    second = dict(flow[1]["Flow"][0], FlowID="FL_again")
+    flow.insert(2, branch("QIDroute", 2, [second], "FL_second"))
+    report = import_qsf(data)
+    assert not any(d.feature == "PipedText" for d in report.diagnostics)
+    path = tmp_path / "followups.ep"
+    report.survey.git.save(path)
+    survey = Survey.git.load(path, sync_coop=False)
+    for suffix, other in (("", "_2"), ("_2", "")):
+        q = survey["followup" + suffix]
+        context = {"choice" + other: {"answer": "No"}}
+        assert q.render(context).question_text == "You chose ."
+        context["choice" + suffix] = {"answer": "Yes"}
+        assert q.render(context).question_text == "You chose Yes."
+        assert survey.get_question_group("choice" + suffix) != survey.get_question_group(q.question_name)
+
+
+@pytest.mark.parametrize("reactive", [True, False])
+def test_open_page_answer_pipe_is_not_bound_without_submit(reactive):
+    data = local_display_source()
+    follow = data["SurveyElements"][2]["Payload"]
+    follow["QuestionText"] = "${q://QIDchoice/ChoiceGroup/SelectedChoices}"
+    if reactive:
+        follow["DisplayLogic"]["inPage"] = True
+    else:
+        del follow["DisplayLogic"]
+    assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)

@@ -46,6 +46,7 @@ from .choices import (
     CheckboxChoices,
     choice_slot_order,
     choice_subset,
+    effective_choice_order,
     inactive_choice_order,
     matrix_row_layout,
     simple_choice_draw,
@@ -135,7 +136,9 @@ _NEXT_BUTTON_DELAY = re.compile(
 def _compiler_payload(raw):
     # Keep the parsed source intact. Conversion checks the effective settings.
     for key in ("Randomization", "AnswerRandomization"):
-        policy = raw.get(key)
+        policy = effective_choice_order(raw, key)
+        if policy is not raw.get(key):
+            raw = {**raw, key: policy}
         if simple_order(policy, "None"):
             raw = {k: v for k, v in raw.items() if k != key}
         elif isinstance(policy, dict) and (
@@ -4441,13 +4444,28 @@ class _Compiler:
                         + ".answer | length > 0 }}' != 'True'"
                     )
                     current_guard = exclude_when(current_guard, empty)
+            # Ordinary display logic can submit the preceding page even
+            # without an explicit Page Break element. Bind its answers before
+            # compiling the follow-up, but never for reactive in-page logic.
+            submitted = False
+            if fixed_display_pages and show and not reactive:
+                submitted = any(
+                    test.get("LogicType") == "Question"
+                    and test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
+                    and test.get("QuestionID") in page_answers
+                    for group_key, group in display.items()
+                    if group_key.isdigit()
+                    for key, test in group.items()
+                    if key.isdigit()
+                )
             # Compile references against the full source bank. The respondent
             # sees only the eligible labels, even when a branch uses a hidden ID.
             items = (
                 []
                 if raw.get("QuestionType") in {"Timing", "Meta"}
                 else self.question(
-                    q, raw, text_answers=text_answers, flow_id=node.id,
+                    q, raw, flow_id=node.id,
+                    text_answers=(text_answers | page_text_answers) if submitted else text_answers,
                     pinned_choices=pins, subset=subset, carry=carry
                 )
             )
@@ -4461,24 +4479,12 @@ class _Compiler:
                     self.pending_in_page_conditions.append((qid, [item.question_name for item in items], page_test))
                 else:
                     self.report(qid, "DisplayLogic", "conditional question could not be imported")
-            if items and fixed_display_pages and show and not reactive:
-                # An ordinary follow-up that reads an answer here needs a submit
-                # before it can render. Qualtrics also ends the follow-up's page.
-                # Keep all native items expanded from a source question together.
-                reads_page_answer = any(
-                    test.get("LogicType") == "Question"
-                    and test.get("Operator") in ("Selected", "NotSelected", "Empty", "NotEmpty")
-                    and test.get("QuestionID") in page_answers
-                    for group_key, group in display.items()
-                    if group_key.isdigit()
-                    for key, test in group.items()
-                    if key.isdigit()
+            if items and submitted:
+                self.submitted_followups.add(items[0].question_name)
+                self.display_page_breaks.update(
+                    (len(self.items), len(self.items) + len(items))
                 )
-                if reads_page_answer:
-                    self.submitted_followups.add(items[0].question_name)
-                    self.display_page_breaks.update(
-                        (len(self.items), len(self.items) + len(items))
-                    )
+                text_answers.update(page_text_answers)
             # A repeated block gives each visit its own native answer. The
             # question must occur once per visit, never twice in the block or
             # in a different live block. Keep the binding local to this visit.

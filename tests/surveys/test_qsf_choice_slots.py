@@ -286,3 +286,62 @@ def test_balanced_answers_use_stable_source_ids_on_retry(tmp_path):
     for cid in first:
         actual = saved["answer"].render({gate: {"answer": cid}})
         assert actual.question_options == [{"1": "Red", "3": label, "4": "Other"}[cid]]
+
+
+@pytest.mark.parametrize("mode", ["All", "None"])
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+def test_inactive_reversal_checkbox_preserves_mode_and_block_shuffle(mode, selector):
+    data = authored(selector)
+    shuffle(data)
+    data["SurveyElements"][0]["Payload"]["Randomization"] = {
+        "Type": mode, "ConsistentScaleReversal": True, "Advanced": None,
+    }
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    assert not any(d.feature in ("Randomization", "Randomizer") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert ("answer" in survey.questions_to_randomize) == (mode == "All")
+    assert {
+        tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(12)
+    } == {("answer", "follow", "last"), ("last", "answer", "follow")}
+
+
+def test_empty_reversal_pool_keeps_balanced_subset_and_source_ids():
+    data = subset_source(count=2)
+    policy = data["SurveyElements"][0]["Payload"]["Randomization"]
+    policy["ConsistentScaleReversal"] = True
+    policy["Advanced"]["ScaleReversal"] = []
+    report = import_qsf(data, allocation_scope="test")
+    plan, = report.assignments
+    assert plan["kind"] == "balanced_choice_subset"
+    survey = Survey.from_dict(report.survey.to_dict())
+    context = {plan["question"]: {"answer": "|3|1|"}}
+    assert survey["answer"].render(context).question_options == ["Blue", "Red"]
+
+
+@pytest.mark.parametrize("policy", [
+    {"Type": "ScaleReversal"},
+    {"Type": "All", "Advanced": {"ScaleReversal": ["1", "2"]}},
+    {"Type": "Advanced", "Advanced": {"FixedOrder": ["1"], "ScaleReversal": ["1"]}},
+    {"Type": "All", "EvenPresentation": True},
+    {"Type": "All", "Unknown": True},
+])
+def test_active_or_unknown_order_policy_still_blocks_outer_draw(policy):
+    data = authored()
+    shuffle(data)
+    data["SurveyElements"][0]["Payload"]["Randomization"] = {
+        **policy, "ConsistentScaleReversal": True,
+    }
+    assert {"Randomizer", "Randomization"} <= {d.feature for d in import_qsf(data).diagnostics}
+
+
+@pytest.mark.parametrize("kind, selector", [("TE", "SL"), ("DB", "TB")])
+def test_legacy_all_with_no_choices_has_no_effect_on_outer_draw(kind, selector):
+    data = instrument([("intro",), ("end",)])
+    shuffle(data)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(QuestionType=kind, Selector=selector, Randomization="All")
+    assert not any(d.feature in ("Randomizer", "Randomization") for d in import_qsf(data).diagnostics)
+    raw["Choices"] = {"2": {"Display": "Keep for review"}}
+    assert any(d.feature == "Randomization" for d in import_qsf(data).diagnostics)

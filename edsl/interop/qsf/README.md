@@ -1040,6 +1040,20 @@ statement. Bipolar statements keep the pair of endpoints together as their row l
 scale randomization requires review. An explicit `Type = None` with empty
 advanced and subset settings preserves the authored order.
 
+For multiple choice and matrix questions, the QSF can retain
+`ConsistentScaleReversal` after the author changes the order mode.
+[Qualtrics documents the setting](https://www.qualtrics.com/support/survey-platform/survey-module/question-options/choice-randomization/)
+as a way to coordinate reversals. With a plain `All` or `None` mode,
+the importer uses that mode. For an advanced layout it requires an explicitly
+empty reversal pool before ignoring the switch. Balanced subset membership
+still needs an allocation scope. An active reversal stays under review.
+
+An ordinary display condition can require a submit before a follow-up even
+when the block has no page break element. The follow-up can then quote the
+selected label from this visit. A reactive condition on an open page leaves
+the pipe under review. When the blocks shuffle, the answer and its follow-up
+travel together.
+
 Single-answer Profile matrices carry the source text for each cell in
 `QuestionMatrix.cell_labels`. This dictionary maps each row label to its
 cell text in column order. A column keeps its answer code even when the
