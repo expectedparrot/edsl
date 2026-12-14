@@ -59,6 +59,10 @@ For a flow branch testing whether a repeated message appeared, exercise each pos
 
 Inspect `data.inactive_choices` after `ep surveys import-qsf`. Match each `qid` and `choice_id` against the authored list and its order. For a display rule, `display_qid` identifies the follow-up. Check any remaining OR term with `ep surveys check-paths` and verify that a removed option alone cannot cause an exit. When a prior choice can be hidden, test the hidden route separately from a visible blank response. Change the route after answering to catch stale selections. For timed follow-ups, verify that each remaining choice reaches the correct page and leaving the choice blank skips the follow-up clock.
 
+Inspect `data.inactive_display_sources` for positive display tests across exclusive arms. Match `draw` to the assignment, `source_arm` to its zero-based alternative, `qid` to the source and `display_qid` to the follow-up. Confirm the intended question ID. Test both arms and any independent OR term. A full shuffle can visit both blocks and needs a separate check of the order.
+
+When a balanced pick-one has an empty control, verify that the control still gets a reservation with an empty `questions` list. Check that everyone rejoins at the next shared page. Do not treat an unavailable library block as a control.
+
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
 
 Check `browser_metadata` for an `inactive_template`. Verify the source item was alone on its page, including implicit breaks after skip logic. Confirm that Humanize has no capture for its key and that both branches keep their original page sequence. Moving the capture onto a visible page changes what data is collected.

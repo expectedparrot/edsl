@@ -444,6 +444,7 @@ class QSFImportResult:
     side_by_side: dict[str, dict] = field(default_factory=dict)
 
     flow_endings: list[dict] = field(default_factory=list)
+    inactive_display_sources: list[dict] = field(default_factory=list)
     inactive_branch_sources: list[dict] = field(default_factory=list)
     inactive_choices: list[dict] = field(default_factory=list)
     quotas: list[dict] = field(default_factory=list)
@@ -868,6 +869,8 @@ class _Compiler:
         self.state_prefixes = {}
         self.allocation_gates = []
         self.flow_endings = []
+        self.inactive_display_sources = []
+        self.pick_one_sources = {}
         self.inactive_branch_sources = []
         self.inactive_choices = []
         self.closed_inventory = not self.scripted and _closed_question_inventory(parsed)
@@ -1227,6 +1230,7 @@ class _Compiler:
             skips=skips,
             page_timers=timers,
             flow_endings=self.flow_endings,
+            inactive_display_sources=self.inactive_display_sources,
             inactive_branch_sources=self.inactive_branch_sources,
             inactive_choices=self.inactive_choices,
             quotas=list(self.quotas.audit.values()) if self.quotas else [],
@@ -1656,6 +1660,37 @@ class _Compiler:
                 survey = candidate
                 self.assignments.append(plan)
         return survey
+
+    def index_pick_one(self, node, name):
+        """Index both earlier and later arms of an actual one-of-N allocation."""
+        if not self.closed_inventory:
+            return
+        sources = {}
+        for index, child in enumerate(node.children):
+            pending = [child]
+            while pending:
+                step = pending.pop()
+                pending.extend(step.children)
+                if step.type not in ("block", "standard"):
+                    continue
+                block = self.blocks.get(step.block_id)
+                if block is None:
+                    return
+                for element in block.elements:
+                    qid = element.question_id
+                    if element.kind == "question" and self.question_placements[qid] == 1:
+                        sources[qid] = index
+        self.pick_one_sources[name] = sources
+
+    def excluded_display_source(self, test):
+        """A positive test cannot match a question confined to a sibling arm."""
+        if not self.closed_inventory or not (qid := inactive_question_test(test)):
+            return None
+        for draw, (allowed, _) in self.choice_path.items():
+            source_arm = self.pick_one_sources.get(draw, {}).get(qid)
+            if source_arm is not None and source_arm not in allowed:
+                return qid, test["Operator"], draw, source_arm
+        return None
 
     @contextmanager
     def selected_path(self, name, index, skip):
@@ -4667,6 +4702,8 @@ class _Compiler:
             answer = "{{ " + draw + ".answer }}"
             if guard:
                 answer = "{{ " + draw + ".answer if " + draw + " else -1 }}"
+            if not uncertain:
+                self.index_pick_one(node, draw)
             for i, child in enumerate(node.children):
                 n = len(node.children)
                 skip = f"not ({i/n!r} <= {answer} and {answer} < {(i+1)/n!r})"
@@ -5158,8 +5195,26 @@ class _Compiler:
         self.assignments.append(audit)
         return True
 
+    def empty_local_block(self, step):
+        """An explicitly empty local block still consumes a pick-one reservation."""
+        if step.type not in ("standard", "block") or step.children:
+            return False
+        block = self.blocks.get(step.block_id)
+        if not block or block.elements or block.raw.get("BlockElements") != []:
+            return False
+        raw = block.raw
+        options = raw.get("Options") or {}
+        return (
+            not raw.keys() - {"Type", "SubType", "Description", "ID", "BlockElements", "Options"}
+            and raw.get("SubType") in (None, "")
+            and not step.raw.keys() - {"Type", "ID", "FlowID"}
+            and not options.keys() - {"BlockLocking", "BlockVisibility", "RandomizeQuestions"}
+            and options.get("RandomizeQuestions") in (None, False, "false", "None")
+        )
+
     def selected_blocks(self, node, arms, name, guard, rows):
         mapping = []
+        self.index_pick_one(node, name)
         for index, (child, steps) in enumerate(zip(node.children, arms)):
             alternative = str(index)
             start = len(self.items)
@@ -5181,7 +5236,7 @@ class _Compiler:
                 # placeholders do not short-circuit an outer Python expression.
                 self.rules[rules_start:rules_start] = [(q, guard) for q in members]
             # An arm containing only validated writes has no pages to visit.
-            if steps and not members:
+            if not members and not all(map(self.empty_local_block, steps)):
                 self.report(
                     child.id, "Randomizer", "balanced alternative yielded no questions"
                 )
@@ -5421,6 +5476,10 @@ class _Compiler:
                     current = (block.id, answer)
                 return row_condition(self, test, self.preceding_blocks.get((block.id, node.id), ()),
                                      current=current)
+            excluded = self.excluded_display_source(test)
+            if excluded:
+                excluded_sources.add(excluded)
+                return "False"
             choice = self.absent_choice(test)
             if choice:
                 absent.add(choice)
@@ -5637,8 +5696,14 @@ class _Compiler:
                         )
             else:
                 absent = set()
+                excluded_sources = set()
                 show = boolean_expression(display, display_test)
                 if show:
+                    for source, operator, draw_name, arm in sorted(excluded_sources):
+                        self.inactive_display_sources.append(dict(
+                            flow_id=node.id, display_qid=qid, qid=source, operator=operator,
+                            draw=draw_name, source_arm=arm,
+                        ))
                     for source, cid in sorted(absent):
                         self.inactive_choices.append(dict(
                             flow_id=node.id, display_qid=qid, qid=source, choice_id=cid,

@@ -684,3 +684,37 @@ def test_unsafe_scenario_keys_still_require_allocation_scope():
     report = import_qsf(data)
     assert report.scenario_list is None
     assert any("allocation_scope" in d.message for d in report.diagnostics)
+
+
+def test_explicit_empty_block_counts_toward_balance_and_rejoins():
+    data = instrument([[], ["treatment"], ["finish"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[:2] = [randomizer(flow[:2], SubSet=1, EvenPresentation=True)]
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.diagnostics
+    (assignment,) = report.assignments
+    assert assignment["alternatives"][0]["questions"] == []
+    saved = Survey.from_dict(report.survey.to_dict())
+    rows = run(saved, [f"user-{i}" for i in range(8)])
+    assert Counter(r.answer[assignment["question"]] for r in rows) == {"0": 4, "1": 4}
+    for row in rows:
+        assert row.answer["finish"] == "ok"
+        assert (row.answer.get("treatment") == "ok") == (row.answer[assignment["question"]] == "1")
+
+
+@pytest.mark.parametrize("case", ["reference", "omitted", "layout", "unknown"])
+def test_missing_block_contents_are_not_a_blank_arm(case):
+    data = instrument([[], ["treatment"]])
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow[:] = [randomizer(list(flow), SubSet=1, EvenPresentation=True)]
+    blank = data["SurveyElements"][-2]["Payload"][0]
+    if case == "reference":
+        blank.update(SubType="Reference", ReferencedBlockID="LB_missing")
+    elif case == "omitted":
+        del blank["BlockElements"]
+    elif case == "layout":
+        blank["Options"] = {"RandomizeQuestions": "Advanced"}
+    else:
+        blank["CustomAction"] = True
+    report = import_qsf(data, allocation_scope="study")
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

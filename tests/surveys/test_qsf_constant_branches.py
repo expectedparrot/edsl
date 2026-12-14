@@ -361,3 +361,96 @@ def test_absent_choice_does_not_hide_uncertain_logic(placement, case):
     assert not report.inactive_choices
     feature = "BranchLogic" if placement == "branch" else "DisplayLogic"
     assert any(d.feature == feature for d in report.diagnostics)
+
+
+def other_arm_source(even=False, reverse=False):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, group = absent_choice_source("display")
+    elements = data["SurveyElements"]
+    source, target = elements[3]["Payload"]["Flow"]
+    locator = "q://QID1/SelectableChoice/7"
+    group["0"].update(LeftOperand=locator, ChoiceLocator=locator)
+    arms = [target, source] if reverse else [source, target]
+    elements[3]["Payload"]["Flow"] = [randomizer(arms, SubSet=1, EvenPresentation=even)]
+    return data, group
+
+
+@pytest.mark.parametrize("even", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_only_sibling_arm_has_the_choice(even, reverse):
+    data, _ = other_arm_source(even, reverse)
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.diagnostics
+    (assignment,) = report.assignments
+    draw = assignment["question" if even else "draw"]
+    assert report.inactive_display_sources == [dict(
+        qid="QID1", operator="Selected", display_qid="QID2", flow_id="FL_next",
+        draw=draw, source_arm=int(reverse),
+    )]
+    saved = Survey.from_dict(report.survey.to_dict())
+    first = saved.next_group()["group_name"]
+    for index, value in enumerate(("0", "1") if even else (0.25, 0.75)):
+        # Even a stale answer from another path cannot satisfy the rule.
+        page = saved.next_group(first, {draw: value, "consent": "Oui"})
+        if index == int(reverse):
+            assert page["question_names"] == ["consent"]
+        else:
+            assert page["is_end"]
+
+
+@pytest.mark.parametrize("case", ["repeat", "shuffle", "negative", "script", "unknown"])
+def test_sibling_proof_requires_unique_placement_and_valid_positive_test(case):
+    data, group = other_arm_source()
+    elements = data["SurveyElements"]
+    flow = elements[3]["Payload"]["Flow"]
+    if case == "repeat":
+        flow.append(dict(flow[0]["Flow"][0], FlowID="FL_later"))
+    elif case == "shuffle":
+        flow[0]["SubSet"] = 2
+    elif case == "negative":
+        group["0"]["Operator"] = "NotSelected"
+    elif case == "script":
+        elements[1]["Payload"]["QuestionJS"] = "custom()"
+    else:
+        group["0"]["QuestionIDFromLocator"] = "QID2"
+    report = import_qsf(data)
+    assert not report.inactive_display_sources
+    expected = "Randomizer" if case == "shuffle" else "DisplayLogic"
+    assert any(d.feature == expected for d in report.diagnostics)
+
+
+def test_sibling_inside_a_shuffle_keeps_an_independent_or_condition():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, group = other_arm_source()
+    elements = data["SurveyElements"]
+    flow = elements[3]["Payload"]["Flow"]
+    first = flow[0]["Flow"][0]
+    for i in (3, 4):
+        item = deepcopy(elements[1])
+        item["PrimaryAttribute"] = item["Payload"]["QuestionID"] = f"QID{i}"
+        item["Payload"]["DataExportTag"] = f"item{i}"
+        elements.append(item)
+        elements[2]["Payload"].append({
+            "ID": f"BL_{i}", "BlockElements": [{"Type": "Question", "QuestionID": f"QID{i}"}],
+        })
+    flow[0]["Flow"][0] = randomizer([
+        first, {"Type": "Block", "ID": "BL_3", "FlowID": "FL_3"},
+    ], "FL_inner")
+    flow.insert(0, {"Type": "Block", "ID": "BL_4", "FlowID": "FL_4"})
+    other = "q://QID4/SelectableChoice/7"
+    group["1"] = dict(group["0"], QuestionID="QID4", QuestionIDFromLocator="QID4",
+                      LeftOperand=other, ChoiceLocator=other, Conjunction="Or")
+    report = import_qsf(data)
+    assert not report.diagnostics
+    (proof,) = report.inactive_display_sources
+    assert proof["qid"] == "QID1"
+    saved = Survey.from_dict(report.survey.to_dict())
+    for value in ("Oui", "Non"):
+        session = saved.start_session()
+        session.answer("item4", value)
+        session.forward()
+        session.answer(proof["draw"], 0.9)
+        session.forward()
+        assert (session.current_name == "feedback") == (value == "Oui")

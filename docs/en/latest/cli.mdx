@@ -263,6 +263,14 @@ ep surveys show rating.ep
 
 Check `data.questions[].question_items` for the answer keys and `item_labels` for the displayed text templates.
 
+### Check display rules across randomized arms
+
+After `ep surveys import-qsf`, check `data.inactive_display_sources` for
+follow-ups that test a question confined to another pick-one alternative.
+Each entry names the draw, the zero-based source arm, the source question
+and the follow-up. Verify the intended source with the author. Exercise
+any other conditions that can still show the follow-up.
+
 ### Sample or balance whole blocks
 
 Use `ep surveys set-block-order` once per level of a nested sample. Add
