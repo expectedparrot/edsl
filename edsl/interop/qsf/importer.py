@@ -1033,10 +1033,10 @@ class _Compiler:
         root = self.execution_flow
         if root.type != "root":
             self.report(root.id, "Flow", "source flow has no Root wrapper")
-        if _uses_quota(root.raw):
-            self.quotas = QuotaPlan.prepare(self)
-        else:
-            self.quotas = direct_quota_plan(self) or entry_quota_plan(self)
+        flow_quotas = _uses_quota(root.raw)
+        self.quotas = direct_quota_plan(self, flow_quotas=flow_quotas)
+        if self.quotas is None:
+            self.quotas = QuotaPlan.prepare(self) if flow_quotas else entry_quota_plan(self)
         for element in self.source.metadata["qsf_misc_elements"]:
             if self.quotas and element.get("Element") in ("QO", "QG"):
                 continue

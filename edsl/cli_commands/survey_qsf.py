@@ -314,11 +314,16 @@ def import_qsf_command(
         summary["completion_quotas"] = [
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
+                "source_public_dashboard",
                 "exit_records", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
+        if {"ForBranching", "EndCurrentSurvey"} <= {p.get("action") for p in report.quotas}:
+            summary["mixed_quota_guide"] = (
+                "ep skills show edsl-shared-state --reference references/mixed-quotas.md"
+            )
 
     guides = _randomization_guides(
         report.survey, summary["allocations"], field_shuffles=summary["field_shuffles"]

@@ -199,3 +199,241 @@ def test_later_question_skip_counts_an_earlier_match():
     assert not first.get("end") and first[quota["question"]] == "counted"
     assert second[quota["exit_question"]] == "QuotaMet"
     assert not second.get("control")
+
+
+def mixed(limit=1, count="No"):
+    data = quota_survey(1)
+    group, first = data["SurveyElements"][-2:]
+    group["Payload"].update(Public=True, Quotas=["QO_A", "QO_B"])
+    first["Payload"].update(
+        OverQuotaAction="Record",
+        EndSurveyOptions={
+            "EndingType": "Default",
+            "SurveyTermination": "DefaultMessage",
+        },
+    )
+    second = deepcopy(first)
+    second["PrimaryAttribute"] = "QO_B"
+    second["Payload"].update(
+        ID="QO_B",
+        QuotaAction="EndCurrentSurvey",
+        Occurrences=limit,
+        EndSurveyOptions={"CountQuotas": count},
+    )
+    second["Payload"]["Logic"]["0"]["0"][
+        "ChoiceLocator"
+    ] = "q://QIDgender/SelectableChoice/2"
+    data["SurveyElements"].append(second)
+    return data
+
+
+def test_mixed_quota_branch_reads_are_independent_of_automatic_exits(tmp_path):
+    data = mixed()
+    original = deepcopy(data)
+    report = import_qsf(data, allocation_scope="mixed")
+    assert not report.diagnostics and data == original
+    manual, automatic_plan = report.quotas
+    assert manual["source_public_dashboard"] is True
+    assert manual["action"] == "ForBranching" and "exit_question" not in manual
+    assert len(manual["checks"]) == 2
+    assert automatic_plan["action"] == "EndCurrentSurvey"
+    assert automatic_plan["exit_records"] == manual["exit_records"] == []
+    branch_exit = next(
+        e["question"] for e in report.flow_endings if e["flow_id"] == "FL_over"
+    )
+    path = tmp_path / "mixed.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    validate_humanize_schema(survey, report.humanize_schema)
+    for i, (choice, must_count, exit_marker) in enumerate(
+        [
+            ("Woman", manual, None),
+            ("Man", automatic_plan, None),
+            ("Woman", None, branch_exit),
+            ("Man", None, automatic_plan["exit_question"]),
+            ("Nonbinary", None, None),
+        ]
+    ):
+        answer = run(survey, [(str(i), choice, "")])[0].answer
+        for plan in report.quotas:
+            assert (answer.get(plan["question"]) == "counted") == (plan is must_count)
+        assert (answer.get("end") == "ok") == (exit_marker is None)
+        if exit_marker:
+            assert answer[exit_marker] == "QuotaMet"
+
+
+@pytest.mark.parametrize("count", ["Yes", "No"])
+def test_mixed_matching_counters_obey_automatic_exit_policy(count):
+    data = mixed(limit=0, count=count)
+    data["SurveyElements"][-1]["Payload"]["Logic"] = deepcopy(
+        data["SurveyElements"][-2]["Payload"]["Logic"]
+    )
+    result = import_qsf(data, allocation_scope="overlap")
+    assert not result.diagnostics
+    answer = run(result.survey, [("1", "Woman", "")])[0].answer
+    assert answer[result.quotas[1]["exit_question"]] == "QuotaMet"
+    for plan in result.quotas:
+        assert not answer.get(plan["question"])
+        if count == "Yes":
+            assert answer[plan["exit_records"][0]["question"]] == "counted"
+        else:
+            assert plan["exit_records"] == []
+
+
+def test_mixed_invalid_action_does_not_apply_partial_counts():
+    data = mixed()
+    data["SurveyElements"][-2]["Payload"]["ActionInfo"] = {
+        "Type": "BooleanExpression",
+        "0": {
+            "Type": "If",
+            "0": {
+                "Type": "Expression",
+                "LogicType": "QuotaAction",
+                "ActionType": "EndCurrentSurvey",
+            },
+        },
+    }
+    result = import_qsf(data, allocation_scope="invalid")
+    assert any(d.feature == "Quota" for d in result.diagnostics)
+    assert not result.survey._state_before_writes
+
+
+def test_automatic_action_and_flow_read_share_a_counter():
+    data = quota_survey()
+    data["SurveyElements"][-1]["Payload"].update(
+        QuotaAction="EndCurrentSurvey", EndSurveyOptions={"CountQuotas": "No"}
+    )
+    result = import_qsf(data, allocation_scope="shared")
+    assert not result.diagnostics
+    (plan,) = result.quotas
+    manual, auto = plan["checks"]
+    assert manual["flow_id"] == "FL_check"
+    assert auto["after"] == "gender"
+    assert result.survey.question_names.index(
+        auto["question"]
+    ) < result.survey.question_names.index(manual["question"])
+    first, second = [
+        run(result.survey, [(rid, "Woman", "")])[0].answer for rid in ("1", "2")
+    ]
+    assert first[auto["question"]] == first[manual["question"]] == "open"
+    assert first[plan["question"]] == "counted"
+    assert second[auto["question"]] == "met"
+    assert second[plan["exit_question"]] == "QuotaMet"
+    assert not second.get(manual["question"]) and not second.get(plan["question"])
+
+
+def gated_data():
+    data = mixed()
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    intro, _, main = root["Flow"]
+    root["Flow"] = [
+        intro,
+        {
+            "FlowID": "FL_stage",
+            "Type": "EmbeddedData",
+            "EmbeddedData": [{"Type": "Custom", "Field": "finished", "Value": "yes"}],
+        },
+        main,
+    ]
+    passive, direct = [e["Payload"] for e in data["SurveyElements"][-2:]]
+    term = {
+        "Type": "Expression",
+        "LogicType": "EmbeddedField",
+        "LeftOperand": "finished",
+        "Operator": "EqualTo",
+        "RightOperand": "yes",
+    }
+    group = passive["Logic"]["0"]
+    group["1"] = dict(
+        group["0"], ChoiceLocator="q://QIDgender/SelectableChoice/2", Conjunction="Or"
+    )
+    passive["Logic"]["1"] = {"Type": "AndIf", "0": term}
+    direct["Logic"]["0"]["0"] = term
+    direct["Occurrences"] = 2
+    return data
+
+
+def test_later_required_field_gates_the_whole_disjunction(tmp_path):
+    data = gated_data()
+    report = import_qsf(data, allocation_scope="milestone")
+    assert not report.diagnostics
+    passive, direct = report.quotas
+    for plan in report.quotas:
+        assert plan["checks"][0]["after"] == "qsf_finished"
+    assert "exit_question" not in passive
+    path = tmp_path / "gate.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    first, second, third = [
+        run(survey, [(rid, choice, "")])[0].answer
+        for rid, choice in (("1", "Man"), ("2", "Woman"), ("3", "Man"))
+    ]
+    # The passive quota is already full on the second visit. It cannot end the survey.
+    assert first[passive["question"]] == second[passive["question"]] == "counted"
+    assert second[passive["checks"][0]["question"]] == "met"
+    assert first["end"] == second["end"] == "ok"
+    assert third[direct["exit_question"]] == "QuotaMet"
+    assert not third.get("end") and not any(
+        third.get(p["question"]) for p in report.quotas
+    )
+
+
+@pytest.mark.parametrize(
+    "change", ["earlier_match", "duplicate_write", "missing_field"]
+)
+def test_ambiguous_quota_timing_has_no_writes(change):
+    data = gated_data()
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    if change == "earlier_match":
+        data["SurveyElements"][-2]["Payload"]["Logic"]["1"]["Type"] = "ElseIf"
+    elif change == "duplicate_write":
+        root["Flow"].append(dict(root["Flow"][1], FlowID="FL_later"))
+    else:
+        root["Flow"].pop(1)
+    result = import_qsf(data, allocation_scope="ambiguous")
+    assert any(d.feature == "Quota" for d in result.diagnostics)
+    assert not result.survey._state_before_writes
+
+
+def test_mixed_quota_cli_retains_check_types_and_rehearses_guide(tmp_path, monkeypatch):
+    import json
+    import runpy
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    def invoke(*args):
+        reply = runner.invoke(app, args)
+        assert reply.exit_code == 0, reply.output
+        return json.loads(reply.output)["data"]
+
+    (tmp_path / "input.qsf").write_text(json.dumps(mixed()))
+    data = invoke(
+        "surveys",
+        "import-qsf",
+        "input.qsf",
+        "--allocation-scope",
+        "wave",
+        "--output",
+        "mixed.ep",
+        "--strict",
+    )
+    passive, active = data["completion_quotas"]
+    assert passive["source_public_dashboard"] and active["source_public_dashboard"]
+    assert "exit_question" in active and "exit_question" not in passive
+    assert {c.get("flow_id") for c in passive["checks"]} == {"FL_check", None}
+    command = data["mixed_quota_guide"]
+    hits = invoke(
+        "skills", "search", "combine automatic and branching quotas", "--snippets"
+    )
+    assert hits["results"][0]["snippet"]["show_command"] == command
+    content = invoke(*command.split()[1:])["files"][0]["content"]
+    (tmp_path / "demo.py").write_text(content.split("```python\n")[1].split("```")[0])
+    runpy.run_path("demo.py")
+    counters = invoke("surveys", "show", "reviews.ep")["completion_quotas"]
+    assert {q for c in counters for q in c["record_questions"]} == {
+        "total_receipt",
+        "east_receipt",
+    }

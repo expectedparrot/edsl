@@ -416,8 +416,13 @@ report with the saved survey. [Rehearse the entry check](/en/latest/surveys#clos
 
 For [completion quotas](/en/latest/surveys#check-when-a-quota-counts), use
 `--allocation-scope` and inspect `data.completion_quotas` in the import
-receipt. For an automatic exit, check the triggering page in `checks[].after`,
-the stop in `exit_question` and early writes in `exit_records`. The final
+receipt. A check with `after` follows the named page or field assignment.
+A check with `flow_id` reads the counter at an explicit branch. One counter
+can have both checks. Only `EndCurrentSurvey` has an automatic stop in
+`exit_question`. For mixed groups, follow `data.mixed_quota_guide` and
+inspect `exit_records` on every matching counter, including `ForBranching`.
+The `source_public_dashboard` flag describes the source sharing setting.
+Importing never publishes counts. The final
 write appears in `question`. After saving, `ep surveys show` lists
 `record_questions` by counter. Run the command in `data.quota_guide` to
 rehearse matching and nonmatching paths.

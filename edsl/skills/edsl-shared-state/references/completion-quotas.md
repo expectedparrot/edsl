@@ -54,7 +54,8 @@ state backend and scope when resuming.
 
 For `ep surveys import-qsf`, supply `--allocation-scope` and inspect the
 diagnostics. In a supported automatic exit, `checks[].after` identifies
-the last question on the triggering page. Check `exit_question` for
+the last question on the triggering page or a required field assignment.
+For combined limits and routing, see [mixed quotas](mixed-quotas.md). Check `exit_question` for
 `QuotaMet`. By default Qualtrics counts the over-quota exit. Check
 `exit_records` for those writes. With `CountQuotas=No` the automatic exit
 should have no write. Replay a match below the limit, a match after it

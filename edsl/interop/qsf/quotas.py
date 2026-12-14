@@ -9,11 +9,12 @@ from .questions import make_name
 from .treatment import initial_literals
 
 
-def _definitions(elements, action_type):
+def _definitions(elements, action_type, *, include_branch_counters=False):
     """Accept independent counters only. A group's multiple-match rule matters."""
     counters, groups = {}, []
     extras = {
         "EndCurrentSurvey": {"EndSurveyOptions", "OverQuotaAction"},
+        "ForBranching": {"EndSurveyOptions", "OverQuotaAction"},
         "DontDisplaySurvey": {"EndSurveyOptions", "OverQuotaAction", "ActionElement"},
     }.get(action_type, set())
     for element in elements:
@@ -29,6 +30,8 @@ def _definitions(elements, action_type):
             groups.append(data)
             continue
         key = data.get("ID")
+        action_name = data.get("QuotaAction")
+        branch_only = include_branch_counters and action_name == "ForBranching"
         if (
             not isinstance(key, str)
             or not key
@@ -49,12 +52,19 @@ def _definitions(elements, action_type):
                 "QuotaSchedule",
             }
             or data.get("LogicType") != "Simple"
-            or data.get("QuotaAction") != action_type
+            or (action_name != action_type and not branch_only)
             or data.get("QuotaRealm", "Survey") != "Survey"
             or data.get("QuotaSchedule") is not None
             or type(data.get("Occurrences")) is not int
             or data["Occurrences"] < 0
             or not isinstance(data.get("Logic"), dict)
+        ):
+            return None
+        # A branch counter has no automatic ending. The editor may still
+        # supply an inactive EndSurveyOptions object alongside ActionInfo.
+        if action_name == "ForBranching" and (
+            not isinstance(data.get("EndSurveyOptions", {}), dict)
+            or data.get("OverQuotaAction") not in (None, "Record")
         ):
             return None
         action = data.get("ActionInfo")
@@ -84,7 +94,7 @@ def _definitions(elements, action_type):
             "0": {
                 "Type": "If",
                 "0": {
-                    "ActionType": action_type,
+                    "ActionType": action_name,
                     "Type": "Expression",
                     "LogicType": "QuotaAction",
                 },
@@ -99,7 +109,7 @@ def _definitions(elements, action_type):
             or group.get("MultipleMatch") != "PlaceInAll"
             or group.keys()
             - {"ID", "Name", "Selected", "MultipleMatch", "Public", "Quotas"}
-            or group.get("Public", False) is not False
+            or type(group.get("Public", False)) is not bool
             or not isinstance(group.get("Quotas"), list)
             or not all(isinstance(key, str) for key in group["Quotas"])
             or len(group["Quotas"]) != len(counters)
@@ -125,6 +135,7 @@ class QuotaPlan:
     audit: dict
     finished: bool = False
     action_type = "ForBranching"
+    include_branch_counters = False
     terminal = None
 
     @classmethod
@@ -138,7 +149,9 @@ class QuotaPlan:
         ):
             return None
         counters = _definitions(
-            compiler.source.metadata["qsf_misc_elements"], cls.action_type
+            compiler.source.metadata["qsf_misc_elements"],
+            cls.action_type,
+            include_branch_counters=cls.include_branch_counters,
         )
         if not counters:
             return None
@@ -163,6 +176,12 @@ class QuotaPlan:
                 "CountQuotas"
             ) not in (None, "", "Yes"):
                 return None
+        # A dashboard is a sharing setting, independent of group matching.
+        # Retain the source flag for review without publishing any counts.
+        public_dashboard = any(
+            e.get("Element") == "QG" and e["Payload"].get("Public")
+            for e in compiler.source.metadata["qsf_misc_elements"]
+        )
         handles, audit = {}, {}
         for key, data in counters.items():
             name = make_name("qsf_quota", key, compiler.names)
@@ -172,6 +191,7 @@ class QuotaPlan:
             handles[key] = getattr(states.by(compiler.allocation_scope), name)
             audit[key] = dict(
                 quota_id=key,
+                source_public_dashboard=public_dashboard,
                 machine=name,
                 limit=data["Occurrences"],
                 initial_count=0,
@@ -269,6 +289,8 @@ class QuotaPlan:
                 return compiler.condition_test(test, flow_branch=True)
             return None
 
+        # A partially translated group must never count only its valid members.
+        conditions = {}
         for key, data in self.definitions.items():
             expr = boolean_expression(data["Logic"], matches)
             if not expr or not self.audit[key]["checks"]:
@@ -277,7 +299,9 @@ class QuotaPlan:
                     "Quota",
                     "unresolved completion condition or missing quota branch",
                 )
-                continue
+                return
+            conditions[key] = expr
+        for key, expr in conditions.items():
             name = make_name("qsf_quota_record", key, compiler.names)
             guard = None if expr == "True" else f"not ({expr})"
             self._gate(compiler, key, name, guard, record=True)

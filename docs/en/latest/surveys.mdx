@@ -606,8 +606,23 @@ ending. By default that exit increments matching counters.
 Run `ep skills show edsl-shared-state --reference references/completion-quotas.md`
 to build and test this design with counting disabled for over-quota exits.
 For imported surveys, check the terminal recording question as well as
-the early exit in `data.completion_quotas`. Conditions inside a moving block,
-different exit settings among counters, and response deletion require review.
+the early exit in `data.completion_quotas`.
+
+A group using `PlaceInAll` can combine automatic exits with counters used
+for branching. For example, close a study after 100 completed reviews but
+ask an extra question only for the first 20 East shoppers. A full East
+counter changes the branch. Only a full study counter ends the interview.
+A completed East review increments both. Rehearse the paths with
+`ep skills show edsl-shared-state --reference references/mixed-quotas.md`.
+
+If a match requires both a selection in a shuffled section and a later
+fixed field assignment such as `finished = yes`, the importer checks the
+combination at that assignment. A condition that could first match inside
+the shuffle, or at different times on different pages, still needs review.
+So do conflicting automatic exit settings and response deletion. The
+[Qualtrics quota dashboard](https://www.qualtrics.com/support/survey-platform/survey-module/survey-tools/quotas/)
+sharing setting is recorded in the report. Imported counters remain private
+to the configured state backend.
 
 ### Close a survey to new respondents
 

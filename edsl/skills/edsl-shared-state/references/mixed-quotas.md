@@ -1,0 +1,75 @@
+# Combine automatic and branching quotas
+
+Close the study after two completed reviews. Ask the first East shopper an
+extra question. Later East shoppers can still finish until the overall
+quota fills. Count each completed East review toward both totals.
+
+Use two independent counters. Read each before its decision. Only the
+overall counter gets a stop rule. Apply the eligibility rule to the East
+recording step as well as the extra question. Here a full-study exit
+records neither counter.
+
+```python
+from edsl import Agent, Model, QuestionCompute, QuestionFreeText, QuestionMultipleChoice, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, completion_quota, current
+
+state = SharedStateMap(SharedState(total=completion_quota(2), east=completion_quota(1)))
+wave = state.by("shopper-study")
+
+def observe(name, counter):
+    return [counter.read(), QuestionCompute(
+        question_name=name + "_status", result_type="text",
+        question_text="{{ 'met' if shared_state." + name + ".met else 'open' }}",
+    )]
+
+def record(name, counter):
+    return [counter.record(respondent_id=current.agent.respondent_id), counter.read(),
+            QuestionCompute(question_name=name + "_receipt", result_type="text",
+                question_text="{{ 'counted' if shared_state." + name + ".counted else 'error' }}")]
+
+survey = Survey([
+    QuestionMultipleChoice(question_name="store", question_text="Which store?",
+                           question_options=["East", "West"]),
+    *observe("total", wave.total),
+    *observe("east", wave.east),
+    QuestionFreeText(question_name="detail", question_text="What stood out at East?"),
+    QuestionFreeText(question_name="review", question_text="How was your visit?"),
+    *record("east", wave.east),
+    *record("total", wave.total),
+])
+survey.add_stop_rule("total_status", "{{ total_status.answer }} == 'met'")
+survey.add_skip_rule("detail", "{{ store.answer }} != 'East' or {{ east_status.answer }} == 'met'")
+survey.add_skip_rule("east_receipt", "{{ store.answer }} != 'East'")
+survey.git.save("reviews.ep", sync_coop=False)
+saved = Survey.git.load("reviews.ep", sync_coop=False)
+
+def answer(self, question, scenario):
+    return self.traits["shop"] if question.question_name == "store" else "Good"
+
+def visit(rid, shop):
+    agent = Agent(traits={"respondent_id": rid, "shop": shop})
+    agent.add_direct_question_answering_method(answer)
+    return saved.by(agent).by(Model("test")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )[0].answer
+
+first = visit("1", "East")
+assert first["detail"] == "Good" and first["east_receipt"] == first["total_receipt"] == "counted"
+second = visit("2", "East")
+assert second["east_status"] == "met" and not second.get("detail")
+assert second["review"] == "Good" and second["east_receipt"] == second["total_receipt"] == "counted"
+closed = visit("3", "West")
+assert closed["total_status"] == "met" and not closed.get("review")
+assert not closed.get("total_receipt") and not closed.get("east_receipt")
+```
+
+Run `ep surveys show reviews.ep` and check the two sets of
+`record_questions` in `data.completion_quotas`. Try West first with fresh
+state and verify that only the overall count changes. Concurrent readers
+can both find the last place open. Use reservations for a strict cap.
+
+For a Qualtrics import, compare `checks[].flow_id` for explicit reads with
+`checks[].after` for the first point where a match can be decided. Check
+`exit_records` on **each** counter when an early exit counts. The source
+dashboard flag never grants access to the new study.

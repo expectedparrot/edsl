@@ -131,7 +131,7 @@ def test_literal_at_explicit_end_and_excluded_exit():
     "change",
     [
         {"LogicType": "Cross"},
-        {"QuotaAction": "EndCurrentSurvey"},
+        {"QuotaAction": "DontDisplayQuestion"},
         {"QuotaSchedule": {"reset": "daily"}},
         {"Occurrences": True},
         {"Occurrences": -1},
@@ -188,6 +188,12 @@ def test_two_counters_and_nonmatching_segment():
     definition["PrimaryAttribute"] = definition["Payload"]["ID"] = "QO_B"
     definition["Payload"]["Logic"]["0"]["0"] = tests["0"]
     data["SurveyElements"].append(definition)
+    broken = deepcopy(data)
+    broken["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"] = {"Type": "Unknown"}
+    draft = import_qsf(broken, allocation_scope="segments")
+    assert any(d.feature == "Quota" for d in draft.diagnostics)
+    assert not draft.survey._state_before_writes
+
     result = import_qsf(data, allocation_scope="segments")
     assert not result.diagnostics
     for i, label in enumerate(["Woman", "Man"]):

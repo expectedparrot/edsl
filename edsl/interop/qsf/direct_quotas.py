@@ -8,6 +8,7 @@ from .questions import make_name
 from .quotas import QuotaPlan, _endings
 from .randomization import uses_source_order
 from .skips import skip_statements
+from .treatment import initial_literals
 
 
 def _inactive(logic, placements):
@@ -28,7 +29,7 @@ def _inactive(logic, placements):
     return bool(boolean_expression(logic, absent))
 
 
-def direct_quota_plan(compiler):
+def direct_quota_plan(compiler, *, flow_quotas=False):
     actions = [
         e["Payload"]
         for e in compiler.source.metadata["qsf_misc_elements"]
@@ -36,7 +37,9 @@ def direct_quota_plan(compiler):
         and isinstance(e.get("Payload"), dict)
         and e["Payload"].get("QuotaAction") == "EndCurrentSurvey"
     ]
-    if not actions or all(
+    if not actions:
+        return None
+    if not flow_quotas and all(
         _inactive(q.get("Logic"), compiler.question_placements) for q in actions
     ):
         return None
@@ -52,41 +55,78 @@ def direct_quota_plan(compiler):
 
 class DirectQuotaPlan(QuotaPlan):
     action_type = "EndCurrentSurvey"
+    include_branch_counters = True
 
-    def _checkpoint(self, compiler, data, pages):
-        """Use the last submitted page of a conjunction. An OR can fire sooner."""
-        at = set()
-        joins = set()
+    def _field_points(self, compiler, positions):
+        """An unconditional literal becomes available where its reader executes."""
+        points = {}
+        guarded = {name for name, _ in compiler.rules}
+        for node in compiler.execution_flow.children:
+            for key in initial_literals(node) or {}:
+                if compiler.writers[key] != 1 or key not in compiler.fields:
+                    continue
+                name, _ = compiler.fields[key]
+                if name in positions and name not in guarded:
+                    points[key] = positions[name] + 1
+        return points
+
+    def _checkpoint(self, compiler, data, pages, field_points, submitted):
+        """Find one boundary where a match first becomes possible and decidable.
+
+        A required field set after a shuffle can gate a disjunction of earlier
+        answers. A disjunction spanning separate pages without a shared gate
+        could become true sooner, so it needs more than one checkpoint.
+        """
 
         def test(term):
-            qid = term.get("QuestionID")
-            if (
-                term.get("LogicType") != "Question"
-                or not isinstance(qid, str)
-                or qid not in pages
-            ):
+            kind = term.get("LogicType")
+            if kind == "EmbeddedField":
+                key = term.get("LeftOperand")
+                if (
+                    not isinstance(key, str)
+                    or key not in field_points
+                    or term.get("Operator") != "EqualTo"
+                    or not term.get("RightOperand")
+                ):
+                    return None
+                first = last = field_points[key]
+            elif kind == "Question":
+                qid = term.get("QuestionID")
+                if not isinstance(qid, str) or term.get("Operator") not in (
+                    "Selected",
+                    "NotSelected",
+                    "NotEmpty",
+                    "EqualTo",
+                    "GreaterThan",
+                    "LessThan",
+                    "GreaterThanOrEqual",
+                    "LessThanOrEqual",
+                ):
+                    return None
+                if qid in pages:
+                    first = last = pages[qid]
+                elif qid in submitted and term["Operator"] == "Selected":
+                    # Cannot schedule inside a moving group. Only a later,
+                    # mandatory gate can make use of this answer.
+                    first, last = 0, submitted[qid]
+                else:
+                    return None
+            else:
                 return None
-            if term.get("Operator") not in (
-                "Selected",
-                "NotSelected",
-                "NotEmpty",
-                "EqualTo",
-                "GreaterThan",
-                "LessThan",
-                "GreaterThanOrEqual",
-                "LessThanOrEqual",
-            ):
-                return None
-            at.add(pages[qid])
-            return compiler.condition_test(term, flow_branch=True)
+            expr = compiler.condition_test(term, flow_branch=True)
+            return (first, last, expr) if expr else None
 
         def combine(op, tests):
-            joins.add(op)
-            return f" {op} ".join(f"({t})" for t in tests)
+            start = max if op == "and" else min
+            return (
+                start(t[0] for t in tests),
+                max(t[1] for t in tests),
+                f" {op} ".join(f"({t[2]})" for t in tests),
+            )
 
-        expr = boolean_expression(data["Logic"], test, combine)
-        if expr and at and (len(at) == 1 or "or" not in joins):
-            return max(at), expr
+        point = boolean_expression(data["Logic"], test, combine)
+        if point and point[0] == point[1]:
+            return point[1], point[2]
 
     def _pages(self, compiler):
         # A single named question must be submitted in a stationary source page.
@@ -195,28 +235,48 @@ class DirectQuotaPlan(QuotaPlan):
         self.finished = True
         # Validate the entire group before emitting any writes. A partial group
         # could screen out a person but fail to count their other matches.
+        if any(d.feature == "BranchLogic" for d in compiler.diagnostics):
+            compiler.report(
+                compiler.source.id,
+                "Quota",
+                "resolve branches before counting completions",
+            )
+            return
         pages = self._pages(compiler)
         checkpoints = defaultdict(dict)
-        first = next(iter(self.definitions.values()))
-        options = first.get("EndSurveyOptions", {})
+        positions = {item.question_name: i for i, item in enumerate(compiler.items)}
+        field_points = self._field_points(compiler, positions)
+        submitted = {
+            qid: end
+            for _, _, end, rows, _, _ in compiler.occurrences
+            for qid, (_, items) in rows.items()
+            if len(items) == 1 and compiler.question_placements[qid] == 1
+        }
+        automatic = {
+            key: data
+            for key, data in self.definitions.items()
+            if data["QuotaAction"] == self.action_type
+        }
+        options = next(iter(automatic.values())).get("EndSurveyOptions", {})
         for key, data in self.definitions.items():
-            point = self._checkpoint(compiler, data, pages)
-            if (
-                not point
-                or data.get("EndSurveyOptions", {}) != options
+            point = self._checkpoint(compiler, data, pages, field_points, submitted)
+            if not point:
+                compiler.report(
+                    key, "Quota", "no single safe checkpoint for the quota condition"
+                )
+                return
+            if key in automatic and (
+                data.get("EndSurveyOptions", {}) != options
                 or data.get("OverQuotaAction") not in (None, "Record")
                 or not self._exit(compiler, key, options)
             ):
                 compiler.report(
-                    key,
-                    "Quota",
-                    "unresolved automatic quota condition or exit settings",
+                    key, "Quota", "unresolved automatic quota exit settings"
                 )
                 return
             end, condition = point
             checkpoints[end][key] = condition
 
-        positions = {item.question_name: i for i, item in enumerate(compiler.items)}
         exits = {e["flow_id"]: e for e in compiler.flow_endings}
         if any(
             node is not self.final and node.id not in exits
@@ -235,7 +295,7 @@ class DirectQuotaPlan(QuotaPlan):
             )
             return
 
-        # Interleave hidden questions only at submitted page boundaries.
+        # Interleave hidden questions at page boundaries or after field writes.
         # The original page windows and skip destinations refer to old offsets.
         original = compiler.items
         compiler.items = []
@@ -256,23 +316,18 @@ class DirectQuotaPlan(QuotaPlan):
                         "{{ " + name + ".answer if " + name + " else 'None' }}"
                     )
                     self.audit[key].update(
-                        action=self.action_type,
+                        action=self.definitions[key]["QuotaAction"],
                         condition=condition,
                         exit_records=[],
-                        checks=[
-                            dict(question=name, after=original[index - 1].question_name)
-                        ],
                     )
-                full = " or ".join(f"({checks[key]} == 'met')" for key in stage)
-                skip = f"not ({full})"
-                node = self._exit(compiler, next(iter(stage)), options)
-                if options.get("CountQuotas") != "No":
-                    self._record(compiler, checks, skip, node.id)
-                compiler.end_survey(node, skip, False)
-                for key in stage:
-                    self.audit[key]["exit_question"] = compiler.flow_endings[-1][
-                        "question"
-                    ]
+                    self.audit[key]["checks"].append(
+                        dict(question=name, after=original[index - 1].question_name)
+                    )
+                # Freeze all matching counters, including passive counters.
+                # Only an automatic action is allowed to terminate a response.
+                stops = [key for key in stage if key in automatic]
+                if stops:
+                    self._stop(compiler, checks, stops, options)
             for ending in by_position[index]:
                 self._record(compiler, checks, ending["skip_if"], ending["flow_id"])
             starts[index] = len(compiler.items)
@@ -290,6 +345,16 @@ class DirectQuotaPlan(QuotaPlan):
         compiler.field_windows = [
             (starts[a], starts[b]) for a, b in compiler.field_windows
         ]
+
+    def _stop(self, compiler, checks, stops, options):
+        full = " or ".join(f"({checks[key]} == 'met')" for key in stops)
+        skip = f"not ({full})"
+        node = self._exit(compiler, stops[0], options)
+        if options.get("CountQuotas") != "No":
+            self._record(compiler, checks, skip, node.id)
+        compiler.end_survey(node, skip, False)
+        for key in stops:
+            self.audit[key]["exit_question"] = compiler.flow_endings[-1]["question"]
 
     def _record(self, compiler, checks, skip, exit_id):
         for key, answer in checks.items():
