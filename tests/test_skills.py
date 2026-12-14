@@ -660,3 +660,32 @@ def test_matrix_rows_recipe_pins_a_reference_row(tmp_path):
         assert grid["randomize_items"] is True and grid["items_to_pin"] == ["Tuesday"]
         Path("check.py").write_text(re.search(r"```python\n(.*?)\n```", text, re.S)[1])
         runpy.run_path("check.py")
+
+
+def test_stratified_randomizers_recipe_balances_within_each_store(tmp_path):
+    import re
+    import runpy
+    from edsl.__main__ import app
+
+    runner = CliRunner()
+    search = runner.invoke(skills_command, ["search", "stratified randomization", "--snippets"])
+    assert search.exit_code == 0, search.output
+    matches = {item["name"] for item in json.loads(search.output)["data"]["results"]}
+    assert {"edsl-surveys", "edsl-shared-state"} <= matches
+    command = "ep skills show edsl-shared-state --reference references/stratified-randomizers.md"
+    guide = runner.invoke(app, command.split()[1:])
+    assert guide.exit_code == 0, guide.output
+    content = json.loads(guide.output)["data"]["files"][0]["content"]
+    build, rehearse = re.findall(r"```python\n(.*?)\n```", content, re.DOTALL)
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("build.py").write_text(build)
+        Path("rehearse.py").write_text(rehearse)
+        runpy.run_path("build.py")
+        shown = runner.invoke(app, ["surveys", "show", "stores.ep"])
+        assert shown.exit_code == 0, shown.output
+        data = json.loads(shown.output)["data"]
+        assert command in data["randomization_guides"]
+        draws = data["balanced_allocations"]
+        assert {draw["question"] for draw in draws} == {"east", "west"}
+        assert len({draw["state_id"] for draw in draws}) == 2
+        runpy.run_path("rehearse.py")

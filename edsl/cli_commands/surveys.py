@@ -1547,6 +1547,19 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append("ep skills show edsl-shared-state --reference references/balanced-randomizers.md")
         if any(a.get("with_eligibility") or a.get("eligible_question") for a in allocations):
             guides.append("ep skills show edsl-shared-state --reference references/eligible-randomizers.md")
+        # Separate guarded draws can balance within strata. The predicates
+        # need not be mutually exclusive, so suggest a guide without labeling the design.
+        guarded = {
+            survey.question_names[rule.current_q]
+            for rule in _non_default_rules(survey)
+            if rule.before_rule and rule.current_q in range(len(survey.question_names))
+        }
+        counters = {
+            (a["state_id"], a["machine"]) for a in allocations
+            if a["question"] in guarded
+        }
+        if len(counters) > 1:
+            guides.append("ep skills show edsl-shared-state --reference references/stratified-randomizers.md")
     return guides
 
 

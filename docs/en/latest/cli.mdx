@@ -327,12 +327,18 @@ and state ID in `data.balanced_allocations` from `ep surveys show`.
 For screening, `with_eligibility` indicates a filtered pool. When a prior
 answer supplies the list, `eligible_question` names that question. Compare
 the list and assignment in Results for each respondent. Literal pools have
-no source question. These recipes include complete examples and checks.
+no source question.
+
+When two or more independent allocators have skip rules, both
+`ep surveys show` and `ep surveys import-qsf` suggest the stratified
+randomization example. Check the rules and the counts within each group.
+The suggestion alone cannot establish whether the groups overlap.
 
 ```bash
 ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md
 ep skills show edsl-shared-state --reference references/eligible-randomizers.md
+ep skills show edsl-shared-state --reference references/stratified-randomizers.md
 ```
 
 ### Import a Qualtrics QSF

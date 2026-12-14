@@ -238,6 +238,11 @@ def test_conditional_cli_import_passes_strict_and_reports_eligibility(tmp_path):
         ],
     )
     assert reply.exit_code == 0, reply.output
+    guide = "ep skills show edsl-shared-state --reference references/stratified-randomizers.md"
+    assert guide in json.loads(reply.output)["data"]["randomization_guides"]
+    shown = CliRunner().invoke(app, ["surveys", "show", str(output)])
+    assert shown.exit_code == 0, shown.output
+    assert guide in json.loads(shown.output)["data"]["randomization_guides"]
     allocations = json.loads(reply.output)["data"]["allocations"]
     assert len(allocations) == 3 and all(a["eligibility"] for a in allocations)
 

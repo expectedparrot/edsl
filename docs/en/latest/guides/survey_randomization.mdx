@@ -288,6 +288,28 @@ In `ep surveys show`, inspect `data.balanced_allocations[].eligible_question`.
 For an imported QSF, match it to the pool in the allocation report. Counts
 advance when a place is reserved. Restricted pools can force unequal totals.
 
+## Balance separately within each group
+
+Suppose East and West stores each need half their shoppers to see free
+delivery and half to see a discount. A single allocator could send every
+East shopper to delivery and every West shopper to discount and still
+meet the overall target.
+
+For stratified randomization as people arrive, use a separate allocator
+per store. Ask which store the shopper visited. Skip each reservation
+unless that store was selected. Use the store answer to choose which
+assignment to carry forward. Shoppers who visited neither store skip
+both reservations and see only the closing question after screening.
+
+```bash
+ep skills show edsl-shared-state --reference references/stratified-randomizers.md
+```
+
+The example builds and reopens a survey. It checks two reservations per
+offer in each store, which offer each shopper saw, and the path that
+skips both draws. An odd number of reservations can leave a difference
+of one. For a fixed roster you can prepare the schedule in advance.
+
 ## Assign exactly half the respondents to each treatment
 
 A treatment schedule maps each assignment unit to a scenario. Here four shoppers evaluate two prices. Shuffle two “free” and two “paid” labels with a seed, save the resulting allocation on the job, and use the shopper ID to keep that allocation stable across models.
@@ -385,6 +407,7 @@ received a reservation and which questions they actually saw.
 | Shuffle days in an activity grid and keep Tuesday second | `ep skills show edsl-surveys --reference references/matrix-rows.md` |
 | Show two topics and sample drinks only inside the products topic | `ep skills show edsl-surveys --reference references/nested-randomizers.md` |
 | Balance both draws across respondents | `ep skills show edsl-shared-state --reference references/balanced-randomizers.md` |
+| Balance offers independently within each store | `ep skills show edsl-shared-state --reference references/stratified-randomizers.md` |
 | Balance reviews only among services each shopper used | `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` |
 | Shuffle two assignments before deciding whether to draw an upgrade | `ep skills show edsl-surveys --reference references/field-shuffles.md` |
 

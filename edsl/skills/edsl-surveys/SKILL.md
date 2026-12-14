@@ -50,6 +50,8 @@ For repeated prompts in a shuffle, use one answer name per placement. To shuffle
 
 For a saved randomized survey, run `ep surveys show study.ep` and follow the commands in `data.randomization_guides` when present. For a QSF, check the same field in the import response for examples that depend on source metadata. Write down expected paths, assignments and counts from the brief before rehearsing the saved survey.
 
+For stratified randomization, balance treatments separately within each group. Put a skip rule on each reservation, carry the selected answer forward and check counts within each group. See `ep skills show edsl-shared-state --reference references/stratified-randomizers.md`.
+
 To randomize among eligible blocks after a screener, build the list of eligible alternatives before reserving a place. Skip the draw for an empty list. Run `ep skills show edsl-shared-state --reference references/eligible-randomizers.md` for a working example and check `eligible_question` with `ep surveys show`.
 
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
