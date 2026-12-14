@@ -188,6 +188,36 @@ def static_row_layout(q, raw, *, allow_write_in=False):
         and ids == list(map(str, raw["ChoiceOrder"]))
     ):
         return ids, set()
+    if raw.get("QuestionType") == "MC" and not hidden:
+        # Qualtrics can leave retired IDs in both the fixed positions and
+        # the pool. Require a complete live inventory and evidence that each
+        # extra ID was issued. A shorter pool spanning separate runs would
+        # leave the positions of the intervening fixed choices ambiguous.
+        source = pinned + pool
+        live = set(ids)
+        next_id = str(raw.get("NextChoiceId", ""))
+        if (
+            len(source) > len(ids)
+            and len(set(source)) == len(source)
+            and live < set(source)
+            and live == set(choice_definitions(raw))
+            and isinstance(raw.get("ChoiceOrder"), list)
+            and ids == list(map(str, raw["ChoiceOrder"]))
+            and re.fullmatch(r"[1-9][0-9]*", next_id)
+            and all(
+                re.fullmatch(r"[1-9][0-9]*", cid)
+                and (len(cid), cid) < (len(next_id), next_id)
+                for cid in source
+            )
+            and slots.count(marker) == len(pool)
+        ):
+            if not live.issuperset(pool):
+                start = slots.index(marker)
+                if slots[start : start + len(pool)] != [marker] * len(pool):
+                    return None
+            shuffled = iter(pool)
+            ordered = (next(shuffled) if slot == marker else str(slot) for slot in slots)
+            return [cid for cid in ordered if cid in live], live.intersection(pinned)
     if slots.count(marker) != len(pool) or sorted(
         pinned + pool + [str(cid) for cid in hidden]
     ) != sorted(ids):
@@ -214,11 +244,7 @@ def choice_slot_order(q, raw):
     if not isinstance(variants, dict) or not all(isinstance(v, dict) for v in variants.values()):
         return q, None
     entries = [v for v in variants.values() if flagged(v.get("TextEntry"))]
-    if entries and (
-        (q.type == "single_choice" and len(entries) == 1
-            and flagged(entries[0].get("TextEntryForceResponse")))
-        or any(e.get("TextEntryValidation") not in (None, "", "None") for e in entries)
-    ):
+    if any(e.get("TextEntryValidation") not in (None, "", "None") for e in entries):
         return q, None
     layout = static_row_layout(q, raw, allow_write_in=True)
     if layout is None:

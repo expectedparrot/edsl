@@ -707,10 +707,12 @@ def test_mc_write_in_checks_in_strict_import(selector, settings, checks):
     report = import_qsf(data)
     question = report.survey.questions[0]
     assert question.other_option_text == "Water"
+    required = "TextEntryForceResponse" in checks
     if selector == "MAVR":
-        required = "TextEntryForceResponse" in checks
         assert question.inline_other == ("required" if required else "optional")
-        checks = [check for check in checks if check != "TextEntryForceResponse"]
+    elif required:
+        assert question.write_in_options == {"Water": "required"}
+    checks = [check for check in checks if check != "TextEntryForceResponse"]
     if checks:
         assert any(
             d.source_id == "QID1"

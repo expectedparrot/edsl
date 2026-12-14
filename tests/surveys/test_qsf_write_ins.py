@@ -118,3 +118,34 @@ def test_checkbox_entry_route(operator):
         (["Red", label + ": ': {{ color.answer }}"], True),
     ]
     check(data, [(v, hit == (operator in ("Selected", "NotEmpty"))) for v, hit in values])
+
+
+def test_single_required_entry_survives_pins_and_shuffle(tmp_path):
+    data = authored(write_in=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Choices"]["4"].update(TextEntryForceResponse="ON")
+    survey = import_qsf(data).as_survey(strict=True)
+    path = tmp_path / "required.ep"
+    survey.git.save(path)
+    loaded = Survey.git.load(path, sync_coop=False)
+    assert loaded.options_to_pin == {"answer": ["Other", "Red"]}
+    for seed in range(5):
+        item = loaded["answer"].draw(random_seed=seed, pin_options=loaded.options_to_pin["answer"])
+        assert item.write_in_options == {"Other": "required"}
+        assert item.question_options[1] == "Other"
+        for label in ("Blue", "Other: x: y"):
+            assert item._validate_answer({"answer": label})["answer"] == label
+        for label in ("Other", "Other:  ", "Blue: x"):
+            with pytest.raises(QuestionAnswerValidationError):
+                item._validate_answer({"answer": label})
+
+
+def test_single_required_entry_keeps_ambiguous_label_under_review():
+    data = authored(write_in=True)
+    choices = data["SurveyElements"][0]["Payload"]["Choices"]
+    choices["4"]["TextEntryForceResponse"] = True
+    choices["1"]["Display"] = "Other: option"
+    report = import_qsf(data)
+    assert any("TextEntryForceResponse" in d.message for d in report.diagnostics)
+    with pytest.raises(ValueError, match="write-in checks"):
+        report.as_survey(strict=True)

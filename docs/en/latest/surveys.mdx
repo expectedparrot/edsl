@@ -90,6 +90,19 @@ authored stem of QID7. Static text can be reused even if shuffling puts
 the copy first. An answer reference still needs a submitted response.
 Supply any referenced images as files when importing the survey.
 
+A choice can require text only when selected. For example, a question with
+**Bus**, **Train** and **Other** can accept **Train** or **Other: Bicycle**
+and reject **Other** alone. The importer stores this as
+`write_in_options={"Other": "required"}`. The rule follows the label when
+choices shuffle. The whole question can still be optional.
+
+For advanced multiple-choice ordering, EDSL keeps the live fixed choices in
+their slots and shuffles the pool. A retired ID can be ignored when
+`Choices` and `ChoiceOrder` agree, the layout covers every live ID exactly
+once and `NextChoiceId` places the extra ID below the next available number.
+If the pool shrank, its slots must be contiguous. Otherwise the position of
+an intervening fixed choice is ambiguous and the layout needs review.
+
 For a same-page follow-up on a write-in choice, use group presentation
 and an `in_page_conditions` entry such as
 `{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.

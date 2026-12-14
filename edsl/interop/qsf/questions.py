@@ -663,8 +663,14 @@ def convert_item(
             for i, c in enumerate(q.choices)
             if flagged(values.get(c.id, {}).get("TextEntry"))
         ]
+        # A single required text box needs the same explicit label and
+        # validation as several named boxes. A bare label is not a response.
+        single_required = (
+            q.type == "single_choice" and len(entry) == 1
+            and flagged(values[q.choices[entry[0]].id].get("TextEntryForceResponse"))
+        )
         named = (
-            len(entry) > 1
+            (len(entry) > 1 or single_required)
             and all(label and "{{" not in label and "${" not in label for label in opts)
             and not any(label.startswith(opts[i] + ": ") for label in opts for i in entry)
         )

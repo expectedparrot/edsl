@@ -345,3 +345,63 @@ def test_legacy_all_with_no_choices_has_no_effect_on_outer_draw(kind, selector):
     assert not any(d.feature in ("Randomizer", "Randomization") for d in import_qsf(data).diagnostics)
     raw["Choices"] = {"2": {"Display": "Keep for review"}}
     assert any(d.feature == "Randomization" for d in import_qsf(data).diagnostics)
+
+
+def retired_slots(selector="SAVR"):
+    data = authored(selector, write_in=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["NextChoiceId"] = 9
+    raw["Randomization"]["Advanced"] = {
+        "FixedOrder": ["7", "1", MARKER, MARKER, MARKER, "4", "5"],
+        "RandomizeAll": ["3", "8", "2"],
+        "Undisplayed": [],
+    }
+    return data, raw
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+def test_retired_choices_leave_live_pins_and_write_ins_in_order(selector):
+    data, raw = retired_slots(selector)
+    shuffle(data)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert original == data
+    assert not any(d.feature in ("Randomizer", "Randomization") for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.options_to_pin["answer"] == ["Red", "Other", "Hidden"]
+    assert survey["answer"].other_option_text == "Other"
+    assert {
+        tuple(survey["answer"].draw(
+            random_seed=i, pin_options=survey.options_to_pin["answer"]
+        ).question_options)
+        for i in range(16)
+    } == {
+        ("Red", "Green", "Blue", "Other", "Hidden"),
+        ("Red", "Blue", "Green", "Other", "Hidden"),
+    }
+    if selector == "MAVR":
+        assert report.checkboxes["answer"].encode(["Blue"])["selected"] == ["3"]
+    assert survey.question_order["block_order"]
+
+
+@pytest.mark.parametrize("case", ["no_counter", "future", "split", "duplicate", "missing", "extra", "incomplete"])
+def test_ambiguous_retired_choice_layout_requires_review(case):
+    data, raw = retired_slots()
+    layout = raw["Randomization"]["Advanced"]
+    if case == "no_counter":
+        del raw["NextChoiceId"]
+    elif case == "future":
+        raw["NextChoiceId"] = 8
+    elif case == "split":
+        layout["FixedOrder"] = ["7", MARKER, "1", MARKER, MARKER, "4", "5"]
+    elif case == "duplicate":
+        layout["FixedOrder"][0] = "8"
+    elif case == "missing":
+        layout["RandomizeAll"][0] = "6"
+    elif case == "extra":
+        raw["Choices"]["8"] = {"Display": "Actually present"}
+    else:
+        raw["ChoiceOrder"].pop()
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.options_to_pin
