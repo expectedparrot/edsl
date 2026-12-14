@@ -108,7 +108,8 @@ def test_drawn_form_field_visibility_does_not_require_a_response(field):
 
 @pytest.mark.parametrize("operator", ["Displayed", "NotDisplayed", "Selected", "NotSelected"])
 @pytest.mark.parametrize("unresolved", [False, True])
-def test_branch_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, unresolved):
+@pytest.mark.parametrize("placement", ["branch", "display"])
+def test_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, unresolved, placement):
     from tests.surveys.test_qsf_native_randomization import randomizer, set_options
 
     names = ["marker", "b", "c"]
@@ -127,6 +128,9 @@ def test_branch_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, 
         )
         flow[2] = branch("QIDmarker", 1, [flow[2]], "FL_gate")
         flow[2]["BranchLogic"]["0"]["0"]["Operator"] = operator
+    if placement == "display":
+        elements[4]["Payload"]["DisplayLogic"] = flow[2]["BranchLogic"]
+        flow[2] = flow[2]["Flow"][0]
     if unresolved:
         flow[:2] = [randomizer(flow[:2], EvenPresentation="unknown")]
     else:
@@ -135,8 +139,10 @@ def test_branch_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, 
     assert any(d.feature == "Randomizer" for d in report.diagnostics) == unresolved
     # Neither an untracked sample nor an unknown order proves that a
     # respondent saw the choice and left it blank.
-    assert any(d.feature == "BranchLogic" for d in report.diagnostics) == (operator == "NotSelected")
-    if operator == "NotSelected":
+    feature = "BranchLogic" if placement == "branch" else "DisplayLogic"
+    review = operator == "NotSelected" or (placement == "display" and unresolved)
+    assert any(d.feature == feature for d in report.diagnostics) == review
+    if review:
         return
     path = tmp_path / "routes.ep"
     report.survey.git.save(path)
@@ -154,3 +160,21 @@ def test_branch_after_a_sample_uses_only_the_submitted_item(tmp_path, operator, 
             "NotDisplayed": value != "continued",
         }[operator]
         assert skipped == (not match)
+
+
+def test_shuffled_siblings_cannot_read_an_unordered_sample():
+    from tests.surveys.test_qsf_native_randomization import randomizer, set_options
+
+    names = ["marker", "b", "c"]
+    data = instrument([names, ["follow"], ["end"]])
+    elements = data["SurveyElements"]
+    elements[0]["Payload"].update(QuestionType="DB", Selector="TB")
+    elements[3]["Payload"]["DisplayLogic"] = display_branch(
+        "QIDmarker", "Displayed", {}
+    )["BranchLogic"]
+    set_options(data, names, 2)
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[:2] = [randomizer(flow[:2])]
+    report = import_qsf(data)
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    assert any(d.feature == "Randomizer" for d in report.diagnostics)

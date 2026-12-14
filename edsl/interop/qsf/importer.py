@@ -790,6 +790,7 @@ class _Compiler:
         )
         self.earlier_answers = {}
         self.submitted_answers = {}
+        self.submitted_blocks = {}
         self.optional_score_answers = {}
         self.ordered_blocks = ordered_flow_blocks(parsed.flow)
         self.fixed_visits = ordered_flow_blocks(parsed.flow, include_repeated=True)
@@ -1631,7 +1632,13 @@ class _Compiler:
             return row_condition(self, test, preceding)
         qid = test.get("QuestionID")
         previous = self.earlier_answers.get(qid)
-        submitted = self.submitted_answers.get(qid) if flow_branch else None
+        # A completed sample can supply an answer even when inclusion was
+        # optional. For display logic the entire source block must precede
+        # the target, independent of which draw or shuffle the user receives.
+        submitted = (
+            self.submitted_answers.get(qid)
+            if flow_branch or self.submitted_blocks.get(qid) in preceding else None
+        )
         operator = test.get("Operator")
         if operator in ("Displayed", "NotDisplayed"):
             if qid in self.round_exposures and question_exposure(test, self.questions):
@@ -1737,6 +1744,13 @@ class _Compiler:
                     negative = self.answer_test(test, submitted, allow_missing=True)
                     if negative:
                         return f"(not ({exposure[0]}) and ({negative}))"
+        if (
+            not flow_branch and not previous and submitted
+            and operator == "Selected" and test.get("QuestionIDFromLocator", qid) == qid
+        ):
+            # A missing answer cannot distinguish a blank from an omitted
+            # question. Only a recorded positive choice is conclusive.
+            return self.answer_test(test, submitted, allow_missing=True)
         return self.answer_test(test, previous)
 
     @staticmethod
@@ -4793,7 +4807,10 @@ class _Compiler:
                 filled = self.filled_entry(test, text_answers, page_text_answers)
                 if filled:
                     return filled
-            return self.condition_test(test, prior_entry=prior_entry) or selected_on_visit(test)
+            return self.condition_test(
+                test, prior_entry=prior_entry,
+                preceding=self.preceding_blocks.get((block.id, node.id), ()),
+            ) or selected_on_visit(test)
 
         def page_selection(test):
             source = test.get("QuestionID")
@@ -5370,6 +5387,8 @@ class _Compiler:
                         )
                     ):
                         self.submitted_answers[qid] = answer
+                        if qid not in eligibility:
+                            self.submitted_blocks[qid] = block.id
             self.flow_exposures.update(
                 (qid, (skip, rows[qid])) for qid, skip in exposure_skips.items()
             )

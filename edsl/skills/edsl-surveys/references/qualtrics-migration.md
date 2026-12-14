@@ -18,6 +18,8 @@ For a shuffled multiple-choice question, compare the saved pool and fixed positi
 
 Check empty randomizers in context. A zero-of-zero step in a full permutation contributes no pages. In a pick-one draw it is a real alternative. Run the blank and nonblank routes after reload, check the next page and verify that a skipped module never starts its timer. For balanced allocation, verify that the empty alternative keeps its index in the saved state machine.
 
+For a display condition after a sampled block, check the source and follow-up cannot swap order. Save and reload three routes with the choice selected, left blank and omitted from the sample. For a message, confirm that only continuing past it counts as `Displayed`. Check `NotDisplayed` on the omitted route.
+
 For a flow branch testing whether a repeated message appeared, exercise each possible visit and the route that skips all copies. Verify that `Displayed` and `NotDisplayed` use all earlier message submissions after a refresh.
 
 Review `inactive_branch_sources` for a deleted or unplaced question before using the survey. Verify that a missing screener was intentionally retired. A positive test on that item contributes false. Exercise both outcomes of any remaining OR term and check the saved survey stops at the correct exit.
