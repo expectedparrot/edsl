@@ -288,6 +288,13 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     with `"default_value": 0`, continuing without moving the slider submits zero.
     The default must fall on a selectable step within the bounds. Without a default,
     the thumb starts at `initial_position` (or the minimum) and the answer starts empty.
+
+    For a “No opinion” checkbox, set `not_applicable_label="No opinion"` on
+    the numerical question itself. This adds the string `"NA"` to the allowed
+    answers. The checkbox disables the slider when selected and counts as a
+    response even on a required question. Clearing it leaves the question
+    unanswered until the respondent picks a value. Use `optional` to allow
+    a blank as well.
   </Expandable>
 
   <Expandable title="matrix drag and drop properties">

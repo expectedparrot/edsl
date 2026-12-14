@@ -559,3 +559,45 @@ def test_simulated_fine_steps_survive_float_conversion(monkeypatch):
     q = QuestionNumerical("x", "Value", min_value=0, max_value=1, step=0.3333333333333333)
     answer = q._simulate_answer()["answer"]
     assert q.create_response_model()(answer=answer).answer == answer
+
+
+@pytest.mark.parametrize("permissive", [False, True])
+def test_explicit_non_numeric_answer_is_opt_in(permissive):
+    question = QuestionNumerical(
+        "rating", "Rate this", min_value=0, max_value=10, step=0.5,
+        max_decimal_places=1, not_applicable_label="No opinion", permissive=permissive,
+    )
+    restored = QuestionNumerical.from_dict(question.to_dict())
+    assert restored.not_applicable_label == "No opinion"
+    assert restored._validate_answer({"answer": "NA"})["answer"] == "NA"
+    assert restored._validate_answer({"answer": 0})["answer"] == 0
+    assert restored._validate_answer({"answer": "1.5"})["answer"] == 1.5
+    for invalid in [None, "", "No opinion", "N/A", "NA text"]:
+        with pytest.raises(QuestionAnswerValidationError):
+            restored._validate_answer({"answer": invalid})
+    if not permissive:
+        for invalid in [0.1, 0.25, -1, 11]:
+            with pytest.raises(QuestionAnswerValidationError):
+                restored._validate_answer({"answer": invalid})
+    ordinary = QuestionNumerical("rating", "Rate this", permissive=permissive)
+    assert "not_applicable_label" not in ordinary.to_dict()
+    with pytest.raises(QuestionAnswerValidationError):
+        ordinary._validate_answer({"answer": "NA"})
+
+
+@pytest.mark.parametrize("label", [False, "   ", 42])
+def test_not_applicable_label_must_be_nonempty_text(label):
+    with pytest.raises(QuestionCreationValidationError):
+        QuestionNumerical("rating", "Rate this", not_applicable_label=label)
+
+
+def test_alternate_answer_reaches_the_model_and_results():
+    from edsl import Model, Survey
+
+    survey = Survey([QuestionNumerical("rating", "Rate this", not_applicable_label="No opinion")])
+    results = survey.by(Model("test", canned_response="NA")).run(
+        cache=False, disable_remote_inference=True, disable_remote_cache=True,
+        progress_bar=False, stop_on_exceptions=True,
+    )
+    assert results[0].answer["rating"] == "NA"
+    assert "NA for “No opinion”" in results[0]["prompt"]["rating_user_prompt"].text

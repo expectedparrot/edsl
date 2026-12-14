@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 import re
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -52,6 +52,12 @@ class NumericalResponse(BaseModel):
     answer: Union[int, float]
     comment: Optional[str] = None
     generated_tokens: Optional[Any] = None
+
+
+class NumericalOrNotApplicableResponse(NumericalResponse):
+    """An explicit alternate answer, distinct from an unanswered question."""
+
+    answer: Union[int, float, Literal["NA"]]
 
 
 def is_on_numeric_step(value, minimum, step):
@@ -122,6 +128,7 @@ def create_numeric_response(
     permissive=False,
     max_decimal_places: Optional[int] = None,
     step: Optional[float] = None,
+    allow_not_applicable: bool = False,
 ):
     """Create a constrained numerical response model with range validation.
 
@@ -152,10 +159,11 @@ def create_numeric_response(
         >>> response.answer
         150
     """
+    response_type = NumericalOrNotApplicableResponse if allow_not_applicable else NumericalResponse
     if permissive:
-        return NumericalResponse
+        return response_type
 
-    class ConstrainedNumericResponse(NumericalResponse):
+    class ConstrainedNumericResponse(response_type):
         """Numerical response model with added range constraints."""
 
         @model_validator(mode="before")
@@ -165,6 +173,7 @@ def create_numeric_response(
                 (max_decimal_places is None and step is None)
                 or not isinstance(response, dict)
                 or "answer" not in response
+                or (allow_not_applicable and response["answer"] == "NA")
             ):
                 return response
             try:
@@ -190,6 +199,8 @@ def create_numeric_response(
         @model_validator(mode="after")
         def validate_range_constraints(self):
             """Validate that the number meets range constraints."""
+            if allow_not_applicable and self.answer == "NA":
+                return self
             # Cast to float in case values come from template resolution as strings
             _min = float(min_value) if min_value is not None else None
             _max = float(max_value) if max_value is not None else None
@@ -513,6 +524,7 @@ class QuestionNumerical(QuestionBase):
         permissive: bool = False,
         max_decimal_places: Optional[int] = None,
         step: Optional[Union[int, float]] = None,
+        not_applicable_label: Optional[str] = None,
     ):
         """
         Initialize a new numerical question.
@@ -525,6 +537,7 @@ class QuestionNumerical(QuestionBase):
             max_value: Optional maximum value for the answer (inclusive).
             max_decimal_places: Maximum fractional digits in the numeric value. Zero requires a whole number.
             step: Positive increment from min_value, or from zero when no minimum is set.
+            not_applicable_label: Display text for an explicit "NA" answer. Omit for numbers only.
             include_comment: Whether to allow comments with the answer.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
@@ -553,6 +566,7 @@ class QuestionNumerical(QuestionBase):
         self.max_value = max_value
         self.max_decimal_places = max_decimal_places
         self.step = step
+        self.not_applicable_label = not_applicable_label
 
         self.include_comment = include_comment
         self.question_presentation = question_presentation
@@ -587,6 +601,19 @@ class QuestionNumerical(QuestionBase):
         else:
             raise QuestionCreationValidationError("step must be a positive finite number")
 
+    @property
+    def not_applicable_label(self):
+        return getattr(self, "_not_applicable_label", None)
+
+    @not_applicable_label.setter
+    def not_applicable_label(self, value):
+        if value is None:
+            self.__dict__.pop("_not_applicable_label", None)
+        elif isinstance(value, str) and value.strip():
+            self._not_applicable_label = value.strip()
+        else:
+            raise QuestionCreationValidationError("not_applicable_label must be nonempty text")
+
     def create_response_model(self):
         """
         Create a response model with the appropriate constraints.
@@ -604,7 +631,8 @@ class QuestionNumerical(QuestionBase):
             45
         """
         return create_numeric_response(
-            self.min_value, self.max_value, self.permissive, self.max_decimal_places, self.step
+            self.min_value, self.max_value, self.permissive, self.max_decimal_places, self.step,
+            allow_not_applicable=self.not_applicable_label is not None,
         )
 
     def _simulate_answer(self, human_readable: bool = False) -> dict:
@@ -675,6 +703,8 @@ class QuestionNumerical(QuestionBase):
             text += f" with at most {self.max_decimal_places} decimal places"
         if self.step is not None:
             text += f" in increments of {self.step} from {self.min_value or 0}"
+        if self.not_applicable_label:
+            text += f' or enter NA for “{self.not_applicable_label}”'
         return text + "."
 
     @property

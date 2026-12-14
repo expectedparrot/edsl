@@ -299,6 +299,14 @@ For a single slider with blank source labels, inspect `format.show_prompt`.
 When false, the range is the screen reader label and model prompt. Verify the
 surrounding stimulus, scale captions and initial position in group mode.
 
+For a slider with an explicit alternative, check the saved numerical
+question's `not_applicable_label` with `ep surveys show`. The source NA label
+belongs beside the control. Only numbered labels belong on the axis.
+Check that a required item accepts the string `"NA"` and a valid number,
+and rejects blank input. Test 0 separately when the scale includes it.
+Check downstream rules before using the value in totals or comparisons.
+The importer leaves numeric pipes from these mixed answers for review.
+
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number
 responses. Test an untouched optional item, an explicit zero and a ten.

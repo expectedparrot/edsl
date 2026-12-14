@@ -5421,7 +5421,8 @@ class _Compiler:
                 ):
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
                 elif raw.get("QuestionType") == "Slider" and all(
-                    item.question_name in self.slider_settings for item in items
+                    item.question_name in self.slider_settings and not item.not_applicable_label
+                    for item in items
                 ):
                     names = tuple(item.question_name for item in items)
                     decimals = int(raw["Configuration"].get("NumDecimals", 0))

@@ -144,7 +144,10 @@ def test_slider_pipes_use_source_row_ids_and_submitted_values(tmp_path):
     earlier["Validation"]["Settings"]["ForceResponse"] = "OFF"
     assert "${q://QID1/TotalSum}" in import_qsf(data).survey[target].question_text
     earlier["Configuration"]["NotApplicable"] = True
-    assert not import_qsf(data).slider_settings
+    with_na = import_qsf(data)
+    assert with_na.survey[a].not_applicable_label == "Not Applicable"
+    assert "${q://QID1/TotalSum}" in with_na.survey[target].question_text
+    assert "${q://QID1/ChoiceNumericEntryValue/2}" in with_na.survey[target].question_text
 
 
 def test_rich_slider_captions_keep_per_caption_styles_across_rows(tmp_path):
@@ -312,3 +315,45 @@ def test_custom_start_that_rounds_to_a_snapped_tick(start, supported):
         assert "default_value" not in fmt
     else:
         assert name not in result.slider_settings
+
+
+@pytest.mark.parametrize("selector", ["HSLIDER", "HBAR"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_slider_alternate_response_is_separate_from_axis_and_optional_blank(selector, enabled):
+    data = instrument([["rating"]])
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(
+        QuestionType="Slider", Selector=selector, Choices={"1": {"Display": "Rating"}},
+        ChoiceOrder=[1], Validation={"Settings": {"ForceResponse": "ON", "Type": "None"}},
+        Labels={"NA": {"Display": "No opinion"}, "3": {"Display": "High"}, "1": {"Display": "Low"}},
+        Configuration={
+            "CSSliderMin": 0, "CSSliderMax": 10, "NumDecimals": 0,
+            "NotApplicable": enabled, "NotApplicableText": "No opinion",
+            "GridLines": 5, "SnapToGrid": True, "CenterLabels": True,
+        },
+    )
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert data == original
+    settings = report.slider_settings["rating"]
+    assert not settings["optional"]
+    assert settings["format"]["labels"] == ["Low", "High"]
+    saved = Survey.from_dict(report.survey.to_dict())["rating"]
+    assert saved.not_applicable_label == ("No opinion" if enabled else None)
+    assert saved.step == 2
+    assert saved._validate_answer({"answer": "0"})["answer"] == 0
+    if enabled:
+        assert saved._validate_answer({"answer": "NA"})["answer"] == "NA"
+
+
+@pytest.mark.parametrize("label", ["", "${e://Field/label}", "<strong>Prefer not</strong>", "conflict"])
+def test_unresolved_alternate_labels_keep_slider_for_review(label):
+    data, _ = slider_source()
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["Configuration"].update(NotApplicable=True)
+    raw["Labels"] = {"NA": {"Display": label}}
+    if label == "conflict":
+        raw["Configuration"]["NotApplicableText"] = "Different label"
+    report = import_qsf(data)
+    assert "a" not in report.slider_settings
+    assert report.survey["a"].not_applicable_label is None

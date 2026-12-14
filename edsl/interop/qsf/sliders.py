@@ -60,11 +60,29 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
     ):
         return {}
     config = raw.get("Configuration") or {}
-    if config.get("NotApplicable"):
-        return {}
     labels = raw.get("Labels") or {}
     if not isinstance(labels, dict):
         return {}
+    # The editor can retain a disabled NA label. It is never a scale tick.
+    enabled = config.get("NotApplicable", False)
+    if type(enabled) is not bool or ("NA" in labels and "NotApplicable" not in config):
+        return {}
+    na_label = None
+    if enabled:
+        entry = labels.get("NA", {})
+        if not isinstance(entry, dict) or entry.keys() - {"Display"}:
+            return {}
+        text = entry.get("Display", config.get("NotApplicableText", "Not Applicable"))
+        if (
+            not isinstance(text, str) or not text.strip()
+            or any(token in text for token in ("<", "${", "{{", "{%", "{#"))
+            or config.get("NotApplicableText", text) != text
+        ):
+            return {}
+        na_label = display(text)
+        if not na_label:
+            return {}
+    labels = {k: v for k, v in labels.items() if k != "NA"}
     try:
         captions = [labels[k]["Display"] for k in sorted(labels, key=int)]
         low, high = (Decimal(str(config[k])) for k in ("CSSliderMin", "CSSliderMax"))
@@ -138,6 +156,8 @@ def slider_settings(raw, question, items, message_css, *, row_pool=None):
             result[item.question_name] = {"format": fmt, "optional": not required}
         for item in items:
             item.max_decimal_places = decimals
+            if na_label is not None:
+                item.not_applicable_label = na_label
             if step != unit:
                 item.step = float(step)
             value = result[item.question_name]["format"].get("default_value")

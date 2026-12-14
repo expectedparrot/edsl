@@ -8,6 +8,8 @@ tags: [edsl, reference]
 
 `Survey.humanize()` configures an EDSL survey for browser-based respondents. EDSL's `ep humanize` commands create and manage deployed surveys, previews, schemas, responses, respondents, schedules, deliveries, and callbacks, and pause or resume response collection. Discover exact flags with `ep humanize --help` and the relevant subcommand help.
 
+When the brief offers a numerical rating or “No opinion”, create a numerical question with `--param 'not_applicable_label=No opinion'` and check `ep surveys show`. The checkbox saves `"NA"`. Give the question a slider format if requested. Allow a separate blank only if the brief makes the question optional.
+
 Before fielding, run `ep humanize schema validate --survey survey.ep --schema humanize.json`. Compare `data.layout.pages` with the page boundaries the researcher requested and inspect `data.layout.pages[].assistant` for page-wide chat and later context, and `data.layout.assistant` for survey-wide answer filling. If the brief specifies the questions on each screen, assert them with `--expect-page consent --expect-page flavor,texture --expect-page comments`. For a total alone, use `--expect-page-count 3`. A mismatch returns the observed layout and exits with code 5. Use `runway check survey.ep --schema humanize.json --json` for local preview coverage.
 
 To revise a local web configuration, use `ep humanize schema create --survey survey.ep --base-schema current.json --output revised.json` with the desired controls. Use `ep surveys questions survey.ep` to match the question wording to its saved name.

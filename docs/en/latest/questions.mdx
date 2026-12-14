@@ -164,6 +164,24 @@ zero otherwise. Fractional steps work with a nonzero minimum: a scale starting a
 0.05 with a step of 0.1 accepts 0.15 and 0.25. If you also set
 `max_decimal_places`, answers must meet both constraints.
 
+For a numerical question that also permits an explicit nonnumeric response,
+set `not_applicable_label` on the question. For example, a respondent can
+rate a product or indicate they have never used it.
+
+```python
+from edsl import QuestionNumerical
+
+rating = QuestionNumerical(
+    "rating", "Rate the product", min_value=0, max_value=10, step=1,
+    not_applicable_label="I have never used this product",
+)
+```
+
+Selecting the alternative records the string `"NA"`. The number 0 remains
+a valid rating. Check for `"NA"` before doing arithmetic on this column.
+The model prompt includes the label and code. Coopr offers a checkbox
+alongside the input or slider. Omitting the label keeps answers numeric.
+
 Use `checkbox_matrix` when respondents may select multiple options independently in each row:
 
 ```python
