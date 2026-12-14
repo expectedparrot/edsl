@@ -18,6 +18,26 @@ For a shuffled multiple-choice question, compare the saved pool and fixed positi
 
 Keep nested pick-one assignments as separate draws. With an equal choice between one site and a second draw over two sites, expect shares of one half, one quarter and one quarter. Check `report.assignments` for each level. Replay the direct path and both nested paths, verify the skipped allocator has no side effects, and check downstream branches after reloading. A sparse child that never ran must leave its sibling’s field values intact.
 
+Check `data.appended_choices` after importing an advanced shuffle. For each
+entry, compare `fixed_ids` with the trailing choices in `ChoiceOrder`. When
+available, use exported display-order columns to verify actual positions.
+Check the explicit pins separately. Their sequence comes from `FixedOrder`
+and may differ from `ChoiceOrder`. A new ID in the middle, a hidden choice
+or a split pool with vacant slots can make the positions ambiguous.
+
+For a brief asking to shuffle brands while keeping two final responses
+fixed, place those responses last, then run the following on a survey with
+a `brand` question. Keep any existing randomizations with `--add`.
+
+```sh
+ep surveys set-option-randomization survey.ep --add --question brand --pin-options '{"brand":["Other","Decline"]}'
+ep surveys show survey.ep
+```
+
+Check `data.options_to_pin.brand` and confirm both labels stay in place
+over several interviews. For shuffled matrix statements inspect
+`data.questions[].randomize_items` and `items_to_pin` instead.
+
 Check empty randomizers in context. A zero-of-zero step in a full permutation contributes no pages. In a pick-one draw it is a real alternative. Run the blank and nonblank routes after reload, check the next page and verify that a skipped module never starts its timer. For balanced allocation, verify that the empty alternative keeps its index in the saved state machine.
 
 Test screening exits in both directions. A rejected respondent must stop. For a continuing respondent, check whether the follow-up reacts to a choice on the same page or reads an answer already submitted on an earlier page. A post-answer end-of-survey skip adds a page break even when the QSF has no explicit break element.

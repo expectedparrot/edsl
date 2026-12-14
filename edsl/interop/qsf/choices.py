@@ -243,6 +243,47 @@ def static_row_layout(q, raw, *, allow_write_in=False):
     marker = "{~Randomized~}"
     pinned = [str(slot) for slot in slots if slot != marker]
     pool = [str(cid) for cid in pool]
+    complete = (
+        not hidden and set(ids) == set(choice_definitions(raw))
+        and isinstance(raw.get("ChoiceOrder"), list)
+        and ids == list(map(str, raw["ChoiceOrder"]))
+    )
+    # Choices added after saving a shuffle can be absent from its slots.
+    # Require an intact prefix of ChoiceOrder and a strictly newer suffix.
+    # Removed entries within a single matrix pool consume no positions.
+    if complete and raw.get("QuestionType") in ("MC", "Matrix") and len(pool) >= 2:
+        source = set(pinned + pool)
+        live = set(ids)
+        extra = [cid for cid in ids if cid not in source]
+        counter = str(raw.get("NextChoiceId", ""))
+        if (
+            extra and extra == ids[-len(extra):]
+            and slots.count(marker) == len(pool) and len(source) == len(slots)
+            and all(re.fullmatch(r"[1-9][0-9]{0,11}", cid) for cid in source | live)
+            and min(map(int, extra)) > max(map(int, source))
+            and ("NextChoiceId" not in raw or (
+                re.fullmatch(r"[1-9][0-9]{0,11}", counter) and int(counter) > max(map(int, extra))
+            ))
+        ):
+            if source - live:
+                if raw["QuestionType"] != "Matrix" or pinned or not counter:
+                    return None
+                pool = [cid for cid in pool if cid in live]
+                if len(pool) < 2:
+                    return None
+                slots = [marker] * len(pool)
+            slots = [*slots, *extra]
+            pinned.extend(extra)
+    # Surplus placeholders in a single run cannot affect which side
+    # of a fixed matrix row any live member of the pool appears on.
+    if (
+        complete and raw.get("QuestionType") == "Matrix" and pinned
+        and slots.count(marker) > len(pool) >= 2 and sorted(pinned + pool) == sorted(ids)
+    ):
+        start = slots.index(marker)
+        end = start + slots.count(marker)
+        if slots[start:end] == [marker] * (end - start):
+            slots = slots[:start + len(pool)] + slots[end:]
     # Removing a row in the editor can leave unused shuffle slots or old
     # IDs in an all-random layout. Restrict the permutation to the live rows
     # only when the definitions, authored order and pool agree on every row.
@@ -251,9 +292,7 @@ def static_row_layout(q, raw, *, allow_write_in=False):
         and len(slots) > len(ids) and len(slots) >= len(pool)
         and len(pool) == len(set(pool))
         and all(cid.isascii() and cid.isdecimal() for cid in pool)
-        and set(ids) == set(choice_definitions(raw)) and set(ids) <= set(pool)
-        and isinstance(raw.get("ChoiceOrder"), list)
-        and ids == list(map(str, raw["ChoiceOrder"]))
+        and complete and set(ids) <= set(pool)
     ):
         return ids, set()
     if raw.get("QuestionType") == "MC" and not hidden:
@@ -268,9 +307,7 @@ def static_row_layout(q, raw, *, allow_write_in=False):
             len(source) > len(ids)
             and len(set(source)) == len(source)
             and live < set(source)
-            and live == set(choice_definitions(raw))
-            and isinstance(raw.get("ChoiceOrder"), list)
-            and ids == list(map(str, raw["ChoiceOrder"]))
+            and complete
             and re.fullmatch(r"[1-9][0-9]*", next_id)
             and all(
                 re.fullmatch(r"[1-9][0-9]*", cid)
@@ -294,6 +331,22 @@ def static_row_layout(q, raw, *, allow_write_in=False):
     return [next(shuffled) if slot == marker else str(slot) for slot in slots], set(
         pinned
     )
+
+
+def appended_choice_ids(q, raw, pinned_choices):
+    """Separate inferred end positions from explicitly authored pins."""
+    policy = raw.get("Randomization")
+    if not isinstance(policy, dict) or policy.get("Type") != "Advanced":
+        return []
+    if pinned_choices is not None:
+        ordered, fixed = [c.id for c in q.choices], pinned_choices
+    else:
+        layout = matrix_row_layout(q, raw)
+        if not layout:
+            return []
+        ordered, fixed = layout
+    slots = set(map(str, position_list(policy["Advanced"]["FixedOrder"])))
+    return [cid for cid in ordered if cid in fixed and cid not in slots]
 
 
 def choice_slot_order(q, raw):

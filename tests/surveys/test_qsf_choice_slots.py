@@ -405,3 +405,77 @@ def test_ambiguous_retired_choice_layout_requires_review(case):
     report = import_qsf(data)
     assert any(d.feature == "Randomization" for d in report.diagnostics)
     assert not report.survey.options_to_pin
+
+
+def appended_source(selector="SAVR"):
+    data = authored(selector, write_in=True)
+    raw = data["SurveyElements"][0]["Payload"]
+    raw["ChoiceOrder"] = [1, 2, 4, 3, 5, "6"]
+    raw["NextChoiceId"] = 7
+    raw["Choices"]["5"] = {"Display": "Neither"}
+    raw["Choices"]["6"] = {"Display": "Decline"}
+    raw["Randomization"]["Advanced"] = {
+        "FixedOrder": [MARKER, MARKER, "3", "4"],
+        "RandomizeAll": ["1", "2"], "Undisplayed": [],
+    }
+    return data, raw
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+def test_appended_choices_stay_fixed_after_explicit_pins(selector):
+    data, raw = appended_source(selector)
+    original = deepcopy(data)
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    assert original == data
+    survey = Survey.from_dict(report.survey.to_dict())
+    pins = survey.options_to_pin["answer"]
+    assert pins == ["Blue", "Other", "Neither", "Decline"]
+    assert survey["answer"].other_option_text == "Other"
+    assert {
+        tuple(survey["answer"].draw(random_seed=i, pin_options=pins).question_options)
+        for i in range(20)
+    } == {(*pool, *pins) for pool in [("Red", "Green"), ("Green", "Red")]}
+    if selector == "MAVR":
+        assert report.checkboxes["answer"].encode(["Decline"])["selected"] == ["6"]
+
+
+@pytest.mark.parametrize("case", ["middle", "duplicate", "counter", "missing", "hidden", "older"])
+def test_ambiguous_pin_extension_stays_unresolved(case):
+    data, raw = appended_source()
+    layout = raw["Randomization"]["Advanced"]
+    if case == "middle":
+        raw["ChoiceOrder"] = [1, 2, 5, 3, 4, 6]
+    elif case == "duplicate":
+        layout["FixedOrder"][-1] = "3"
+    elif case == "counter":
+        raw["NextChoiceId"] = 6
+    elif case == "missing":
+        raw["ChoiceOrder"].pop()
+    elif case == "hidden":
+        layout["Undisplayed"] = ["5"]
+    else:
+        raw["ChoiceOrder"] = [1, 2, 4, 6, 3, 5]
+        layout["FixedOrder"][2] = "6"
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics)
+    assert not report.survey.options_to_pin
+
+
+def test_cli_lists_inferred_pins_by_source_id(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    source = tmp_path / "choice.qsf"
+    source.write_text(json.dumps(appended_source()[0]))
+    path = tmp_path / "choice.ep"
+    runner = CliRunner()
+    receipt = runner.invoke(app, ["surveys", "import-qsf", str(source), "--output", str(path)])
+    assert receipt.exit_code == 0, receipt.output
+    assert json.loads(receipt.output)["data"]["appended_choices"] == [
+        dict(kind="appended_choices", source_id="QIDanswer", target="answer", fixed_ids=["5", "6"])
+    ]
+    saved = runner.invoke(app, ["surveys", "show", str(path)])
+    assert saved.exit_code == 0, saved.output
+    assert json.loads(saved.output)["data"]["options_to_pin"]["answer"][-2:] == ["Neither", "Decline"]

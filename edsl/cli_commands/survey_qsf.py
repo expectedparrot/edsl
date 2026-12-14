@@ -98,6 +98,7 @@ def import_qsf_command(
 
     No model calls or Expected Parrot uploads are made. Review the companion
     report before running the survey; unsupported questions may be omitted.
+    Inspect data.appended_choices for inferred fixed positions after a shuffle.
     Existing output files are never replaced.
     """
     from edsl import FileStore
@@ -205,6 +206,9 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_choices": report.inactive_choices,
+        "appended_choices": [
+            a for a in report.assignments if a.get("kind") == "appended_choices"
+        ],
         "response_quality_fields": report.response_quality_fields,
         "allocations": [
             a

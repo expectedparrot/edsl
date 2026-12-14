@@ -371,3 +371,51 @@ def test_coupled_column_reversal_does_not_become_independent_draws():
     result = import_qsf(data)
     assert result.survey.scale_direction_randomization is None
     assert any(d.feature == "AnswerRandomization" for d in result.diagnostics)
+
+
+def test_new_matrix_rows_follow_live_pool_in_authored_order():
+    data, raw = pinned_matrix_source()
+    raw["Choices"].update({"22": {"Display": "Milk"}, "21": {"Display": "Soda"}})
+    raw["ChoiceOrder"] = [2, 19, 8, 22, 21]
+    raw["NextChoiceId"] = 23
+    raw["Randomization"]["Advanced"].update(
+        FixedOrder=["{~Randomized~}"] * 5, RandomizeAll=[2, 3, 8, 12, 19],
+    )
+    report = import_qsf(data)
+    assert not any(d.feature == "Randomization" for d in report.diagnostics)
+    (matrix,) = Survey.from_dict(report.survey.to_dict()).questions
+    assert matrix.randomize_items
+    assert matrix.items_to_pin == ["Milk", "Soda"]
+    assert matrix.question_items[-2:] == matrix.items_to_pin
+    assert matrix.question_options == ["Low", "High"]
+    assert report.assignments[-1]["fixed_ids"] == ["22", "21"]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_unused_matrix_slots_collapse_only_within_a_single_run(split):
+    data, raw = pinned_matrix_source()
+    slots = ["{~Randomized~}"] * 4
+    slots.insert(2 if split else 4, "8")
+    raw["Randomization"]["Advanced"]["FixedOrder"] = slots
+    report = import_qsf(data)
+    assert any(d.feature == "Randomization" for d in report.diagnostics) == split
+    if not split:
+        (matrix,) = Survey.from_dict(report.survey.to_dict()).questions
+        assert matrix.randomize_items and matrix.items_to_pin == ["Water"]
+        assert matrix.question_items[-1] == "Water"
+
+
+def test_cli_reports_pinned_matrix_rows_after_reload(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    source, raw = pinned_matrix_source()
+    path = tmp_path / "matrix.ep"
+    survey = import_qsf(source).survey
+    survey.git.save(str(path), sync_coop=False)
+    result = CliRunner().invoke(app, ["surveys", "show", str(path)])
+    assert result.exit_code == 0, result.output
+    (question,) = json.loads(result.output)["data"]["questions"]
+    assert question["randomize_items"]
+    assert question["items_to_pin"] == ["Water"]

@@ -445,6 +445,13 @@ To choose what varies across interviews and see how to verify the draw in Result
 
 ## Randomize answer-option order
 
+To shuffle three options while leaving “Other” and “Decline” at the end,
+put the two fixed labels last and include both in `options_to_pin`. For a
+matrix, use `randomize_items=True` and `items_to_pin` for fixed rows. On
+QSF import, a newer group of choices at the end of `ChoiceOrder` can
+extend an older shuffle layout. Check the [import receipt](/en/latest/cli#import-a-qualtrics-qsf)
+for inferred positions. A missing ID in the middle still needs review.
+
 Set `questions_to_randomize` on a survey to shuffle the answer options for selected questions independently for each interview. This also works when a question's entire option list is supplied by a scenario or a prior answer; EDSL resolves the list before drawing and reuses that interview's order for rendering, validation, and result metadata.
 
 ```python

@@ -1572,6 +1572,8 @@ def _question_summary(question) -> dict:
         data["question_options"] = getattr(question, "question_options")
     if getattr(question, "option_labels", None):
         data["option_labels"] = question.option_labels
+    if question.question_type == "matrix" and question.randomize_items:
+        data.update(randomize_items=True, items_to_pin=question.items_to_pin)
     for attr in (
         "min_value", "max_value", "question_items",
         "num_selections", "min_selections", "max_selections",

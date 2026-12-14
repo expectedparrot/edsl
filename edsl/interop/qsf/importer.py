@@ -54,6 +54,7 @@ from .piping import (
 )
 from .choices import (
     CheckboxChoices,
+    appended_choice_ids,
     choice_slot_order,
     choice_subset,
     drag_drop_matrix_settings,
@@ -6241,6 +6242,13 @@ class _Compiler:
                     note,
                     category="question_content" if items else "import_review",
                 )
+        if not archived and len(items) == 1:
+            appended = appended_choice_ids(q, raw, pinned_choices)
+            if appended:
+                self.assignments.append(dict(
+                    kind="appended_choices", source_id=q.id,
+                    target=items[0].question_name, fixed_ids=appended,
+                ))
         for item in items:
             if item.question_type == "file_upload":
                 self.file_uploads[item.question_name] = {
