@@ -2501,6 +2501,16 @@ class Survey(Base):
         for rule in self.rule_collection.non_default_rules:
             if skips_only_itself(rule):
                 continue
+            # A stationary page between shuffled slots can stop on its
+            # own answer (e.g. an incomplete shared-state reservation).
+            # Its position and inputs are invariant under this permutation.
+            if (
+                not rule.before_rule and rule.next_q is EndOfSurvey
+                and names[rule.current_q] not in members
+                and not any(names[rule.current_q] in page for page in pages)
+                and set(rule.named_questions_by_index) == {rule.current_q}
+            ):
+                continue
             target = (
                 names[rule.next_q]
                 if isinstance(rule.next_q, int) and 0 <= rule.next_q < len(names)

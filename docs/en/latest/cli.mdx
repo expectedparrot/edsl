@@ -289,6 +289,14 @@ inspect `data.placement_shuffles`. Pair each source ID in `source_placements`
 with the answer name at the same index in `questions`. A dictionary keyed
 by source ID alone would discard repeated placements.
 
+For a page that samples one item and independently shuffles other questions,
+inspect `data.sampled_page_shuffles`. Match `companion_order` to a block in
+`ep surveys show` under `data.question_order.blocks`. The block lists the
+questions that change places. The sample's `alternatives` occupy a separate
+slot. For a balanced sample, match `question` to the allocator in
+`data.allocations`. A uniform sample uses `draw` instead. To build the design
+from scratch, run `ep skills show edsl-surveys --reference references/page-slots.md`.
+
 ### Check display rules across randomized arms
 
 After `ep surveys import-qsf`, check `data.inactive_display_sources`.

@@ -393,6 +393,16 @@ a respondent who reaches neither site. When both copies can be answered,
 a later unqualified reference may be ambiguous. Review negative tests
 separately because skipping a question and leaving it blank can differ.
 
+## Verify a sampled slot beside a full shuffle
+
+For `data.sampled_page_shuffles`, look up `companion_order` in the saved
+question order. All members of that pool should appear once. Exactly one
+entry from `alternatives` should appear at the sample position. A balanced
+draw uses `question` and a uniform draw uses `draw`. Verify the fixed
+positions, page limits and any timer on both paths. With a balanced
+sample on a later page, leave before reaching that page and confirm the
+counter is unchanged. See [page slots](page-slots.md) for a runnable build.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds

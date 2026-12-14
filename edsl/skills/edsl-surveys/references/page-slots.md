@@ -40,3 +40,50 @@ For a full-page shuffle include every name in the pool. Never use the same
 answer name twice. If a follow-up needs a particular response, put it after
 the page and reference its unique name. Check exposure order in Results
 to distinguish the first rating shown from the rating named service_a.
+
+## Sample one prompt between shuffled ratings
+
+Ask about price and quality in either order. Between them ask about
+delivery or support, balancing exposure across people. Place both
+alternatives in the middle and let one reservation choose the visible
+one. Only the ratings belong to the shuffle.
+
+```python
+from edsl import QuestionCompute, QuestionFreeText, Survey
+from edsl.sharedstate import SharedState, SharedStateMap, balanced_allocator, current
+from edsl.sharedstate.balanced_allocation import allocation_answer_template
+
+options = ["delivery", "support"]
+states = SharedStateMap(SharedState(service=balanced_allocator(options)))
+ledger = states.by("service-feedback").service
+survey = Survey([
+    ledger.allocate(respondent_id=current.agent.respondent_id),
+    ledger.read(),
+    QuestionCompute(question_name="pick", result_type="text",
+                    question_text=allocation_answer_template("service", 1)),
+    *[QuestionFreeText(question_name=n, question_text=f"How was the {n}?")
+      for n in ["price", *options, "quality"]],
+])
+survey.add_stop_rule("pick", "{{ pick.answer }} not in ['delivery', 'support']")
+for name in options:
+    survey.add_skip_rule(name, "{{ pick.answer }} != " + repr(name))
+survey.add_question_group("pick", "pick", "allocation")
+survey.add_question_group("price", "quality", "ratings")
+survey.randomize_question_order("ratings_order", ["price", "quality"], fixed_page_slots=True)
+survey.git.save("service.ep", sync_coop=False)
+
+saved = Survey.git.load("service.ep", sync_coop=False)
+seen = set()
+for seed in range(32):
+    order = saved.draw_question_plan(order_seed=seed)["order"]
+    for name in options:
+        page = saved.next_group("allocation", {"pick": name}, order=order)
+        seen.add(tuple(page["question_names"]))
+assert seen == {(a, name, b) for name in options
+                for a, b in [("price", "quality"), ("quality", "price")]}
+```
+
+This path check supplies each allocation outcome directly. For live runs
+use one stable `agent.respondent_id` per person and keep the saved survey
+and shared-state backend. Run `ep surveys show service.ep` and check
+`data.balanced_allocations` and `data.question_order.blocks` separately.

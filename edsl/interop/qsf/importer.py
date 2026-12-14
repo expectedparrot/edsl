@@ -6441,6 +6441,9 @@ class _Compiler:
                     and self.order_unresolved_since(findings_start)
                 )
                 or eligibility
+                or (positioned_sample and draw.other_pool and any(
+                    qid not in rows or len(rows[qid][1]) != 1 for qid in draw.other_pool
+                ))
                 or any(self.raw[qid].get("QuestionJS") for qid in rows)
                 or any(
                     not items or (len(items) != 1 and not (draw.balanced or uniform_one or grouped))
@@ -6590,7 +6593,19 @@ class _Compiler:
 
             if gate_inserted:
                 if positioned_sample:
-                    self.assignments[-1]["slot_pages"] = slot_pages
+                    sample = self.assignments[-1]
+                    sample["slot_pages"] = slot_pages
+                    if draw.other_pool:
+                        # The sample gate controls membership only. The other
+                        # pool permutes its own slots on the original pages.
+                        name = make_name("qsf_questions", block.id, self.names)
+                        sample["companion_order"] = name
+                        self.question_plans.append(dict(
+                            kind="question_order", source_id=block.id, flow_id=node.id,
+                            name=name, slot_pages=slot_pages,
+                            questions=[rows[qid][1][0].question_name for qid in draw.other_pool],
+                            sample_size=len(draw.other_pool),
+                        ))
                 # Give the background draw its own group. Shift every
                 # subsequent page, including the bank, by one question.
                 windows = [

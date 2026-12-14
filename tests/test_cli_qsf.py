@@ -762,3 +762,27 @@ def test_import_reports_group_ids_and_distinct_answer_versions(tmp_path):
     assert first["written_fields"] == {f"site_{i}": ["code", "site"] for i in range(2)}
     assert second["written_fields"] == {f"offer_{i}": ["code", "offer"] for i in range(2)}
     assert first["fields"]["code"] != second["fields"]["code"]
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_mixed_page_reports_both_randomizers(tmp_path, even):
+    from tests.surveys.test_qsf_independent_pools import mixed_page
+
+    data, _ = mixed_page(even)
+    path = tmp_path / "mixed.qsf"
+    path.write_text(json.dumps(data))
+    dest = tmp_path / "mixed.ep"
+    result, receipt = invoke(path, dest, "--allocation-scope", "study")
+    assert result.exit_code == 0, result.output
+    sample, = receipt["data"]["sampled_page_shuffles"]
+    assert set(sample["alternatives"]) == {"QIDintro", "QIDoutro"}
+    assert "ep skills show edsl-surveys --reference references/page-slots.md" in receipt["data"]["randomization_guides"]
+    if even:
+        assert receipt["data"]["allocations"][0]["question"] == sample["question"]
+    else:
+        assert sample["draw"] and not receipt["data"]["allocations"]
+    saved = CliRunner().invoke(app, ["surveys", "show", str(dest)])
+    assert saved.exit_code == 0, saved.output
+    order, = json.loads(saved.output)["data"]["question_order"]["blocks"]
+    assert sample["companion_order"] == order["name"]
+    assert order["questions"] == ["a", "b"]

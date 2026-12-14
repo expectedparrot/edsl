@@ -47,13 +47,13 @@ def test_separate_permutations_with_one_timer(tmp_path, even):
 
 
 @pytest.mark.parametrize(
-    "case", ["overlap", "partial", "interleaved", "missing", "hidden"]
+    "case", ["overlap", "unscoped", "interleaved", "missing", "hidden"]
 )
-def test_invalid_or_partial_second_draw_cannot_activate_the_first(case):
+def test_invalid_or_unscoped_second_draw_cannot_activate_the_first(case):
     data, layout = two_pools()
     if case == "overlap":
         layout["RandomSubSet"][1] = "QIDa"
-    elif case == "partial":
+    elif case == "unscoped":
         layout["TotalRandSubset"] = 1
         layout["FixedOrder"].pop()
     elif case == "interleaved":
@@ -63,7 +63,7 @@ def test_invalid_or_partial_second_draw_cannot_activate_the_first(case):
         layout["FixedOrder"].pop()
     else:
         layout["Undisplayed"] = ["QIDoutro"]
-    report = import_qsf(data, allocation_scope="test")
+    report = import_qsf(data, allocation_scope=None if case == "unscoped" else "test")
     assert not report.survey.question_order["blocks"]
     assert not report.assignments
     assert "reason" in report.page_timers[0]
@@ -137,3 +137,96 @@ def test_resolved_layout_replaces_auto_pagination_only_in_its_block(fixed):
     survey = Survey.from_dict(report.survey.to_dict())
     assert survey.question_groups[group] == (0, 3)
     assert set(survey.question_groups.values()) == {(0, 3), (4, 4), (5, 5)}
+
+
+def mixed_page(even, page_size=0):
+    data, layout = two_pools(even)
+    layout.update(
+        TotalRandSubset=1,
+        QuestionsPerPage=page_size,
+        FixedOrder=["{~Randomized~}", "{~SubSet~}", "{~Randomized~}", "QID3"],
+    )
+    return data, layout
+
+
+@pytest.mark.parametrize("even", [True, False])
+@pytest.mark.parametrize("page_size", [0, 1, 2, 4])
+def test_one_sampled_slot_between_full_shuffle_slots(tmp_path, page_size, even):
+    data, _ = mixed_page(even, page_size)
+    report = import_qsf(data, allocation_scope="field" if even else None)
+    sample, shuffle = report.assignments
+    assert sample["kind"] == ("balanced_page_sample" if even else "uniform_page_sample")
+    assert sample["companion_order"] == shuffle["name"]
+    assert shuffle["questions"] == ["a", "b"]
+    assert set(sample["alternatives"]) == {"QIDintro", "QIDoutro"}
+    gate = sample["question" if even else "draw"]
+    path = tmp_path / "draw.ep"
+    report.survey.git.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    timer, = report.page_timers
+    seen = set()
+    for seed in range(16):
+        order = survey.draw_question_plan(order_seed=seed)["order"]
+        first, last = [q for q in order if q in ("a", "b")]
+        for i, pick in enumerate(["intro", "outro"]):
+            page = survey.next_group(order=order)
+            served = []
+            while not page["is_end"]:
+                names = page["question_names"]
+                if page["group_name"] == timer["timer"]["page"]["group"]:
+                    assert names == (
+                        [timer["standalone_message"]] if page_size == 1 else
+                        [last] if page_size == 2 else [first, pick, last]
+                    )
+                served.extend(names)
+                page = survey.next_group(
+                    page["group_name"], {gate: "QID" + pick if even else .25 + .5 * i}, order=order
+                )
+            expected = [first, gate, pick, last] if page_size == 1 else [gate, first, pick, last]
+            if page_size == 1:
+                expected.append(timer["standalone_message"])
+            assert served == expected + ["next_page"]
+            seen.add((first, pick))
+    assert len(seen) == 4
+    if even and page_size == 1:
+        page = survey.next_group(order=order)
+        gate_page = survey.next_group(page["group_name"], {}, order=order)
+        assert gate_page["question_names"] == [gate]
+        assert survey.next_group(gate_page["group_name"], {gate: ""}, order=order)["is_end"]
+
+
+@pytest.mark.parametrize("case", ["overlap", "duplicate", "count", "hidden", "timer", "conditional"])
+def test_mixed_pool_rejects_ambiguous_membership(case):
+    data, layout = mixed_page(True)
+    if case == "overlap":
+        layout["RandomSubSet"][0] = "QIDa"
+    elif case == "duplicate":
+        layout["RandomizeAll"] = ["QIDa", "QIDa"]
+    elif case == "count":
+        layout["TotalRandSubset"] = 2
+    elif case == "hidden":
+        layout["Undisplayed"] = ["QIDintro"]
+    elif case == "timer":
+        layout["RandomizeAll"][0] = "QID3"
+        layout["FixedOrder"][-1] = "QIDb"
+    else:
+        data["SurveyElements"][1]["Payload"]["DisplayLogic"] = {"Type": "BooleanExpression"}
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.survey.question_order["blocks"]
+    assert not report.assignments
+    assert any(d.feature == "RandomizeQuestions" for d in report.diagnostics)
+
+
+def test_moving_stop_cannot_become_a_stationary_gate():
+    from edsl import QuestionFreeText
+    from edsl.surveys.exceptions import SurveyError
+
+    for source, answer in [("left", "left"), ("gate", "left")]:
+        survey = Survey([
+            QuestionFreeText(question_name=n, question_text=n) for n in ("left", "gate", "right")
+        ])
+        for name in survey.question_names:
+            survey.add_question_group(name, name, name + "_page")
+        survey.add_stop_rule(source, "{{ " + answer + ".answer }} == 'stop'")
+        with pytest.raises(SurveyError):
+            survey.randomize_question_order("slots", ["left", "right"], fixed_page_slots=True)

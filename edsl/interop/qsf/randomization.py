@@ -437,12 +437,42 @@ def positioned_sample(block, layout, raw_questions, *, balanced):
     marker = "{~SubSet~}"
     if (
         not isinstance(slots, list)
-        or layout.get("RandomizeAll")
         or slots.count(marker) != 1
         or str(layout.get("TotalRandSubset")) != "1"
         or not size.isascii() or not size.isdecimal()
-        or not 0 < int(size) < len(slots)
     ):
+        return None
+    try:
+        size = int(size)
+    except ValueError:
+        return None
+    shuffle = None
+    if layout.get("RandomizeAll"):
+        # Keep the full permutation independent of the one sampled slot.
+        # Materialize the shuffled positions in source order for the page
+        # builder. Only these positions may move in the saved survey.
+        pool = position_list(layout["RandomizeAll"])
+        token = "{~Randomized~}"
+        if (
+            not raw_questions or not isinstance(pool, list) or len(pool) < 2
+            or not all(isinstance(q, str) for q in pool)
+            or len(set(pool)) != len(pool) or slots.count(token) != len(pool)
+            or any(
+                raw_questions.get(q, {}).get("QuestionType") in (None, "Timing", "Meta")
+                or raw_questions[q].get("DisplayLogic")
+                or raw_questions[q].get("InPageDisplayLogic")
+                for q in pool
+            )
+        ):
+            return None
+        shuffle = [e.question_id for e in block.elements if e.question_id in pool]
+        if len(shuffle) != len(pool):
+            return None
+        members = iter(shuffle)
+        slots = [next(members) if slot == token else slot for slot in slots]
+        layout = {**layout, "FixedOrder": slots, "RandomizeAll": []}
+        size = size or len(slots)
+    elif not 0 < size < len(slots):
         return None
     # Reuse the single-page bank checks, including exact source coverage,
     # excluded questions and conditional candidates. Each candidate occupies
@@ -456,7 +486,6 @@ def positioned_sample(block, layout, raw_questions, *, balanced):
         for qid in draw.qids
     ):
         return None
-    size = int(size)
     slot = slots.index(marker)
     sample_page = slot // size
     elements = list(resolved.elements)
@@ -467,7 +496,7 @@ def positioned_sample(block, layout, raw_questions, *, balanced):
             kind="page_break", question_id=None, raw={"Type": "Page Break"}
         ))
     return replace(resolved, elements=elements), replace(
-        draw, single_page=False, sample_page=sample_page, balanced=balanced
+        draw, single_page=False, sample_page=sample_page, balanced=balanced, other_pool=shuffle
     )
 
 

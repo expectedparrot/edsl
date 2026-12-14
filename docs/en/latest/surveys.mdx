@@ -406,6 +406,17 @@ A Timing item alone on a fixed page gets its own blank `SurveyMessage`. Look for
 
 For advanced question shuffles, check the page boundaries in `FixedOrder` using `QuestionsPerPage`. A timer alone in a fixed slot keeps its own page even when the questions on either side change places. For example, with five shuffled questions followed by a timer and five slots per page, the timer occupies the second page. Check `slot_pages` against the timer's `source_page` and preview two different orders. A timer that can move between pages still needs review.
 
+A page can sample one prompt and independently shuffle the remaining
+questions in their own slots. For example, put a randomly selected service
+question between two ratings that can appear in either order. In a QSF,
+`RandomSubSet` supplies the single sampled slot and `RandomizeAll` lists
+the questions to permute. A uniform draw uses a random question. For even
+presentation, pass `allocation_scope` and supply a stable respondent ID.
+The reservation runs when the respondent reaches the page containing the
+sample. Earlier pages can be completed without consuming a reservation.
+Check `companion_order` in the sample assignment and confirm the timer
+stays on its original page for each selection.
+
 When a shuffled flow block contains questions randomized into fixed page slots, EDSL draws the questions into their slots first and then moves the complete block. A fixed prompt keeps its place and a page timer stays attached to its authored page.
 
 Full flow-block shuffles, including nested static blocks, map to native block

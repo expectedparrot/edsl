@@ -645,8 +645,16 @@ def test_fixed_page_slots_recipe_keeps_identical_prompts_separate(tmp_path):
         block, = data["question_order"]["blocks"]
         assert block["questions"] == ["service_a", "price", "service_b"]
         assert block["fixed_page_slots"] is True
-        Path("check.py").write_text(re.search(r"```python\n(.*?)\n```", text, re.S)[1])
-        runpy.run_path("check.py")
+        checks = re.findall(r"```python\n(.*?)\n```", text, re.S)
+        assert len(checks) == 2
+        for example in checks:
+            Path("check.py").write_text(example)
+            runpy.run_path("check.py")
+        result = runner.invoke(app, ["surveys", "show", "service.ep"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["balanced_allocations"][0]["question"] == "pick"
+        assert command in data["randomization_guides"]
 
 
 def test_matrix_rows_recipe_pins_a_reference_row(tmp_path):

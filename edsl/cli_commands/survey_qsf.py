@@ -112,6 +112,8 @@ def import_qsf_command(
     shuffle. Each occurrence gets a separate answer name.
     For build and rehearsal examples, run the matching ep skills show
     commands in data.randomization_guides when present.
+    For a sampled slot alongside a full permutation, follow
+    data.sampled_page_shuffles and match companion_order to the saved shuffle.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
     Check data.contact_inputs for undeclared fields that need scenario columns.
@@ -263,6 +265,13 @@ def import_qsf_command(
         "missing_library_blocks": sorted({
             d.source_id for d in report.diagnostics if d.feature == "LibraryBlock"
         }),
+        "sampled_page_shuffles": [
+            {key: a[key] for key in (
+                "kind", "flow_id", "source_id", "question", "draw",
+                "alternatives", "companion_order", "slot_pages",
+            ) if key in a}
+            for a in report.assignments if "companion_order" in a
+        ],
         "placement_shuffles": [
             {key: a[key] for key in ("flow_id", "source_id", "source_placements", "questions")}
             for a in report.assignments if "source_placements" in a
