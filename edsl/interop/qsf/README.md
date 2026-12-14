@@ -943,6 +943,28 @@ and a branch tests it. A reference to another field or a later rewrite
 requires separate handling. If the import already provides scenario rows
 for images, retain those columns when adding recipient values.
 
+### Use responses from an earlier survey wave
+
+A top-level Qualtrics panel Authenticator may have one embedded-data
+child containing recipient fields and constants. For this form the
+importer records a `panel_lookup` assignment, a compute question and a
+stop rule. The `Authenticator` diagnostic stays open. No panel, login
+form, identity matching, attempt limit or session recovery is imported.
+
+Have the panel provider verify the participant and supply the matched row.
+Use the assignment's `verified_field` and `recipient_fields` to construct
+a scenario. The check runs where the lookup occurs in the original flow.
+Only Boolean `True` allows subsequent pages to run. A missing flag,
+`False`, the string `"true"` and the number `1` all stop the interview.
+A positive scenario flag alone cannot authenticate a participant.
+
+The importer reads declared text fields used in later routing or prompts.
+For a source that uses a single period as a missing-value code, `"."`
+is distinct from empty text. Review any remaining answer labels or pipes
+separately. The original panel settings stay in the source report.
+Nested lookups, session resumption, extra steps inside the lookup and
+ambiguous writes require manual review.
+
 ### Ask for a missing recipient value
 
 A contact record may already contain a site code. If the field is empty,

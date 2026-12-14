@@ -102,6 +102,8 @@ def import_qsf_command(
     For draws backed by scenario rows, check data.scenario_attachment.randomizer_flow_id.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
+    For panel lookups, data.panel_lookups lists the external verification
+    flag and recipient columns used for routing and question text.
     Existing output files are never replaced.
     """
     from edsl import FileStore
@@ -223,6 +225,7 @@ def import_qsf_command(
         "after_end_flow_ids": report.after_end_flow_ids,
         "country_code_field": report.country_code_field,
         "country_branch_fields": report.country_branch_fields,
+        "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
         "allocations": [
             a
             for a in report.assignments
@@ -237,7 +240,7 @@ def import_qsf_command(
             "source": "scenario_list in the import report",
         }
         for assignment in report.assignments:
-            if assignment["kind"] == "scenario_list" and assignment.get("randomizer"):
+            if assignment.get("kind") == "scenario_list" and assignment.get("randomizer"):
                 summary["scenario_attachment"]["randomizer_flow_id"] = assignment["flow_id"]
                 break
     document = {

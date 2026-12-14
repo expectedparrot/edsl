@@ -113,6 +113,7 @@ from .treatment import (
     BRANCH_PIPE,
     initial_literals,
     known_field_writers,
+    panel_declaration,
     last_write_template,
     PipedWrite,
     source_row,
@@ -931,8 +932,16 @@ class _Compiler:
         self.writer_spellings = Counter()
         for key, count in self.writers.items():
             self.writer_spellings[key.casefold()] += count
+        # Only direct root lookups have an unconditional point at which the
+        # provider outcome can be checked before binding the returned fields.
+        self.panel_inputs = {}
+        if self.execution_flow.type == "root" and not self.scripted:
+            for child in self.execution_flow.children:
+                declaration = panel_declaration(child, self.writer_spellings)
+                if declaration:
+                    self.panel_inputs[id(child)] = declaration
         self.literal_writes = not self.scripted and known_field_writers(
-            self.execution_flow, protected={key.casefold() for key in self.writers}
+            self.execution_flow, protected=set(self.writer_spellings), panels=self.panel_inputs
         )
         self.stratified_fields = (
             self.stratified_draw_fields(self.execution_flow) if self.literal_writes else set()
@@ -2933,6 +2942,9 @@ class _Compiler:
         preserved = set()
         ordered = iter(enumerate(children))
         for index, child in ordered:
+            if self.literal_writes and id(child) in self.panel_inputs:
+                self.bind_panel_input(child, routing)
+                continue
             if (
                 self.literal_writes and index + 1 < len(children)
                 and self.superseded_declaration(child, children[index + 1], spellings)
@@ -4022,6 +4034,40 @@ class _Compiler:
             kind="response_quality_input", flow_id=node.id, fields=mapping
         ))
         self.report(node.id, "ResponseQuality", "A trusted provider must supply the declared flags and scores at survey entry")
+
+    def bind_panel_input(self, node, routing):
+        recipients, values = self.panel_inputs[id(node)]
+        field = make_name("qsf_panel_verified", node.id, self.scenario_field_names)
+        name = make_name("qsf_panel_check", node.id, self.names)
+        self.items.append(QuestionCompute(
+            question_name=name,
+            question_text=(
+                "{{ 1 if scenario is defined and scenario[" + repr(field)
+                + "] is true else 0 }}"
+            ),
+        ))
+        self.allocation_gates.append((name, "{{ " + name + ".answer }} != 1"))
+        # Avoid materializing unrelated contact fields in the answer record.
+        used = set(routing)
+        for qid, count in self.question_placements.items():
+            if not count:
+                continue
+            text = self.raw.get(qid, {}).get("QuestionText")
+            if isinstance(text, str):
+                used.update(self.field_key(k) for k in re.findall(r"\$\{e://Field/([^{}]+)\}", text))
+        keys = [key for key in recipients if key in used]
+        child, = node.children
+        self.assignments.append(dict(
+            kind="panel_lookup", flow_id=node.id, question=name,
+            verified_field=field, recipient_fields=keys, declaration_flow_id=child.id,
+        ))
+        self.report(node.id, "Authenticator",
+                    "A trusted external panel must verify the respondent and supply the matching scenario row")
+        if keys:
+            self.bind_recipient_fields(child, keys)
+            self.piped_text_fields.update(keys)
+        if values:
+            self.bind_positioned_literals(child, values)
 
     def bind_recipient_fields(self, node, keys):
         start = len(self.items)

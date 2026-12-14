@@ -553,3 +553,21 @@ def test_scenario_draw_has_its_own_source_id(source, tmp_path, even, method):
     fixed, draw = report["assignments"]
     assert not fixed.get("randomizer")
     assert draw["randomizer"] and draw["flow_id"] == attachment["randomizer_flow_id"]
+
+
+def test_panel_lookup_shows_required_external_inputs_and_strict_review(source, tmp_path):
+    from tests.surveys.test_qsf_panel_inputs import panel_source
+
+    source.write_text(json.dumps(panel_source()))
+    dest = tmp_path / "panel.ep"
+    result, receipt = invoke(source, dest)
+    assert result.exit_code == 0, result.output
+    assert receipt["data"]["requires_review"]
+    lookup, = receipt["data"]["panel_lookups"]
+    assert lookup["verified_field"] == "qsf_panel_verified"
+    assert lookup["recipient_fields"] == ["site", "detail"]
+    report = json.loads((tmp_path / "panel.ep.qsf-report.json").read_text())
+    assert lookup in report["assignments"]
+    strict = tmp_path / "strict.ep"
+    assert invoke(source, strict, "--strict")[0].exit_code == 5
+    assert not strict.exists()

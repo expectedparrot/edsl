@@ -463,6 +463,39 @@ Numeric source rows sort by number. Named rows keep their authored order before 
 
 For a supported Qualtrics completion quota, supply `allocation_scope` on import and inspect `report.quotas` and the diagnostics. Reuse the saved survey, scope and storage across respondents. The counter starts at zero. An early branch checks the count, and an eligible completion increments it once per respondent. Two people can pass the last check before either finishes. If a study must reserve a place before the main questions, use [admission quotas](/en/latest/shared-state/survey-quotas). An abandoned reservation still occupies a place.
 
+### Use verified panel data
+
+Suppose a follow-up survey asks participants about a goal they identified
+in an earlier wave. A Qualtrics panel lookup can provide that goal as a
+recipient field. If the root lookup contains just one supported field
+declaration, EDSL can route on an externally verified row. Authentication
+remains the panel operator's responsibility.
+
+For a local rehearsal with a field named `goal`, use synthetic data.
+
+```python
+from edsl import Scenario, ScenarioList
+from edsl.interop.qsf import import_qsf
+
+report = import_qsf("followup.qsf")
+lookup, = [a for a in report.assignments if a.get("kind") == "panel_lookup"]
+flag = lookup["verified_field"]
+rows = ScenarioList([
+    Scenario({flag: True, "goal": "Practice piano"}),
+    Scenario({flag: True, "goal": "."}),
+    Scenario({"goal": "Unverified"}),
+])
+jobs = report.survey.by(rows)
+```
+
+The last row stops at the panel check. The second uses a literal period,
+which some studies use as a missing-value code. Check the source rule
+before deciding whether to skip the follow-up. In production, only the
+trusted provider should set the Boolean flag and attach the matched
+record. The flag itself provides no identity verification. Review the
+`Authenticator` diagnostic and any remaining choice-label pipes before
+fielding.
+
 ## Assemble questions
 
 Construct questions before passing them to `Survey([...])`. Each question must have a unique name. See [Questions](/en/latest/questions) for choosing types; the survey controls how those questions work together.

@@ -401,6 +401,15 @@ field writes from running. Check that the stop marker in `flow_endings`
 is last and has no skip condition. For a branch exit, rehearse the other
 route and verify that any later allocations on that route still occur.
 
+For a follow-up survey linked to a panel, read `data.panel_lookups`
+and match each `flow_id` to a `panel_lookup` in the report. Rehearse a
+verified record from each route and a record with the verification flag
+absent. The absent case must stop before any returned field is read.
+Confirm that a literal period and a blank route as intended. Keep the
+`Authenticator` finding open until the study operator supplies external
+identity verification and the corresponding scenario row. Never collect
+the verification flag from a survey answer or a URL parameter.
+
 Verify the source prompts in archived blocks separately from live pages.
 
 ## Verify country screening

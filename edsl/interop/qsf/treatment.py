@@ -16,8 +16,10 @@ from .conditional_math import formula
 from .logic import boolean_expression
 
 
-def known_field_writers(flow, *, protected=None):
+def known_field_writers(flow, *, protected=None, panels=()):
     """Keep opaque actions out of field analysis unless their outputs are disjoint."""
+    if id(flow) in panels:
+        return True  # Its complete set of writes was checked by panel_declaration.
     if protected is not None and flow.raw.get("Type") == "WebService":
         # The service remains an external action. We can reason about other
         # fields when the export explicitly enumerates its response targets.
@@ -43,7 +45,7 @@ def known_field_writers(flow, *, protected=None):
         "randomizer",
         "embedded_data",
         "end_survey",
-    } and all(known_field_writers(child, protected=protected) for child in flow.children)
+    } and all(known_field_writers(child, protected=protected, panels=panels) for child in flow.children)
 
 
 def writer_counts(flow):
@@ -208,6 +210,44 @@ def initial_literals(node, writers=None, *, branch=False, calculations=False):
             return None
         row[key] = value
     return row
+
+
+def panel_declaration(node, spellings):
+    """Recognize a panel lookup whose only child declares returned fields.
+
+    The panel service remains external. A supplied lookup result must come
+    from the study operator together with the corresponding recipient row.
+    """
+    if node.type != "authenticator" or not node.id or len(node.children) != 1:
+        return None
+    raw = node.raw
+    panel, options = raw.get("PanelData"), raw.get("Options")
+    if (
+        raw.keys() - {"Type", "FlowID", "PanelData", "FieldData", "AutoAuthenticator",
+                      "FilterDataFields", "SSOOptions", "Options", "Flow"}
+        or not isinstance(panel, dict) or panel.get("LogicType") != "Panel"
+        or not isinstance(options, dict)
+        or options.keys() - {"maxAttempts", "questionText", "authenticationError",
+                             "failedAuthenticationError", "allowRetake",
+                             "loadExistingSession", "reauthenticateSession"}
+        or any(options.get(k, False) is not False for k in (
+            "allowRetake", "loadExistingSession", "reauthenticateSession"
+        ))
+    ):
+        return None
+    child, = node.children
+    if child.raw.get("Options") == {"VarTypes": ""}:
+        child = replace(child, raw={k: v for k, v in child.raw.items() if k != "Options"})
+    recipients = list(recipient_inputs(child))
+    values = initial_literals(child)
+    if (
+        not recipients or values is None
+        or len(recipients) + len(values) != len(child.raw["EmbeddedData"])
+        or any(not key.isidentifier() or key.startswith(("_", "Q_"))
+               or spellings[key.casefold()] != 1 for key in [*recipients, *values])
+    ):
+        return None
+    return recipients, values
 
 
 def random_integer_service(node):
@@ -952,7 +992,7 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
             or value.strip() != value
             or any(c in value for c in "{}")
             or not (
-                any(c.isalpha() for c in value)
+                value == "." or any(c.isalpha() for c in value)
                 or re.fullmatch(r"0|[1-9][0-9]*", value)
             )
         ):

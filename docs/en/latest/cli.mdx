@@ -321,6 +321,13 @@ in `humanize_schema.survey.in_page_conditions` in the saved report.
 Compare with `data.question_groups` and `data.rules` from `ep surveys show`.
 Conditions that depend only on earlier submissions use page-entry rules.
 
+For a follow-up wave, check `data.panel_lookups`. A supported lookup
+lists the provider result in `verified_field` and the contact columns in
+`recipient_fields`. The external panel must authenticate the respondent
+and provide the matched scenario. A missing or non-Boolean result stops
+the survey. The `Authenticator` diagnostic remains, so `--strict` writes
+only the review report. See [panel inputs](/en/latest/surveys#use-verified-panel-data).
+
 For country screening, `data.country_code_field` names the scenario column
 to supply in simulations. `data.country_branch_fields` identifies embedded
 fields that route on the country provider. Check the report for remaining
