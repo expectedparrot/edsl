@@ -306,6 +306,10 @@ Check that a required item accepts the string `"NA"` and a valid number,
 and rejects blank input. Test 0 separately when the scale includes it.
 Check downstream rules before using the value in totals or comparisons.
 The importer leaves numeric pipes from these mixed answers for review.
+For a [Qualtrics-compatible slider export](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/standard-content/slider/),
+use `report.encode_slider_answers(result.answer)`. Inspect
+`data.slider_alternatives` in the CLI receipt to see which rows map the
+alternate answer to a blank. Keep the original responses for analysis.
 
 For graphic scales, inspect the exported ticks. An eleven-tick thermometer
 or dial maps to a numerical question from 0 through 10 with whole-number

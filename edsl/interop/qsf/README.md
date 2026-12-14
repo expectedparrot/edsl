@@ -185,6 +185,13 @@ even when their text is identical. Use `report.checkboxes[name].encode(answer)`
 to recover the selected Qualtrics choice IDs and a mapping from IDs to text.
 Selecting an exclusive option still clears all other choices.
 
+A slider's optional “Not Applicable” checkbox records `"NA"` in EDSL,
+including for a required row. To match [Qualtrics slider exports](https://www.qualtrics.com/support/survey-platform/survey-module/editing-questions/question-types-guide/standard-content/slider/),
+call `report.encode_slider_answers(result.answer)`. This returns submitted
+slider cells keyed by EDSL question name, with a blank for the alternate
+response. It leaves numerical zero intact. The original answers retain the
+distinction between opting out and leaving an optional item blank.
+
 For single-choice questions and checkboxes with named write-ins, `Empty` and `NotEmpty`
 on `ChoiceTextEntryValue/<choice ID>` test the text entered for that option.
 Selecting another choice or submitting just the write-in label leaves its

@@ -450,6 +450,29 @@ class QSFImportResult:
     hot_spot_settings: dict[str, dict] = field(default_factory=dict)
 
     @property
+    def slider_alternatives(self):
+        """Map imported slider names to explicit opt-outs and their export values."""
+        return {
+            item.question_name: {"label": item.not_applicable_label, "answer": "NA", "export": ""}
+            for item in self.survey.questions
+            if item.question_name in self.slider_settings and item.not_applicable_label
+        }
+
+    def encode_slider_answers(self, answers):
+        """Return the supplied slider cells in Qualtrics form, keyed by EDSL name."""
+        alternatives = self.slider_alternatives
+        cells = {}
+        for name in self.slider_settings:
+            if name not in answers:
+                continue
+            value = answers[name]
+            alternate = alternatives.get(name)
+            if value is None or (alternate and value == alternate["answer"]):
+                value = ""
+            cells[name] = value
+        return cells
+
+    @property
     def captcha_ids(self):
         """Source questions requiring human verification in a referenced block."""
         return list(

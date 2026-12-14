@@ -357,3 +357,34 @@ def test_unresolved_alternate_labels_keep_slider_for_review(label):
     report = import_qsf(data)
     assert "a" not in report.slider_settings
     assert report.survey["a"].not_applicable_label is None
+
+
+def test_explicit_na_exports_as_blank_only_on_slider_rows(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data = instrument([["left", "right", "comment"]])
+    for entry in data["SurveyElements"][:2]:
+        entry["Payload"].update(
+            QuestionType="Slider", Selector="HSLIDER",
+            Choices={"1": {"Display": "Rating"}}, ChoiceOrder=[1],
+            Configuration={"CSSliderMin": 0, "CSSliderMax": 10, "NumDecimals": 0,
+                           "NotApplicable": True, "NotApplicableText": "Never used"},
+        )
+    report = import_qsf(data)
+    answers = {"left": "NA", "right": 0, "comment": "NA"}
+    assert report.encode_slider_answers(answers) == {"left": "", "right": 0}
+    assert answers["left"] == "NA"
+    assert report.encode_slider_answers({"right": 1}) == {"right": 1}
+    src = tmp_path / "ratings.qsf"
+    src.write_text(json.dumps(data))
+    result = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(src), "--output", str(tmp_path / "ratings.ep"),
+    ])
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["slider_alternatives"] == report.slider_alternatives
+    assert receipt["slider_alternatives"]["left"] == {
+        "label": "Never used", "answer": "NA", "export": "",
+    }

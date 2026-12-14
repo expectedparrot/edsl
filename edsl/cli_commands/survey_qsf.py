@@ -206,6 +206,7 @@ def import_qsf_command(
         "diagnostic_count": diagnostic_count,
         "requires_review": review_required,
         "inactive_choices": report.inactive_choices,
+        "slider_alternatives": report.slider_alternatives,
         "appended_choices": [
             a for a in report.assignments if a.get("kind") == "appended_choices"
         ],
@@ -243,6 +244,7 @@ def import_qsf_command(
         "skips": report.skips,
         "requires_review": review_required,
         "inactive_choices": report.inactive_choices,
+        "slider_alternatives": report.slider_alternatives,
         "response_quality_fields": report.response_quality_fields,
     }
     if report.archived_questions is not None:
