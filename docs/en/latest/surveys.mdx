@@ -90,6 +90,14 @@ authored stem of QID7. Static text can be reused even if shuffling puts
 the copy first. An answer reference still needs a submitted response.
 Supply any referenced images as files when importing the survey.
 
+For a same-page follow-up on a write-in choice, use group presentation
+and an `in_page_conditions` entry such as
+`{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.
+This checks the selected option even if the respondent has entered text.
+Use `write_in_not_selected` for its inverse on a source that stays visible.
+Ordinary choices on the same question still use the usual choice conditions.
+Check both changing the selection and editing its text.
+
 A later page can reuse an earlier answer in its question text, multiple-choice options, matrix rows, or individual form and slider row labels. For example, if QID1 is a text entry and the respondent enters `training`, the Qualtrics matrix row `Before ${q://QID1/ChoiceTextEntryValue}` displays as **Before training**. If QID1 was skipped, the row displays as **Before**.
 
 A display condition that first submits the answer also gives the follow-up access to it. For example, a feedback message can quote `${q://QID1/ChoiceGroup/SelectedChoices}` after the respondent chooses an option. Check that the answer and feedback stay together when you shuffle blocks. A live condition on the same open page cannot supply that submitted answer.

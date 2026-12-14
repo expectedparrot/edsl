@@ -6,6 +6,7 @@ from collections import defaultdict
 from itertools import groupby
 from operator import itemgetter
 
+from ...surveys.in_page_conditions import checkbox_write_in_test
 from ...surveys.base import EndOfSurvey
 from .choices import choice_definitions, flagged
 from .logic import boolean_expression
@@ -199,30 +200,6 @@ def _write_in(question, item, raw):
     return other
 
 
-def _checkbox_write_in_test(name, label, *, include_bare, allow_missing):
-    """Test list entries in Jinja so respondent text never becomes rule code."""
-    values = f"{name}.answer or []"
-    if allow_missing:
-        values = f"({values}) if {name} else []"
-
-    def literal(value):
-        return (
-            json.dumps(value, ensure_ascii=False)
-            .replace("'", r"\u0027")
-            .replace("{", r"\u007b")
-            .replace("}", r"\u007d")
-        )
-
-    # Keep the first n characters, with no ellipsis, word boundary or leeway.
-    # Submitted answers have already passed the nonblank text validator.
-    prefix = label + ": "
-    prefixes = f'({values}) | map("truncate", {len(prefix)}, true, "", 0) | list'
-    test = f"{literal(prefix)} in ({prefixes})"
-    if include_bare:
-        test = f"{literal(label)} in ({values}) or {test}"
-    return "'{{ " + test + " }}' == 'True'"
-
-
 def _write_in_test(question, item, locator, condition, rule):
     """Test the text part of one validated single-choice write-in.
 
@@ -243,7 +220,7 @@ def _write_in_test(question, item, locator, condition, rule):
         raise ValueError("unsupported write-in locator")
     name = item.question_name
     if item.question_type == "checkbox_with_other":
-        filled = _checkbox_write_in_test(name, label, include_bare=False, allow_missing=True)
+        filled = checkbox_write_in_test(name, label, include_bare=False, allow_missing=True)
         return (f"not ({filled})" if condition == "Empty" else filled), None
     literal = repr(label.lower()).replace("{", r"\x7b").replace("}", r"\x7d")
     # Rule rendering quotes strings as Python literals. Inspect the decoded
@@ -368,7 +345,7 @@ def predicate(rule, question, items, *, allow_missing=False, raw=None):
     answer = "{{ " + reference + " }}"
     if label in (getattr(item, "write_in_options", None) or {}):
         if item.question_type == "checkbox_with_other":
-            selected = _checkbox_write_in_test(
+            selected = checkbox_write_in_test(
                 name, label, include_bare=True, allow_missing=allow_missing
             )
             return (selected if condition == "Selected" else f"not ({selected})"), label

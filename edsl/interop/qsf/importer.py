@@ -19,7 +19,7 @@ from ...questions import QuestionCheckBox, QuestionCompute, QuestionRandom, Surv
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore, Scenario, ScenarioList
 from ...surveys.in_page_conditions import (
-    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected,
+    ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, WriteInChoice,
     choice_skip_expression, validate_in_page_conditions,
 )
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
@@ -4486,15 +4486,25 @@ class _Compiler:
             item = items[0]
             if item.question_type == "matrix":
                 return self.matrix_cell(test, question, item)
-            if item.question_type not in ("multiple_choice", "checkbox"):
+            if item.question_type not in (
+                "multiple_choice", "checkbox", "multiple_choice_with_other", "checkbox_with_other"
+            ):
                 return None
             if not isinstance(item.question_options, list) or any(
                 not isinstance(label, str) or "{{" in label for label in item.question_options
             ):
                 return None
             _, option = predicate(
-                {"Condition": "Selected", "ChoiceLocator": test["ChoiceLocator"]}, question, items
+                {"Condition": "Selected", "ChoiceLocator": test["ChoiceLocator"]},
+                question, items, raw=self.raw[source],
             )
+            if item.question_type in ("multiple_choice_with_other", "checkbox_with_other"):
+                labels = getattr(item, "write_in_options", None) or {item.other_option_text}
+                if option in labels:
+                    return WriteInChoice(
+                        source=item.question_name, option=option,
+                        operator="write_in_not_selected" if negative else "write_in_selected",
+                    )
             if negative:
                 return ChoiceNotSelected(
                     source=item.question_name, option=option, operator="not_selected"

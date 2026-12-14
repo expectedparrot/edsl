@@ -20,6 +20,35 @@ class ChoiceNotSelected(ChoiceSelected):
     operator: Literal["not_selected"]
 
 
+class WriteInChoice(ChoiceSelected):
+    """Match the selected label independently of its optional typed suffix."""
+
+    operator: Literal["write_in_selected", "write_in_not_selected"]
+
+
+def checkbox_write_in_test(name, label, *, include_bare, allow_missing):
+    """Test list entries in Jinja so respondent text never becomes rule code."""
+    values = f"{name}.answer or []"
+    if allow_missing:
+        values = f"({values}) if {name} else []"
+
+    # Keep the first n characters, with no ellipsis, word boundary or leeway.
+    # Submitted answers have already passed the nonblank text validator.
+    prefix = label + ": "
+    prefixes = f'({values}) | map("truncate", {len(prefix)}, true, "", 0) | list'
+    test = f"{literal(prefix)} in ({prefixes})"
+    if include_bare:
+        test = f"{literal(label)} in ({values}) or {test}"
+    return "'{{ " + test + " }}' == 'True'"
+
+
+def literal(text):
+    return (
+        json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
+        .replace("{", r"\u007b").replace("}", r"\u007d")
+    )
+
+
 class MatrixCellSelected(ChoiceSelected):
     row: str
 
@@ -28,12 +57,6 @@ class MatrixCellSelected(ChoiceSelected):
         return "'{{ " + test + " }}' == 'True'"
 
     def template_test(self, *, selected=True, multiple=False):
-        def literal(text):
-            return (
-                json.dumps(text, ensure_ascii=False).replace("'", r"\u0027")
-                .replace("{", r"\u007b").replace("}", r"\u007d")
-            )
-
         # The respondent can skip a prior matrix or omit an optional row.
         # Neither is a submitted choice. Render only a boolean into the rule.
         name = self.source
@@ -54,10 +77,10 @@ class MatrixCellSelected(ChoiceSelected):
 class ChoiceGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operator: Literal["all", "any"]
-    terms: list[MatrixCellSelected | ChoiceSelected | ChoiceNotSelected | ChoiceGroup] = Field(min_length=1)
+    terms: list[MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | ChoiceGroup] = Field(min_length=1)
 
 
-ChoiceCondition = MatrixCellSelected | ChoiceSelected | ChoiceNotSelected | ChoiceGroup
+ChoiceCondition = MatrixCellSelected | WriteInChoice | ChoiceSelected | ChoiceNotSelected | ChoiceGroup
 
 
 def choice_tests(condition):
@@ -66,6 +89,12 @@ def choice_tests(condition):
     else:
         for term in condition.terms:
             yield from choice_tests(term)
+
+
+def negative(term):
+    return isinstance(term, ChoiceNotSelected) or (
+        isinstance(term, WriteInChoice) and term.operator == "write_in_not_selected"
+    )
 
 
 def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
@@ -78,7 +107,12 @@ def is_visible(condition: ChoiceCondition, answers: dict) -> bool:
             if isinstance(value, list)
             else value == condition.option
         )
-        if isinstance(condition, ChoiceNotSelected):
+        if isinstance(condition, WriteInChoice):
+            selected = selected or any(
+                isinstance(entry, str) and entry.startswith(condition.option + ": ")
+                for entry in (value if isinstance(value, list) else [value])
+            )
+        if negative(condition):
             return condition.source in answers and not selected
         return selected
     combine = all if condition.operator == "all" else any
@@ -95,11 +129,20 @@ def choice_skip_expression(condition: ChoiceCondition, survey) -> str:
         name = term.source
         answer = "{{ " + name + ".answer if " + name + " else 'None' }}"
         label = repr(term.option).replace("{", r"\x7b").replace("}", r"\x7d")
-        if survey[name].question_type == "checkbox":
+        multiple = survey[name].question_type in ("checkbox", "checkbox_with_other")
+        if isinstance(term, WriteInChoice):
+            if multiple:
+                match = checkbox_write_in_test(name, term.option, include_bare=True, allow_missing=True)
+            else:
+                # The template renderer quotes scalar strings. Compare the
+                # decoded value in the rule, including the optional suffix.
+                prefix = literal(term.option + ": ")
+                match = f"({answer} == {label} or ({answer} or '')[:{len(term.option)+2}] == {prefix})"
+        elif multiple:
             match = f"{label} in ({answer} or [])"
         else:
             match = f"{answer} == {label}"
-        return f"not ({match})" if isinstance(term, ChoiceNotSelected) else match
+        return f"not ({match})" if negative(term) else match
 
     return f"not ({positive(condition)})"
 
@@ -164,13 +207,25 @@ def validate_in_page_conditions(survey, conditions, presentation):
                 raise ValueError(
                     f"{name!r} needs an earlier source on its page: {term.source!r}."
                 )
-            if isinstance(term, ChoiceNotSelected) and term.source in conditions:
+            if negative(term) and term.source in conditions:
                 raise ValueError("Negative choices need a source visible throughout the page.")
             q = survey[term.source]
             if isinstance(term, MatrixCellSelected):
                 valid_source = q.question_type == "matrix" and term.row in q.question_items
+            elif q.question_type in ("multiple_choice_with_other", "checkbox_with_other"):
+                labels = getattr(q, "write_in_options", None) or {q.other_option_text}
+                valid_source = (
+                    isinstance(q.question_options, list)
+                    and isinstance(term, WriteInChoice) == (term.option in labels)
+                    and not any(
+                        str(option).startswith(label + ": ")
+                        for option in q.question_options for label in labels
+                    )
+                )
             else:
-                valid_source = q.question_type in ("multiple_choice", "checkbox")
+                valid_source = not isinstance(term, WriteInChoice) and q.question_type in (
+                    "multiple_choice", "checkbox"
+                )
             if (
                 _is_background_question(q)
                 or not valid_source

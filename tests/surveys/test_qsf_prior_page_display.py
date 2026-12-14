@@ -526,3 +526,44 @@ def test_open_page_answer_pipe_is_not_bound_without_submit(reactive):
     else:
         del follow["DisplayLogic"]
     assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+@pytest.mark.parametrize("selector", ["SAVR", "MAVR"])
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+@pytest.mark.parametrize("target", ["1", "2"])
+def test_reactive_inline_choice_matches_the_option_even_after_typing(selector, operator, target):
+    from edsl.surveys.in_page_conditions import group_navigation_survey, is_visible
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data = local_display_source()
+    source, dest = [e["Payload"] for e in data["SurveyElements"][1:3]]
+    source["Selector"] = selector
+    source["Choices"]["1"]["TextEntry"] = "true"
+    logic = dest["DisplayLogic"]
+    logic["inPage"] = True
+    logic["0"]["0"].update(Operator=operator, ChoiceLocator=f"q://QIDchoice/SelectableChoice/{target}")
+    report = import_qsf(data)
+    survey = Survey.from_dict(report.survey.to_dict())
+    condition = report.in_page_conditions["followup"]
+    validate_humanize_schema(survey, report.humanize_schema)
+    assert not is_visible(condition, {})
+    view = group_navigation_survey(survey, report.in_page_conditions)
+    first = view.next_group()["group_name"]
+    assert view.next_group(first, {"route": "Yes"})["question_names"] == ["choice", "followup"]
+    for raw, selected in [("Yes", "1"), ("Yes: No {{ literal }} '", "1"), ("No", "2"), (None, None)]:
+        value = [raw] if raw and selector == "MAVR" else raw
+        visible = (selected == target) == (operator == "Selected")
+        assert is_visible(condition, {"choice": value}) == visible
+        next_item = survey.next_question("choice", {"route": "Yes", "choice": value})
+        assert next_item.question_name == ("followup" if visible else "closing")
+
+
+def test_write_in_condition_requires_a_real_text_entry_option():
+    from edsl.surveys.in_page_conditions import WriteInChoice, validate_in_page_conditions
+
+    data = local_display_source()
+    data["SurveyElements"][2]["Payload"]["DisplayLogic"]["inPage"] = True
+    report = import_qsf(data)
+    term = WriteInChoice(source="choice", option="Yes", operator="write_in_selected")
+    with pytest.raises(ValueError, match="Unknown choice"):
+        validate_in_page_conditions(report.survey, {"followup": term}, "group")

@@ -136,7 +136,11 @@ a respondent saw an ordinary input or read the message carefully.
 A later prompt in an ordered block can depend on a choice the respondent
 did not select. If the source question was itself conditional, the follow-up
 also checks its visibility. A live condition that changes on the same page
-still requires a supported Humanize predicate.
+still requires a supported Humanize predicate. For single and multiple
+choice questions with text boxes, the importer follows the selected label.
+Both a bare optional label and a label with typed text select that choice.
+Clearing the box while leaving the choice selected preserves the follow-up.
+Testing the contents of that box is a separate predicate.
 
 A display condition can also check whether a descriptive message appeared.
 Within an ordered block, the condition uses the current visit. After a

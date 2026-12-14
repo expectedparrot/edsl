@@ -71,6 +71,14 @@ ID to raster FileStore. Check that the returned ScenarioList travels with
 the saved survey, and that both prompts use the same file. Inspect unresolved
 dynamic references instead of assuming the value of an earlier answer.
 
+For a same-page follow-up on a write-in choice, use group presentation
+and an `in_page_conditions` entry such as
+`{"why": {"source": "plans", "option": "Other", "operator": "write_in_selected"}}`.
+This checks the selected option even if the respondent has entered text.
+Use `write_in_not_selected` for its inverse on a source that stays visible.
+Ordinary choices on the same question still use the usual choice conditions.
+Check both changing the selection and editing its text.
+
 ## Verify nested shuffles and standalone sliders
 
 For an advanced shuffle inside a shuffled block, replay several order seeds
