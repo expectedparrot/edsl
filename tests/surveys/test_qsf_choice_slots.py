@@ -324,7 +324,6 @@ def test_empty_reversal_pool_keeps_balanced_subset_and_source_ids():
     {"Type": "ScaleReversal"},
     {"Type": "All", "Advanced": {"ScaleReversal": ["1", "2"]}},
     {"Type": "Advanced", "Advanced": {"FixedOrder": ["1"], "ScaleReversal": ["1"]}},
-    {"Type": "All", "EvenPresentation": True},
     {"Type": "All", "Unknown": True},
 ])
 def test_active_or_unknown_order_policy_still_blocks_outer_draw(policy):
@@ -334,6 +333,24 @@ def test_active_or_unknown_order_policy_still_blocks_outer_draw(policy):
         **policy, "ConsistentScaleReversal": True,
     }
     assert {"Randomizer", "Randomization"} <= {d.feature for d in import_qsf(data).diagnostics}
+
+
+def test_all_choices_with_even_presentation_preserves_blocks_but_requires_review():
+    # All has no reversal pool, so the stale consistency flag cannot
+    # couple questions. The unhandled presentation switch still needs review.
+    data = authored()
+    shuffle(data)
+    data["SurveyElements"][0]["Payload"]["Randomization"] = {
+        "Type": "All", "EvenPresentation": True, "ConsistentScaleReversal": True,
+    }
+    report = import_qsf(data)
+    assert [d.feature for d in report.diagnostics] == ["Randomization"]
+    with pytest.raises(ValueError, match="Randomization"):
+        report.as_survey(strict=True)
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(16)} == {
+        ("answer", "follow", "last"), ("last", "answer", "follow"),
+    }
 
 
 @pytest.mark.parametrize("kind, selector", [("TE", "SL"), ("DB", "TB")])

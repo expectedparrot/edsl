@@ -14,6 +14,12 @@ Start with `ep surveys import-qsf study.qsf --output draft.ep --report import-re
 2. Map the items into an EDSL survey using `ep surveys create` and `ep surveys add-question`. Match single versus multiple selection. Translate display logic and piped text explicitly. For example, an EDSL follow-up referring to a question named `location` can use `{{ location.answer }}`.
 3. Save a table of expected paths from the QSF. For a question shown only to locker users, list a locker answer that should show it and a home-delivery answer that should skip it. Exercise those answers in the saved EDSL survey, check the actual question sequence and rendered follow-up wording, and compare them to the table. If the source is a live test link, traverse those paths there too.
 
+Check post-answer jumps in `skips`. For a numerical entry, test zero,
+blank, the exact threshold and values on either side. For a text entry,
+check that a leading zero survives. The source must be a single field
+and the target must be an unambiguous forward destination. Confirm the
+destination after reopening the saved survey with `next_question`.
+
 For a shuffled multiple-choice question, compare the saved pool and fixed positions with the live IDs in `Choices` and `ChoiceOrder`. Check `NextChoiceId` before treating an extra number as retired. A missing live ID, duplicate or ambiguous gap still needs review. Draw several seeds with the saved `options_to_pin` and verify that each live option occurs once. Test a required write-in by submitting another choice, its bare label, whitespace and a filled answer. Only the bare label and whitespace should fail. For example, `write_in_options={"Other": "required"}` accepts `Other: Bicycle`.
 
 For [shuffled field assignments](field-shuffles.md), check `data.field_shuffles` and the answers before and after the next draw. An unconditional full shuffle of literal rows can establish a default for a later pick-one. A complete pick-one can pipe earlier resolved fields into a row before a conditional overwrite. If the branch is skipped, verify that the previous value survives. Treat unresolved sources and references between siblings inside a shuffle as review items.

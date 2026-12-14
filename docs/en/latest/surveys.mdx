@@ -663,6 +663,16 @@ This example stops after the first question for respondents who have not used a 
 
 <SurveyLogicExample />
 
+A Qualtrics post-answer jump can compare a single numerical or text
+entry with a literal. For example, skip a follow-up when the number of
+days is less than one. A zero triggers the jump and a blank does not.
+For a text equality comparison, `001` and `1` are different answers.
+If a single-line text field has a numeric skip threshold in `Value`,
+the importer tests a plain decimal response against it. A blank or
+nonnumeric response follows the default path. Check the
+`skips` entries in the import report and test both sides of the boundary
+after reopening the survey.
+
 A stop rule is evaluated after its question. A skip rule can bypass an individual question before it is asked. Write expressions using named answers, and test each possible route. Piping inserts an answer in question text; memory includes a previous question and answer in the context supplied to the model.
 
 See [Survey logic and piping](/en/latest/guides/survey_logic) for testing routes and [Survey messages](/en/latest/survey_messages) for instructions shown between questions.

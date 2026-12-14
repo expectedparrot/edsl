@@ -11,6 +11,7 @@ from ...surveys.base import EndOfSurvey
 from .choices import choice_definitions, flagged
 from .logic import absent_selection, boolean_expression
 from .randomization import uses_source_order
+from .treatment import numeric_field_predicate
 
 
 def skip_statements(element):
@@ -329,27 +330,86 @@ def entry_presence(name, condition):
     return answer + (" in [None, '']" if condition == "Empty" else " not in [None, '']")
 
 
+def entry_comparison(item, test, *, numeric_text=False):
+    """Use the same typed comparison for branches, displays and forward jumps."""
+    op, value = test.get("Operator"), test.get("RightOperand")
+    name = item.question_name
+    if item.question_type == "numerical":
+        return numeric_field_predicate(
+            {"Operator": op, "RightOperand": value}, name, optional=True
+        )
+    if item.question_type != "free_text":
+        return None
+    if numeric_text and op in ("LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual"):
+        # Only for ordered comparisons. Equality on a free-text field must
+        # preserve leading zeros. Render a boolean, never the input as code.
+        if not isinstance(value, str) or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value):
+            return None
+        symbol = {"LessThan": "<", "LessThanOrEqual": "<=",
+                  "GreaterThan": ">", "GreaterThanOrEqual": ">="}[op]
+        # The rule renderer supplies repr(text), including its outer quotes.
+        text = f"{name}.answer[1:-1].strip()"
+        digits = f'{text}.removeprefix("-").replace(".", "", 1)'
+        return (
+            "'{{ " + name + " is defined and " + name + ".answer is string and "
+            + digits + ".isascii() and " + digits + ".isdigit() and ("
+            + text + " | float) " + symbol + " " + value + " }}' == 'True'"
+        )
+    answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
+    if op in ("Empty", "NotEmpty") and value in (None, ""):
+        return entry_presence(name, op)
+    if (
+        op not in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
+        or not isinstance(value, str)
+        or not value
+        or "${" in value
+        or "{{" in value or "{%" in value or "{#" in value
+    ):
+        return None
+    # EDSL renders answer strings as Python literals. Apply case conversion
+    # to the parsed string, so escapes and quotes retain their meaning.
+    answer = f"({answer} or '')"
+    if test.get("IgnoreCase"):
+        answer += ".lower()"
+        value = value.lower()
+    literal = repr(value).replace("{", r"\x7b").replace("}", r"\x7d")
+    if op in ("Contains", "DoesNotContain"):
+        symbol = "in" if op == "Contains" else "not in"
+        return f"{literal} {symbol} {answer}"
+    symbol = "==" if op == "EqualTo" else "!="
+    return f"{answer} {symbol} {literal}"
+
+
 def skip_predicate(rule, question, items, *, raw, allow_missing=False):
     """Translate a post-answer jump without broadening display or branch logic."""
     if (
-        rule.get("Condition") in ("Empty", "NotEmpty")
+        rule.get("Condition") in (
+            "Empty", "NotEmpty", "Contains", "DoesNotContain", "EqualTo", "NotEqualTo",
+            "LessThan", "LessThanOrEqual", "GreaterThan", "GreaterThanOrEqual",
+        )
         and raw and raw.get("QuestionType") == "TE"
         and raw.get("Selector") in ("SL", "ML", "ESTB")
-        and len(items) == 1 and items[0].question_type == "free_text"
+        and len(items) == 1 and items[0].question_type in ("free_text", "numerical")
     ):
         locator = f"q://{question.id}/ChoiceTextEntryValue"
         if (
             rule.get("QuestionID", question.id) != question.id
             or rule.get("ChoiceLocator") != locator
             or rule.get("Locator", locator) != locator
-            or rule.get("RightOperand") not in (None, "")
+            or ("Value" in rule and "RightOperand" in rule and rule["Value"] != rule["RightOperand"])
             or rule.keys() - {
-                "QuestionID", "Condition", "ChoiceLocator", "Locator", "RightOperand",
+                "QuestionID", "Condition", "ChoiceLocator", "Locator", "RightOperand", "Value",
                 "Description", "SkipToDescription", "SkipLogicID", "SkipToDestination",
             }
         ):
             raise ValueError("unsupported text entry skip")
-        return entry_presence(items[0].question_name, rule["Condition"]), None
+        expression = entry_comparison(items[0], {
+            "Operator": rule["Condition"],
+            "RightOperand": rule.get("Value", rule.get("RightOperand")),
+        }, numeric_text="Value" in rule and raw["Selector"] == "SL")
+        if expression is None:
+            raise ValueError("unsupported entry comparison")
+        return expression, None
     return predicate(rule, question, items, allow_missing=allow_missing, raw=raw)
 
 

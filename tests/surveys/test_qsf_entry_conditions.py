@@ -166,3 +166,49 @@ def test_nested_entry_requires_unambiguous_prior_block(case):
         d.feature == "BranchLogic" and d.source_id == "FL_test"
         for d in report.diagnostics
     )
+
+
+def jump_source(condition, value, numeric):
+    data = instrument([("entry", "detail", "finish")])
+    elements = data["SurveyElements"]
+    if numeric:
+        elements[0]["Payload"]["Validation"] = source("LessThan", "1", numeric=True)[
+            "SurveyElements"
+        ][0]["Payload"]["Validation"]
+    locator = "q://QIDentry/ChoiceTextEntryValue"
+    rule = dict(Condition=condition, ChoiceLocator=locator, Locator=locator,
+                QuestionID="QIDentry", Value=value, SkipToDestination="QIDfinish")
+    elements[-2]["Payload"][0]["BlockElements"][0]["SkipLogic"] = [rule]
+    return data, rule
+
+
+@pytest.mark.parametrize("condition,threshold,numeric,skip,show", [
+    ("LessThan", "1", True, [0, 0.99], [1, 2, None]),
+    ("EqualTo", "0", True, [0], [None, 1]),
+    ("GreaterThanOrEqual", "2.5", True, [2.5, 3], [None, 0, 2.49]),
+    ("LessThan", "18", False, ["0", " 017 ", "17.9", "-1"],
+     [None, "", "18", "21", "1.8.0", "1_2", "12 or True", "{{ 1 }}", "NaN"]),
+    ("Contains", "A'B", False, ["xxA'B"], ["a'b", "", None]),
+    ("NotEqualTo", "001", False, ["1", None], ["001"]),
+])
+def test_entry_jump_compares_submitted_value(condition, threshold, numeric, skip, show):
+    data, _ = jump_source(condition, threshold, numeric)
+    report = import_qsf(data)
+    assert report.skips[0]["status"] == "compiled"
+    survey = Survey.from_dict(report.survey.to_dict())
+    for answers, expected in [(skip, "finish"), (show, "detail")]:
+        for answer in answers:
+            assert survey.next_question("entry", {"entry": answer}).question_name == expected
+
+
+@pytest.mark.parametrize("change", [
+    {"Value": "1 or True"}, {"RightOperand": "2"}, {"Value": "${e://Field/limit}"},
+    {"Locator": "q://QIDwrong/ChoiceTextEntryValue"}, {"QuestionID": "QIDwrong"},
+    {"Condition": "Contains"}, {"IgnoreCase": True},
+])
+def test_unresolved_entry_jump_never_changes_the_default_path(change):
+    data, rule = jump_source("LessThan", "1", True)
+    rule.update(change)
+    report = import_qsf(data)
+    assert any(d.feature == "SkipLogic" for d in report.diagnostics)
+    assert report.survey.next_question("entry", {"entry": 0}).question_name == "detail"

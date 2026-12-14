@@ -88,6 +88,7 @@ from .conditional_math import compile_calculations, formula
 from .scoring import integer_score_condition, score_expression, scored_visits, visit_scores
 from .side_by_side import side_by_side_question
 from .skips import (
+    entry_comparison,
     entry_presence,
     write_in_comparison,
     skip_predicate,
@@ -2163,37 +2164,7 @@ class _Compiler:
             or not self.valid_entry_locator(test, question.id, locator)
         ):
             return None
-        op, value = test.get("Operator"), test.get("RightOperand")
-        name = item.question_name
-        if item.question_type == "numerical":
-            return numeric_field_predicate(
-                {"Operator": op, "RightOperand": value}, name, optional=True
-            )
-        if item.question_type != "free_text":
-            return None
-        answer = f"{{{{ {name}.answer if {name} and {name}.answer else 'None' }}}}"
-        if op in ("Empty", "NotEmpty") and value in (None, ""):
-            return entry_presence(name, op)
-        if (
-            op not in ("EqualTo", "NotEqualTo", "Contains", "DoesNotContain")
-            or not isinstance(value, str)
-            or not value
-            or "${" in value
-            or "{{" in value or "{%" in value or "{#" in value
-        ):
-            return None
-        # EDSL renders answer strings as Python literals. Apply case conversion
-        # to the parsed string, so escapes and quotes retain their meaning.
-        answer = f"({answer} or '')"
-        if test.get("IgnoreCase"):
-            answer += ".lower()"
-            value = value.lower()
-        literal = repr(value).replace("{", r"\x7b").replace("}", r"\x7d")
-        if op in ("Contains", "DoesNotContain"):
-            symbol = "in" if op == "Contains" else "not in"
-            return f"{literal} {symbol} {answer}"
-        symbol = "==" if op == "EqualTo" else "!="
-        return f"{answer} {symbol} {literal}"
+        return entry_comparison(item, test)
 
     def static_choice_display(self, test, source):
         """Test presentation, including when a visible input was left blank."""
