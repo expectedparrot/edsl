@@ -2796,8 +2796,13 @@ class _Compiler:
         if (
             node.type == "randomizer" and self.plain_draw(node)
             and len(node.children) >= 2
-            and node.randomizer.present in (1, len(node.children))
             and node.randomizer.evenly is not None
+            # Balanced pick-one groups retain their individual write IDs
+            # and reservation metadata via balanced_arm_fields.
+            and (
+                node.randomizer.present == len(node.children)
+                or (node.randomizer.present == 1 and not node.randomizer.evenly)
+            )
             and any(c.type == "group" for c in node.children)
             and all(c.type in ("group", "embedded_data") for c in node.children)
         ):

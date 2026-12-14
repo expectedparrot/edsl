@@ -277,13 +277,12 @@ def test_grouped_shuffles_overwrite_only_their_own_fields_after_reload(attach):
                     assert answers[name]["answer"] == expected
 
 
-@pytest.mark.parametrize("even", [True, False])
-def test_grouped_declarations_produce_one_scenario_row_per_arm(even):
+def test_grouped_declarations_produce_one_scenario_row_per_uniform_arm():
     data = instrument((("finish",),))
-    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, grouped_draw("site", 1, even))
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, grouped_draw("site", 1))
     report = import_qsf(data)
     assert not report.diagnostics
-    assert report.scenario_list_method == ("balanced" if even else "randomize")
+    assert report.scenario_list_method == "randomize"
     assert [dict(row) for row in report.scenario_list] == [
         {"code": f"site_{i}", "site": f"label {i}"} for i in range(2)
     ]
@@ -309,3 +308,15 @@ def test_grouped_shuffle_cannot_flatten_dependent_or_opaque_steps(case):
     report = import_qsf(data)
     assert not any("write_order" in plan for plan in report.assignments)
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+def test_balanced_field_groups_retain_their_reservation_and_source_ids():
+    data = instrument((("finish",),))
+    data["SurveyElements"][-1]["Payload"]["Flow"].insert(0, grouped_draw("site", 1, True))
+    report = import_qsf(data, allocation_scope="study")
+    assert not report.diagnostics
+    (plan,) = report.assignments
+    assert plan["kind"] == "balanced_allocation"
+    for i, arm in enumerate(plan["alternatives"]):
+        assert arm["values"] == {"code": f"site_{i}", "site": f"label {i}"}
+        assert arm["fields_flow_ids"] == [f"FL_write_site_{i}_code", f"FL_write_site_{i}_label"]
