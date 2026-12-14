@@ -46,7 +46,8 @@ from .questions import convert_item, display, has_numeric_validation, labels, ma
 from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
-    SliderValues, NumericalEntry, pipe_choices, pipe_field_labels, pipe_text,
+    SliderValues, NumericalEntry, ChoiceRecode, choice_field_values,
+    pipe_choices, pipe_field_labels, pipe_text,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt,
 )
 from .choices import (
@@ -3523,31 +3524,6 @@ class _Compiler:
             )
         return True
 
-    def choice_field_values(self, qid, source, recode):
-        """Bind a static label bank to the original choice IDs, independent of display order."""
-        answer = self.submitted_answers.get(qid)
-        if not answer:
-            return None
-        question, (item,) = answer
-        raw = self.raw[qid]
-        options = [display(c.text) for c in question.choices]
-        if (
-            item.question_type != "multiple_choice" or item.question_name != source
-            or item.question_options != options or not options
-            or any(not label or re.search(r"[{}<>]", label) for label in options)
-            or len(set(options)) != len(options)
-            or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
-        ):
-            return None
-        if not recode:
-            return dict(zip(options, options))
-        codes = raw.get("RecodeValues")
-        if not isinstance(codes, dict) or set(codes) != {str(c.id) for c in question.choices}:
-            return None
-        if any(not re.fullmatch(r"-?[0-9]+", str(code)) for code in codes.values()):
-            return None
-        return {label: str(codes[str(c.id)]) for label, c in zip(options, question.choices)}
-
     def bind_selected_choices(self, node, values):
         """Copy a submitted single-choice label or its explicit Qualtrics code."""
         inputs, expressions, domains = {}, {}, {}
@@ -3566,11 +3542,16 @@ class _Compiler:
             source = inputs[key] = sources[0]
             expression = text_answer_expression(source)
             recode = match[2] == "SelectedChoicesRecode"
-            bank = self.choice_field_values(match[1], source, recode)
+            answer = self.submitted_answers.get(match[1])
+            bank = None
+            if answer and len(answer[1]) == 1 and answer[1][0].question_name == source:
+                bank = choice_field_values(
+                    answer[0], answer[1][0], self.raw[match[1]], recode=recode
+                )
             if recode:
                 if not bank:
                     return False
-                expression = "(" + json.dumps(bank, ensure_ascii=False) + ").get(" + expression + ", '')"
+                expression = ChoiceRecode(source, bank).expression()
             expressions[key] = expression
             domains[key] = {*bank.values(), ""} if bank else set()
         start = len(self.items)
@@ -5172,6 +5153,12 @@ class _Compiler:
                       and not any(c.get("TextEntry") for c in raw["Choices"].values())
                       and isinstance(items[0].question_options, list)):
                     fields[qid, "ChoiceGroup/SelectedChoices", None] = items[0].question_name
+                    if raw.get("RecodeValues"):
+                        codes = choice_field_values(q, items[0], raw, recode=True)
+                        if codes:
+                            fields[qid, "SelectedChoicesRecode", None] = ChoiceRecode(
+                                items[0].question_name, codes
+                            )
                     # A required draw of one has exactly one possible answer.
                     # Reuse its submitted label, never sample the option bank again.
                     if (

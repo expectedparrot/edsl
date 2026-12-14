@@ -1,16 +1,17 @@
 """Translate Qualtrics answer references in respondent-facing text."""
 
+import json
 import re
 from dataclasses import dataclass, replace
 from html import unescape
 from itertools import combinations
 
-from .questions import display
+from .questions import display, labels
 
 
 # Leave HTML attributes, media URLs and comments to their respective renderers.
 _TEXT = re.compile(
-    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices)|ChoiceNumericEntryValue|TotalSum)(?:/([^/{}]+))?\}""",
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{q://([^/{}]+)/(ChoiceTextEntryValue|ChoiceGroup/(?:SelectedChoices|DisplayedChoices)|ChoiceNumericEntryValue|SelectedChoicesRecode|TotalSum)(?:/([^/{}]+))?\}""",
     re.S,
 )
 _SUBSTITUTION = re.compile(r"({{.*?}})", re.S)
@@ -86,6 +87,45 @@ def text_answer_expression(name):
     return f"({name}.answer if {name} is defined and {name}.answer is string else '')"
 
 
+def choice_field_values(question, item, raw, *, recode):
+    """Resolve a saved choice label to its source value regardless of presentation order."""
+    # Blank source labels have stable [choice-id] keys. These keys identify
+    # a code but are not a substitute for the original text in a label pipe.
+    texts = [display(c.text) for c in question.choices]
+    nonempty = [text for text in texts if text]
+    if len(set(nonempty)) != len(nonempty):
+        return None
+    options = labels(question.choices) if recode and "" in texts else texts
+    if (
+        item.question_type != "multiple_choice"
+        or item.question_options != options or not options
+        or any(not label or re.search(r"[{}<>]", label) for label in options)
+        or len(set(options)) != len(options)
+        or raw.get("DynamicChoices") or raw.get("DynamicChoicesData")
+    ):
+        return None
+    if not recode:
+        return dict(zip(options, options))
+    codes = raw.get("RecodeValues")
+    if not isinstance(codes, dict) or set(codes) != {str(c.id) for c in question.choices}:
+        return None
+    if any(not re.fullmatch(r"-?[0-9]+", str(code)) for code in codes.values()):
+        return None
+    return {label: str(codes[str(c.id)]) for label, c in zip(options, question.choices)}
+
+
+@dataclass(frozen=True)
+class ChoiceRecode:
+    name: str
+    codes: dict[str, str]
+
+    def expression(self):
+        # Keep literal entities intact when the prompt passes through HTML
+        # decoding. A skipped source or an unknown label has no supplied code.
+        bank = json.dumps(self.codes, ensure_ascii=False).replace("&", r"\u0026").replace("'", r"\u0027")
+        return "(" + bank + ").get(" + text_answer_expression(self.name) + ", '')"
+
+
 def pipe_text(text, answers):
     if not isinstance(text, str) or "${q://" not in text:
         return text
@@ -94,6 +134,8 @@ def pipe_text(text, answers):
         name = answers.get(match.groups())
         if name is None:
             return match[0]
+        if isinstance(name, ChoiceRecode):
+            return "{{ " + name.expression() + " | verbatim }}"
         if isinstance(name, SliderValues):
             if re.search(r"<(?:img|iframe|audio|video|object|embed)\b", text, re.I):
                 return match[0]

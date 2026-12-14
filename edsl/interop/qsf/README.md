@@ -1155,6 +1155,14 @@ the importer uses that mode. For an advanced layout it requires an explicitly
 empty reversal pool before ignoring the switch. Balanced subset membership
 still needs an allocation scope. An active reversal stays under review.
 
+A later prompt can display `${q://QID1/SelectedChoicesRecode}` from an
+earlier submitted single-choice question. The importer joins each label to
+its original choice ID and looks up the explicit integer in `RecodeValues`.
+Leading zeroes and negative signs survive option shuffles. A blank source
+label uses its stable `[id]` answer key. Missing or incomplete code tables,
+duplicate nonempty labels, dynamic choices, write-ins and references across
+unordered siblings stay under review. A skipped source renders as empty.
+
 An ordinary display condition can require a submit before a follow-up even
 when the block has no page break element. The follow-up can then quote the
 selected label from this visit. A reactive condition on an open page leaves

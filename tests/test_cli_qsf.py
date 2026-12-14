@@ -386,3 +386,23 @@ def test_nested_block_samples_report_both_reservations_and_reopen(tmp_path):
         assert spec["kind"] == "balanced_block_subset"
         gate, = survey._state_before_writes[spec["question"]]
         assert gate.state_id == spec["state_id"]
+
+
+def test_preview_replays_imported_choice_codes_after_option_randomization(source, tmp_path):
+    data = json.loads(source.read_text())
+    follow, earlier, blocks, _ = data["SurveyElements"]
+    blocks["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    earlier["Payload"]["Randomization"] = {"Type": "All"}
+    earlier["Payload"]["RecodeValues"] = {"7": "007", "3": "-12"}
+    follow["Payload"]["QuestionText"] = "Rating: [${q://QID1/SelectedChoicesRecode}]"
+    source.write_text(json.dumps(data))
+    destination = tmp_path / "rating.ep"
+    result, _ = invoke(source, destination, "--strict")
+    assert result.exit_code == 0, result.output
+    for answers, code in [({"consent": "Oui"}, "007"), ({"consent": "Non"}, "-12"), ({}, "")]:
+        result = CliRunner().invoke(app, [
+            "surveys", "preview-prompt", str(destination), "feedback",
+            "--answers", json.dumps(answers), "--expect-text", f"Rating: [{code}]",
+            "--forbid-text", "SelectedChoicesRecode",
+        ])
+        assert result.exit_code == 0, result.output

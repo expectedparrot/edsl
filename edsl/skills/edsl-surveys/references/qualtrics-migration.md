@@ -131,6 +131,24 @@ and a blank answer. All three have empty text for this comparison. For an
 inline checkbox write-in, test whether the text is empty or filled. Review
 dynamic comparison values and references to repeated questions separately.
 
+### Verify a choice code after shuffling
+
+For a source prompt such as `Rating: [${q://QID1/SelectedChoicesRecode}]`,
+check the choice ID and `recode` in the import report. Supply the **label**
+as the answer. Keep the source and follow-up on separate pages in the same
+ordered section when shuffling sections. For a source named `consent`
+and follow-up named `feedback`, test both choices and a skipped source.
+
+```sh
+ep surveys preview-prompt rating.ep feedback --answers '{"consent":"Oui"}' --expect-text 'Rating: [007]'
+ep surveys preview-prompt rating.ep feedback --answers '{"consent":"Non"}' --expect-text 'Rating: [-12]'
+ep surveys preview-prompt rating.ep feedback --answers '{}' --expect-text 'Rating: []'
+```
+
+Use the codes from your own report. Never infer a code from display order.
+If the table is incomplete or a shuffled sibling could appear first, inspect
+the `PipedText` diagnostic before launch.
+
 ### Random integers in prompts
 
 An imported prompt such as `Code ${rand://int/100:999}` uses a hidden

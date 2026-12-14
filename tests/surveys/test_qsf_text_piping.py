@@ -387,3 +387,63 @@ def test_real_or_possible_label_collisions_stay_under_review(case):
         draw["Flow"][1]["EmbeddedData"][1]["Value"] = "blue" if case == "same" else ""
     report = import_qsf(data, attach_random_rows=False)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def recoded_choice():
+    data = instrument()
+    follow, source, blocks, _ = data["SurveyElements"]
+    blocks["Payload"][0]["BlockElements"][0].pop("SkipLogic")
+    source["Payload"]["RecodeValues"] = {"3": "-12", "7": "007"}
+    source["Payload"]["Randomization"] = {"Type": "All"}
+    follow["Payload"]["QuestionText"] = "Rating: [${q://QID1/SelectedChoicesRecode}]"
+    return data
+
+
+@pytest.mark.parametrize("label", ["Oui", "🍵", "L'été &amp; thé", 'The "good" one'])
+def test_submitted_choice_pipes_original_code_by_label_after_shuffle(label):
+    data = recoded_choice()
+    source = data["SurveyElements"][1]["Payload"]
+    source["Choices"]["7"]["Display"] = label
+    report = import_qsf(data)
+    assert not report.diagnostics
+    survey = Survey.from_dict(report.survey.to_dict())
+    assert survey.questions_to_randomize == ["consent"]
+    for answer, code in [
+        (survey["consent"].question_options[0], "007"), ("Non", "-12"),
+        ("unknown", ""), (None, ""),
+    ]:
+        context = {"consent": {"answer": answer}} if answer is not None else {}
+        assert survey["feedback"].render(context).question_text == f"Rating: [{code}]"
+
+
+@pytest.mark.parametrize("problem", ["missing", "partial", "noninteger", "duplicate", "same page", "attribute"])
+def test_unproven_choice_code_remains_visible_for_review(problem):
+    data = recoded_choice()
+    follow, source, blocks, _ = data["SurveyElements"]
+    row = source["Payload"]
+    if problem == "missing":
+        del row["RecodeValues"]
+    elif problem == "partial":
+        del row["RecodeValues"]["7"]
+    elif problem == "noninteger":
+        row["RecodeValues"]["7"] = "x"
+    elif problem == "duplicate":
+        row["Choices"]["7"]["Display"] = "[3]"
+        row["Choices"]["3"]["Display"] = "&nbsp;"
+    elif problem == "same page":
+        blocks["Payload"][0]["BlockElements"].pop(1)
+    elif problem == "attribute":
+        follow["Payload"]["QuestionText"] = '<span title="${q://QID1/SelectedChoicesRecode}">Rate</span>'
+    report = import_qsf(data)
+    assert any(d.feature == "PipedText" and d.source_id == "QID2" for d in report.diagnostics)
+
+
+def test_recode_uses_native_choice_id_when_source_labels_are_blank():
+    data = recoded_choice()
+    for choice in data["SurveyElements"][1]["Payload"]["Choices"].values():
+        choice["Display"] = "&nbsp;"
+    report = import_qsf(data)
+    assert not report.diagnostics
+    for option, code in zip(report.survey["consent"].question_options, ["007", "-12"]):
+        rendered = report.survey["feedback"].render({"consent": {"answer": option}})
+        assert rendered.question_text == f"Rating: [{code}]"
