@@ -65,3 +65,7 @@ up to 128 ordinary decimal numbers of at most 64 characters each. Use
 a period as the decimal separator and omit currency symbols. A supplied
 formula is never evaluated. An imported sum of choice recodes uses the
 explicit code of each selected option.
+
+For [a card sort](group-rank.md) that permits one placement in total,
+use `{{ priorities.answer | single_ranked_choice | verbatim }}` on the
+next page. Zero or multiple placements render blank.

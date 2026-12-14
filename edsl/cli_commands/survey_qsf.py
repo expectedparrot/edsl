@@ -361,6 +361,7 @@ def import_qsf_command(
         "questions": report.questions,
         "side_by_side": report.side_by_side,
         "diagnostics": [asdict(item) for item in report.diagnostics],
+        "group_ranks": {name: asdict(item) for name, item in report.group_ranks.items()},
         "rankings": {name: asdict(item) for name, item in report.rankings.items()},
         "checkboxes": {name: asdict(item) for name, item in report.checkboxes.items()},
         "assignments": report.assignments,
@@ -379,6 +380,7 @@ def import_qsf_command(
         document["archived_questions"] = {
             "survey": archive.survey.to_dict(),
             **_scenario_attachment(archive),
+            "group_ranks": {k: asdict(v) for k, v in archive.group_ranks.items()},
             "timer_templates": archive.timer_templates,
             "metadata_templates": archive.metadata_templates,
             **{
@@ -391,6 +393,7 @@ def import_qsf_command(
                         "side_by_side": block.side_by_side,
                         "page_timers": block.page_timers,
                         "browser_metadata": block.browser_metadata,
+                        "group_ranks": {k: asdict(v) for k, v in block.group_ranks.items()},
                         "rankings": {k: asdict(v) for k, v in block.rankings.items()},
                         "checkboxes": {
                             k: asdict(v) for k, v in block.checkboxes.items()

@@ -34,6 +34,14 @@ def selected_choice(answer, write_ins, use_text=False):
     return answer
 
 
+def single_ranked_choice(answer):
+    """Return the sole assigned label. Empty or ambiguous responses have no label."""
+    if not isinstance(answer, dict) or not all(isinstance(v, list) for v in answer.values()):
+        return ""
+    labels = [item for group in answer.values() for item in group]
+    return labels[0] if len(labels) == 1 and isinstance(labels[0], str) else ""
+
+
 def matrix_rows_for(answer, column, rows):
     """List matching rows in the supplied order, including partial checkbox answers."""
     if not isinstance(answer, dict) or not isinstance(column, str) or not isinstance(rows, (tuple, list)):
@@ -74,6 +82,7 @@ _TEXT_FILTERS = {
     "verbatim": verbatim,
     "write_in_text": write_in_text,
     "selected_choice": selected_choice,
+    "single_ranked_choice": single_ranked_choice,
     "matrix_rows_for": matrix_rows_for,
     "answer_sum": answer_sum,
 }

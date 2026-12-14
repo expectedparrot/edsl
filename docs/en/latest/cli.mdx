@@ -309,6 +309,11 @@ any other conditions that can still show the follow-up.
 
 ### Sample or balance whole blocks
 
+Use `ep surveys randomization-guides --brief "Shuffle cards and route by placement"`
+to rank examples by matching words. Inspect `data.guides[].matched_terms` and
+run the relevant `show_command`. A partial match can omit constraints.
+If the list is empty, omit `--brief` to browse the catalog.
+
 For a new design, run `ep surveys randomization-guides` before creating a
 file. Choose the closest brief in `data.guides` and run its `show_command`.
 You can also search by describing the draw in a few words.
@@ -378,6 +383,7 @@ look for the [combined example](/en/latest/shared-state/balanced-assignment#bala
 These suggestions alone cannot establish whether the groups overlap.
 
 ```bash
+ep skills show edsl-surveys --reference references/group-rank.md
 ep skills show edsl-surveys --reference references/conditional-matrix-rows.md
 ep skills show edsl-surveys --reference references/nested-randomizers.md
 ep skills show edsl-shared-state --reference references/balanced-randomizers.md

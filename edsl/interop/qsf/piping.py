@@ -195,6 +195,11 @@ class WriteInText:
 
 
 @dataclass(frozen=True)
+class SingleRankedChoice:
+    name: str
+
+
+@dataclass(frozen=True)
 class SelectedWriteIn:
     name: str
     labels: tuple[str, ...]
@@ -340,6 +345,13 @@ def pipe_text(text, answers, *, prompt=False):
             return match[0]
         # Text for an individual write-in or the complementary choice is
         # display content. It cannot safely become another option's key.
+        if isinstance(name, SingleRankedChoice):
+            if not prompt:
+                return match[0]
+            return (
+                "{{ (" + name.name + ".answer if " + name.name + " is defined else none)"
+                " | single_ranked_choice | verbatim }}"
+            )
         if isinstance(name, MatrixSelection):
             if not prompt:
                 return match[0]

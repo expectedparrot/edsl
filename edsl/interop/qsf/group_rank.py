@@ -1,6 +1,6 @@
 """Map the group and rank columns of a Qualtrics Pick, Group, & Rank item."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -9,10 +9,26 @@ class GroupRankColumns:
 
     choices: dict[str, str]
     groups: list[str]
+    recode_values: dict[str, str | int] = field(default_factory=dict)
+    variable_names: dict[str, str] = field(default_factory=dict)
+    alternate_prompt: str | None = None
 
     def __post_init__(self):
         if not self.choices or len(set(self.choices.values())) != len(self.choices):
             raise ValueError("A choice needs a unique label for group/rank export.")
+        if self.recode_values and (
+            not isinstance(self.recode_values, dict)
+            or self.recode_values.keys() != self.choices.keys()
+            or any(str(code) != cid for cid, code in self.recode_values.items())
+        ):
+            raise ValueError("Group/rank choice recodes require review")
+        if self.variable_names and (
+            not isinstance(self.variable_names, dict)
+            or self.variable_names.keys() != self.choices.keys()
+            or not all(isinstance(v, str) and v.strip() for v in self.variable_names.values())
+            or len(set(self.variable_names.values())) != len(self.variable_names)
+        ):
+            raise ValueError("Group/rank export names require a unique name per choice")
         if not self.groups or len(set(self.groups)) != len(self.groups):
             raise ValueError("A group needs a unique label for group/rank export.")
 
@@ -111,24 +127,38 @@ def group_rank_question(raw, name, css):
                 "DefaultChoices",
                 "DynamicChoices",
                 "DynamicChoicesData",
-                "AnswerRandomization",
-                "RecodeValues",
-                "VariableNaming",
                 "ChoiceDisplayLogic",
             )
         )
+        or raw.get("AnswerRandomization") not in (None, {}, {"TotalRandSubset": ""})
         or not isinstance(visibility, dict)
         or any(visibility.values())
     ):
         raise ValueError("Group/rank presentation or dynamic choices require review")
     order_policy = raw.get("Randomization")
-    if order_policy and not simple_order(order_policy, "All"):
+    if order_policy and not any(simple_order(order_policy, k) for k in ("All", "None")):
         raise ValueError("Group/rank choice order requires review")
 
-    def label(value):
-        if not isinstance(value, str) or re.search(r"<[!?/a-zA-Z]|\$\{|\{[{%#]", value):
-            raise ValueError("Group/rank label needs rich or piped content")
-        return unescape(value).strip()
+    # Key presentation by the unformatted label. The pool can be shuffled
+    # and an item moves between groups without changing its answer value.
+    formatted = {"choice_content": {}, "group_content": {}}
+    styles = {}
+    label_css = ""
+
+    def label(value, target):
+        nonlocal label_css
+        if not isinstance(value, str) or any(
+            token in unescape(value) for token in ("${", "{{", "{%", "{#")
+        ):
+            raise ValueError("Group/rank label needs static content")
+        if not re.search(r"<[!?/a-zA-Z]", value):
+            return unescape(value).strip()
+        text = display(value)
+        nodes, label_css = styled_prompt(
+            value, name, container=".edsl-group-rank-label", styles=styles
+        )
+        formatted[target][text] = nodes
+        return text
 
     definitions = choice_definitions(raw)
     order = raw.get("ChoiceOrder")
@@ -146,13 +176,13 @@ def group_rank_question(raw, name, css):
             value for key, value in item.items() if key != "Display"
         ):
             raise ValueError("Group/rank choice has additional behavior")
-        choices[cid] = label(item.get("Display"))
+        choices[cid] = label(item.get("Display"), "choice_content")
     raw_groups = raw.get("Groups")
     if not isinstance(raw_groups, list) or str(len(raw_groups)) != str(
         raw.get("NumberOfGroups")
     ):
         raise ValueError("Group/rank groups do not match the declared count")
-    groups = [label(g) for g in raw_groups]
+    groups = [label(g, "group_content") for g in raw_groups]
     validation = raw.get("Validation") or {}
     if not isinstance(validation, dict) or validation.keys() - {"Settings"}:
         raise ValueError("Group/rank validation requires review")
@@ -191,15 +221,24 @@ def group_rank_question(raw, name, css):
     prompt = display(text)
     if not prompt or any(token in text for token in ("${", "{{", "{%", "{#")):
         raise ValueError("Group/rank prompt needs a static stimulus")
-    if any(
-        display(raw[k]) != prompt
-        for k in ("QuestionText_Safe", "QuestionText_Unsafe")
-        if raw.get(k)
-    ):
+    if raw.get("QuestionText_Safe") and display(raw["QuestionText_Safe"]) != prompt:
         raise ValueError("Group/rank alternate prompt differs from the current text")
+    alternate = raw.get("QuestionText_Unsafe")
+    if alternate and display(alternate) != prompt:
+        # Some editors retain an earlier wording here. Require independent
+        # agreement with the current stem and a purely passive alternate.
+        if not isinstance(alternate, str) or display(raw.get("QuestionDescription")) != prompt:
+            raise ValueError("Group/rank alternate prompt differs from the current text")
+        styled_prompt(alternate, name)
+    else:
+        alternate = None
     question = QuestionGroupRank(name, prompt, list(choices.values()), groups, **limits)
-    mapping = GroupRankColumns(choices, groups)
+    mapping = GroupRankColumns(
+        choices, groups, raw.get("RecodeValues") or {}, raw.get("VariableNaming") or {},
+        alternate_prompt=alternate,
+    )
     presentation = {
+        **{key: content for key, content in formatted.items() if content},
         "optional": force == "OFF",
         "columns": 2 if selector == "Columns" else 1,
     }
@@ -207,4 +246,6 @@ def group_rank_question(raw, name, css):
         content, rules = styled_prompt(text, name)
         presentation["prompt_content"] = content
         css[name] = rules
+    if label_css:
+        css[name] = "\n".join(filter(None, [css.get(name), label_css]))
     return question, mapping, presentation

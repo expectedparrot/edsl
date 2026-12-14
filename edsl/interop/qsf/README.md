@@ -1466,3 +1466,17 @@ Each `display_round` entry in the import report lists `unseen_questions`
 and `displayed_question` per alternative. When a full question shuffle
 uses separated positions on one page, the native fixed slots keep the
 intervening prompts and the page timer in place.
+
+### Card sorting and placement rules
+
+For Pick, Group, & Rank, shuffle only the initial card pool. Keep unique
+plain values for rule evaluation and the ordered lists in the response.
+Humanize stores supported formatted card and group labels in
+`choice_content` and `group_content`. The report keeps choice IDs,
+identity recodes, complete export names and any verified alternate wording
+in `group_ranks`. Group indices begin at zero and ranks begin at one.
+A submitted placement can gate a later block at any rank. Pipe
+`ChoiceGroup/SelectedChoices` only when the entire task permits at most
+one placement. Review ambiguous labels, active content, subset draws and
+custom validation. Rehearse the design with
+`ep skills show edsl-surveys --reference references/group-rank.md`.

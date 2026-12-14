@@ -856,3 +856,18 @@ def test_conditional_row_guide_available_on_import_and_reopen(tmp_path):
     guide = "ep skills show edsl-surveys --reference references/conditional-matrix-rows.md"
     for data in (reply["data"], json.loads(shown.output)["data"]):
         assert guide in data["randomization_guides"]
+
+
+def test_group_rank_import_recommends_rehearsal_and_keeps_export_names(tmp_path):
+    from tests.surveys.test_qsf_group_rank import survey_source
+
+    data, raw = survey_source()
+    raw["VariableNaming"] = {"9": "leaf", "7": "rose", "2": "sky"}
+    source = tmp_path / "cards.qsf"
+    source.write_text(json.dumps(data))
+    result, reply = invoke(source, tmp_path / "cards.ep")
+    assert result.exit_code == 0, result.output
+    info = reply["data"]
+    assert any(s.endswith("references/group-rank.md") for s in info["randomization_guides"])
+    report = json.loads(Path(info["report"]["path"]).read_text())
+    assert report["group_ranks"]["consent"]["variable_names"] == raw["VariableNaming"]

@@ -553,3 +553,20 @@ def test_each_shuffled_group_uses_its_own_earlier_block_answers():
             route = exposure_route(survey, answers)
             assert ("message" + suffix in route) == show
             assert ("follow" + suffix in route) == show
+
+
+def test_only_local_random_number_service_preserves_closed_inventory():
+    data, _ = _inactive_gate()
+    service = {
+        "Type": "WebService",
+        "FlowID": "FL_code",
+        "URL": "https://reporting.qualtrics.com/projects/randomNumGen.php",
+        "RequestParams": [{"key": "min", "value": "1"}, {"key": "max", "value": "99"}],
+        "ResponseMap": [{"key": "random", "value": "confirmation"}],
+    }
+    data["SurveyElements"][3]["Payload"]["Flow"].insert(0, service)
+    report = import_qsf(data)
+    assert report.inactive_branch_sources[0]["qid"] == "QID99"
+    assert any(p.get("kind") == "random_integer" for p in report.assignments)
+    service["Headers"] = [{"key": "X-Test", "value": "other"}]
+    assert not import_qsf(data).inactive_branch_sources

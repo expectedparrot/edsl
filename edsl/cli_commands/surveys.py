@@ -946,16 +946,18 @@ def register(surveys_group: click.Group) -> None:
             )
 
     @surveys_group.command("randomization-guides")
-    def randomization_guides():
+    @click.option("--brief", help="Rank matching examples by design terms in a survey description.")
+    def randomization_guides(brief):
         """Find a randomization design from a brief before creating a survey.
 
         Run the matching show_command for the construction and rehearsal
         instructions. For a saved survey, use ep surveys show instead.
+
+        Without --brief, list all examples. Matches are keyword suggestions
+        and may cover only part of a design.
         """
-        output({"guides": [
-            {"design": name, "brief": brief, "show_command": _guide_command(name)}
-            for name, (_, brief) in _RANDOMIZATION_GUIDES.items()
-        ]})
+        guides = _guides_for_brief(brief)
+        output({"guides": guides})
 
     @surveys_group.command("show")
     @click.argument("survey_path")
@@ -1612,6 +1614,7 @@ _RANDOMIZATION_GUIDES = {
     "shuffled-choice-labels": ("edsl-surveys", "Shuffle choices with repeating labels"),
     "page-slots": ("edsl-surveys", "Sample one prompt between two shuffled ratings"),
     "shuffled-follow-ups": ("edsl-surveys", "Keep each follow-up with its screener as the blocks move"),
+    "group-rank": ("edsl-surveys", "Shuffle cards then rank them within named groups"),
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
     "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
@@ -1625,6 +1628,53 @@ _RANDOMIZATION_GUIDES = {
 }
 
 
+# Additional search terms for concepts that have several common names.
+_GUIDE_TERMS = {
+    "shuffled-choice-labels": "duplicate identical option wording label",
+    "page-slots": "fixed position page slot anchor",
+    "shuffled-follow-ups": "paired dependent followup together screener linked",
+    "group-rank": "card sort placement pile drag drop ranking",
+    "conditional-matrix-rows": "conditional visible entered previously named roster",
+    "matrix-rows": "matrix row grid fixed position pin",
+    "nested-randomizers": "nested inner outer subblock block section within inside level",
+    "balanced-randomizers": "balanced evenly equal exposure allocation quota",
+    "distinct-rounds": "without replacement distinct repeat round unique",
+    "stratified-randomizers": "stratified stratum site city region subgroup treatment separately",
+    "eligible-randomizers": "screen eligible used selected service",
+    "eligible-by-group": "eligible stratified subgroup site separately",
+    "assigned-block-fields": "record assigned embedded data save block code",
+    "field-shuffles": "embedded field assignment before conditional draw",
+}
+
+
+def _guides_for_brief(brief):
+    """Use the skill searcher's word forms, allowing partial matches."""
+    guides = [
+        {"design": name, "brief": example, "show_command": _guide_command(name)}
+        for name, (_, example) in _RANDOMIZATION_GUIDES.items()
+    ]
+    if brief is None:
+        return guides
+
+    from edsl.skills.cli import _SearchQuery, _words
+
+    query = _SearchQuery(brief)
+    # Counts and connective words should not outrank a design term like "cards".
+    ignored = set("one two both each within up then when only before after keep show".split())
+    terms = {query.stem(w) for w in query.keywords - ignored}
+    ranked = []
+    for guide in guides:
+        example = guide["brief"]
+        words = _words(example + " " + _GUIDE_TERMS[guide["design"]])
+        hits = terms.intersection(map(query.stem, words))
+        if hits:
+            guide["matched_terms"] = sorted(w for w in query.keywords if query.stem(w) in hits)
+            specific = hits.intersection(map(query.stem, _words(_GUIDE_TERMS[guide["design"]])))
+            ranked.append((query.text == example.casefold(), len(hits), len(specific), guide))
+    ranked.sort(key=lambda row: row[:-1], reverse=True)
+    return [row[-1] for row in ranked]
+
+
 def _guide_command(name):
     skill, _ = _RANDOMIZATION_GUIDES[name]
     return f"ep skills show {skill} --reference references/{name}.md"
@@ -1636,7 +1686,7 @@ def _answer_piping_guidance(survey):
     questions = [
         q.question_name for q in survey.questions
         if isinstance(q.question_text, str) and re.search(
-            r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|selected_choice|write_in_text|answer_sum)\b",
+            r"\{\{(?:(?!\}\}).)*?\|\s*(?:matrix_rows_for|single_ranked_choice|selected_choice|write_in_text|answer_sum)\b",
             q.question_text, re.S,
         )
     ]
@@ -1665,6 +1715,8 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
             guides.append(_guide_command("shuffled-follow-ups"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
         guides.append(_guide_command("page-slots"))
+    if any(q.question_type == "group_rank" for q in survey.questions):
+        guides.append(_guide_command("group-rank"))
     if any(getattr(q, "randomize_items", False) for q in survey.questions):
         guides.append(_guide_command("matrix-rows"))
     if any(

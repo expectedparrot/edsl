@@ -39,6 +39,22 @@ The filter reads a single selection or a checkbox list. An absent answer,
 a different selection or a bare label gives empty text. The verbatim filter
 keeps braces typed by a respondent literal.
 
+### Shuffle cards and route by group
+
+For a Pick, Group, & Rank question, use `QuestionGroupRank` with unique card
+and group labels. Include the question in `Survey(..., questions_to_randomize=...)`
+to shuffle the initial deck. A response such as `{"Now": ["Signs", "Shelters"], "Later": ["Lighting"]}`
+keeps the respondent's order. Use `group_rank_condition` from `edsl.surveys.rules`
+to test membership at any rank on a later page. A missing answer satisfies
+neither a positive nor a negative membership test.
+
+Run `ep skills show edsl-surveys --reference references/group-rank.md` to build
+the survey and check both paths after reopening it. In a QSF report, inspect
+`group_ranks` for original choice IDs, group order and custom export names.
+Group codes start at zero and ranks start at one within each group.
+Humanize can style a card or heading while the answer keeps its plain label.
+For a single placement across the entire deck, see [answer piping](#repeat-choices-and-summarize-submitted-answers).
+
 ### Repeat choices and summarize submitted answers
 
 For a single selection recorded as `Other: Hill Road`, use

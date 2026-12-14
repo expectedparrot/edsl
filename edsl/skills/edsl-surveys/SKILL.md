@@ -44,6 +44,8 @@ When two shuffled choices may have the same label, use fixed answer keys with `-
 
 To extend an existing answer-order experiment, use `ep surveys set-option-randomization pilot.ep --add --question stall --pin-options '{"stall":["No preference"]}' --output updated.ep`. Check both `questions_to_randomize` and `options_to_pin` in the response. Each interview’s recorded options and prompt establish which label an answer code selected.
 
+For [a shuffled card sort with a conditional follow-up](references/group-rank.md), use `QuestionGroupRank` and test placement with `group_rank_condition`. Verify that changing rank within a group keeps the same route.
+
 To [randomize ratings for previously named people](references/conditional-matrix-rows.md), filter stable row keys in `question_items`, render names with `item_labels` and skip an empty grid. Test two identical names and one blank entry.
 
 For a matrix column count after submission, use `matrix_column_condition` from `edsl.surveys.rules`. For a randomized grid, use `matrix` for one response per row or `checkbox_matrix` for several. The [matrix rows recipe](references/matrix-rows.md) pins one row and verifies the other rows can swap without moving the columns.
@@ -52,7 +54,7 @@ To sample one prompt between shuffled ratings, keep the alternatives together at
 
 For repeated prompts in a shuffle, use one answer name per placement. To shuffle only certain positions while keeping instructions or questions fixed, define page groups and use `ep surveys add-question-order-block --fixed-page-slots`. Follow the [fixed page slots recipe](references/page-slots.md) and check all positions after reopening the package.
 
-For a new design, run `ep surveys randomization-guides` before creating a file. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
+For a new design, run `ep surveys randomization-guides --brief "DESCRIBE THE DRAW"` before creating a file. Inspect the matched terms. Omit `--brief` to see all examples if no match fits. Choose the closest brief in `data.guides` and run its `show_command`. Identify what moves, which items are eligible, and whether counts must balance across people. Rehearse the saved design and compare the assigned items with those actually shown.
 
 For a saved randomized survey, run `ep surveys show study.ep` and follow the commands in `data.randomization_guides` when present. For a QSF, check the same field in the import response for examples that depend on source metadata. Write down expected paths, assignments and counts from the brief before rehearsing the saved survey.
 

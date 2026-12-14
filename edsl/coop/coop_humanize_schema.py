@@ -1656,6 +1656,8 @@ class GroupRankHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     columns: Literal[1, 2] = 1
     prompt_content: Optional[list[Union[str, PromptElement]]] = None
+    choice_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
+    group_content: Optional[dict[str, list[Union[str, PromptElement]]]] = None
 
 
 class RankHumanizeSchema(OptionalQuestionHumanizeSchema):

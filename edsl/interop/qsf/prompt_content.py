@@ -143,7 +143,7 @@ class _CaptionParser(_PromptParser):
         super().handle_endtag(tag)
 
 
-def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None):
+def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=None, styles=None):
     if any(mark in text for mark in ("${", "{{", "{%", "{#")):
         raise ValueError("Dynamic prompt content requires review")
     if caption_index is None:
@@ -151,6 +151,9 @@ def styled_prompt(text, name, *, container=".edsl-question-text", caption_index=
     else:
         parser = _CaptionParser()
         container = f".edsl-slider-caption-{caption_index}"
+    if styles is not None:
+        # Related fragments share one stylesheet but have independent markup.
+        parser.styles = styles
     parser.feed(text)
     parser.close()
     root = f'.edsl-survey-item[data-question-name="{name}"] {container}'

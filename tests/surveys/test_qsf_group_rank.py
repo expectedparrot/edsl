@@ -66,3 +66,108 @@ def test_unresolved_group_rank_features_retain_source_finding(changes):
     report = import_qsf(data)
     assert "consent" not in report.survey.question_names
     assert any(d.source_id == "QID1" and d.feature == "PGR" for d in report.diagnostics)
+
+
+def test_formatted_sort_keeps_labels_and_original_export_keys():
+    data, raw = survey_source()
+    raw["Choices"]["9"]["Display"] = '<span style="color:green">Green</span>'
+    raw["Groups"][1] = "<b>B</b>"
+    raw.update(
+        RecodeValues={"9": 9, "7": "7", "2": 2},
+        VariableNaming={"9": "oak", "7": "elm", "2": "pine"},
+        Randomization={"Type": "None"},
+        AnswerRandomization={"TotalRandSubset": ""},
+    )
+    report = import_qsf(data)
+    mapping = report.group_ranks["consent"]
+    assert mapping.variable_names == raw["VariableNaming"]
+    assert mapping.recode_values == raw["RecodeValues"]
+    assert mapping.choices["9"] == "Green" and mapping.groups == ["A", "B"]
+    assert "consent" not in (report.survey.questions_to_randomize or [])
+    ui = report.humanize_schema["questions"]["consent"]
+    assert set(ui["choice_content"]) == {"Green"}
+    assert set(ui["group_content"]) == {"B"}
+    assert ".edsl-group-rank-label" in str(report.humanize_schema)
+
+
+@pytest.mark.parametrize("change", [
+    {"RecodeValues": {"9": 10, "7": 7, "2": 2}},
+    {"RecodeValues": {"9": 9}},
+    {"VariableNaming": {"9": "a", "7": "a", "2": "b"}},
+    {"Groups": ["A", "<b>A</b>"]},
+    {"Groups": ["A", "<script>alert(1)</script>B"]},
+    {"QuestionText_Unsafe": "Something else", "QuestionDescription": "Other"},
+])
+def test_unverified_group_labels_or_export_values_require_review(change):
+    data, raw = survey_source()
+    raw.update(change)
+    assert "consent" not in import_qsf(data).group_ranks
+
+
+def _sort_and_followup(operator, placement="9/1"):
+    from tests.surveys.test_qsf_native_randomization import instrument
+    from tests.surveys.test_qsf_constant_branches import displayed
+
+    data = instrument([["sort"], ["later"]])
+    _, raw = survey_source()
+    elements = data["SurveyElements"]
+    raw.update(QuestionID="QIDsort", DataExportTag="sort")
+    elements[0]["Payload"] = raw
+    if not operator:
+        raw["Validation"]["Settings"]["Type"] = "ChoiceRange"
+        elements[1]["Payload"]["QuestionText"] = "Recall ${q://QIDsort/ChoiceGroup/SelectedChoices}"
+    else:
+        locator = "q://QIDsort/SelectableChoice/Group/" + placement
+        test = dict(displayed("QIDsort", operator), ChoiceLocator=locator, LeftOperand=locator)
+        flow = elements[-1]["Payload"]["Flow"]
+        flow[1] = {
+            "Type": "Branch", "FlowID": "FL_check", "Flow": [flow[1]],
+            "BranchLogic": {"Type": "BooleanExpression", "0": {"Type": "If", "0": test}},
+        }
+    return data
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_imported_card_branch_uses_id_and_zero_based_group(operator):
+    report = import_qsf(_sort_and_followup(operator))
+    assert not report.diagnostics
+    for a, b in [("Blue", "Green"), ("Green", "Blue")]:
+        session = report.survey.draw().start_session()
+        session.answer("sort", {"A": [a], "B": [b]})
+        session.forward()
+        assert (session.current_name == "later") == ((operator == "Selected") == (b == "Green"))
+
+
+@pytest.mark.parametrize("placement", ["9/2", "8/1", "9/01", "9"])
+def test_bad_placement_locator_keeps_branch_diagnostic(placement):
+    report = import_qsf(_sort_and_followup("Selected", placement))
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_single_placement_prompt_uses_only_a_sole_label():
+    data = _sort_and_followup(None)
+    report = import_qsf(data)
+    assert not report.diagnostics
+    for a, b, expected in [([], ["Red"], "Red"), ([], [], ""), (["Blue"], ["Red"], "")]:
+        values = {"sort": {"answer": {"A": a, "B": b}}}
+        assert report.survey["later"].render(values).question_text.strip() == ("Recall " + expected).strip()
+    data["SurveyElements"][0]["Payload"]["Validation"]["Settings"]["Type"] = "GroupChoiceRange"
+    assert import_qsf(data).diagnostics
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_card_membership_skipped_and_escaped_values(selected):
+    from edsl import Survey, QuestionFreeText, QuestionGroupRank
+    from edsl.surveys.rules import group_rank_condition
+
+    item, group = "Rider's pick", 'Group "A"'
+    cards = QuestionGroupRank("cards", "Sort", [item, "Blue"], [group, "Other"])
+    study = Survey([cards, QuestionFreeText("later", "Why?")])
+    study.add_question_group("cards", "cards", "page")
+    study.add_question_group("later", "later", "next")
+    study.add_skip_rule("later", group_rank_condition(cards, item, group, selected=selected))
+    for answers in [{}, {"cards": None}, {"cards": {}}]:
+        assert study.next_group("page", answers)["question_names"] == ["later"]
+    for placed in [True, False]:
+        answer = {group: [item] if placed else [], "Other": [] if placed else [item]}
+        assert study.next_group("page", {"cards": answer})["is_end"] == (placed == selected)

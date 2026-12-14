@@ -27,7 +27,7 @@ from ...surveys.in_page_conditions import (
     ChoiceCondition, ChoiceGroup, ChoiceNotSelected, ChoiceSelected, MatrixCellSelected, TextNotEmpty, WriteInChoice,
     choice_skip_expression, choice_tests, validate_in_page_conditions,
 )
-from ...surveys.rules import matrix_column_condition
+from ...surveys.rules import group_rank_condition, matrix_column_condition
 from ...surveys.qsf_parser import BlockElement, FlowNode, QSFParser, StandardSurvey, response_reminder
 from ...surveys.exceptions import SurveyError
 from .distinct_rounds import (
@@ -52,7 +52,7 @@ from .questions import convert_item, display, has_numeric_validation, labels, ma
 from .capabilities import QSFDiagnostic
 from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
-    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, choice_field_values,
+    SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, SingleRankedChoice, choice_field_values,
     static_choice, write_in_sources, matrix_sources,
     pipe_answer_sums, pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
     text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
@@ -213,6 +213,14 @@ def _closed_question_inventory(source):
             if block is None or block.raw.get("ReferencedBlockID"):
                 return False
             if any(e.kind not in ("question", "page_break") for e in block.elements):
+                return False
+        elif kind == "WebService":
+            # Only top-level random number requests translated to local
+            # embedded fields can be known to supply no question answers.
+            if not any(
+                child.raw is node and random_integer_service(child) is not None
+                for child in source.flow.children
+            ):
                 return False
         elif kind not in ("Root", "Group", "BlockRandomizer", "Branch", "EmbeddedData", "EndSurvey"):
             return False
@@ -2512,6 +2520,27 @@ class _Compiler:
         raw = self.raw.get(question.id, {})
         locator = test.get("ChoiceLocator")
         prefix = f"q://{question.id}/SelectableChoice/"
+        if raw.get("QuestionType") == "PGR":
+            if (
+                len(items) != 1 or items[0].question_type != "group_rank"
+                or test.get("QuestionID") != question.id
+                or test.get("Operator") not in ("Selected", "NotSelected")
+                or test.get("RightOperand") not in ("", None)
+                or not isinstance(locator, str) or not locator.startswith(prefix)
+                or not self.valid_entry_locator(test, question.id, locator)
+            ):
+                return None
+            match = re.fullmatch(r"Group/([0-9]+)/(0|[1-9][0-9]*)", locator[len(prefix):])
+            mapping = self.group_ranks.get(items[0].question_name)
+            if not match or not mapping or match[1] not in mapping.choices:
+                return None
+            group = next((g for i, g in enumerate(mapping.groups) if str(i) == match[2]), None)
+            if group is None:
+                return None
+            return group_rank_condition(
+                items[0], mapping.choices[match[1]], group,
+                selected=test["Operator"] == "Selected",
+            )
         if raw.get("QuestionType") == "MC" and isinstance(locator, str) and locator.startswith(prefix):
             # The parser can retain an order-only ID with a placeholder
             # label. It is neither an authored answer nor provably absent.
@@ -6363,6 +6392,13 @@ class _Compiler:
                     and len(items) == 1 and items[0].question_type == "numerical"
                 ):
                     fields[qid, "ChoiceTextEntryValue", None] = NumericalEntry(items[0].question_name)
+                elif (
+                    raw.get("QuestionType") == "PGR" and len(items) == 1
+                    and items[0].question_type == "group_rank" and items[0].max_items == 1
+                ):
+                    fields[qid, "ChoiceGroup/SelectedChoices", None] = SingleRankedChoice(
+                        items[0].question_name
+                    )
                 elif raw.get("QuestionType") == "Matrix":
                     fields = matrix_sources(q, items, raw)
                 elif raw.get("QuestionType") == "Slider" and all(
@@ -6789,7 +6825,7 @@ class _Compiler:
                         and len(items) == 1
                         and items[0].question_type in (
                             "survey_message", "multiple_choice", "checkbox", "linear_scale",
-                            "multiple_choice_with_other", "checkbox_with_other",
+                            "multiple_choice_with_other", "checkbox_with_other", "group_rank",
                         )
                     ):
                         self.submitted_answers[qid] = answer
@@ -6816,7 +6852,8 @@ class _Compiler:
                 if (
                     len(items) == 1
                     and items[0].question_type in (
-                        "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical"
+                        "checkbox", "multiple_choice", "linear_scale", "free_text", "numerical",
+                        "group_rank",
                     )
                     and not self.raw[qid].get("DisplayLogic")
                     and not self.raw[qid].get("InPageDisplayLogic")
@@ -6928,7 +6965,9 @@ class _Compiler:
                 or pinned_choices is not None
                 or sample_size
                 or shuffles_all_choices(raw)
-                or (raw.get("QuestionType") == "PGR" and simple_order(raw.get(key), "All"))
+                or (raw.get("QuestionType") == "PGR" and any(
+                    simple_order(raw.get(key), k) for k in ("All", "None")
+                ))
                 or row_pool is not None
                 or matrix_row_layout(q, raw) is not None
                 or (

@@ -4,4 +4,6 @@ from .rule_collection import RuleCollection  # noqa: F401
 
 from .matrix import matrix_column_condition  # noqa: F401
 
-__all__ = ["matrix_column_condition"]
+from .group_rank import group_rank_condition  # noqa: F401
+
+__all__ = ["matrix_column_condition", "group_rank_condition"]
