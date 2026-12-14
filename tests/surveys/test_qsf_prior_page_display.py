@@ -619,3 +619,87 @@ def test_followup_after_screening_exit_preserves_the_source_page(separate_page):
             assert is_visible(report.in_page_conditions["feedback"], {"consent": choice}) == (
                 choice == "Oui"
             )
+
+
+@pytest.mark.parametrize("operator", ["Selected", "NotSelected"])
+def test_reactive_tag_after_a_page_break_uses_only_this_visit(operator):
+    from tests.surveys.test_qsf_stratified_allocation import branch
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    logic = elements[2]["Payload"]["DisplayLogic"]
+    logic.update(inPage=True)
+    logic["0"]["0"]["Operator"] = operator
+    elements[-2]["Payload"][1]["BlockElements"].insert(1, {"Type": "Page Break"})
+    flow = elements[-1]["Payload"]["Flow"]
+    again = dict(flow[1]["Flow"][0], FlowID="FL_again")
+    flow.insert(2, branch("QIDroute", 2, [again], "FL_second"))
+    report = import_qsf(data)
+    assert not report.in_page_conditions
+    assert not any(d.feature == "DisplayLogic" for d in report.diagnostics)
+    survey = Survey.from_dict(report.survey.to_dict())
+    for route in ("Yes", "No"):
+        start = survey.next_group()
+        page = survey.next_group(start["group_name"], {"route": route})
+        choice, = page["question_names"]
+        other = next(q for q in survey.question_names if q.startswith("choice") and q != choice)
+        for value in ("Yes", "No", None):
+            answers = {"route": route, choice: value, other: "No" if value == "Yes" else "Yes"}
+            after = survey.next_group(page["group_name"], answers)
+            visible = (operator == "Selected") == (value == "Yes")
+            assert after["question_names"][0].startswith("followup" if visible else "closing")
+
+
+@pytest.mark.parametrize("variant", ["submitted", "same_page", "wrong_locator", "hidden"])
+def test_in_page_flag_on_text_comparison_requires_an_earlier_visible_page(variant):
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    elements[1]["Payload"].update(QuestionType="TE", Selector="SL")
+    for key in ("Choices", "ChoiceOrder"):
+        elements[1]["Payload"].pop(key)
+    logic = elements[2]["Payload"].pop("DisplayLogic")
+    elements[2]["Payload"]["InPageDisplayLogic"] = dict(logic, inPage=True)
+    locator = "q://QIDchoice/ChoiceTextEntryValue"
+    logic["0"]["0"].update(
+        Operator="EqualTo", ChoiceLocator=locator, RightOperand="BLUE", IgnoreCase=1,
+        LeftOperand=locator if variant != "wrong_locator" else "q://QIDroute/ChoiceTextEntryValue",
+    )
+    if variant != "same_page":
+        elements[-2]["Payload"][1]["BlockElements"].insert(1, {"Type": "Page Break"})
+    if variant == "hidden":
+        elements[1]["Payload"]["DisplayLogic"] = deepcopy(elements[-1]["Payload"]["Flow"][1]["BranchLogic"])
+    report = import_qsf(data)
+    assert not report.in_page_conditions
+    assert any(d.feature == "DisplayLogic" for d in report.diagnostics) == (variant != "submitted")
+    if variant == "submitted":
+        survey = Survey.from_dict(report.survey.to_dict())
+        start = survey.next_group()
+        page = survey.next_group(start["group_name"], {"route": "Yes"})
+        for value in ("Blue", "red", None):
+            after = survey.next_group(page["group_name"], {"route": "Yes", "choice": value})
+            assert after["question_names"] == (["followup"] if value == "Blue" else ["closing"])
+
+
+@pytest.mark.parametrize("layout", ["fixed", "loop", "bad_order"])
+def test_page_local_choice_inside_an_external_gate_preserves_the_gate_finding(layout):
+    from edsl.surveys.in_page_conditions import is_visible
+
+    data = local_display_source()
+    elements = data["SurveyElements"]
+    elements[2]["Payload"]["DisplayLogic"]["inPage"] = True
+    block = elements[-2]["Payload"][1]
+    if layout == "loop":
+        block["Options"] = {"Looping": "Static"}
+    if layout == "bad_order":
+        block["Options"] = {"RandomizeQuestions": "invalid"}
+    flow = elements[-1]["Payload"]["Flow"]
+    flow[1] = {"Type": "Authenticator", "FlowID": "FL_auth", "Flow": flow[1]["Flow"]}
+    report = import_qsf(data)
+    assert any(d.feature == "Authenticator" for d in report.diagnostics)
+    if layout == "fixed":
+        condition = report.in_page_conditions["followup"]
+        assert is_visible(condition, {"choice": "Yes"})
+        assert not is_visible(condition, {"choice": "No"})
+    else:
+        assert any(d.feature == "DisplayLogic" for d in report.diagnostics)
+        assert not report.in_page_conditions

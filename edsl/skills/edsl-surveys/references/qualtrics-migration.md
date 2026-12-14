@@ -45,6 +45,8 @@ For a timer with `standalone_message`, check that only the timer occupies the so
 
 For advanced question shuffles, check the page boundaries in `FixedOrder` using `QuestionsPerPage`. A timer alone in a fixed slot keeps its own page even when the questions on either side change places. For example, with five shuffled questions followed by a timer and five slots per page, the timer occupies the second page. Check `slot_pages` against the timer's `source_page` and preview two different orders. A timer that can move between pages still needs review.
 
+For an `inPage` condition, locate the source and target pages first. If an earlier page already submitted the answer, inspect the skip rule with `ep surveys show study.ep`. Rehearse a match, a nonmatch and a blank answer. For a live choice on the same page, check the Humanize `in_page_conditions` and change the selection before advancing. A local display rule can work while its enclosing Authenticator still requires separate configuration. Review all remaining flow diagnostics.
+
 For shuffled blocks, test at least two block orders and check the answer shown by each follow-up after a refresh. A display condition may force a submit even without an explicit page break. In a repeated block, check the answer from each visit. For a matrix, verify statement order separately from scale order. A stored consistency checkbox alone does not request scale reversal.
 
 When a completion page quotes a random identifier, inspect `random_integer` and `preserved_by` in the report. Confirm that the displayed code uses the saved draw after refresh.

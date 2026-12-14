@@ -1243,8 +1243,18 @@ A test that depends on an answer on the page still requires review.
 A prompt marked for in-page display can use native page-entry routing when
 every test reads a selected or unselected choice from an earlier, completed
 page in the authored order. If the source page is conditional, the target
-must share its branch guard. Movable blocks or uncertain earlier responses
-retain a display-logic review finding.
+must share its branch guard. Inside a block that moves as a unit, a later
+page can read an unconditional choice from its own visit. It can also
+compare an unambiguous earlier text entry, including an `IgnoreCase` test.
+An explicit page break makes this a submitted answer even if the export
+says `inPage`. A condition mixing submitted and still editable answers
+needs review.
+
+For a fixed page inside a flow action that needs review, the importer can
+still bind a live follow-up to an unconditional choice on that page. This
+leaves the enclosing action in the diagnostics. For example, a working
+live follow-up under an Authenticator requires separate access control
+before deployment.
 
 For a live follow-up on the same fixed page, Humanize can test a selected
 choice or a cell in a single-answer Likert matrix. For example,

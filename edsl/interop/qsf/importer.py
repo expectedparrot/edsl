@@ -4764,6 +4764,7 @@ class _Compiler:
             return
         draw = None
         source_block = block
+        intact_layout = True
         try:
             block, draw = question_layout(
                 block,
@@ -4773,6 +4774,7 @@ class _Compiler:
                 reserved_ids=self.reserved_question_ids,
             )
         except ValueError as exc:
+            intact_layout = False
             self.report(block.id, "RandomizeQuestions", str(exc))
             uncertain = uncertain or "Unresolved within-block question order"
         else:
@@ -4784,6 +4786,7 @@ class _Compiler:
             "BlockRandomization",
         ):
             if options.get(key) not in (None, False, "false", "None", {}, []):
+                intact_layout = False
                 self.report(block.id, key, "block behavior requires review")
                 uncertain = uncertain or f"Untranslated block option {key}"
         prompts = self.prompt_draws(node, block) if row_block is None else {}
@@ -4794,9 +4797,10 @@ class _Compiler:
         # Publish exposure evidence only after leaving the source block.
         # An optional blank answer gives no evidence either way.
         exposure_skips = {}
-        known_placement = not uncertain and not any(
+        plain_node = not any(
             value for key, value in node.raw.items() if key not in {"Type", "ID", "FlowID"}
         )
+        known_placement = not uncertain and plain_node
         plain_placement = known_placement and draw is None
         no_script = not any(
             self.raw.get(element.question_id, {}).get("QuestionJS")
@@ -4890,7 +4894,13 @@ class _Compiler:
                 for rule in skip_statements(element)
             )
 
-        local_reactions = fixed_within_block and all(map(terminal_exits, block.elements))
+        # An unresolved enclosing action (e.g. authentication) still needs
+        # review, but it does not change what happens *on* an intact page.
+        # Never use this weaker placement proof to publish a prior answer.
+        local_reactions = (
+            plain_node and intact_layout and draw is None and not self.scripted
+            and all(map(terminal_exits, block.elements))
+        )
 
         local_messages = {}
 
@@ -4940,18 +4950,50 @@ class _Compiler:
                 preceding=self.preceding_blocks.get((block.id, node.id), ()),
             ) or selected_on_visit(test)
 
+        def unconditional_source(test, source):
+            return (
+                test.get("Type") == "Expression" and test.get("LogicType") == "Question"
+                and source in rows and test.get("QuestionIDFromLocator", source) == source
+                and not self.raw[source].get("DisplayLogic")
+                and not self.raw[source].get("InPageDisplayLogic")
+                and self.question_placements[source] == self.block_placements[block.id]
+            )
+
+        def submitted_on_visit(test):
+            # A shuffle can move the whole block, but a submitted page
+            # inside this visit still precedes every later page in it.
+            source = test.get("QuestionID")
+            if (
+                not unconditional_source(test, source)
+                or source in page_answers or source in eligibility
+            ):
+                return None
+            if self.raw[source].get("QuestionType") == "TE":
+                return self.entry_condition(test, rows[source])
+            if test.get("Operator") in ("Selected", "NotSelected"):
+                return selected_on_visit(test)
+            return None
+
         def page_selection(test):
             source = test.get("QuestionID")
             negative = test.get("Operator") == "NotSelected"
             if (
                 test.get("Operator") not in ("Selected", "NotSelected")
-                or source not in page_answers or selected_on_visit(test) is None
+                or source not in page_answers
                 # A skipped source and an unanswered visible choice have
                 # different meanings. Require a visible, fixed controller.
                 or (negative and (source not in local_visibility or local_visibility[source]))
             ):
                 return None
             question, items = rows[source]
+            if fixed_within_block:
+                if selected_on_visit(test) is None:
+                    return None
+            elif (
+                source not in local_visibility or not unconditional_source(test, source)
+                or self.answer_test(test, rows[source], allow_missing=True) is None
+            ):
+                return None
             item = items[0]
             if item.question_type == "matrix":
                 return self.matrix_cell(test, question, item)
@@ -5054,10 +5096,16 @@ class _Compiler:
                         and reactive.get("inPage") in (True, "true", "True")
                         and (not display or display == reactive)
                         and raw.get("QuestionType") not in ("Timing", "Meta")):
-                    page_test = boolean_expression(
-                        {**reactive, "inPage": False}, page_selection,
-                        combine=lambda op, terms: ChoiceGroup(operator="all" if op == "and" else "any", terms=terms),
-                    )
+                    submitted_logic = {**reactive, "inPage": False}
+                    if fixed_within_block and row_block is None:
+                        show = boolean_expression(submitted_logic, submitted_on_visit)
+                    if show is None:
+                        page_test = boolean_expression(
+                            submitted_logic, page_selection,
+                            combine=lambda op, terms: ChoiceGroup(
+                                operator="all" if op == "and" else "any", terms=terms
+                            ),
+                        )
             else:
                 show = boolean_expression(display, display_test)
             current_guard = exclude_when(guard, f"not ({show})") if show else guard
