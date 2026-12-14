@@ -413,7 +413,7 @@ class QSFArchivedQuestions:
         protected = {
             row["qid"] for row in self.questions if row["source_type"] == "Captcha"
         }
-        return _question_schema(
+        schema = _question_schema(
             self.questions,
             protected,
             self.optional_budgets,
@@ -427,6 +427,9 @@ class QSFArchivedQuestions:
             | self.matrix_settings | self.hot_spot_settings | self.numeric_row_settings,
             self.response_reminders,
         )
+        if schema is not None and self.survey.question_groups:
+            schema.setdefault("survey", {})["presentation"] = "group"
+        return schema
 
 
 @dataclass
@@ -1560,14 +1563,18 @@ class _Compiler:
         bank = survey_class(self.items, questions_to_randomize=self.shuffled_questions, options_to_pin=self.pinned_options)
         if self.reversed_scales:
             bank.randomize_scale_direction(*self.reversed_scales)
-        if self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
+        slider_pages = {p["source_id"] for p in self.question_plans if p["kind"] == "slider_row_order"}
+        if slider_pages or self.numeric_row_settings or any(len(r.get("budget_cells", {})) > 1 for r in self.crosswalk):
             # An archive normally serves one item at a time. Keep the
             # individual fields of a single numeric prompt on one page.
             for i, row in enumerate(self.crosswalk):
                 names = row["edsl_names"]
                 if not names:
                     continue
-                grouped = row.get("budget_cells") or names[0] in self.numeric_row_settings
+                grouped = (
+                    row["qid"] in slider_pages or row.get("budget_cells")
+                    or names[0] in self.numeric_row_settings
+                )
                 pages = [names] if grouped else [[n] for n in names]
                 for j, page in enumerate(pages):
                     bank.add_question_group(page[0], page[-1], make_name(
@@ -7160,7 +7167,7 @@ class _Compiler:
             if not supported:
                 return []
         sum_matrix = raw.get("QuestionType") == "Matrix" and raw.get("Selector") == "CS"
-        row_pool = slider_row_pool(q, raw) if q.type == "slider" and not archived else None
+        row_pool = slider_row_pool(q, raw) if q.type == "slider" else None
         number_formats = None
         if independent_numbers(raw) and simple_order(raw.get("Randomization"), "All"):
             row_pool = [choice.id for choice in q.choices]

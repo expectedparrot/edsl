@@ -175,3 +175,26 @@ def test_midpoint_start_keeps_shuffled_row_id_and_links_to_runnable_guide(tmp_pa
         for command in commands:
             reply = runner.invoke(app, shlex.split(command)[1:])
             assert reply.exit_code == 0, reply.output
+
+
+def test_archived_slider_shuffles_separately_and_preserves_missing_start_on_its_row():
+    from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+    data = instrument(groups=[("rating", "note"), ("live",)])
+    raw = data["SurveyElements"][0]["Payload"]
+    raw.update(slider_source({"Type": "All"})["SurveyElements"][1]["Payload"])
+    del raw["Configuration"]["SliderStartPositions"]["2"]
+    data["SurveyElements"][-1]["Payload"]["Flow"].pop(0)
+    report = import_qsf(data, include_archived_questions=True)
+    assert report.survey.question_names == ["live"]
+    assert not report.survey.question_order["blocks"]
+    assert not report.slider_settings
+    bank = report.archived_questions
+    saved = Survey.from_dict(bank.survey.to_dict())
+    validate_humanize_schema(saved, bank.humanize_schema)
+    assert bank.humanize_schema["survey"]["presentation"] == "group"
+    assert list(saved.question_groups.values()) == [(0, 2), (3, 3)]
+    assert bank.questions[0]["midpoint_keyboard_starts"] == {"2": "rating_2"}
+    orders = {tuple(saved.draw_question_plan(order_seed=i)["order"]) for i in range(60)}
+    assert len(orders) == 6
+    assert all(order[-1] == "note" for order in orders)

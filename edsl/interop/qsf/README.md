@@ -692,6 +692,10 @@ Inspect `questions[].midpoint_keyboard_starts` for the original row ID
 and the saved answer name. Neither start supplies a submitted response.
 A conflicting default or a midpoint between selectable steps needs review.
 
+When an archived slider has a row shuffle, its archive survey groups
+the rows on a dedicated page and draws their order independently of the
+live survey. Use the archive's Humanize settings when reopening that bank.
+
 A full slider row shuffle can likewise retain surplus slots. EDSL checks
 the live rows against both the authored order and the shuffle pool. A lone
 remaining row stays in place. When its stem and row label contain only
