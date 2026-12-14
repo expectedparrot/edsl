@@ -674,9 +674,16 @@ A completed East review increments both. Rehearse the paths with
 
 If a match requires both a selection in a shuffled section and a later
 fixed field assignment such as `finished = yes`, the importer checks the
-combination at that assignment. A condition that could first match inside
-the shuffle, or at different times on different pages, still needs review.
-So do conflicting automatic exit settings and response deletion. The
+combination at that assignment. For a single nonempty text condition in
+a full shuffle of fixed sections, the check can travel with the page.
+Put the quota read and its compute question immediately after that page.
+Use the saved result to guard the final write outside the shuffle.
+Run `ep skills show edsl-shared-state --reference references/moving-quotas.md`
+to test either section first, including a blank entry.
+
+Different exits can use different messages at separate checkpoints or
+on mutually exclusive choices of one single-answer question. Overlapping
+conditions with conflicting options and response deletion still need review. The
 [Qualtrics quota dashboard](https://www.qualtrics.com/support/survey-platform/survey-module/survey-tools/quotas/)
 sharing setting is recorded in the report. Imported counters remain private
 to the configured state backend.

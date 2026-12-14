@@ -70,6 +70,8 @@ To randomize among eligible blocks after a screener, build the list of eligible 
 
 For [conditional follow-ups in shuffled blocks](references/shuffled-follow-ups.md), keep each screener and its follow-up in a fixed sequence inside the moving block. Use separate answer keys per visit. Run `ep skills show edsl-surveys --reference references/shuffled-follow-ups.md` to build and test both orders from a brief.
 
+For a quota check that travels with a section, run `ep skills show edsl-shared-state --reference references/moving-quotas.md`. Check both orders after reopening the survey and verify that a skipped question never increments the counter.
+
 For nested randomizers, use `ep surveys set-block-order` once per level. To show two of three blocks, supply all three blocks and add `--sample-size 2` for a uniform draw without replacement. Inspect `data.block_order_parents` in `ep surveys show` to see which block contains each inner draw. For Qualtrics “Evenly Present Elements”, use `ep surveys import-qsf` with `--allocation-scope` for supported block draws. Inspect the allocation rules in `data.allocations` and check actual reservations in Results. Follow the [nested randomizers recipe](references/nested-randomizers.md) to build the survey from a brief and check both paths. For balanced draws from scratch, run `ep skills show edsl-shared-state --reference references/balanced-randomizers.md`.
 
 For a uniform draw with embedded data, [assign a block and record its code](references/assigned-block-fields.md). Use one decision for the questions and field values. Rehearse each alternative and the case where the draw is skipped.

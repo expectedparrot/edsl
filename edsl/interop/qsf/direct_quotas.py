@@ -95,6 +95,7 @@ class DirectQuotaPlan(QuotaPlan):
                 if not isinstance(qid, str) or term.get("Operator") not in (
                     "Selected",
                     "NotSelected",
+                    "Displayed",
                     "NotEmpty",
                     "EqualTo",
                     "GreaterThan",
@@ -104,6 +105,8 @@ class DirectQuotaPlan(QuotaPlan):
                 ):
                     return None
                 if qid in pages:
+                    if term["Operator"] == "Displayed" and qid not in compiler.exposure_blocks:
+                        return None
                     first = last = pages[qid]
                 elif qid in submitted and term["Operator"] == "Selected":
                     # Cannot schedule inside a moving group. Only a later,
@@ -152,6 +155,81 @@ class DirectQuotaPlan(QuotaPlan):
                 if name in ends:
                     pages[qid] = ends[name]
         return pages
+
+    def _moving_entry(self, compiler, data):
+        """Keep a lone entry check in the same moving section as its page.
+
+        A full permutation preserves membership. A later, stationary counter
+        can read the frozen result after the whole permutation has completed.
+        """
+        if len(self.definitions) != 1 or compiler.flow_endings:
+            return None
+
+        def locate(term):
+            if not isinstance(term.get("QuestionID"), str):
+                return None
+            key = compiler.entry_presence_key(term)
+            if not key or key[2] is not None:
+                return None
+            qid = key[0]
+            for block, _, _, rows, issues, _ in compiler.occurrences:
+                if qid not in rows or qid in issues or not uses_source_order(block):
+                    continue
+                items = rows[qid][1]
+                if len(items) != 1 or items[0].question_type != "free_text":
+                    return None
+                name = items[0].question_name
+                expr = compiler.filled_entry(term, {key: name}, {})
+                if not expr:
+                    return None
+                owners = [
+                    (plan, label, names)
+                    for plan in compiler.order_plans if plan["kind"] == "block_order"
+                    for label, names in plan["blocks"].items() if name in names
+                ]
+                if len(owners) != 1:
+                    return None
+                plan, label, names = owners[0]
+                if plan.get("sample_size", len(plan["blocks"])) != len(plan["blocks"]):
+                    return None
+                for _, start, end in compiler.pages:
+                    page = [q.question_name for q in compiler.items[start:end]]
+                    if name in page and set(page) <= set(names):
+                        return end, expr, plan, label
+            return None
+
+        return boolean_expression(data["Logic"], locate, lambda *_: None)
+
+    def _exclusive_choices(self, compiler, keys):
+        """Different exit settings on one page need mutually exclusive matches."""
+        source = None
+        choices = set()
+
+        def selected(term):
+            if term.get("LogicType") != "Question" or term.get("Operator") != "Selected":
+                return None
+            qid = term.get("QuestionID")
+            answer = compiler.earlier_answers.get(qid)
+            if not answer or len(answer[1]) != 1 or answer[1][0].question_type != "multiple_choice":
+                return None
+            locator = term.get("ChoiceLocator")
+            if not isinstance(locator, str) or not locator.startswith(f"q://{qid}/SelectableChoice/"):
+                return None
+            # Compare compiled tests so aliases for the same value cannot
+            # masquerade as disjoint alternatives.
+            expr = compiler.answer_test(term, answer)
+            return (qid, expr) if expr else None
+
+        for key in keys:
+            pair = boolean_expression(self.definitions[key]["Logic"], selected, lambda *_: None)
+            if not pair:
+                return False
+            qid, expr = pair
+            if source not in (None, qid) or expr in choices:
+                return False
+            source = qid
+            choices.add(expr)
+        return True
 
     def _exit(self, compiler, key, options):
         from .importer import _end_settings
@@ -257,18 +335,23 @@ class DirectQuotaPlan(QuotaPlan):
             for key, data in self.definitions.items()
             if data["QuotaAction"] == self.action_type
         }
-        options = next(iter(automatic.values())).get("EndSurveyOptions", {})
+        moving = {}
         for key, data in self.definitions.items():
             point = self._checkpoint(compiler, data, pages, field_points, submitted)
+            if not point and key in automatic:
+                entry = self._moving_entry(compiler, data)
+                if entry:
+                    end, expr, plan, label = entry
+                    moving[end] = plan, label
+                    point = end, expr
             if not point:
                 compiler.report(
                     key, "Quota", "no single safe checkpoint for the quota condition"
                 )
                 return
             if key in automatic and (
-                data.get("EndSurveyOptions", {}) != options
-                or data.get("OverQuotaAction") not in (None, "Record")
-                or not self._exit(compiler, key, options)
+                data.get("OverQuotaAction") not in (None, "Record")
+                or not self._exit(compiler, key, data.get("EndSurveyOptions", {}))
             ):
                 compiler.report(
                     key, "Quota", "unresolved automatic quota exit settings"
@@ -276,6 +359,22 @@ class DirectQuotaPlan(QuotaPlan):
                 return
             end, condition = point
             checkpoints[end][key] = condition
+
+        # Determine every exit before emitting any state writes. Independent
+        # checkpoints need not share a message or counting policy.
+        routes = defaultdict(list)
+        for end, stage in checkpoints.items():
+            keys = [key for key in stage if key in automatic]
+            if not keys:
+                continue
+            options = [automatic[key].get("EndSurveyOptions", {}) for key in keys]
+            if all(option == options[0] for option in options):
+                routes[end].append((keys, options[0]))
+            elif self._exclusive_choices(compiler, keys):
+                routes[end].extend(([key], option) for key, option in zip(keys, options))
+            else:
+                compiler.report(keys[0], "Quota", "overlapping automatic quota exit settings")
+                return
 
         exits = {e["flow_id"]: e for e in compiler.flow_endings}
         if any(
@@ -325,9 +424,18 @@ class DirectQuotaPlan(QuotaPlan):
                     )
                 # Freeze all matching counters, including passive counters.
                 # Only an automatic action is allowed to terminate a response.
-                stops = [key for key in stage if key in automatic]
-                if stops:
+                for stops, options in routes[index]:
                     self._stop(compiler, checks, stops, options)
+                if index in moving:
+                    plan, label = moving[index]
+                    members = plan["blocks"][label]
+                    after = original[index - 1].question_name
+                    at = members.index(after) + 1
+                    steps = [q.question_name for q in compiler.items[ends[index]:]]
+                    members[at:at] = steps
+                    self.audit[next(iter(stage))]["moving_check"] = dict(
+                        order=plan["name"], block=label, steps=steps
+                    )
             for ending in by_position[index]:
                 self._record(compiler, checks, ending["skip_if"], ending["flow_id"])
             starts[index] = len(compiler.items)

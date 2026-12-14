@@ -320,6 +320,12 @@ to build a two-item quiz and check the cutoff after reopening it.
 
 ### Sample or balance whole blocks
 
+Try `ep surveys randomization-guides --brief "Stop at the quota limit even when sections are shuffled"`.
+Run the first matching `show_command` to build a survey and test both orders.
+For an imported moving check, inspect the block and steps in
+`data.completion_quotas[].moving_check`. Follow `data.moving_quota_guide`
+to rehearse a blank answer, a completion and a full quota.
+
 Use `ep surveys randomization-guides --brief "Shuffle cards and route by placement"`
 to rank examples by matching words. Inspect `data.guides[].matched_terms` and
 run the relevant `show_command`. A partial match can omit constraints.

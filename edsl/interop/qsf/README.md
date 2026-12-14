@@ -130,8 +130,15 @@ default that exit records each match made so far, including overlapping
 `PlaceInAll` quotas. `CountQuotas=No` on that exit suppresses these writes.
 Inspect `checks[].after`, `exit_question`, `exit_records` and the normal
 completion `question`. Restore library messages through `completion_messages`.
-Independent counters must have the same ending options. Keep disjunctions
-on a single page. Checks inside randomized sections, other automatic actions, scheduled
+A submitted page can also trigger a supported `Displayed` condition.
+Different settings require separate checkpoints or mutually exclusive
+options on a single-choice question. Keep disjunctions on a single page.
+
+A lone `NotEmpty` test on a scalar text field in a full block shuffle can
+move with its page. Inspect `moving_check.order`, `block` and `steps`.
+The normal completion write stays after the shuffle. Rehearse both orders
+with `ep skills show edsl-shared-state --reference references/moving-quotas.md`.
+Other checks inside randomized sections, other automatic actions, scheduled
 resets, cross quotas, and groups that choose among multiple matches require
 review. For a simple `Q_TotalDuration < N` screen, Humanize supplies whole
 seconds since the attempt opened, including time away. The survey saves

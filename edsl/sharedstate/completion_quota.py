@@ -51,3 +51,15 @@ def completion_quota(limit: int) -> Machine:
     )
     machine.validate()
     return machine
+
+
+def quota_answer_template(target: str, *, record: bool = False) -> str:
+    """Consume the quota snapshot in its own compute step, failing closed."""
+    if not isinstance(target, str) or not target.isidentifier():
+        raise ValueError("A quota target must be an identifier")
+    view = "shared_state." + target
+    value = (
+        "'counted' if " + view + ".counted else 'error'"
+        if record else "'met' if " + view + ".met else 'open'"
+    )
+    return "{{ (" + value + ") if " + view + " is defined else 'error' }}"

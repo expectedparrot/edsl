@@ -437,3 +437,105 @@ def test_mixed_quota_cli_retains_check_types_and_rehearses_guide(tmp_path, monke
         "total_receipt",
         "east_receipt",
     }
+
+
+def entry_screen(sample=2):
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data = automatic(0)
+    root = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    blocks = [dict(Type="Block", ID=f"BL_{i}", FlowID=f"FL_{i}") for i in (1, 2)]
+    root["Flow"].insert(1, randomizer(blocks, SubSet=sample))
+    locator = "q://QIDcontrol/ChoiceTextEntryValue"
+    data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"] = dict(
+        Type="Expression", LogicType="Question", QuestionID="QIDcontrol",
+        Operator="NotEmpty", ChoiceLocator=locator, LeftOperand=locator,
+    )
+    return data
+
+
+def test_automatic_entry_moves_with_its_page(tmp_path):
+    import json
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    data = entry_screen()
+    result = import_qsf(data, allocation_scope="entry")
+    assert not result.diagnostics
+    plan, = result.quotas
+    check, = plan["checks"]
+    moving = plan["moving_check"]
+    assert moving["steps"] == [
+        check["question"], plan["exit_records"][0]["question"], plan["exit_question"]
+    ]
+    src, out = tmp_path / "input.qsf", tmp_path / "buyers.ep"
+    src.write_text(json.dumps(data))
+    reply = CliRunner().invoke(app, [
+        "surveys", "import-qsf", str(src), "--allocation-scope", "entry",
+        "--output", str(out), "--strict",
+    ])
+    assert reply.exit_code == 0, reply.output
+    summary = json.loads(reply.output)["data"]
+    assert summary["completion_quotas"][0]["moving_check"] == moving
+    assert summary["moving_quota_guide"].endswith("/moving-quotas.md")
+    assert summary["moving_quota_guide"] in summary["randomization_guides"]
+    survey = Survey.git.load(out, sync_coop=False)
+    orders = {tuple(survey.draw_question_plan(order_seed=i)["order"]) for i in range(24)}
+    assert len(orders) == 2
+    for order in orders:
+        start = order.index("control") + 1
+        assert list(order[start:start + len(moving["steps"])]) == moving["steps"]
+        assert order[-1] == plan["question"]
+    answer = run(survey, [("1", "Woman", "")])[0].answer
+    assert answer[plan["exit_question"]] == "QuotaMet"
+    assert not answer.get("end") and not answer.get(plan["question"])
+
+
+@pytest.mark.parametrize("sample", [1, 2])
+def test_no_moving_check_for_sample_or_mismatched_locator(sample):
+    data = entry_screen(sample)
+    if sample == 2:
+        term = data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"]
+        term["ChoiceLocator"] = "q://QIDtreatment/ChoiceTextEntryValue"
+    result = import_qsf(data, allocation_scope="entry")
+    assert result.diagnostics and not result.survey._state_before_writes
+
+
+def test_displayed_question_on_fixed_page_can_stop():
+    data = entry_screen()
+    flow = next(e["Payload"]["Flow"] for e in data["SurveyElements"] if e["Element"] == "FL")
+    flow[1] = flow[1]["Flow"][0]
+    term = data["SurveyElements"][-1]["Payload"]["Logic"]["0"]["0"]
+    term.update(Operator="Displayed", LeftOperand="q://QIDcontrol/ChoiceDisplayed")
+    result = import_qsf(data, allocation_scope="shown")
+    assert not result.diagnostics
+    plan, = result.quotas
+    assert plan["checks"][0]["after"] == "control"
+    answer = run(result.survey, [("1", "Woman", "")])[0].answer
+    assert answer[plan["exit_question"]] == "QuotaMet" and not answer.get("end")
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_different_automatic_messages_need_exclusive_matches(overlap):
+    data = automatic(0, CountQuotas="No")
+    group, first = data["SurveyElements"][-2:]
+    extra = deepcopy(first)
+    extra["PrimaryAttribute"] = extra["Payload"]["ID"] = "QO_B"
+    group["Payload"]["Quotas"].append("QO_B")
+    data["SurveyElements"].append(extra)
+    if not overlap:
+        extra["Payload"]["Logic"]["0"]["0"]["ChoiceLocator"] = "q://QIDgender/SelectableChoice/2"
+    extra["Payload"]["EndSurveyOptions"].update(
+        SurveyTermination="DisplayMessage", EOSMessageLibrary="lib", EOSMessage="msg"
+    )
+    result = import_qsf(data, allocation_scope="separate", completion_messages={"lib": {"msg": "Full."}})
+    if overlap:
+        assert result.diagnostics and not result.survey._state_before_writes
+        return
+    assert not result.diagnostics
+    assert result.flow_endings[1]["completion_text"] == "Full."
+    for i, option in enumerate(("Woman", "Man")):
+        answer = run(result.survey, [(str(i), option, "")])[0].answer
+        assert answer[result.quotas[i]["exit_question"]] == "QuotaMet"
+        assert not answer.get(result.quotas[1 - i]["exit_question"])
+        assert not answer.get("end")

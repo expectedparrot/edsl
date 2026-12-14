@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ...questions import QuestionCompute
 from ...sharedstate import SharedState, SharedStateMap, completion_quota, current
+from ...sharedstate.completion_quota import quota_answer_template
 from .logic import boolean_expression
 from .questions import make_name
 from .treatment import initial_literals
@@ -309,24 +310,18 @@ class QuotaPlan:
 
     def _gate(self, compiler, key, name, guard, *, record, stop_if_met=False):
         handle = self.handles[key]
-        view = "shared_state." + self.audit[key]["machine"]
+        target = self.audit[key]["machine"]
         steps = []
         if record:
             steps.append(handle.record(respondent_id=current.agent.respondent_id))
-            text = "'counted' if " + view + ".counted else 'error'"
             allowed = ["counted"]
         else:
-            text = "'met' if " + view + ".met else 'open'"
             allowed = ["open"] if stop_if_met else ["met", "open"]
         compiler.state_prefixes[name] = [*steps, handle.read()]
         compiler.items.append(
             QuestionCompute(
                 question_name=name,
-                question_text="{{ ("
-                + text
-                + ") if "
-                + view
-                + " is defined else 'error' }}",
+                question_text=quota_answer_template(target, record=record),
                 result_type="text",
             )
         )

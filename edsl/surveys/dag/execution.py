@@ -103,6 +103,61 @@ def _independent_allocations(survey, reads):
     return True
 
 
+def _local_quota_reads(survey, reads):
+    """Check that every state snapshot is consumed at its own anchor.
+
+    Quiz and screening sections may move around ordinary questions. Keep
+    the relative order of all reads and writes, including allocations.
+    """
+    from ...sharedstate import completion_quota, current
+    from ...sharedstate.balanced_allocation import allocation_answer_template
+    from ...sharedstate.completion_quota import quota_answer_template
+
+    before = survey._state_before_writes
+    if (
+        survey._state_writes or not before.keys() <= reads.keys()
+        or getattr(survey, "_instruction_names_to_instructions", None)
+        or any("shared_state" in str(rule.expression) for rule in survey.rule_collection.non_default_rules)
+    ):
+        return False
+    found = False
+    for question in survey.questions:
+        name = question.question_name
+        if name not in reads:
+            if "shared_state" in str(question.to_dict()):
+                return False
+            continue
+        writes = before.get(name, ())
+        if len(reads[name]) != 1 or len(writes) > 1 or question.question_type != "compute":
+            return False
+        read, = reads[name]
+        machine = read.definition.machines.get(read.target)
+        if machine is None:
+            return False
+        if writes:
+            write, = writes
+            if (write.state_id, write.target, write.scope) != (read.state_id, read.target, read.scope):
+                return False
+            if write.command == "allocate":
+                count = machine.constants.get("sample_size", 1)
+                if type(count) is not int or count < 1 or (
+                    question.question_text != allocation_answer_template(read.target, count)
+                ):
+                    return False
+                continue
+            if write.command != "record" or write.inputs != {"respondent_id": current.agent.respondent_id}:
+                return False
+        limit = machine.constants.get("limit")
+        if (
+            type(limit) is not int or limit < 0
+            or machine.to_dict() != completion_quota(limit).to_dict()
+            or question.question_text != quota_answer_template(read.target, record=bool(writes))
+        ):
+            return False
+        found = True
+    return found
+
+
 def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[str]]:
     """Return the prerequisite question names for each dependent question.
 
@@ -180,6 +235,14 @@ def execution_dependencies(survey, written_order: bool = True) -> dict[str, set[
     # Shuffled interviews already run serially in their drawn order. An
     # independent allocation needs its inputs above, not the preceding page.
     if not written_order and reads and _independent_allocations(survey, reads):
+        return dag
+
+    # A shuffled run is serial. No unrelated question needs to wait for
+    # a quota snapshot that its own compute step has already consumed.
+    if not written_order and reads and _local_quota_reads(survey, reads):
+        anchors = [name for name in names if reads.get(name)]
+        for first, second in zip(anchors, anchors[1:]):
+            dag.setdefault(second, set()).add(first)
         return dag
 
     # Each read starts a snapshot phase. Its members wait for the read, and

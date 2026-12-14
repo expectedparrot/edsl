@@ -302,3 +302,32 @@ def test_shared_snapshot_consumer_keeps_phase_barriers():
     survey = Survey(items)
     with pytest.raises(SurveyError, match="depends on"):
         survey.randomize_block_order("blocks", {"A": ["left", "ask"], "B": ["right"]})
+
+
+def test_quota_reads_keep_their_order_and_protect_shared_consumers():
+    from edsl import QuestionCompute, QuestionFreeText, Survey
+    from edsl.sharedstate import SharedState, SharedStateMap, completion_quota
+    from edsl.sharedstate.completion_quota import quota_answer_template
+    from edsl.surveys.exceptions import SurveyError
+
+    buyers = SharedStateMap(SharedState(buyers=completion_quota(5))).by("wave").buyers
+
+    def check(name):
+        return QuestionCompute(question_name=name, result_type="text",
+                               question_text=quota_answer_template("buyers"))
+
+    def make(prompt):
+        return Survey([
+            buyers.read(), check("early"),
+            QuestionFreeText(question_name="ask", question_text=prompt),
+            buyers.read(), check("late"),
+        ])
+
+    blocks = {"A": ["early"], "B": ["ask"]}
+    make("What did you buy?").randomize_block_order("topics", blocks)
+    with pytest.raises(SurveyError, match="depends on"):
+        make("{{ shared_state.buyers.met }}").randomize_block_order("topics", blocks)
+    with pytest.raises(SurveyError, match="depends on"):
+        make("What did you buy?").randomize_block_order(
+            "topics", {"A": ["early", "ask"], "B": ["late"]}
+        )

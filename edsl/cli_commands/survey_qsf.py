@@ -327,11 +327,13 @@ def import_qsf_command(
             {key: plan[key] for key in (
                 "quota_id", "action", "machine", "limit", "initial_count", "checks",
                 "source_public_dashboard",
-                "exit_records", "exit_question", "question", "excluded_endings",
+                "exit_records", "moving_check", "exit_question", "question", "excluded_endings",
             ) if key in plan}
             for plan in report.quotas
         ]
         summary["quota_guide"] = QUOTA_GUIDE
+        if any(p.get("moving_check") for p in report.quotas):
+            summary["moving_quota_guide"] = _guide_command("moving-quotas")
         if {"ForBranching", "EndCurrentSurvey"} <= {p.get("action") for p in report.quotas}:
             summary["mixed_quota_guide"] = (
                 "ep skills show edsl-shared-state --reference references/mixed-quotas.md"

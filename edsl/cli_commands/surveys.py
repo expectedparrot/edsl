@@ -1618,6 +1618,7 @@ _RANDOMIZATION_GUIDES = {
     "conditional-matrix-rows": ("edsl-surveys", "Shuffle only the matrix rows with names entered earlier"),
     "matrix-rows": ("edsl-surveys", "Shuffle days in an activity grid and keep Tuesday second"),
     "nested-randomizers": ("edsl-surveys", "Show two topics and sample drinks only inside the products topic"),
+    "moving-quotas": ("edsl-shared-state", "Keep a quota check with its shuffled section"),
     "balanced-randomizers": ("edsl-shared-state", "Balance both draws across respondents"),
     "distinct-rounds": ("edsl-shared-state", "Draw a different show each round with one balanced and one uniform draw"),
     "stratified-randomizers": ("edsl-shared-state", "Balance offers independently within each store"),
@@ -1637,7 +1638,8 @@ _GUIDE_TERMS = {
     "conditional-matrix-rows": "conditional visible entered previously named roster",
     "matrix-rows": "matrix row grid fixed position pin",
     "nested-randomizers": "nested inner outer subblock block section within inside level",
-    "balanced-randomizers": "balanced evenly equal exposure allocation quota",
+    "moving-quotas": "quota check gate stop limit full shuffled section",
+    "balanced-randomizers": "balanced evenly equal exposure allocation",
     "distinct-rounds": "without replacement distinct repeat round unique",
     "stratified-randomizers": "stratified stratum site city region subgroup treatment separately",
     "eligible-randomizers": "screen eligible used selected service",
@@ -1711,6 +1713,15 @@ def _randomization_guides(survey, allocations, *, field_shuffles=()):
         guides.append(_guide_command("shuffled-choice-labels"))
     if survey.question_order.get("block_order"):
         guides.append(_guide_command("nested-randomizers"))
+        moving = {block for order in survey.question_order["block_order"] for block in order["blocks"]}
+        if any(
+            getattr(read.definition.machines.get(read.target), "name", None) == "CompletionQuota"
+            for block in survey.question_order["blocks"] if block["name"] in moving
+            for name in block["questions"]
+            for read in survey._state_reads.get(name, ())
+            if name not in survey._state_before_writes
+        ):
+            guides.append(_guide_command("moving-quotas"))
         if _has_block_follow_up(survey, allocations):
             guides.append(_guide_command("shuffled-follow-ups"))
     if any(b.get("fixed_page_slots") for b in survey.question_order["blocks"]):
