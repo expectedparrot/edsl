@@ -737,6 +737,20 @@ scores. Every operand must be mapped, including the default value of any
 conditional field. Unknown categories and unsupported arithmetic stay under
 review.
 
+Inside branches, `conditional_calculated_write` records a hidden compute for
+each field. For example, `$e{3*${gr://SC_a/Score}}` triples a category score
+from earlier, uniquely placed graded questions. A later step can add a
+decimal constant or another known field, as in
+`$e{${e://Field/total}+${e://Field/bonus}}`. A skipped step keeps the previous
+value. An unassigned operand leaves the sum blank. Dotted field labels stay
+in the assignment record and use generated names in saved rules.
+
+The importer enumerates decimal sums as text, with at most four fractional
+digits per operand, 1,024 input pairs and 256 possible outputs per sum.
+It leaves ambiguous reads after a sibling write, repeated graded questions
+and unsupported formulas for review. A numeric test with a possible blank
+stays under review when treating the blank as zero could make the test pass.
+
 A one-of-N draw with equal selection probabilities can choose a group of blocks
 or another supported draw. The selected group preserves its internal order. A
 full shuffle can include these draws alongside branches whose conditions are

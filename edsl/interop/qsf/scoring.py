@@ -22,7 +22,7 @@ def _label_map(choices):
     return dict(zip((c.id for c in choices), labels(choices)))
 
 
-def _terms(raw, mapped, grades):
+def _terms(raw, mapped, grades, *, domains=None):
     question, items = mapped
     if len(items) != 1 or any(
         raw.get(key)
@@ -82,6 +82,8 @@ def _terms(raw, mapped, grades):
     terms = []
     name = item.question_name
     for row, table in weights.items():
+        if domains is not None:
+            domains.append({0, *table.values()})
         lookup = "{" + ", ".join(f"{_text(k)}: {v}" for k, v in table.items()) + "}"
         answer = f"{name}.answer"
         guard = f"{name} is defined"
@@ -127,7 +129,7 @@ def score_expression(value, sources, earlier, placements, referenced, *, fields=
     return "{{ [" + ", ".join(terms) + "] | sum }}"
 
 
-def _category_terms(category, sources, earlier, placements, referenced):
+def _category_terms(category, sources, earlier, placements, referenced, *, domains=None):
     """Only use uniquely placed inputs that have already been reached."""
     terms = []
     for qid, raw in sources.items():
@@ -151,7 +153,7 @@ def _category_terms(category, sources, earlier, placements, referenced):
             continue
         if placements[qid] != 1 or qid not in earlier:
             return None
-        contributions = _terms(raw, earlier[qid], grades)
+        contributions = _terms(raw, earlier[qid], grades, domains=domains)
         if not contributions:
             return None
         terms.extend(contributions)

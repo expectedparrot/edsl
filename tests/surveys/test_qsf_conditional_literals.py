@@ -350,3 +350,100 @@ def test_branch_pipes_reject_unknown_or_unsafe_sources(value):
     report = import_qsf(data)
     assert all("letter text" not in p.get("fields", {}) for p in report.assignments)
     assert any(d.feature == "PipedText" for d in report.diagnostics)
+
+
+def calculation_source():
+    data, flow = conditional_source()
+    gender = next(e for e in data["SurveyElements"] if e.get("PrimaryAttribute") == "QIDgender")
+    gender["Payload"]["GradingData"] = [dict(ChoiceID=1, Grades={"SC_main": "2"})]
+    flow[1]["Flow"][0]["EmbeddedData"] = [
+        {"Field": "points", "Value": "$e{3*${gr://SC_main/Score}}"},
+        {"Field": "round.1", "Value": "1"},
+        {"Field": "bonus", "Value": "0.1"},
+    ]
+    flow[2]["Flow"][0]["EmbeddedData"] = [
+        {"Field": "total", "Value": "$e{${e://Field/points}+${e://Field/bonus}}"},
+        {"Field": "bonus", "Value": "$e{${e://Field/bonus}+0.2}"},
+    ]
+    flow[-1]["BranchLogic"]["0"]["0"].update(
+        LeftOperand="total", Operator="GreaterThanOrEqual", RightOperand="6.1"
+    )
+    return data, flow
+
+
+def test_conditional_score_addition_and_self_update_round_trip(tmp_path):
+    data, flow = calculation_source()
+    original = deepcopy(flow)
+    report = import_qsf(data)
+    assert original == flow
+    first, second = report.assignments
+    assert first["kind"] == second["kind"] == "conditional_calculated_write"
+    assert second["field_inputs"]["bonus"] == first["fields"]["bonus"]
+    path = str(tmp_path / "points.ep")
+    report.survey.save(path, sync_coop=False)
+    survey = Survey.git.load(path, sync_coop=False)
+    for r in run(survey, [
+        ("both", "Woman", "Older"), ("first", "Woman", "Younger"),
+        ("second", "Man", "Older"), ("neither", "Man", "Younger"),
+    ]):
+        a = r.answer
+        scored, added = a["gender"] == "Woman", a["age"] == "Older"
+        assert a[first["fields"]["points"]] == ("6" if scored else "")
+        assert a[first["fields"]["round.1"]] == ("1" if scored else "")
+        assert a[second["fields"]["bonus"]] == ("0.3" if scored and added else "0.1" if scored else "")
+        assert a[second["fields"]["total"]] == ("6.1" if scored and added else "")
+        assert (a.get("end") == "ok") == (scored and added)
+
+
+@pytest.mark.parametrize("bad", [
+    "$e{${e://Field/unknown}+1}", "$e{1*${gr://SC_missing/Score}}",
+    "$e{${e://Field/bonus}+1/0}", "$e{${e://Field/bonus}+1}{{7*7}}",
+    "$e{${e://Field/bonus}+0.12345}",
+])
+def test_unknown_calculation_keeps_whole_write_under_review(bad):
+    data, flow = calculation_source()
+    flow[2]["Flow"][0]["EmbeddedData"][0]["Value"] = bad
+    report = import_qsf(data)
+    assert all(p.get("flow_id") != "FL_two" for p in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_ambiguous_sibling_and_blank_coercion_stay_under_review():
+    data, flow = calculation_source()
+    flow[2]["Flow"][0]["EmbeddedData"].reverse()
+    assert all(p.get("flow_id") != "FL_two" for p in import_qsf(data).assignments)
+    data, flow = calculation_source()
+    flow[-1]["BranchLogic"]["0"]["0"]["Operator"] = "LessThan"
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
+
+
+def test_dotted_branch_key_uses_its_generated_name_in_rules():
+    data, flow = calculation_source()
+    flow[-1]["BranchLogic"]["0"]["0"].update(
+        LeftOperand="round.1", Operator="EqualTo", RightOperand="1"
+    )
+    report = import_qsf(data)
+    name = report.assignments[0]["fields"]["round.1"]
+    assert name.isidentifier()
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    for r in run(report.survey, [("one", "Woman", "Younger"), ("two", "Man", "Older")]):
+        assert (r.answer.get("end") == "ok") == (r.answer["gender"] == "Woman")
+
+
+def test_closed_numeric_thresholds_and_ambiguous_decimal_codes():
+    from edsl.interop.qsf.treatment import field_predicate
+
+    domain = {"0.5", "0.75"}
+    fields = {"value": ("prior", domain)}
+    test = {"LeftOperand": "value", "Operator": "EqualTo", "RightOperand": "1"}
+    assert field_predicate(test, fields, {"value": domain}) is not None
+    test["RightOperand"] = "0.50"
+    assert field_predicate(test, fields, {"value": domain}) is None
+
+
+def test_large_decimal_lookups_stay_under_review():
+    from edsl.interop.qsf.conditional_math import _addition
+
+    values = {str(n) for n in range(33)}
+    assert _addition(("a", values), ("b", values)) is None
+    assert _addition(("a", {str(n) for n in range(257)}), (None, {"1"})) is None

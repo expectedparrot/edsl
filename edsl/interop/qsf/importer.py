@@ -65,6 +65,7 @@ from .randomization import (
     preceding_flow_blocks,
     uses_source_order,
 )
+from .conditional_math import compile_calculations, formula
 from .scoring import integer_score_condition, score_expression
 from .side_by_side import side_by_side_question
 from .skips import (
@@ -2804,7 +2805,7 @@ class _Compiler:
                     break
                 if child.type in ("branch", "group"):
                     pending.append(child)
-                values = initial_literals(child, branch=True)
+                values = initial_literals(child, branch=True, calculations=True)
                 if values and self.supports_positioned_literal(child):
                     counts.update(values.keys())
                     guarded.update(values)
@@ -2819,14 +2820,16 @@ class _Compiler:
             self.guaranteed_field_domains.pop(field, None)
 
     def visit_literal_branch(self, branch, condition, parent_guard):
-        writes = [
-            {
-                k: v
-                for k, v in (initial_literals(child, branch=True) or {}).items()
-                if k in self.conditional_fields
-            }
-            for child in branch.children
-        ]
+        writes = []
+        for child in branch.children:
+            row = initial_literals(child, branch=True, calculations=True) or {}
+            values = {k: v for k, v in row.items() if k in self.conditional_fields}
+            # A calculated row needs all its operands and sibling writes.
+            # Never publish a literal fragment of an unresolved calculation.
+            if values.keys() != row.keys() and any(formula(v) for v in row.values()):
+                self.invalidate_conditional_fields(values)
+                values = {}
+            writes.append(values)
         if not any(writes):
             return False
         if not condition:
@@ -2850,10 +2853,13 @@ class _Compiler:
         self.field_windows.append((index, index))
         for child, values in zip(branch.children, writes):
             if values and self.conditional_fields.issuperset(values):
-                pipes = self.branch_pipes(child, values)
-                if pipes is not None:
-                    self.bind_positioned_literals(child, values, marker, branch.id, pipes)
-                    if not parent_guard and self.integer_scores and not pipes[0]:
+                compiled = self.branch_values(child, values)
+                if compiled is not None:
+                    pipes, calculations = compiled
+                    self.bind_positioned_literals(
+                        child, values, marker, branch.id, pipes, calculations
+                    )
+                    if not parent_guard and self.integer_scores and not pipes[0] and not calculations:
                         self.record_score_writes(branch, values)
                     continue
             self.invalidate_conditional_fields(values)
@@ -2885,6 +2891,19 @@ class _Compiler:
             return unquote(key, errors="strict")
         except UnicodeDecodeError:
             return key
+
+    def branch_values(self, child, values):
+        compiled = compile_calculations(self, values, writer_counts(child))
+        if compiled is None:
+            return None
+        calculations, inputs = compiled
+        pipes = self.branch_pipes(
+            child, {k: v for k, v in values.items() if k not in calculations}
+        )
+        if pipes is None:
+            return None
+        expressions, fields, answers = pipes
+        return (expressions, fields | inputs, answers), calculations
 
     def branch_pipes(self, child, values):
         """Compile quoted fragments and prior answers, never source expressions."""
@@ -3127,7 +3146,9 @@ class _Compiler:
         )
         return True
 
-    def bind_positioned_literals(self, node, values, marker=None, branch_id=None, pipes=None):
+    def bind_positioned_literals(
+        self, node, values, marker=None, branch_id=None, pipes=None, calculations=None
+    ):
         expressions, field_inputs, answer_inputs = pipes or ({}, {}, {})
         start = len(self.items)
         fields = {}
@@ -3135,6 +3156,8 @@ class _Compiler:
             name = make_name(f"qsf_{field}", node.id, self.names)
             expression = expressions.get(field, json.dumps(value, ensure_ascii=False))
             domain = {value}
+            if calculations and field in calculations:
+                expression, domain = calculations[field]
             if marker:
                 prior, old_values = self.fields.get(field, (None, {""}))
                 fallback = f"{prior}.answer" if prior else "''"
@@ -3172,9 +3195,9 @@ class _Compiler:
                 branch_flow_id=branch_id,
                 condition_question=marker,
             )
-            if expressions:
+            if expressions or calculations:
                 plan.update(
-                    kind="conditional_piped_write",
+                    kind="conditional_calculated_write" if calculations else "conditional_piped_write",
                     field_inputs=field_inputs,
                     answer_inputs=answer_inputs,
                 )

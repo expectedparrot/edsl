@@ -11,6 +11,8 @@ import re
 from typing import Literal
 from urllib.parse import unquote_plus
 
+from .conditional_math import formula
+
 from .logic import boolean_expression
 
 
@@ -161,7 +163,7 @@ def _computed_key(key):
     return key.isidentifier() or re.fullmatch(r"[0-9]\w*", key) is not None
 
 
-def initial_literals(node, writers=None, *, branch=False):
+def initial_literals(node, writers=None, *, branch=False, calculations=False):
     """Check declaration syntax. Resolve branch pipes only at the actual write."""
     if node.type != "embedded_data" or node.children or node.raw.get("BranchLogic"):
         return None
@@ -189,7 +191,7 @@ def initial_literals(node, writers=None, *, branch=False):
             or not isinstance(key, str)
             or not (
                 (_computed_key(key) if branch else key.isidentifier())
-                or (branch and all(_computed_key(part) for part in re.split("[ /]", key)))
+                or (branch and all(_computed_key(part) for part in re.split("[ /.]", key)))
             )
             or key.startswith("_")
             or key in {"scenario", "agent", "model", "shared_state"}
@@ -197,7 +199,10 @@ def initial_literals(node, writers=None, *, branch=False):
             or (writers is not None and writers[key] != 1)
             or not isinstance(value, str)
             or value.strip() != value
-            or re.search(r"[{}<]", BRANCH_PIPE.sub("", value) if branch else value)
+            or (
+                re.search(r"[{}<]", BRANCH_PIPE.sub("", value) if branch else value)
+                and not (branch and calculations and formula(value))
+            )
         ):
             return None
         row[key] = value
@@ -681,11 +686,15 @@ def matching_field_values(test, domain):
         return _matching_codes(value, domain)
     if op in ("Contains", "DoesNotContain"):
         return {item for item in domain if (value in item) == (op == "Contains")}
-    if op in _NUMERIC_TESTS and all(
-        _DECIMAL_LITERAL.fullmatch(text) for text in (*domain, value)
-    ):
-        limit = Decimal(value)
-        return {item for item in domain if _NUMERIC_TESTS[op](Decimal(item), limit)}
+    if op in _NUMERIC_TESTS and _DECIMAL_LITERAL.fullmatch(value):
+        compare, limit = _NUMERIC_TESTS[op], Decimal(value)
+        # An unassigned fallback can be ignored only if both a missing value
+        # and a coercion to zero would fail the comparison.
+        if "" in domain and compare(Decimal(0), limit):
+            return None
+        numbers = {item for item in domain if item != ""}
+        if numbers and all(_DECIMAL_LITERAL.fullmatch(item) for item in numbers):
+            return {item for item in numbers if compare(Decimal(item), limit)}
     return None
 
 
@@ -876,7 +885,9 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
         if not domain or guaranteed_domains.get(field) != domain:
             return None
         codes = (*domain, value)
-        integers = all(re.fullmatch(r"0|[1-9][0-9]*", code) for code in codes)
+        numbers = all(_DECIMAL_LITERAL.fullmatch(code) for code in codes) and all(
+            Decimal(code) != Decimal(value) for code in domain
+        )
         labels = all(
             re.fullmatch(r"[A-Za-z0-9]+(?:[ _/-][A-Za-z0-9]+)*", code)
             and re.search(r"[A-Za-z]", code)
@@ -888,7 +899,7 @@ def field_predicate(test, fields, guaranteed_domains, *, recipient_fields=()):
             re.fullmatch(r"[1-9][0-9]*|[A-Za-z]+(?: [A-Za-z]+)*", code)
             for code in codes if code
         )
-        if not integers and not (
+        if not numbers and not (
             (labels or distinct) and matching_field_values(test, domain) is not None
             and all(code.casefold() != value.casefold() for code in domain)
         ):
