@@ -23,6 +23,7 @@ def write_in_text(answer, label):
     return ""
 
 
+_TEXT_FILTERS = {"verbatim": verbatim, "write_in_text": write_in_text}
 _MISSING_TRAIT = object()
 
 
@@ -103,8 +104,7 @@ class EDSLSandboxedEnvironment(SandboxedEnvironment):
     def __init__(self, *args, allowed_methods=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.allowed_methods = tuple(allowed_methods)
-        self.filters["verbatim"] = verbatim
-        self.filters["write_in_text"] = write_in_text
+        self.filters.update(_TEXT_FILTERS)
 
     def _get_agent_trait(self, obj, attribute):
         # Import lazily: Agent itself uses the shared template environment.
@@ -164,8 +164,8 @@ def require_sandbox(environment: Environment) -> SandboxedEnvironment:
     # callable default. Intersect policies on an overlay, without mutating the
     # caller's environment or discarding its stricter attribute/call checks.
     restricted = environment.overlay()
-    if "verbatim" not in restricted.filters:
-        restricted.filters = {**restricted.filters, "verbatim": verbatim}
+    if not _TEXT_FILTERS.keys() <= restricted.filters.keys():
+        restricted.filters = {**_TEXT_FILTERS, **restricted.filters}
     original_policy = environment.is_safe_callable
     allowed_methods = getattr(environment, "allowed_methods", ())
     restricted.is_safe_callable = lambda obj: (

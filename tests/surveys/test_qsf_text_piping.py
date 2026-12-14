@@ -598,3 +598,20 @@ def test_choice_description_uses_authored_id_without_reading_a_response():
     for bad in ("{{ other }}", "${e://Field/unsafe}", "<img src='x'>", "<script>bad()</script>"):
         source["Payload"]["Choices"]["7"]["Display"] = bad
         assert any(d.feature == "PipedText" for d in import_qsf(data).diagnostics)
+
+
+def test_hosted_write_in_filter_keeps_external_environment_unchanged():
+    from jinja2.sandbox import SandboxedEnvironment
+    from edsl import QuestionFreeText
+
+    env = SandboxedEnvironment()
+    original = env.filters.copy()
+    question = QuestionFreeText(
+        question_name="results",
+        question_text='Region [{{ area.answer | write_in_text("Other") | verbatim }}]',
+    )
+    rendered = question.render(
+        {"area": {"answer": ["North", "Other: {{ raw }}"]}, "raw": "bad"}, jinja_env=env,
+    )
+    assert rendered.question_text == "Region [{{ raw }}]"
+    assert env.filters == original
