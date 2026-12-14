@@ -2767,14 +2767,14 @@ class _Compiler:
         return True
 
     def ordered_routing_literals(self, children, routing, spellings):
-        """Every repeated writer must be an unconditional, standalone literal."""
+        """Require one unconditional literal per step. Recipient inputs do not write it."""
         counts = Counter()
         for child in children:
             values = initial_literals(child, branch=True)
             if (
-                values and len(values) == len(child.raw["EmbeddedData"]) == 1
+                values and len(values) == 1
                 and self.supports_positioned_literal(child)
-                and child.raw["EmbeddedData"][0].get("VariableType") != "Scale"
+                and all(f.get("VariableType") != "Scale" for f in child.raw["EmbeddedData"])
                 and "{" not in next(iter(values.values()))
             ):
                 counts.update(values.keys())
