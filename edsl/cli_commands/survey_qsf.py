@@ -104,6 +104,7 @@ def import_qsf_command(
     question and the fields each child writes.
     For shared-state draws, check data.allocations. Later steps after an
     unconditional root stop appear in data.after_end_flow_ids.
+    Check data.contact_inputs for undeclared fields that need scenario columns.
     For panel lookups, data.panel_lookups lists the external verification
     flag and recipient columns used for routing, question text and choices.
     Check data.score_visits for quiz attempts and their source questions.
@@ -233,6 +234,11 @@ def import_qsf_command(
             a for a in report.assignments if a.get("kind") == "score_field_write" and "visit_flow_id" in a
         ],
         "choice_keys": [a for a in report.assignments if a.get("kind") == "choice_keys"],
+        "contact_inputs": {
+            key: name for a in report.assignments
+            if a.get("kind") == "contact_scenario_input"
+            for key, name in a["fields"].items()
+        },
         "panel_lookups": [a for a in report.assignments if a.get("kind") == "panel_lookup"],
         "field_shuffles": [
             {

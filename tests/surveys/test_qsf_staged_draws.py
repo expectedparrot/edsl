@@ -113,6 +113,8 @@ def test_unsupported_writer_or_guard_cannot_leave_stale_routes(issue):
         flow.append(write(3, cond="3"))
     elif issue == "unresolved":
         flow[2]["BranchLogic"]["0"]["0"]["LeftOperand"] = "missing"
+        # A later declaration rules out a contact-list input at entry.
+        flow.append(write("late", missing="yes"))
     else:
         flow[:3] = [randomizer(deepcopy(flow[:3]), "FL_shuffled")]
     report = import_qsf(data, allocation_scope="stage")

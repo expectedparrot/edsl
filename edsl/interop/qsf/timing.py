@@ -338,6 +338,8 @@ COMPLEMENTARY_TESTS = (
 def covers_page_conditions(guards, field_domains):
     """Does at least one prompt appear for every outcome of these translated tests?"""
     for field, domain in field_domains.items():
+        if domain is None:
+            continue
         covered = set()
         for logic in guards:
             covered.update(
@@ -417,7 +419,12 @@ def _can_skip_empty_page(guards, field_domains):
             return True
         if test.get("LogicType") != "EmbeddedField":
             return False
-        domain = field_domains.get(test.get("LeftOperand"))
+        key = test.get("LeftOperand")
+        if key in field_domains and field_domains[key] is None:
+            # The caller already compiled this predicate against a contact
+            # value available before the page. There is no finite value set.
+            return True
+        domain = field_domains.get(key)
         return bool(domain) and matching_field_values(test, domain) is not None
 
     # Even an OR needs every input resolved, regardless of its truth value.

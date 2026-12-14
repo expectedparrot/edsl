@@ -170,3 +170,60 @@ def test_recipient_side_effects_are_not_silently_removed():
     ]
     report = import_qsf(data, allocation_scope="test")
     assert any(d.feature == "Randomizer" for d in report.diagnostics)
+
+
+@pytest.mark.parametrize("even", [True, False])
+def test_same_branch_can_pipe_a_draw_into_a_second_draw(even):
+    from tests.surveys.test_qsf_conditional_literals import stratified_rows
+    from tests.surveys.test_qsf_stratified_allocation import run
+
+    data, flow = stratified_rows(even)
+    for i, arm in enumerate(flow[1:3]):
+        arm["Flow"].append(randomizer(
+            [write(f"{i}a", offer="A ${e://Field/site}"),
+             write(f"{i}b", offer="B ${e://Field/site}")],
+            f"FL_offer_{i}", SubSet=1, EvenPresentation=even,
+        ))
+    flow[-1] = flow[-1]["Flow"][0]
+    end = next(e["Payload"] for e in data["SurveyElements"] if e["Element"] == "SQ"
+               and e["Payload"]["DataExportTag"] == "end")
+    end.update(QuestionType="MC", Selector="SAVR", ChoiceOrder=[1, 2],
+               Choices={"1": {"Display": "Choose ${e://Field/offer}"}, "2": {"Display": "Skip"}})
+    report = import_qsf(data, allocation_scope="staged")
+    assert not [d for d in report.diagnostics if d.feature in ("Randomizer", "PipedText")]
+    initial, first, later, second, labels = report.assignments
+    assert first["field_inputs"] == initial["fields"]
+    assert second["field_inputs"] == later["fields"]
+    assert labels["kind"] == "choice_keys"
+    survey = Survey.from_dict(report.survey.to_dict())
+    # Rehearse only the assignment steps with the scripted free-text respondent.
+    end.update(QuestionType="TE", Selector="SL", QuestionText="Read ${e://Field/offer}")
+    del end["Choices"], end["ChoiceOrder"]
+    rehearsal = import_qsf(data, allocation_scope="staged")
+    for row in run(rehearsal.survey, [
+        ("both", "Woman", "Older"), ("first", "Woman", "Younger"),
+        ("second", "Man", "Older"), ("neither", "Man", "Younger"),
+    ]):
+        a = row.answer
+        before, after = (a[p["fields"]["offer"]] for p in (first, second))
+        if a["gender"] == "Woman":
+            assert before[2:] == a[initial["fields"]["site"]]
+        else:
+            assert before == ""
+        if a["age"] == "Older":
+            assert after[2:] == a[later["fields"]["site"]]
+        else:
+            assert after == before
+        selected = survey["end"].render({second["fields"]["offer"]: {"answer": after}})
+        assert selected.option_labels["choice_1"].strip() == ("Choose " + after).strip()
+
+
+def test_draw_cannot_use_a_source_under_a_different_guard():
+    from tests.surveys.test_qsf_conditional_literals import stratified_rows
+
+    data, flow = stratified_rows(True)
+    flow[2]["Flow"] = [randomizer([
+        write("a", offer="A ${e://Field/site}"), write("b", offer="B ${e://Field/site}"),
+    ], "FL_other", SubSet=1, EvenPresentation=True)]
+    report = import_qsf(data, allocation_scope="staged")
+    assert any(d.source_id == "FL_other" and d.feature == "Randomizer" for d in report.diagnostics)

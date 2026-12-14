@@ -290,6 +290,8 @@ def test_ambiguous_conditional_integer_keeps_review(change):
         flow[2]["Flow"][0]["EmbeddedData"].append(dict(Field="constant", Type="Custom", Value="x"))
     else:
         flow[2]["BranchLogic"]["0"]["0"]["LeftOperand"] = "unknown"
+        flow.append(dict(Type="EmbeddedData", FlowID="FL_late",
+                         EmbeddedData=[dict(Field="unknown", Type="Recipient")]))
     result = import_qsf(data)
     assert not any(a["kind"] == "random_integer" for a in result.assignments)
     assert any(d.feature == "DisplayLogic" for d in result.diagnostics)
@@ -372,3 +374,98 @@ def test_unproven_recipient_defaults_do_not_bind_the_input(case):
     report = import_qsf(data)
     assert report.diagnostics
     assert not any(a.get("kind") == "recipient_scenario_input" for a in report.assignments)
+
+
+def contact_source():
+    data, _, test = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.pop(0)
+    test.update(Operator="EqualTo", RightOperand="east")
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Your site is ${e://Field/site}"
+    return data, flow, test
+
+
+def test_contact_list_input_routes_and_renders_without_a_flow_declaration():
+    data, _, _ = contact_source()
+    report = import_qsf(data)
+    plan, = report.assignments
+    assert plan["kind"] == "contact_scenario_input"
+    assert [d.feature for d in report.diagnostics] == ["PipedText"]
+    name = plan["fields"]["site"]
+    survey = Survey.from_dict(report.survey.to_dict())
+    for row, expected in [
+        ({"site": "east"}, "east"), ({"site": "{{ other }}"}, "{{ other }}"),
+        ({"Site": "west"}, ""), ({"site": None}, ""), ({}, ""),
+    ]:
+        answer = survey[name].answer_question_directly({"scenario": row})
+        assert answer["answer"] == expected
+        assert survey["entry"].render({name: answer}).question_text == "Your site is " + expected
+        route = survey.next_question("entry", {name: expected})
+        assert route.question_name == ("followup" if expected == "east" else "end")
+
+
+def test_contact_input_determines_display_without_a_flow_branch():
+    data, flow, _ = contact_source()
+    branch = flow[1]
+    flow[1] = branch["Flow"][0]
+    data["SurveyElements"][0]["Payload"]["QuestionText"] = "Start"
+    data["SurveyElements"][1]["Payload"]["DisplayLogic"] = branch["BranchLogic"]
+    report = import_qsf(data)
+    assert [d.feature for d in report.diagnostics] == ["EmbeddedData"]
+    reader = report.assignments[0]["fields"]["site"]
+    for site, expected in [("east", "followup"), ("west", "end"), ("", "end")]:
+        assert report.survey.next_question("entry", {reader: site}).question_name == expected
+
+
+@pytest.mark.parametrize("case", ["alias", "reserved", "service", "script", "different_case"])
+def test_inference_does_not_claim_runtime_or_ambiguous_fields(case):
+    data, flow, test = contact_source()
+    question = data["SurveyElements"][0]["Payload"]
+    if case == "alias":
+        flow.append(dict(Type="EmbeddedData", FlowID="FL_late",
+                         EmbeddedData=[dict(Field="SITE", Type="Recipient")]))
+    elif case == "reserved":
+        test["LeftOperand"] = "ResponseID"
+        question["QuestionText"] = "${e://Field/Q_TotalDuration}"
+    elif case == "service":
+        flow.insert(0, dict(Type="WebService", FlowID="FL_service", SchemaVersion=0,
+                            ResponseMap=[{"key": "response", "value": "site"}]))
+    elif case == "script":
+        question["QuestionJS"] = "updateSite();"
+    else:
+        test["LeftOperand"] = "Site"
+    report = import_qsf(data)
+    assert not any(a.get("kind") == "contact_scenario_input" for a in report.assignments)
+    assert any(d.feature == "BranchLogic" for d in report.diagnostics)
+
+
+def test_contact_field_before_a_shuffle_keeps_the_order_and_flags_the_input():
+    from tests.surveys.test_qsf_native_randomization import randomizer
+
+    data, flow, _ = contact_source()
+    flow[:] = [randomizer([flow[0], flow[-1]])]
+    report = import_qsf(data)
+    contact, order = report.assignments
+    assert order["kind"] == "block_order"
+    assert list(order["blocks"].values()) == [["entry"], ["end"]]
+    assert report.survey.question_names[0] == contact["fields"]["site"]
+    assert [d.feature for d in report.diagnostics] == ["PipedText"]
+
+
+def test_split_field_reference_uses_the_declared_input_only_in_text():
+    data, _, _ = source()
+    question = data["SurveyElements"][0]["Payload"]
+    question["QuestionText"] = 'At ${e://Field/si<span style="color: red;">te</span>}'
+    result = import_qsf(data)
+    assert not result.diagnostics
+    item = result.survey["entry"]
+    assert item.render({"qsf_site": {"answer": "east"}}).question_text == "At east"
+    for invalid in (
+        '${e://Field/si<span onclick="change()">te</span>}',
+        '${e://Field/si<br/>te}',
+        '<a href="${e://Field/url}">Link</a>',
+    ):
+        question["QuestionText"] = invalid
+        result = import_qsf(data)
+        assert any(d.feature == "PipedText" for d in result.diagnostics)
+        assert not any(p["kind"] == "contact_scenario_input" for p in result.assignments)

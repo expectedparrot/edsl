@@ -607,3 +607,17 @@ def test_reports_sparse_field_shuffle_before_a_balanced_draw(tmp_path):
     assert shuffle["write_order"] == assignment["write_order"]
     assert shuffle["fields"] == assignment["fields"]
     assert shuffle["fields"]["site"] != data["allocations"][0]["fields"]["site"]
+
+
+def test_contact_inputs_visible_in_cli_and_require_review(tmp_path):
+    from tests.surveys.test_qsf_recipient_scenarios import contact_source
+
+    path = tmp_path / "study.qsf"
+    path.write_text(json.dumps(contact_source()[0]))
+    result, envelope = invoke(path, tmp_path / "study.ep")
+    assert result.exit_code == 0, result.output
+    summary = envelope["data"]
+    assert summary["contact_inputs"] == {"site": "qsf_site"}
+    assert summary["requires_review"]
+    strict, _ = invoke(path, tmp_path / "review.ep", "--strict")
+    assert strict.exit_code != 0

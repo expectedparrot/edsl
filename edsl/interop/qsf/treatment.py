@@ -60,6 +60,37 @@ def writer_counts(flow):
     return counts
 
 
+# Qualtrics supplies these fields at runtime. A missing declaration alone
+# cannot turn a platform value into a contact-list column.
+_SYSTEM_FIELDS = {
+    name.casefold() for name in (
+        "AnonymizeResponse", "ContactID", "ContactSegmentIDs", "DeviceIdentifier",
+        "ExternalDataReference", "Finished", "PanelID", "PanelMemberID", "Preview",
+        "RecipientEmail", "RecipientFirstName", "RecipientID", "RecipientLanguage",
+        "RecipientLastName", "RecipientPhone", "Referer", "ResponseID", "SessionID",
+        "SurveyID", "UserAgent", "Password", "IPAddress", "Status", "StartDate",
+        "EndDate", "RecordedDate", "Progress", "LocationLatitude", "LocationLongitude",
+        "DistributionChannel", "UserLanguage",
+    )
+}
+
+
+def contact_fields(flow, candidates):
+    """Identify external text inputs without guessing aliases or shadowing writers."""
+    declared = {key.strip().casefold() for key in writer_counts(flow)}
+    spellings = Counter(key.casefold() for key in candidates)
+    keys = sorted(
+        key for key in candidates
+        if key.isidentifier() and not key.casefold().startswith(("_", "q_", "qsf_"))
+        and key.casefold() not in _SYSTEM_FIELDS | declared
+        and key not in {"scenario", "agent", "model", "shared_state"}
+        and spellings[key.casefold()] == 1
+    )
+    if keys and known_field_writers(flow, protected={key.casefold() for key in keys}):
+        return keys
+    return []
+
+
 def supported_field_metadata(field):
     """Recognize ordinary exported fields, including an explicit disabled FlowOnly flag."""
     return field.get("FlowOnly") in (None, False) and not field.keys() - {

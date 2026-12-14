@@ -50,7 +50,7 @@ from .sliders import graphic_rating, slider_row_pool, slider_settings
 from .piping import (
     SliderValues, NumericalEntry, ChoiceRecode, SelectedLabel, choice_field_values,
     pipe_choices, pipe_field_labels, pipe_text, stable_choice_labels,
-    text_answer_expression, expand_prompt, prompt_sources, static_prompt,
+    text_answer_expression, expand_prompt, prompt_sources, static_prompt, prompt_field_key, PROMPT_FIELD,
 )
 from .choices import (
     CheckboxChoices,
@@ -113,6 +113,7 @@ from .treatment import (
     BRANCH_PIPE,
     initial_literals,
     known_field_writers,
+    contact_fields,
     panel_declaration,
     last_write_template,
     PipedWrite,
@@ -926,6 +927,7 @@ class _Compiler:
         self.recipient_fields = set()
         self.piped_text_fields = set()
         self.guaranteed_field_domains = {}
+        self.guarded_draw_answers = {}
         self.subset_memberships = []
         self.assigned_rows = []
         self.branch_domains = {}
@@ -2210,7 +2212,7 @@ class _Compiler:
         if test.keys() - {
             "Type", "LogicType", "LeftOperand", "RightOperand", "Operator",
             "Conjunction", "Conjuction", "Description", "_HiddenExpression",
-        } or test.get("_HiddenExpression") not in (False, None):
+        } or test.get("_HiddenExpression") not in (False, None, ""):
             return None
         field = test.get("LeftOperand")
         if not isinstance(field, str) or field not in self.fields:
@@ -2869,8 +2871,28 @@ class _Compiler:
                     else "randomize"
                 )
         routing = self.routing_fields(root) if self.literal_writes else set()
+        prompts = set()
+        if self.literal_writes:
+            # A contact-list column can be used without a Flow declaration.
+            # Do not infer fields from archived questions or from text in an
+            # assignment, where a missing dependency must still fail review.
+            prompts = {
+                key for qid, count in self.question_placements.items() if count
+                for match in PROMPT_FIELD.finditer(str(self.raw.get(qid, {}).get("QuestionText") or ""))
+                if match[1] and (key := prompt_field_key(match[1]))
+            }
+            external = contact_fields(self.source.flow, routing | prompts)
+            if external:
+                self.scenario_field_names.update(external)
+                self.names.update(external)
+                self.bind_recipient_fields(root, external, inferred=True)
+                self.report(
+                    root.id, "PipedText" if prompts.intersection(external) else "EmbeddedData",
+                    "Undeclared embedded fields use contact-list scenario columns. "
+                    "Verify the exact names and supply values before deployment.",
+                )
         inputs = {
-            key for key in routing
+            key for key in routing | prompts
             if key.isidentifier() and not key.startswith(("_", "Q_"))
         }
         spellings = self.writer_spellings
@@ -3414,16 +3436,17 @@ class _Compiler:
                 try:
                     treatment_rows(node, counts, target="scenario", allow_sparse=True)
                 except ValueError:
-                    # A full root shuffle always writes every field in its
-                    # union. A skipped shuffle could lose an incoming value,
-                    # so only admit an unconditional first writer here.
-                    if not (
-                        id(node) in initial_draws
-                        and self.plain_draw(node)
-                        and all(
-                            self.writer_spellings[k.casefold()] == self.writers[k]
-                            for k in counts
-                        )
+                    # Count complete piped rows by shape. Resolve every
+                    # dependency at the actual draw, before binding any output.
+                    if any(
+                        self.writer_spellings[k.casefold()] != self.writers[k]
+                        for k in counts
+                    ):
+                        continue
+                    # A full shuffle establishes defaults only if it is an
+                    # unconditional first writer. Skipping it could lose data.
+                    if not self.complete_draw_fields(node, allow_field_pipes=True) and not (
+                        id(node) in initial_draws and self.plain_draw(node)
                         and shuffled_field_writes(node, counts)
                     ):
                         continue
@@ -4123,7 +4146,7 @@ class _Compiler:
         if values:
             self.bind_positioned_literals(child, values)
 
-    def bind_recipient_fields(self, node, keys):
+    def bind_recipient_fields(self, node, keys, *, inferred=False):
         start = len(self.items)
         mapping = {}
         for field in keys:
@@ -4145,7 +4168,10 @@ class _Compiler:
             mapping[field] = name
         self.field_windows.append((start, len(self.items) - 1))
         self.assignments.append(
-            dict(kind="recipient_scenario_input", flow_id=node.id, fields=mapping)
+            dict(
+                kind="contact_scenario_input" if inferred else "recipient_scenario_input",
+                flow_id=node.id, fields=mapping,
+            )
         )
 
     def record_assigned_rows(self, rows, bindings):
@@ -4195,7 +4221,7 @@ class _Compiler:
         self.assignments.append(audit)
         return audit
 
-    def draw_sources(self, node):
+    def draw_sources(self, node, guard=None):
         """Only read completed, unambiguous writes outside this draw."""
         if not self.literal_writes or not self.plain_draw(node):
             return None
@@ -4203,7 +4229,10 @@ class _Compiler:
         return {
             key: (name, domain)
             for key, (name, domain) in self.fields.items()
-            if key not in outputs and domain and self.guaranteed_field_domains.get(key) == domain
+            if key not in outputs and domain and (
+                self.guaranteed_field_domains.get(key) == domain
+                or (guard and self.guarded_draw_answers.get(name) == guard)
+            )
         }
 
     @staticmethod
@@ -4474,7 +4503,7 @@ class _Compiler:
             )
             return False
         if not (uncertain or self.scripted):
-            writes = shuffled_field_writes(node, writers, sources=self.draw_sources(node))
+            writes = shuffled_field_writes(node, writers, sources=self.draw_sources(node, guard))
             if writes:
                 self.assignments.append(self.shuffled_writes(node, writes, guard))
                 return True
@@ -4539,7 +4568,7 @@ class _Compiler:
                         writers,
                         target="balanced",
                         allow_sparse=self.literal_writes,
-                        sources=self.draw_sources(node),
+                        sources=self.draw_sources(node, guard),
                     )
                 except ValueError as exc:
                     if (
@@ -4653,7 +4682,7 @@ class _Compiler:
                 raise ValueError("assignment depends on earlier eligibility")
             rows = treatment_rows(
                 self.uniform_field_draw(node), writers, allow_sparse=self.literal_writes,
-                sources=self.draw_sources(node),
+                sources=self.draw_sources(node, guard),
             )
         except ValueError as exc:
             self.report(node.id, "Randomizer", str(exc))
@@ -4784,6 +4813,10 @@ class _Compiler:
             self.fields[key] = name, domain
             if guard is None and not inherited:
                 self.guaranteed_field_domains[key] = domain
+            elif guard and not inherited and None not in values:
+                # A second draw under this exact condition sees the selected
+                # row. Other paths may see the prior value or an empty string.
+                self.guarded_draw_answers[name] = guard
             names[key] = name
         if names:
             self.field_windows.append((start, len(self.items) - 1))
@@ -4961,6 +4994,10 @@ class _Compiler:
             self.fields[key] = name, domain
             if guard is None and not inherited:
                 self.guaranteed_field_domains[key] = domain
+            elif guard and not inherited and None not in values:
+                # A second draw under this exact condition sees the selected
+                # row. Other paths may see the prior value or an empty string.
+                self.guarded_draw_answers[name] = guard
             fields[key] = name
         if fields:
             self.field_windows.append((start, len(self.items) - 1))
@@ -6141,6 +6178,9 @@ class _Compiler:
             for field, (name, values) in self.fields.items()
             if not self.scripted and self.guaranteed_field_domains.get(field) == values
         }
+        # A contact value is available on entry but has no finite domain.
+        # It may permit an empty route, never a proof of complete coverage.
+        domains.update({key: None for key in self.recipient_fields if key in self.fields})
         self.occurrences.append(
             (block, node.id, len(self.items), rows, eligibility, domains)
         )
@@ -6373,8 +6413,11 @@ class _Compiler:
             and any("${" in str(c.text) for c in q.choices)
         ):
             eligible = self.recipient_fields | {
-                k for k, (_, domain) in self.fields.items()
-                if domain and self.guaranteed_field_domains.get(k) == domain
+                k for k, (name, domain) in self.fields.items()
+                if domain and (
+                    self.guaranteed_field_domains.get(k) == domain
+                    or name in self.guarded_draw_answers
+                )
                 and k not in self.stimulus_fields
                 and all(isinstance(v, str) and not re.search(r"[{}<>]", v) for v in domain)
             }
@@ -6397,13 +6440,18 @@ class _Compiler:
         if self.fields and "${e://Field/" in q.raw_text:
 
             def render_field(match):
-                field = self.field_key(match.group(1))
+                key = match[1] and prompt_field_key(match[1])
+                if not key:
+                    return match[0]
+                field = self.field_key(key)
                 if field in self.stimulus_fields:
                     prompt = self.stimulus_fields[field]
                     treatment_css.extend(prompt.css)
                     return prompt.text
                 if field in self.positioned_fields:
-                    suffix = " | verbatim" if field in self.piped_text_fields else ""
+                    suffix = " | verbatim" if (
+                        field in self.piped_text_fields or field in self.recipient_fields
+                    ) else ""
                     return "{{ " + self.positioned_fields[field] + ".answer" + suffix + " }}"
                 if (
                     self.scenario_list is not None
@@ -6413,7 +6461,7 @@ class _Compiler:
                     return "{{ scenario[" + repr(field) + "] }}"
                 return match[0]
 
-            text = re.sub(r"\$\{e://Field/([^{}]+)\}", render_field, q.raw_text)
+            text = PROMPT_FIELD.sub(render_field, q.raw_text)
             q = replace(q, raw_text=text)
             content = " ".join([text] + [str(c.text) for c in q.choices + q.scale])
         if drawn_prompt is not None:

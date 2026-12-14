@@ -26,6 +26,24 @@ _ACTIVE = re.compile(
 )
 
 
+PROMPT_FIELD = re.compile(
+    r"""<!--.*?-->|<(?:[^>"']|"[^"]*"|'[^']*')*>|\$\{e://Field/([^{}]+)\}""", re.S,
+)
+_SPAN = re.compile(r'</span\s*>|<span(?:\s+style="[^"<>]*")?\s*>', re.I)
+
+
+def prompt_field_key(token):
+    """A rich-text editor may split a field identifier across formatting spans."""
+    if "<" not in token:
+        return token
+    if _ACTIVE.search(unescape(token)):
+        return None
+    key = _SPAN.sub("", token)
+    if not key.isidentifier() or token.lower().count("</span") != token.lower().count("<span"):
+        return None
+    return key
+
+
 def prompt_sources(text):
     """Static question text is a definition reference, independent of visit order."""
     if isinstance(text, str) and "/QuestionText}" in text:

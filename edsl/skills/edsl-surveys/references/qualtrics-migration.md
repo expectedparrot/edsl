@@ -285,6 +285,12 @@ digits. The second should ask once and use the typed code for subsequent
 routing and piping. Review any additional writers, validation or conditions
 on the prompt separately.
 
+### Contact fields without a declaration
+
+[Qualtrics supports contact fields](https://www.qualtrics.com/support/survey-platform/survey-module/survey-flow/standard-elements/embedded-data/) in prompts, display logic and branches even if Survey Flow omits their declaration. EDSL reads supported text columns at entry. Check `data.contact_inputs` from `ep surveys import-qsf` or find `contact_scenario_input` in the report. A missing value becomes empty text. The report retains a review warning because a field name may be a typo or require external data. The importer does not fetch a contact list or infer an alias.
+
+Use the exact field names in a ScenarioList. Test matching, nonmatching and missing rows, including timed pages where every question may be hidden. A page with no visible members records no timer. Check a later draw that pipes a field selected under the same branch condition on both the taken and skipped paths. Run `ep skills show edsl-surveys --reference references/contact-inputs.md` for a construction example.
+
 ### Display conditions that read embedded fields
 
 If a participant's site controls a question directly, look for a

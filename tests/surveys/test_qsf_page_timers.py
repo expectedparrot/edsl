@@ -2112,7 +2112,9 @@ def test_incomplete_factorial_page_requires_resolved_inputs(missing):
     if missing == "duplicate":
         last["RightOperand"] = "a"
     elif missing == "unknown_field":
-        last["LeftOperand"] = "unknown"
+        # An undeclared custom field is an external contact input. A
+        # platform-owned field still has no provider in this survey.
+        last["LeftOperand"] = "Q_Unknown"
     else:
         last["Operator"] = "UnknownOperator"
     report = import_qsf(data)
@@ -2422,3 +2424,20 @@ def test_timed_followup_for_removed_choice_keeps_live_page_and_blank_skip(explic
     choice["Choices"]["9"] = {"Display": "Maybe"}
     if not explicit_break:
         assert all("reason" in row for row in import_qsf(data).page_timers)
+
+
+def test_contact_input_allows_an_empty_timed_page_without_proving_coverage():
+    data = factorial_page()
+    last = data["SurveyElements"][3]["Payload"]["DisplayLogic"]["0"]["1"]
+    last["LeftOperand"] = "contact_group"
+    report = import_qsf(data)
+    assert report.page_timers[0]["skip_if_empty"] is True
+    survey = Survey.from_dict(report.survey.to_dict())
+    name = report.assignments[0]["fields"]["contact_group"]
+    answers = {"qsf_arm": "right", "qsf_variant": "b"}
+    first = survey.next_group()["group_name"]
+    entry = survey.next_group(first, {name: ""})
+    assert entry["question_names"] == ["qsf_arm", "qsf_variant"]
+    group = entry["group_name"]
+    assert survey.next_group(group, {**answers, name: ""})["is_end"]
+    assert survey.next_group(group, {**answers, name: "b"})["question_names"] == ["right_b"]

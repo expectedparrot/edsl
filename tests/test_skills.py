@@ -550,3 +550,29 @@ def test_field_shuffle_recipe_round_trip(tmp_path, monkeypatch):
             row, = run(survey, [(expected, "Man", "Older")])
             assert row.answer["final_offer"] == expected
             assert calls == (["sequence_draw"] if upgrade is None else ["sequence_draw", "upgrade_draw"])
+
+
+def test_contact_input_recipe_builds_both_routes(tmp_path):
+    import re
+    import shlex
+    from edsl.__main__ import app
+    from edsl.cli_shared import load_any_object
+
+    runner = CliRunner()
+    ref = runner.invoke(
+        skills_command, ["show", "edsl-surveys", "--reference", "references/contact-inputs.md"]
+    )
+    assert ref.exit_code == 0, ref.output
+    recipe = json.loads(ref.output)["data"]["files"][0]["content"]
+    with runner.isolated_filesystem(temp_dir=tmp_path):
+        Path("sites.csv").write_text(re.search(r"```csv\n(.*?)\n```", recipe, re.S)[1])
+        for command in re.findall(r"^ep .*", recipe, re.MULTILINE):
+            result = runner.invoke(app, shlex.split(command)[1:])
+            assert result.exit_code == 0, result.output
+        job = load_any_object("visits.ep", expected_object_type="Jobs")
+        assert [row["site"] for row in job.scenarios] == ["east", "west"]
+        for row in [*job.scenarios, {}]:
+            value = job.survey["site_code"].answer_question_directly({"scenario": row})["answer"]
+            assert value == row.get("site", "")
+            next_item = job.survey.next_question("feedback", {"site_code": value})
+            assert (getattr(next_item, "question_name", None) == "detail") == (value == "east")

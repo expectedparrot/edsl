@@ -60,3 +60,19 @@ def test_bound_embedded_needle_and_missing_input():
     rule, = report.survey.rule_collection.non_default_rules
     assert not rule.evaluate({"qsf_codes.answer": "AB001", "qsf_tag.answer": "001"})
     assert rule.evaluate({"qsf_codes.answer": "AB001", "qsf_tag.comment": "unanswered"})
+
+
+def test_empty_editor_flag_allows_a_contact_haystack_but_hidden_tests_stay_unresolved():
+    data = source()
+    flow = data["SurveyElements"][-1]["Payload"]["Flow"]
+    flow.pop(0)
+    test = flow[1]["BranchLogic"]["0"]["0"]
+    test["_HiddenExpression"] = ""
+    report = import_qsf(data)
+    assert report.assignments[0]["kind"] == "contact_scenario_input"
+    assert not any(d.feature == "BranchLogic" for d in report.diagnostics)
+    rule, = report.survey.rule_collection.non_default_rules
+    assert not rule.evaluate({"qsf_codes.answer": "P001", "code.answer": "001"})
+    assert rule.evaluate({"qsf_codes.answer": "", "code.answer": "001"})
+    test["_HiddenExpression"] = True
+    assert any(d.feature == "BranchLogic" for d in import_qsf(data).diagnostics)
